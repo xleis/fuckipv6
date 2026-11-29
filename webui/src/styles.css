@@ -3227,6 +3227,19 @@ button:disabled {
   font-size: var(--font-size-xs);
   cursor: pointer;
 }
+.topology-batch-reinvite fieldset {
+  min-inline-size: 0;
+  margin: 0 var(--space-2) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.topology-batch-reinvite li {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.topology-batch-reinvite > button {
+  margin: 0 var(--space-2) var(--space-2);
+}
 .topology-batch-skip-details ul,
 .topology-batch-reasons,
 .topology-batch-results ul,

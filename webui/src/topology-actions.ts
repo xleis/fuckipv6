@@ -12,9 +12,7 @@ import type {
 import type { ActionValues } from "./contract/invariants";
 import { createTopologyIndex, type TopologyIndex } from "./topology";
 
-/// Lifecycle actions that make sense for an existing, visible topology member.
-/// Invitation targets non-members; exit is self-service only and is handled by
-/// the member's own session rather than a manager batch.
+// Exit is self-service and is never a manager batch action.
 export const BATCH_MEMBER_ACTIONS = [
   "approve",
   "reject",
@@ -22,6 +20,7 @@ export const BATCH_MEMBER_ACTIONS = [
   "resume",
   "remove",
   "undo_remove",
+  "invite",
 ] as const satisfies readonly MemberLifecycleAction[];
 
 export type BatchMemberAction = (typeof BATCH_MEMBER_ACTIONS)[number];
@@ -86,6 +85,21 @@ export type BatchPlan = {
     totalCount: number;
   }>;
 };
+
+export function topologyReinviteCandidates(
+  directory: NetworkMemberDirectory | null,
+  networkId: string | null,
+): NetworkMember[] {
+  if (
+    !directory?.can_manage_members ||
+    directory.network_id !== networkId ||
+    !["owner", "administrator"].includes(directory.viewer_role ?? "")
+  ) return [];
+  return directory.members.filter((member) =>
+    ["exited", "removed", "expired", "rejected"].includes(member.lifecycle_state) &&
+    member.available_actions?.includes("invite"),
+  );
+}
 
 /** Keep selected objects only while their identities remain in the snapshot. */
 export function retainTopologySelection(
@@ -181,10 +195,13 @@ export function buildBatchMemberPlan(
   selected: ReadonlySet<string>,
   networkId: string | null,
   directory: NetworkMemberDirectory | null,
+  reinviteSelection: ReadonlySet<string> = new Set(),
 ): BatchPlan {
-  if (!networkId || selected.size === 0) {
+  if (!networkId || (selected.size === 0 && reinviteSelection.size === 0)) {
     return { candidates: [], eligible: [], skipped: [], actionOptions: [] };
   }
+  if (directory?.network_id !== networkId) directory = null;
+  const canManage = directory?.can_manage_members;
   const directoryMembers = new Map(
     (directory?.members ?? []).map((member) => [member.node_id, member]),
   );
@@ -196,7 +213,7 @@ export function buildBatchMemberPlan(
   const baseCandidates = selectedNodes.map((node) => {
     const member = directoryMembers.get(node.node_id) ?? null;
     let skipReason: BatchSkipReason | undefined;
-    if (!directory?.can_manage_members) {
+    if (!canManage) {
       skipReason = "not_manageable";
     } else if (!member) {
       skipReason = "member_missing";
@@ -208,11 +225,27 @@ export function buildBatchMemberPlan(
       skipReason,
     };
   });
+  const reinviteById = new Map(
+    topologyReinviteCandidates(directory, networkId).map((member) => [member.node_id, member]),
+  );
+  const selectedReinvites = [...reinviteSelection].map((nodeId) => {
+    const member = reinviteById.get(nodeId);
+    return {
+      nodeId,
+      name: member?.display_name?.trim() || nodeId,
+      member: member ?? null,
+      skipReason: !canManage ? "not_manageable" as const
+        : !member ? "action_unavailable" as const : undefined,
+    };
+  });
+  const allCandidates = reinviteSelection.size > 0 ? selectedReinvites : baseCandidates;
   const actionOptions =
-    directory?.can_manage_members
-      ? BATCH_MEMBER_ACTIONS.map((action) => {
+    canManage
+      ? BATCH_MEMBER_ACTIONS.filter((action) =>
+          reinviteSelection.size > 0 ? action === "invite" : action !== "invite",
+        ).map((action) => {
           let eligibleCount = 0;
-          for (const candidate of baseCandidates) {
+          for (const candidate of allCandidates) {
             if (candidate.member?.available_actions?.includes(action)) {
               eligibleCount += 1;
             }
@@ -220,11 +253,11 @@ export function buildBatchMemberPlan(
           return {
             action,
             eligibleCount,
-            totalCount: baseCandidates.length,
+            totalCount: allCandidates.length,
           };
         }).filter((option) => option.eligibleCount > 0)
       : [];
-  const candidates = baseCandidates.map((candidate) => ({
+  const candidates = allCandidates.map((candidate) => ({
     ...candidate,
     eligible: candidate.skipReason === undefined,
   }));

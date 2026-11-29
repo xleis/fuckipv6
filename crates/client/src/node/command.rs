@@ -3148,6 +3148,20 @@ impl CommandAuditTrail {
         if let Some(network_id) = &network_id {
             details.insert("network_id".into(), network_id.to_string());
         }
+        if let NodeCommand::ChangeMemberLifecycle(command) = &request.command {
+            details.insert("member_action".into(), command.action.audit_action().into());
+            if let Some(NodeCommandResult {
+                outcome: NodeCommandOutcome::MemberLifecycleChanged(change),
+                ..
+            }) = result
+            {
+                details.insert("coordinator_audit_id".into(), change.audit_id.to_string());
+                details.insert(
+                    "coordinator_operation_id".into(),
+                    change.operation_id.to_string(),
+                );
+            }
+        }
         insert_membership_policy_audit_details(&mut details, request, result, snapshot);
         let summary = match outcome {
             AuditOutcome::Succeeded => "节点命令执行成功",

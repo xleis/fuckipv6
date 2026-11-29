@@ -1224,6 +1224,26 @@ pub fn topology_member_actions(
         .collect()
 }
 
+pub fn topology_reinvite_candidates<'a>(
+    directory: &'a NetworkMemberDirectory,
+    network_id: &NetworkId,
+) -> impl Iterator<Item = &'a NetworkMember> {
+    let matches_network = &directory.network_id == network_id;
+    directory.members.iter().filter(move |member| {
+        matches_network
+            && directory.can_manage_members
+            && directory.viewer_role != MembershipRole::Member
+            && member
+                .available_actions
+                .contains(&MemberLifecycleAction::Invite)
+            && fuckipv6_common::domain::member_lifecycle_target(
+                Some(member.lifecycle_state),
+                MemberLifecycleAction::Invite,
+            )
+            .is_ok()
+    })
+}
+
 pub fn topology_node_detail(
     node: &TopologyNode,
     network_id: Option<&str>,
@@ -14040,6 +14060,28 @@ mod tests {
                 member_lifecycle_action_key(MemberLifecycleAction::Remove)
             )
         );
+    }
+
+    #[test]
+    fn topology_reinvitation_requires_authoritative_tombstone_action() {
+        let (snapshot, alpha, beta, relay) = topology_snapshot_fixture();
+        let mut directory = topology_directory_member(
+            &alpha,
+            &relay,
+            NetworkMemberStatus::Removed,
+            NetworkMemberPresence::unknown(),
+            vec![MemberLifecycleAction::Invite],
+        );
+        // A former member can be absent from this network's graph while still
+        // being an authorized target in its lifecycle directory.
+        directory.members[0].node_id = NodeId::from_public_key(b"former member");
+        let former = directory.members[0].node_id.clone();
+        assert!(snapshot.nodes.iter().all(|node| node.node_id != former));
+        assert_eq!(topology_reinvite_candidates(&directory, &alpha).count(), 1);
+        assert_eq!(topology_reinvite_candidates(&directory, &beta).count(), 0);
+        directory.members[0].lifecycle_state =
+            fuckipv6_common::domain::MemberLifecycleStatus::Active;
+        assert_eq!(topology_reinvite_candidates(&directory, &alpha).count(), 0);
     }
 
     #[test]

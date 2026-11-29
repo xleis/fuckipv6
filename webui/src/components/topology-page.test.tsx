@@ -745,6 +745,52 @@ describe("TopologyPage interactions and governance", () => {
     ).toHaveLength(0);
   });
 
+  it("reinvites former members outside the graph with each directory revision and the member role", async () => {
+    const user = userEvent.setup();
+    const data = directory();
+    data.members = [
+      ...data.members,
+      { ...member(`node_${"D".repeat(43)}`, "Former Admin", ["invite"], 21),
+        role: "administrator", status: "removed", lifecycle_state: "removed" },
+      { ...member(`node_${"E".repeat(43)}`, "Former Member", ["invite"], 34),
+        status: "exited", lifecycle_state: "exited" },
+      { ...member(`node_${"F".repeat(43)}`, "Unavailable", [], 13),
+        status: "removed", lifecycle_state: "removed" },
+    ];
+    const [admin, former] = data.members.slice(2);
+    const submit = vi.fn(directorySubmit(data, (values) => {
+      if (values.target_node_id === former.node_id) {
+        return { outcome: { status: "rejected", data: {
+          code: "conflict", category: "state", retryable: false, message: "member revision changed", message_key: "member_lifecycle.error.stale_revision",
+        } } };
+      }
+      return { outcome: { status: "member_lifecycle_changed", data: {
+        action: "invite", network_id: data.network_id, target_node_id: admin.node_id,
+        status: "invited", revision: 22, access_epoch: 5, idempotent: false,
+        access_revoked: false, requires_reauthentication: true, requires_reapproval: true,
+        audit_id: "audit-reinvite", operation_id: "op-reinvite",
+      } } };
+    }));
+    render(<TopologyPage topology={snapshot()} locale="zh-CN" actions={governanceActions} onSubmitAction={submit} />);
+    expect(screen.queryByRole("option", { name: /Former Admin/ })).not.toBeInTheDocument();
+    await user.click(screen.getByText(translated("topology.governance.more")));
+    await user.click(await screen.findByText(translated("topology.batch.reinvite_targets")));
+    expect(screen.queryByRole("checkbox", { name: "Unavailable" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Former Admin" }));
+    await user.click(screen.getByRole("checkbox", { name: "Former Member" }));
+    await user.click(screen.getByRole("button", { name: translated("topology.batch.preview") }));
+    const dialog = await screen.findByTestId("topology-batch-dialog");
+    expect(dialog).toHaveTextContent(translated("topology.batch.reinvite_role"));
+    await user.click(within(dialog).getByRole("button", { name: translated("topology.batch.execute") }));
+    const results = await screen.findByTestId("topology-batch-results");
+    expect(within(results).getByTestId(`topology-batch-result-${admin.node_id}`)).toHaveTextContent("audit-reinvite");
+    expect(within(results).getByTestId(`topology-batch-result-${former.node_id}`)).toHaveTextContent(translated("topology.batch.result.failed"));
+    expect(submit.mock.calls.filter(([action]) => action.id === "change_member_lifecycle").map(([, values]) => values)).toEqual([
+      { network_id: "net-alpha", target_node_id: admin.node_id, action: "invite", role: "member", expected_revision: "21" },
+      { network_id: "net-alpha", target_node_id: former.node_id, action: "invite", role: "member", expected_revision: "34" },
+    ]);
+  });
+
   it.each([
     ["approve", "approved"],
     ["reject", "rejected"],

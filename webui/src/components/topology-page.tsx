@@ -94,7 +94,7 @@ function memberLifecycleActions(
   }
   return (member.available_actions ?? []).filter(
     (action): action is BatchMemberAction =>
-      BATCH_MEMBER_ACTIONS.includes(action as BatchMemberAction),
+      action !== "invite" && BATCH_MEMBER_ACTIONS.includes(action as BatchMemberAction),
   );
 }
 
@@ -355,6 +355,11 @@ export function TopologyPage({
     ...EMPTY_TOPOLOGY_FILTERS,
   });
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [reinvite, setReinvite] = useState<{ networkId: string; ids: Set<string> } | null>(null);
+  const reinviteSelection = useMemo(
+    () => reinvite?.networkId === networkId ? reinvite.ids : new Set<string>(),
+    [networkId, reinvite],
+  );
   const [detailNodeId, setDetailNodeId] = useState<string | null>(null);
   const [requestedBatchAction, setRequestedBatchAction] =
     useState<BatchMemberAction | null>(null);
@@ -572,6 +577,7 @@ export function TopologyPage({
     if (nextNetworkId === networkId) return;
     setSelectedNetworkId(nextNetworkId);
     setSelected(new Set());
+    setReinvite(null);
     setDetailNodeId(null);
     setRequestedBatchAction(null);
     setSelectionNotice("");
@@ -579,6 +585,7 @@ export function TopologyPage({
   }
 
   const toggleNode = useCallback((nodeId: string): void => {
+    setReinvite(null);
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(nodeId)) next.delete(nodeId);
@@ -594,6 +601,7 @@ export function TopologyPage({
 
   const clearSelection = useCallback((): void => {
     setSelected(new Set());
+    setReinvite(null);
     setSelectionNotice("");
   }, []);
 
@@ -605,8 +613,9 @@ export function TopologyPage({
       next.capability !== filters.capability ||
       next.health !== filters.health;
     if (!changed) return;
-    if (selectedSet.size > 0) {
+    if (selectedSet.size > 0 || reinviteSelection.size > 0) {
       setSelected(new Set());
+      setReinvite(null);
       setDetailNodeId(null);
       setSelectionNotice(label(locale, "topology.selection.filter_changed"));
     }
@@ -621,6 +630,7 @@ export function TopologyPage({
     const disclosure = governance?.closest("details");
     if (disclosure instanceof HTMLDetailsElement) disclosure.open = true;
     setSelected(new Set([nodeId]));
+    setReinvite(null);
     setRequestedBatchAction(action);
     (disclosure ?? governance)?.scrollIntoView({ block: "nearest" });
   }, []);
@@ -893,6 +903,11 @@ export function TopologyPage({
           networkId={networkId}
           onNetworkIdChange={selectNetwork}
           selected={selectedSet}
+          reinviteSelection={reinviteSelection}
+          onReinviteSelectionChange={(selection) => {
+            setReinvite(networkId && selection.size > 0 ? { networkId, ids: selection } : null);
+            if (selection.size > 0) setSelected(new Set());
+          }}
           directoryLoad={directoryLoad}
           lifecycleAction={lifecycleAction}
           previewAction={previewAction}

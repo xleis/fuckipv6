@@ -695,6 +695,8 @@ fn apply_change_in_memory(
             })
             .context("member lifecycle idempotent result has no record")?;
         let mut change = stored.change.clone();
+        // Older ledgers returned a different ID from the one they persisted.
+        change.audit_id = lifecycle_audit_id(request, AuditOutcome::Succeeded);
         change.idempotent = true;
         return Ok((change, network.clone(), record));
     }
@@ -862,9 +864,7 @@ fn evaluate_change(
         request.action,
     );
     let operation_id = OperationId::from_public_key(operation_seed.as_bytes());
-    let audit_id = AuditId::from_public_key(
-        format!("{operation_seed}:audit:{}", request.target_node_id).as_bytes(),
-    );
+    let audit_id = lifecycle_audit_id(request, AuditOutcome::Succeeded);
     let mut record = current.unwrap_or_else(|| {
         MemberLifecycleRecord::new(request.network_id.clone(), request.target_node_id.clone())
     });
@@ -1049,15 +1049,7 @@ fn lifecycle_operation_id(
     )
 }
 
-fn append_audit(
-    file: &mut MemberLifecycleFile,
-    actor: &NodeId,
-    request: &MemberLifecycleChangeRequest,
-    digest: &ContentHash,
-    outcome: AuditOutcome,
-    change: Option<&MemberLifecycleChange>,
-    now_unix_ms: u64,
-) -> Result<()> {
+fn lifecycle_audit_id(request: &MemberLifecycleChangeRequest, outcome: AuditOutcome) -> AuditId {
     let seed = format!(
         "member-lifecycle-audit:{}:{}:{}:{}",
         request.network_id,
@@ -1069,6 +1061,18 @@ fn append_audit(
             AuditOutcome::Failed => "failed",
         }
     );
+    AuditId::from_public_key(seed.as_bytes())
+}
+
+fn append_audit(
+    file: &mut MemberLifecycleFile,
+    actor: &NodeId,
+    request: &MemberLifecycleChangeRequest,
+    digest: &ContentHash,
+    outcome: AuditOutcome,
+    change: Option<&MemberLifecycleChange>,
+    now_unix_ms: u64,
+) -> Result<()> {
     let mut details = BTreeMap::from([
         (
             "action".to_string(),
@@ -1086,7 +1090,7 @@ fn append_audit(
         details.insert("access_epoch".into(), change.access_epoch.to_string());
     }
     file.audit_log.append(AuditEntry {
-        audit_id: AuditId::from_public_key(seed.as_bytes()),
+        audit_id: lifecycle_audit_id(request, outcome),
         operation_id: Some(lifecycle_operation_id(
             &request.network_id,
             &request.idempotency_key,
@@ -1521,6 +1525,7 @@ mod tests {
         let mut revision = 0;
         let mut operation_ids = BTreeSet::new();
         let mut audit_ids = BTreeSet::new();
+        let mut returned_audit_ids = Vec::new();
         let mut observed_actions = Vec::new();
 
         for (index, (action, actor)) in [
@@ -1548,6 +1553,7 @@ mod tests {
             assert!(!change.audit_id.as_str().is_empty());
             operation_ids.insert(change.operation_id.clone());
             audit_ids.insert(change.audit_id.clone());
+            returned_audit_ids.push(change.audit_id);
             observed_actions.push(change.action);
             revision = change.revision;
         }
@@ -1569,6 +1575,13 @@ mod tests {
         );
         let audits = store.audit_entries().unwrap();
         assert_eq!(audits.len(), 8);
+        assert_eq!(
+            audits
+                .iter()
+                .map(|entry| &entry.audit_id)
+                .collect::<Vec<_>>(),
+            returned_audit_ids.iter().collect::<Vec<_>>(),
+        );
         assert_eq!(
             audits
                 .iter()

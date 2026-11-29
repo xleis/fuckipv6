@@ -67,11 +67,11 @@ use super::view_model::{
     membership_role_value, network_membership_id, network_status_key,
     problem_message_with_recovery, retain_member_selection, routing_target_search_rows,
     search_node_snapshot, sort_network_members, topology_member_actions, topology_node_detail,
-    topology_presentation, traffic_protection_state_key, validate_manifest_bindings, ActionBinding,
-    ActionBlockReason, ActivityFilters, CoordinatorGovernanceFreezeReason, MemberCapabilityFilter,
-    MemberDirectoryFilters, MemberHealthFilter, OverviewModel, OverviewShortcut, PageKind,
-    RowModel, RowNavigation, SearchResult, SectionModel, TopologyPresentationCondition,
-    TopologyPresentationSignals,
+    topology_presentation, topology_reinvite_candidates, traffic_protection_state_key,
+    validate_manifest_bindings, ActionBinding, ActionBlockReason, ActivityFilters,
+    CoordinatorGovernanceFreezeReason, MemberCapabilityFilter, MemberDirectoryFilters,
+    MemberHealthFilter, OverviewModel, OverviewShortcut, PageKind, RowModel, RowNavigation,
+    SearchResult, SectionModel, TopologyPresentationCondition, TopologyPresentationSignals,
 };
 use crate::config_manager::ConfigManager;
 use crate::config_transaction::{
@@ -84,13 +84,13 @@ use crate::network_discovery::{
     DiscoveryResult, DiscoveryVisibilityFilter,
 };
 use crate::node::{
-    NodeAdminRecoveryStatusCommand, NodeApplyConfigurationCommand, NodeCommand, NodeCommandBus,
-    NodeCommandBusError, NodeCommandContext, NodeCommandKind, NodeCommandOutcome,
-    NodeCommandRequest, NodeCommandResult, NodeControlHealth, NodeDiagnosticCheck,
-    NodeDiagnosticLayer, NodeDiagnosticState, NodeDiagnosticsSnapshot,
-    NodeExecuteAdminRecoveryCommand, NodeJoinRequestListResult, NodeJoinRequestReviewAck,
-    NodeJoinRequestReviewItem, NodeNetworkCreationNextStep, NodeNetworkJoinPreview,
-    NodeNetworkStatus, NodeOperationSnapshot, NodePermission, NodePhase,
+    NodeAdminRecoveryStatusCommand, NodeApplyConfigurationCommand,
+    NodeChangeMemberLifecycleCommand, NodeCommand, NodeCommandBus, NodeCommandBusError,
+    NodeCommandContext, NodeCommandKind, NodeCommandOutcome, NodeCommandRequest, NodeCommandResult,
+    NodeControlHealth, NodeDiagnosticCheck, NodeDiagnosticLayer, NodeDiagnosticState,
+    NodeDiagnosticsSnapshot, NodeExecuteAdminRecoveryCommand, NodeJoinRequestListResult,
+    NodeJoinRequestReviewAck, NodeJoinRequestReviewItem, NodeNetworkCreationNextStep,
+    NodeNetworkJoinPreview, NodeNetworkStatus, NodeOperationSnapshot, NodePermission, NodePhase,
     NodePreviewConfigurationCommand, NodePrimaryStatus, NodeProblem,
     NodeRollbackConfigurationCommand, NodeSnapshot, NodeStateStore, NodeUiAction,
     NodeUiBackendStatus, NodeUiField, NodeUiInputKind, NodeUiManifest, NodeUiPage,
@@ -373,6 +373,19 @@ struct PendingTopologyLifecycle {
     action: MemberLifecycleAction,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct TopologyReinviteTarget {
+    node_id: String,
+    name: String,
+    revision: u64,
+}
+
+struct TopologyReinviteResult {
+    name: String,
+    status_key: &'static str,
+    detail: String,
+}
+
 /// Numbers the topology workspace state band shows next to the path verdict.
 struct TopologyWorkspaceStats {
     path_ready: bool,
@@ -539,6 +552,9 @@ struct GpuiShell {
     topology_directory_error: Option<TopologyDirectoryError>,
     topology_directory_generation: u64,
     pending_topology_lifecycle: Option<PendingTopologyLifecycle>,
+    topology_reinvite_selection: BTreeSet<String>,
+    topology_reinvite_preview: Option<Vec<TopologyReinviteTarget>>,
+    topology_reinvite_results: Vec<TopologyReinviteResult>,
 }
 
 impl GpuiShell {
@@ -653,6 +669,9 @@ impl GpuiShell {
             topology_directory_error: None,
             topology_directory_generation: 0,
             pending_topology_lifecycle: None,
+            topology_reinvite_selection: BTreeSet::new(),
+            topology_reinvite_preview: None,
+            topology_reinvite_results: Vec::new(),
         };
 
         let search_input = cx.new(|cx| {
@@ -1070,6 +1089,7 @@ impl GpuiShell {
         self.hovered_topology_node_id = None;
         self.topology_menu_node_id = None;
         self.topology_selection.clear();
+        self.clear_topology_reinvites();
         self.pending_topology_lifecycle = None;
         self.invalidate_topology_directory();
         cx.notify();
@@ -1115,6 +1135,7 @@ impl GpuiShell {
         if !exists {
             return;
         }
+        self.clear_topology_reinvites();
         if !self.topology_selection.remove(&node_id) {
             self.topology_selection.insert(node_id.clone());
         }
@@ -1273,6 +1294,184 @@ impl GpuiShell {
         self.request_topology_lifecycle(pending.node_id, pending.action, cx);
     }
 
+    fn clear_topology_reinvites(&mut self) {
+        self.topology_reinvite_selection.clear();
+        self.topology_reinvite_preview = None;
+        self.topology_reinvite_results.clear();
+    }
+
+    fn topology_reinvite_targets(&self, network_id: &NetworkId) -> Vec<TopologyReinviteTarget> {
+        let Some(directory) = self.topology_directory_for_network(network_id) else {
+            return Vec::new();
+        };
+        topology_reinvite_candidates(directory, network_id)
+            .filter(|member| {
+                self.topology_reinvite_selection
+                    .contains(member.node_id.as_str())
+            })
+            .map(|member| TopologyReinviteTarget {
+                node_id: member.node_id.to_string(),
+                name: member
+                    .display_name
+                    .as_deref()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(member.node_id.as_str())
+                    .to_owned(),
+                revision: member.revision,
+            })
+            .collect()
+    }
+
+    fn toggle_topology_reinvite(&mut self, node_id: &str, cx: &mut Context<Self>) {
+        if self.pending_commands != 0 || self.topology_reinvite_preview.is_some() {
+            return;
+        }
+        let allowed = self.topology_network_id().is_some_and(|network_id| {
+            self.topology_directory_for_network(&network_id)
+                .is_some_and(|directory| {
+                    topology_reinvite_candidates(directory, &network_id)
+                        .any(|member| member.node_id.as_str() == node_id)
+                })
+        });
+        if !allowed {
+            return;
+        }
+        if !self.topology_reinvite_selection.remove(node_id) {
+            self.topology_reinvite_selection.insert(node_id.to_owned());
+        }
+        self.topology_selection.clear();
+        self.pending_topology_lifecycle = None;
+        self.pending_confirmation = None;
+        self.topology_reinvite_results.clear();
+        cx.notify();
+    }
+
+    fn confirm_topology_reinvites(&mut self, cx: &mut Context<Self>) {
+        let Some(network_id) = self.topology_network_id() else {
+            return;
+        };
+        if self.pending_commands > 0
+            || !self.join_request_action_available("change_member_lifecycle")
+        {
+            return;
+        }
+        let Some(operations) = self.operations.clone() else {
+            return;
+        };
+        let Some(preview) = self.topology_reinvite_preview.take() else {
+            return;
+        };
+        let current = self.topology_reinvite_targets(&network_id);
+        let context = NodeCommandContext::local_owner_for_snapshot(&self.snapshot, "gpui");
+        let mut request_id = self.next_request_id;
+        self.next_request_id = request_id.saturating_add(preview.len() as u64).max(1);
+        self.pending_commands += 1;
+        self.topology_reinvite_results.clear();
+        self.error = None;
+        self.notice = None;
+        self.pending_confirmation = None;
+        let locale = self.locale;
+        cx.notify();
+
+        cx.spawn(async move |weak, cx| {
+            let mut results = Vec::with_capacity(preview.len());
+            for target in preview {
+                if !current.contains(&target) {
+                    results.push(TopologyReinviteResult {
+                        name: target.name,
+                        status_key: "topology.batch.result.skipped",
+                        detail: t(locale, "topology.batch.directory_stale").to_string(),
+                    });
+                    continue;
+                }
+                let request = NodeCommandRequest::new(
+                    request_id,
+                    NodeCommand::ChangeMemberLifecycle(NodeChangeMemberLifecycleCommand {
+                        network_id: network_id.to_string(),
+                        target_node_id: target.node_id.clone(),
+                        action: MemberLifecycleAction::Invite,
+                        role: MembershipRole::Member,
+                        expected_revision: target.revision,
+                        reason: None,
+                    }),
+                );
+                request_id = request_id.saturating_add(1);
+                let submission = operations
+                    .submit(context.clone(), request, new_idempotency_key())
+                    .await;
+                let outcome = match submission {
+                    Ok(mut operation) => {
+                        let deadline = std::time::Instant::now() + OPERATION_LOOKUP_DEADLINE;
+                        while !operation_state_is_terminal(operation.operation.state)
+                            && std::time::Instant::now() < deadline
+                        {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(400))
+                                .await;
+                            if let Ok(Some(next)) = operations
+                                .lookup(operation.operation.operation_id.as_str())
+                                .await
+                            {
+                                operation = next;
+                            }
+                        }
+                        if !operation_state_is_terminal(operation.operation.state) {
+                            Err(t(locale, "gpui.operation_lookup_timeout").to_string())
+                        } else if operation.operation.state != OperationState::Succeeded {
+                            Err(operation
+                                .operation
+                                .error
+                                .as_ref()
+                                .map(|error| format_operation_error(locale, error))
+                                .unwrap_or_else(|| {
+                                    t(locale, "common.operation_failed").to_string()
+                                }))
+                        } else {
+                            match operation.result.map(|result| result.outcome) {
+                                Some(NodeCommandOutcome::MemberLifecycleChanged(change))
+                                    if change.network_id == network_id
+                                        && change.target_node_id.as_str() == target.node_id
+                                        && change.action == MemberLifecycleAction::Invite =>
+                                {
+                                    Ok(format!(
+                                        "{}: {}",
+                                        t(locale, "topology.batch.audit_id"),
+                                        change.audit_id
+                                    ))
+                                }
+                                _ => Err(t(locale, "topology.batch.result.command_succeeded")
+                                    .to_string()),
+                            }
+                        }
+                    }
+                    Err(OperationClientError::Invalid(problem)) => {
+                        Err(format_operation_problem(locale, &problem))
+                    }
+                    Err(error) => Err(error.to_string()),
+                };
+                let (status_key, detail) = match outcome {
+                    Ok(detail) => ("topology.batch.result.success", detail),
+                    Err(detail) => ("topology.batch.result.failed", detail),
+                };
+                results.push(TopologyReinviteResult {
+                    name: target.name,
+                    status_key,
+                    detail,
+                });
+            }
+            let _ = weak.update(cx, |shell, cx| {
+                shell.pending_commands = shell.pending_commands.saturating_sub(1);
+                if shell.topology_network_id().as_ref() == Some(&network_id) {
+                    shell.topology_reinvite_selection.clear();
+                    shell.topology_reinvite_results = results;
+                    shell.refresh_topology_directory(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn apply_snapshot(&mut self, snapshot: NodeSnapshot, cx: &mut Context<Self>) {
         let topology_changed = Self::topology_identity_changed(
             self.snapshot.topology.as_ref(),
@@ -1317,6 +1516,7 @@ impl GpuiShell {
             self.hovered_topology_node_id = None;
             self.topology_menu_node_id = None;
             self.topology_selection.clear();
+            self.clear_topology_reinvites();
             self.pending_topology_lifecycle = None;
             if self.pending_confirmation.as_deref() == Some("change_member_lifecycle") {
                 self.pending_confirmation = None;
@@ -1382,6 +1582,7 @@ impl GpuiShell {
             self.hovered_topology_node_id = None;
             self.topology_menu_node_id = None;
             self.topology_selection.clear();
+            self.clear_topology_reinvites();
             self.pending_topology_lifecycle = None;
             if self.pending_confirmation.as_deref() == Some("change_member_lifecycle") {
                 self.pending_confirmation = None;
@@ -4745,6 +4946,7 @@ impl GpuiShell {
         }
         if self.expanded_actions.contains_key(TOPOLOGY_COMMAND_ID) {
             self.pending_topology_lifecycle = None;
+            self.topology_reinvite_preview = None;
         }
         self.expanded_actions.clear();
         self.pending_confirmation = None;
@@ -11264,6 +11466,166 @@ impl GpuiShell {
                             .join(t(self.locale, "common.list_separator"))
                     }),
             );
+            if governance_freeze.is_none()
+                && self.operations.is_some()
+                && self
+                    .configuration_action("change_member_lifecycle")
+                    .is_some_and(|action| {
+                        action.backend_status == NodeUiBackendStatus::Implemented
+                            && complete_action_block_reason(
+                                action,
+                                &self.snapshot,
+                                self.selected_network.as_deref(),
+                            )
+                            .is_none()
+                    })
+            {
+                let mut rows = topology_reinvite_candidates(directory, &network_id).peekable();
+                if rows.peek().is_some() {
+                    let disabled =
+                        self.pending_commands > 0 || self.topology_reinvite_preview.is_some();
+                    body = body.child(
+                        div()
+                            .text_sm()
+                            .child(t(self.locale, "topology.batch.reinvite_targets").to_string()),
+                    );
+                    for member in rows {
+                        let node_id = member.node_id.to_string();
+                        let keyboard_node_id = node_id.clone();
+                        let selected = self.topology_reinvite_selection.contains(&node_id);
+                        let name = member
+                            .display_name
+                            .as_deref()
+                            .filter(|name| !name.trim().is_empty());
+                        let label = name
+                            .map_or_else(|| node_id.clone(), |name| format!("{name} · {node_id}"));
+                        body = body.child(
+                            checkbox_control(
+                                SharedString::from(format!("topology-reinvite-{node_id}")),
+                                label,
+                                selected,
+                                disabled,
+                            )
+                            .w_full()
+                            .on_click(cx.listener(move |shell, event: &gpui::ClickEvent, _, cx| {
+                                if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                                    shell.toggle_topology_reinvite(&node_id, cx);
+                                }
+                            }))
+                            .on_key_down(cx.listener(
+                                move |shell, event: &gpui::KeyDownEvent, _, cx| {
+                                    if is_unmodified_activation_key(event) {
+                                        shell.toggle_topology_reinvite(&keyboard_node_id, cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            )),
+                        );
+                    }
+                    if self.topology_reinvite_preview.is_none() {
+                        body = body.child(
+                            button(
+                                SharedString::from("topology-reinvite-preview"),
+                                t(self.locale, "topology.batch.preview"),
+                                ButtonVariant::Secondary,
+                                disabled || self.topology_reinvite_targets(&network_id).is_empty(),
+                            )
+                            .on_click(cx.listener(
+                                |shell, _, _, cx| {
+                                    if shell
+                                        .join_request_action_available("change_member_lifecycle")
+                                    {
+                                        if let Some(network_id) = shell.topology_network_id() {
+                                            let targets =
+                                                shell.topology_reinvite_targets(&network_id);
+                                            if !targets.is_empty() {
+                                                shell.topology_reinvite_preview = Some(targets);
+                                                shell.topology_reinvite_results.clear();
+                                                cx.notify();
+                                            }
+                                        }
+                                    }
+                                },
+                            )),
+                        );
+                    }
+                }
+            }
+        }
+
+        if let Some(preview) = self.topology_reinvite_preview.as_ref() {
+            let current = self.topology_reinvite_targets(&network_id);
+            let eligible = preview
+                .iter()
+                .filter(|target| current.contains(target))
+                .count();
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_xs()
+                    .child(t(self.locale, "topology.batch.confirm_title").to_string())
+                    .child(t(self.locale, "topology.batch.reinvite_role").to_string())
+                    .child(tr(
+                        self.locale,
+                        "topology.batch.confirm_counts",
+                        &[
+                            ("selected", &preview.len().to_string()),
+                            ("eligible", &eligible.to_string()),
+                            ("skipped", &(preview.len() - eligible).to_string()),
+                        ],
+                    ))
+                    .child(t(self.locale, "topology.batch.failure_policy").to_string())
+                    .child(t(self.locale, "topology.batch.reauthentication").to_string())
+                    .children(preview.iter().map(|target| {
+                        div().child(if current.contains(target) {
+                            target.name.clone()
+                        } else {
+                            format!(
+                                "{} · {}",
+                                target.name,
+                                t(self.locale, "topology.batch.directory_stale")
+                            )
+                        })
+                    }))
+                    .child(
+                        button(
+                            SharedString::from("topology-reinvite-cancel"),
+                            t(self.locale, "common.cancel"),
+                            ButtonVariant::Secondary,
+                            false,
+                        )
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.topology_reinvite_preview = None;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        button(
+                            SharedString::from("topology-reinvite-confirm"),
+                            tr(
+                                self.locale,
+                                "topology.batch.execute",
+                                &[("count", &eligible.to_string())],
+                            ),
+                            ButtonVariant::Primary,
+                            eligible == 0
+                                || !self.join_request_action_available("change_member_lifecycle"),
+                        )
+                        .on_click(
+                            cx.listener(|shell, _, _, cx| shell.confirm_topology_reinvites(cx)),
+                        ),
+                    ),
+            );
+        }
+        for result in &self.topology_reinvite_results {
+            body = body.child(div().text_xs().child(format!(
+                "{} · {} · {}",
+                result.name,
+                t(self.locale, result.status_key),
+                result.detail,
+            )));
         }
 
         if let Some(pending) = pending {

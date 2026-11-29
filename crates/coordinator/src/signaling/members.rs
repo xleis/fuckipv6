@@ -217,7 +217,12 @@ fn project_members(
                 role,
                 lifecycle_state,
                 retained_administrators,
-            ),
+            )
+            .into_iter()
+            // An expired request is not itself a lifecycle record. Its display
+            // revision cannot be used as a lifecycle CAS token.
+            .filter(|action| *action != MemberLifecycleAction::Invite || lifecycle.is_some())
+            .collect(),
             presence: member_presence,
             exit_availability: member_exit_availability,
             joined_at_unix_ms: approved_request
@@ -672,6 +677,9 @@ mod tests {
         assert!(removed
             .available_actions
             .contains(&MemberLifecycleAction::UndoRemove));
+        assert!(removed
+            .available_actions
+            .contains(&MemberLifecycleAction::Invite));
         assert!(!removed
             .available_actions
             .contains(&MemberLifecycleAction::Remove));
@@ -701,6 +709,29 @@ mod tests {
                 .all(|member| member.node_id != target),
             "ordinary members must not discover lifecycle-only tombstones"
         );
+
+        let change = lifecycle
+            .change(
+                &record.owner,
+                MemberLifecycleChangeRequest {
+                    network_id: record.network_id.clone(),
+                    target_node_id: removed.node_id.clone(),
+                    action: MemberLifecycleAction::Invite,
+                    role: MembershipRole::Member,
+                    expected_revision: removed.revision,
+                    idempotency_key: IdempotencyKey::from_public_key(b"directory-reinvite"),
+                    reason: None,
+                },
+                13_000,
+            )
+            .unwrap();
+        assert_eq!(change.status, MemberLifecycleStatus::Invited);
+        assert!(!change.status.grants_network_access());
+        assert!(change.access_epoch > removed.access_epoch);
+        assert!(lifecycle.audit_entries().unwrap().iter().any(|entry| {
+            entry.audit_id == change.audit_id
+                && entry.operation_id.as_ref() == Some(&change.operation_id)
+        }));
     }
 
     #[tokio::test]

@@ -19,6 +19,7 @@ import { tr } from "../i18n";
 import {
   buildBatchMemberPlan,
   planForBatchAction,
+  topologyReinviteCandidates,
   type BatchCandidate,
   type BatchMemberAction,
   type BatchSkipReason,
@@ -43,6 +44,8 @@ type Props = {
   networkId: string | null;
   onNetworkIdChange(networkId: string): void;
   selected: ReadonlySet<string>;
+  reinviteSelection: ReadonlySet<string>;
+  onReinviteSelectionChange(next: Set<string>): void;
   directoryLoad: DirectoryLoad;
   lifecycleAction: NodeUiAction | undefined;
   previewAction: NodeUiAction | undefined;
@@ -185,6 +188,8 @@ export function TopologyGovernancePanel({
   networkId,
   onNetworkIdChange,
   selected,
+  reinviteSelection,
+  onReinviteSelectionChange,
   directoryLoad,
   lifecycleAction,
   previewAction,
@@ -195,6 +200,7 @@ export function TopologyGovernancePanel({
   onSelectedChange,
 }: Props): JSX.Element | null {
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [confirmedPlanKey, setConfirmedPlanKey] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<BatchResult[]>([]);
@@ -204,9 +210,14 @@ export function TopologyGovernancePanel({
       ? directoryLoad.directory
       : null;
   const basePlan = useMemo(
-    () => buildBatchMemberPlan(topology, selected, networkId, directory),
-    [topology, selected, networkId, directory],
+    () => buildBatchMemberPlan(topology, selected, networkId, directory, reinviteSelection),
+    [topology, selected, networkId, directory, reinviteSelection],
   );
+  const reinviteCandidates = useMemo(
+    () => topologyReinviteCandidates(directory, networkId),
+    [directory, networkId],
+  );
+  const selectedCount = reinviteSelection.size || selected.size;
   const options = basePlan.actionOptions;
   const action =
     requestedAction && options.some((option) => option.action === requestedAction)
@@ -222,12 +233,18 @@ export function TopologyGovernancePanel({
     directoryLoad.networkId === networkId &&
     (directoryLoad.topologyRevision !== topology.revision ||
       directoryLoad.topologyGeneratedAtUnixMs !== topology.generated_at_unix_ms);
+  const planKey = JSON.stringify([
+    networkId, action, topology.revision, topology.generated_at_unix_ms,
+    plan.candidates.map(({ nodeId, member, skipReason }) => [nodeId, member?.revision, skipReason]),
+  ]);
+  const previewStale = previewOpen && !busy && planKey !== confirmedPlanKey;
 
   function finishResults(): void {
     setResults([]);
     setPreviewOpen(false);
     setReason("");
     onSelectedChange(new Set());
+    onReinviteSelectionChange(new Set());
     onRefreshDirectory();
   }
 
@@ -243,7 +260,8 @@ export function TopologyGovernancePanel({
       !directory ||
       !action ||
       busy ||
-      stale
+      stale ||
+      previewStale
     ) {
       return;
     }
@@ -295,7 +313,7 @@ export function TopologyGovernancePanel({
                   nodeId: candidate.nodeId,
                   name: candidate.name,
                   status: "skipped",
-                  reason: removalBlockedReason(preview, locale),
+                reason: removalBlockedReason(preview, locale),
                 });
                 continue;
               }
@@ -340,7 +358,7 @@ export function TopologyGovernancePanel({
           network_id: networkId,
           target_node_id: candidate.nodeId,
           action,
-          role: member.role,
+          role: action === "invite" ? "member" : member.role,
           expected_revision: expectedRevision.toString(),
           ...(reason.trim() ? { reason: reason.trim() } : {}),
         };
@@ -357,7 +375,12 @@ export function TopologyGovernancePanel({
 
         try {
           const submission = await onSubmit(lifecycleAction, values, () => {});
-          if (submission.outcome?.status === "member_lifecycle_changed") {
+          if (
+            submission.outcome?.status === "member_lifecycle_changed" &&
+            submission.outcome.data.network_id === networkId &&
+            submission.outcome.data.target_node_id === candidate.nodeId &&
+            submission.outcome.data.action === action
+          ) {
             const change: MemberLifecycleChange = submission.outcome.data;
             successes.push(candidate.nodeId);
             appendResult({
@@ -406,7 +429,11 @@ export function TopologyGovernancePanel({
     } finally {
       if (successes.length > 0) {
         const successSet = new Set(successes);
-        onSelectedChange(new Set([...selected].filter((id) => !successSet.has(id))));
+        if (action === "invite") {
+          onReinviteSelectionChange(new Set([...reinviteSelection].filter((id) => !successSet.has(id))));
+        } else {
+          onSelectedChange(new Set([...selected].filter((id) => !successSet.has(id))));
+        }
         onRefreshDirectory();
       }
       setBusy(false);
@@ -423,7 +450,7 @@ export function TopologyGovernancePanel({
     );
   }
 
-  if (selected.size === 0) {
+  if (!previewOpen && selectedCount === 0 && reinviteCandidates.length === 0 && directoryLoad.state === "ready") {
     return (
       <section
         id="topology-governance"
@@ -499,7 +526,7 @@ export function TopologyGovernancePanel({
           </strong>
           <p>
             {tr(locale, "topology.batch.selection_count", {
-              selected: String(selected.size),
+              selected: String(selectedCount),
               visible: String(visibleSelectedCount),
             })}
           </p>
@@ -535,12 +562,49 @@ export function TopologyGovernancePanel({
           {label(locale, "topology.batch.directory_stale")}
         </p>
       ) : null}
+      {reinviteCandidates.length > 0 || reinviteSelection.size > 0 ? (
+        <details className="topology-batch-skip-details topology-batch-reinvite">
+          <summary>{label(locale, "topology.batch.reinvite_targets")}</summary>
+          <fieldset disabled={busy || stale || previewOpen}>
+            <legend>{label(locale, "topology.batch.reinvite_role")}</legend>
+            <ul>
+              {reinviteCandidates.map((member) => (
+                <li key={member.node_id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={reinviteSelection.has(member.node_id)}
+                      onChange={(event) => {
+                        const next = new Set(reinviteSelection);
+                        if (event.currentTarget.checked) next.add(member.node_id);
+                        else next.delete(member.node_id);
+                        onReinviteSelectionChange(next);
+                      }}
+                    />{" "}{member.display_name?.trim() || member.node_id}
+                  </label>
+                  <code>{member.node_id}</code>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+          {reinviteSelection.size > 0 ? (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy || previewOpen}
+              onClick={() => onReinviteSelectionChange(new Set())}
+            >
+              {label(locale, "topology.selection.clear")}
+            </button>
+          ) : null}
+        </details>
+      ) : null}
       <div className="topology-batch-controls">
         <label>
           <span>{label(locale, "topology.batch.action")}</span>
           <select
             value={selectedOption?.action ?? ""}
-            disabled={busy || options.length === 0}
+            disabled={busy || previewOpen || options.length === 0}
             onChange={(event) => {
               onActionChange(event.currentTarget.value as BatchMemberAction);
               setResults([]);
@@ -578,6 +642,7 @@ export function TopologyGovernancePanel({
           disabled={busy || !canExecute}
           onClick={() => {
             setResults([]);
+            setConfirmedPlanKey(planKey);
             setPreviewOpen(true);
           }}
         >
@@ -613,14 +678,16 @@ export function TopologyGovernancePanel({
           data-testid="topology-batch-dialog"
         >
           <h3>{label(locale, "topology.batch.confirm_title")}</h3>
+          {previewStale ? <p role="status">{label(locale, "topology.batch.directory_stale")}</p> : null}
           <p>
             {tr(locale, "topology.batch.confirm_counts", {
-              selected: String(selected.size),
+              selected: String(selectedCount),
               eligible: String(plan.eligible.length),
               skipped: String(plan.skipped.length),
             })}
           </p>
           <p>{label(locale, "topology.batch.failure_policy")}</p>
+          {action === "invite" ? <p>{label(locale, "topology.batch.reinvite_role")}</p> : null}
           {action && DANGEROUS_ACTIONS.has(action) ? (
             <p className="topology-batch-danger">
               <AlertTriangle size={16} />
@@ -688,7 +755,7 @@ export function TopologyGovernancePanel({
                   ? "danger-button"
                   : "primary-button"
               }
-              disabled={busy || !canExecute}
+              disabled={busy || !canExecute || previewStale}
               onClick={() => void executeBatch()}
             >
               {busy

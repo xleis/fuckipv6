@@ -4484,9 +4484,9 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - `TopologyCapacity1kDeviceTest`：**PASS**（1,000 节点 / 5,000 连接：`first_frame_ms=121`、`scroll_nodes_ms=74`、`filter_ms=285`、`scroll_links_ms=233`、`heap_mb=24.4`）。
 
 **本地跨端文件回归（2026-11-30，Galaxy S24 `SM-S9210` / Android 16 / SDK 36，隔离安装 + Linux 节点）**：
-- `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e`（`e2e_skip_exit=true`）：**PASS**。验证 VPN 授权、创建、邀请兑换、Mesh 入网和真实 TUN 建立。通过显式共享 ID 列目录；128 KiB 下载与样本 SHA-256 一致，64 KiB 上传与 Linux 落盘文件 SHA-256 一致。
-- `ACTION_STOP_DATA_PLANE` 从活跃 TUN 降到零，控制 HTTP API 仍可用；`ACTION_STOP` 后无测试 VPN 接口和服务残留。`NativeEmbeddedNodeDeviceTest` 同版 JNI 复测通过。
-- 未完成：发现索引刷新返回 `Rejected`，`/file/targets` 为空；本次未走 SAF 选择器，也未验证香港 Exit、Google/YouTube 公网探测、DNS/IPv6 泄漏、Passkey、Activity 关闭/Doze/切网/强杀恢复或耗电/流量。
+- `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e`（`e2e_skip_exit=true`）：**PASS**。验证 VPN 授权、创建、邀请兑换、Mesh 入网和真实 TUN 建立。通过 ADB 反向转发访问隔离的回环发现索引，验签并找到预期网络。HTTP 快照显示在线对端，从 `/file/targets` 返回的目标列目录并传输：128 KiB 下载与样本 SHA-256 一致，64 KiB 上传与 Linux 落盘文件 SHA-256 一致。
+- `ACTION_STOP_DATA_PLANE` 从活跃 TUN 降到零，文件目标列表清空，控制 HTTP API 仍可用；`ACTION_STOP` 后测试服务退出。`NativeEmbeddedNodeDeviceTest` 同版 JNI 复测通过。
+- 未完成：审批入网、真机 SAF 选择器、交互式 Passkey、Relay/Coordinator 能力专项、香港 Exit、Google/YouTube 公网探测、DNS/IPv6 泄漏、Activity 关闭/后台/Doze/切网/强杀恢复及资源使用记录。
 
 - [ ] 真机完成首次启动、Passkey、节点启停；
 - [ ] 完成创建/发现/加入/审批；
@@ -4508,7 +4508,7 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - [x] 活动术语和脱敏规则一致（共享 `i18n.json` + `check-android-i18n.py` 202 keys 0 问题）；
 - [x] 视觉差异只包含平台导航、控件和窗口习惯（共享纸面设计令牌，无自定义第二套语义）；
 - [x] 建立跨平台契约快照（`contracts/` + `scripts/check-contracts.sh` + `android-bridge` 集成测试）；
-- [ ] 完成桌面—Android 互动 E2E（2026-11-30 Linux 节点与 Galaxy S24 已通过 LAN 邀请入网、显式共享目录浏览和双向文件完整性校验；发现及 SAF 交互仍待验证）。
+- [ ] 完成桌面—Android 互动 E2E（2026-11-30 Linux 节点与 Galaxy S24 已通过本地签名索引刷新、LAN 邀请入网、文件目标发现、目录浏览和双向文件完整性校验；真机 SAF 交互仍待验证）。
 
 **验收**：同一用户跨平台看到同一事实，仅交互形态随平台变化。
 

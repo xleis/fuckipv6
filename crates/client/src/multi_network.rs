@@ -143,6 +143,7 @@ impl MultiNetworkSupervisor {
                 runtimes.clone(),
                 configs,
                 owner_audit,
+                file_owner.clone(),
             )
         } else {
             spawn_command_bus_with_runtime_and_audit(
@@ -294,29 +295,7 @@ impl MultiNetworkSupervisor {
     }
 
     pub(crate) async fn refresh_runtime_state(&self) {
-        if let Err(error) = self.file_owner.refresh().await {
-            tracing::warn!(code = error.code(), "刷新 File 能力状态失败");
-        }
-        let runtime = ipc::multi_status_snapshot(&self.registry).await;
-        let logs = runtime_metadata::recent_log_entries();
-        self.state
-            .update_if_changed(|snapshot| {
-                for network in &runtime.networks {
-                    if let Some(existing) = snapshot
-                        .networks
-                        .iter_mut()
-                        .find(|existing| existing.name == network.network_name)
-                    {
-                        update_network_from_runtime(existing, network);
-                    }
-                }
-
-                // An empty runtime means all peers are gone. Replacing the
-                // collection also removes peers from networks stopped earlier.
-                snapshot.peers = runtime.peers.iter().map(node_peer_snapshot).collect();
-                snapshot.logs = logs;
-            })
-            .await;
+        refresh_runtime_state(&self.state, &self.registry, &self.file_owner).await;
     }
 
     /// Start the node control plane and its selected network sessions.
@@ -463,6 +442,36 @@ impl MultiNetworkSupervisor {
         println!("👋 节点网络运行时已安全退出");
         Ok(())
     }
+}
+
+pub(crate) async fn refresh_runtime_state(
+    state: &NodeStateStore,
+    registry: &MultiNetworkRegistry,
+    file_owner: &FileOwnerService,
+) {
+    if let Err(error) = file_owner.refresh().await {
+        tracing::warn!(code = error.code(), "刷新 File 能力状态失败");
+    }
+    let runtime = ipc::multi_status_snapshot(registry).await;
+    let logs = runtime_metadata::recent_log_entries();
+    state
+        .update_if_changed(|snapshot| {
+            for network in &runtime.networks {
+                if let Some(existing) = snapshot
+                    .networks
+                    .iter_mut()
+                    .find(|existing| existing.name == network.network_name)
+                {
+                    update_network_from_runtime(existing, network);
+                }
+            }
+
+            // An empty runtime means all peers are gone, including those from
+            // networks that stopped since the previous refresh.
+            snapshot.peers = runtime.peers.iter().map(node_peer_snapshot).collect();
+            snapshot.logs = logs;
+        })
+        .await;
 }
 
 /// Refresh telemetry from a live session without owning lifecycle transitions.

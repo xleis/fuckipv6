@@ -13,6 +13,7 @@ import cc.xlei.fuckipv6.android.bridge.CommandJson
 import cc.xlei.fuckipv6.android.bridge.CommandOutcome
 import cc.xlei.fuckipv6.android.bridge.FetchOutcome
 import cc.xlei.fuckipv6.android.bridge.FileBrowseClient
+import cc.xlei.fuckipv6.android.bridge.FileTarget
 import cc.xlei.fuckipv6.android.bridge.FileTransferClient
 import cc.xlei.fuckipv6.android.bridge.HttpDownloadFetcher
 import cc.xlei.fuckipv6.android.bridge.HttpSnapshotSource
@@ -49,7 +50,7 @@ import org.junit.runner.RunWith
  * `e2e_skip_exit=true` limits a local-fixture run to mesh, File Share and shutdown.
  * When invoked with live server arguments:
  *   - Starts production `FuckIpv6VpnService` + `EmbeddedNodeHost` (`libfuckipv6_android.so`)
- *   - Verifies local network creation, discovery refresh, invitation preview & redeem
+ *   - Verifies local network creation, optional signed index refresh, invitation preview & redeem
  *   - Verifies cross-device File Share directory listing, download SHA-256 & upload
  *   - Switches to `global_proxy` -> remote Exit and waits for `traffic_session=protected`
  *   - Holds the live TUN for host `adb shell` probes (Google/YouTube 204, egress IP,
@@ -85,6 +86,7 @@ class RealNetworkExitAndFileE2eDeviceTest {
 
         val networkName = args.getString("e2e_network_name") ?: "w16-hk-e2e"
         val networkId = requireNotNull(args.getString("e2e_network_id")) { "missing e2e_network_id" }
+        val discoveryIndexUrl = args.getString("e2e_discovery_index_url")
         val ownerId = requireNotNull(args.getString("e2e_owner_id")) { "missing e2e_owner_id" }
         val inviteCode = requireNotNull(args.getString("e2e_invite_code")) { "missing e2e_invite_code" }
         val inviteId = requireNotNull(args.getString("e2e_invite_id")) { "missing e2e_invite_id" }
@@ -151,12 +153,25 @@ class RealNetworkExitAndFileE2eDeviceTest {
             "w16-create-local",
         )
         assertTrue("create_network failed: $createLocal", createLocal is CommandOutcome.Succeeded)
-        val refreshDisc = submitAndWait(
-            cmdClient,
-            NetworkWorkflowSurface.refreshDiscoveryIndexCommand(),
-            "w16-refresh-disc",
-        )
-        Log.i(TAG, "PHASE=CREATE_AND_DISCOVER discovery=${refreshDisc::class.simpleName}")
+        Log.i(TAG, "PHASE=LOCAL_NETWORK_CREATED")
+        if (!discoveryIndexUrl.isNullOrBlank()) {
+            val refresh = submitAndWait(
+                cmdClient,
+                NetworkWorkflowSurface.refreshDiscoveryIndexCommand(discoveryIndexUrl),
+                "w16-refresh-disc",
+            )
+            assertTrue("Discovery refresh failed: $refresh", refresh is CommandOutcome.Succeeded)
+            val discovery = (snapshotSource.fetchSnapshot() as? SnapshotResult.Ok)
+                ?.view?.peers?.optJSONObject("discovery_index")
+            assertEquals("Discovery index must be ready", "ready", discovery?.optString("state"))
+            val records = requireNotNull(discovery?.optJSONArray("records"))
+            assertTrue("Expected network missing from the verified index", (0 until records.length()).any {
+                val row = records.optJSONObject(it) ?: return@any false
+                row.optBoolean("discoverable") &&
+                    row.optJSONObject("record")?.optJSONObject("document")?.optString("network_id") == networkId
+            })
+            Log.i(TAG, "PHASE=DISCOVERY_VERIFIED")
+        }
 
         // 4. Preview & redeem invitation from the fixture coordinator (W16-08 #2).
         val previewCmd = JSONObject()
@@ -286,17 +301,32 @@ class RealNetworkExitAndFileE2eDeviceTest {
             val transferClient = FileTransferClient(config, timeoutMillis = 65_000)
             val downloadFetcher = HttpDownloadFetcher(config, timeoutMillis = 45_000)
 
-            var targets = browseClient.targets()
-            Log.i(TAG, "PHASE=FILE_TARGETS res=$targets")
+            var discoveredTarget: FileTarget? = null
+            assertTrue("Expected share missing from live File targets", waitUntil(45_000, sleepMs = 1_000) {
+                val targets = browseClient.targets() as? BrowseResult.Ok ?: return@waitUntil false
+                discoveredTarget = targets.value.firstOrNull {
+                    it.peer == ownerId && it.networkId == networkId && it.shareId == shareId
+                }
+                discoveredTarget != null
+            })
+            val target = requireNotNull(discoveredTarget)
+            val livePeers = (snapshotSource.fetchSnapshot() as? SnapshotResult.Ok)
+                ?.view?.peers?.optJSONArray("peers")
+            assertTrue("HTTP snapshot must include a live mesh peer", (0 until (livePeers?.length() ?: 0)).any {
+                livePeers?.optJSONObject(it)?.let { peer ->
+                    peer.optString("network_name") == target.networkName && peer.optBoolean("online")
+                } == true
+            })
+            Log.i(TAG, "PHASE=FILE_TARGET_DISCOVERED")
 
             var listingEntries: List<String> = emptyList()
             var lastBrowseError = ""
             val dirOk = waitUntil(45_000, sleepMs = 1500) {
                 val res = browseClient.directory(
                     BrowseRequest(
-                        peer = ownerId,
-                        shareId = shareId,
-                        networkId = networkId,
+                        peer = target.peer,
+                        shareId = target.shareId,
+                        networkId = target.networkId,
                         path = "",
                         limit = 50,
                     ),
@@ -318,16 +348,15 @@ class RealNetworkExitAndFileE2eDeviceTest {
                     }
                 }
             }
-            targets = browseClient.targets()
-            Log.i(TAG, "PHASE=FILE_LIST ok=$dirOk entries=$listingEntries lastErr=$lastBrowseError targets=$targets")
+            Log.i(TAG, "PHASE=FILE_LIST ok=$dirOk entries=$listingEntries lastErr=$lastBrowseError")
             assertTrue("File directory listing failed or empty (lastErr=$lastBrowseError)", dirOk)
             assertTrue("w16-e2e-sample.bin missing from $listingEntries", listingEntries.contains("w16-e2e-sample.bin"))
 
             val dlReq = TransferRequest(
-                peer = ownerId,
-                shareId = shareId,
+                peer = target.peer,
+                shareId = target.shareId,
                 path = "w16-e2e-sample.bin",
-                networkId = networkId,
+                networkId = target.networkId,
                 chunkSize = 65_536L,
             )
             val pendingDl = transferClient.startDownload(dlReq)
@@ -346,10 +375,10 @@ class RealNetworkExitAndFileE2eDeviceTest {
             SecureRandom().nextBytes(uploadBytes)
             val uploadSha = sha256Hex(uploadBytes)
             val upReq = TransferRequest(
-                peer = ownerId,
-                shareId = shareId,
+                peer = target.peer,
+                shareId = target.shareId,
                 path = uploadPath,
-                networkId = networkId,
+                networkId = target.networkId,
                 chunkSize = 65_536L,
             )
             val upStarted = transferClient.startUpload(
@@ -442,6 +471,10 @@ class RealNetworkExitAndFileE2eDeviceTest {
             "Control HTTP API must remain reachable after ACTION_STOP_DATA_PLANE",
             snapshotSource.fetchSnapshot() is SnapshotResult.Ok,
         )
+        val stoppedBrowseClient = FileBrowseClient(config)
+        assertTrue("File targets must disappear after stopping the data plane", waitUntil(5_000) {
+            (stoppedBrowseClient.targets() as? BrowseResult.Ok)?.value?.isEmpty() == true
+        })
         Log.i(TAG, "PHASE=DATA_PLANE_STOPPED control_api_ok=true")
 
         // 10. W16-02 #5: ACTION_STOP releases TUN, routes, DNS, notification, and runtime cleanly.

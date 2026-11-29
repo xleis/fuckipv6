@@ -5,7 +5,7 @@
 //! mounts the exact shared [`NodeHttpAdapter`] routes alongside `/api/v1/file/*`
 //! and Android telemetry endpoints.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -18,13 +18,13 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use fuckipv6_client::embedded::EmbeddedNodeRuntime;
+use fuckipv6_client::embedded::{EmbeddedFileTarget, EmbeddedNodeRuntime};
 use fuckipv6_client::file_share::{
     FileTransferDirection, ListFileDirectoryRequest, StartFileTransferRequest,
     DEFAULT_FILE_DIRECTORY_LIST_LIMIT, DEFAULT_FILE_TRANSFER_CHUNK_SIZE, MAX_DIRECTORY_LIST_LIMIT,
 };
 use fuckipv6_client::node::{NodeCommandContext, NodeHttpAdapter, NodeStateStore};
-use fuckipv6_common::domain::{FileShareId, OperationId, SharedPath, TransferId, TransferState};
+use fuckipv6_common::domain::{OperationId, SharedPath, TransferId, TransferState};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -71,14 +71,6 @@ pub struct AndroidTelemetry {
     pub uptime_secs: u64,
     pub active_tunnel_sessions: usize,
     pub counters: TunnelCountersSnapshot,
-}
-
-#[derive(Debug, Serialize)]
-struct FilePeerTargetDto {
-    peer: String,
-    network_id: String,
-    network_name: String,
-    share_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -314,7 +306,7 @@ async fn handle_network_changed(
 
 async fn handle_targets(
     State(state): State<AndroidFileHttpState>,
-) -> Result<Json<Vec<FilePeerTargetDto>>, (StatusCode, Json<ApiErrorDto>)> {
+) -> Result<Json<Vec<EmbeddedFileTarget>>, (StatusCode, Json<ApiErrorDto>)> {
     let guard = state.runtime.read().await;
     let node = guard.as_ref().ok_or_else(|| {
         (
@@ -324,42 +316,14 @@ async fn handle_targets(
             }),
         )
     })?;
-    let snapshot = node.state().snapshot().await;
-    let mut network_ids = BTreeMap::new();
-    for membership in &snapshot.memberships {
-        if !membership.network_id.trim().is_empty() && !membership.network_name.trim().is_empty() {
-            network_ids.insert(
-                membership.network_name.as_str(),
-                membership.network_id.as_str(),
-            );
-        }
-    }
-    let mut targets = BTreeMap::new();
-    for peer in &snapshot.peers {
-        if !peer.online || peer.peer_id.trim().is_empty() {
-            continue;
-        }
-        let Some(network_id) = network_ids.get(peer.network_name.as_str()).copied() else {
-            continue;
-        };
-        let share_id = FileShareId::from_public_key(
-            format!("file-share:{}:{}", peer.peer_id, network_id).as_bytes(),
-        );
-        targets.insert(
-            (
-                peer.network_name.clone(),
-                peer.peer_id.clone(),
-                network_id.to_owned(),
-            ),
-            FilePeerTargetDto {
-                peer: peer.peer_id.clone(),
-                network_id: network_id.to_owned(),
-                network_name: peer.network_name.clone(),
-                share_id: share_id.as_str().to_owned(),
-            },
-        );
-    }
-    Ok(Json(targets.into_values().collect()))
+    node.list_file_targets().await.map(Json).map_err(|problem| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiErrorDto {
+                error: problem.message,
+            }),
+        )
+    })
 }
 
 async fn handle_directory(

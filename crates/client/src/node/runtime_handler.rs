@@ -35,6 +35,7 @@ use crate::discovery_index::{
     DiscoveryIndexError, DiscoveryIndexManager, NodeDiscoveryIndexErrorCategory,
     NodeDiscoveryIndexSnapshot,
 };
+use crate::file_share::FileOwnerService;
 use crate::ipc::MultiNetworkRegistry;
 use crate::network_setup::NetworkSetupStage;
 use crate::node::command::{
@@ -78,7 +79,7 @@ pub struct NodeRuntimeHandler {
     policy_gate: Arc<Mutex<()>>,
     traffic_policy_gate: Arc<Mutex<()>>,
     traffic_policy_recovered: Arc<AtomicBool>,
-    embedded: bool,
+    embedded_file_owner: Option<FileOwnerService>,
 }
 
 impl NodeRuntimeHandler {
@@ -104,7 +105,7 @@ impl NodeRuntimeHandler {
             policy_gate: Arc::new(Mutex::new(())),
             traffic_policy_gate: Arc::new(Mutex::new(())),
             traffic_policy_recovered: Arc::new(AtomicBool::new(false)),
-            embedded: false,
+            embedded_file_owner: None,
         }
     }
 
@@ -132,7 +133,7 @@ impl NodeRuntimeHandler {
             policy_gate: Arc::new(Mutex::new(())),
             traffic_policy_gate: Arc::new(Mutex::new(())),
             traffic_policy_recovered: Arc::new(AtomicBool::new(false)),
-            embedded: false,
+            embedded_file_owner: None,
         }
     }
 
@@ -154,7 +155,8 @@ impl NodeRuntimeHandler {
         let policy_gate = self.policy_gate.clone();
         let traffic_policy_gate = self.traffic_policy_gate.clone();
         let traffic_policy_recovered = self.traffic_policy_recovered.clone();
-        let embedded = self.embedded;
+        let embedded_file_owner = self.embedded_file_owner.clone();
+        let embedded = embedded_file_owner.is_some();
 
         Box::pin(async move {
             let request_id = request.request_id;
@@ -178,6 +180,11 @@ impl NodeRuntimeHandler {
 
             match request.command {
                 super::NodeCommand::GetSnapshot => {
+                    // Embedded hosts have no desktop supervisor polling loop.
+                    if let Some(file_owner) = embedded_file_owner.as_ref() {
+                        crate::multi_network::refresh_runtime_state(&state, &registry, file_owner)
+                            .await;
+                    }
                     if let Some(policy_store) = policy_store.as_ref() {
                         let _guard = policy_gate.lock().await;
                         if let Err(error) = refresh_policy_state(&state, policy_store).await {
@@ -5435,10 +5442,11 @@ pub(crate) fn spawn_embedded_command_bus(
     runtime: NetworkRuntimeManager,
     configs: ConfigManager,
     audit: Arc<crate::owner_security::audit::OwnerSecurityAudit>,
+    file_owner: FileOwnerService,
 ) -> super::NodeCommandBus {
     let mut handler =
         NodeRuntimeHandler::with_runtime(state.clone(), registry, services, runtime, configs);
-    handler.embedded = true;
+    handler.embedded_file_owner = Some(file_owner);
     super::NodeCommandBus::spawn_with_state_and_durable_audit(
         Arc::new(handler),
         events,

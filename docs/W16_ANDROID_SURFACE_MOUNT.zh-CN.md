@@ -89,8 +89,12 @@ x86_64 模拟器可用 `ANDROID_NATIVE_ABI=x86_64 scripts/build-android-native.s
 - 本地文件回归：传入 `e2e_skip_exit=true` 和测试网络的 `e2e_network_name`、
   `e2e_network_id`、`e2e_owner_id`、`e2e_invite_id`、`e2e_invite_code`。测试共享目录须允许
   该成员列目录、下载和上传，并包含 `w16-e2e-sample.bin`。传入 `e2e_share_id` 和
-  `e2e_sample_sha`（样本的 SHA-256）。宿主侧核对 `PHASE=FILE_UPLOADED` 中的摘要与落盘文件；
+  `e2e_sample_sha`（样本的 SHA-256）。测试从 `/api/v1/file/targets` 选中预期目标后才开始传输。
+  宿主侧核对 `PHASE=FILE_UPLOADED` 中的摘要与落盘文件；
   默认文件名为 `w16-e2e-upload.bin`，可用 `e2e_upload_path` 指定未使用的路径。
+- 签名发现索引：将测试网络发布到隔离的索引，再传入 `e2e_discovery_index_url`。本地 HTTP
+  索引可由 `adb reverse` 转发到设备回环地址，不能用普通的 LAN HTTP 地址代替。测试要求索引
+  状态为 `ready` 且预期网络的已验签记录可见；不传此参数时跳过索引检查，不计为通过。
 - Exit 验证：另外传入 `e2e_exit_v6`，不设 `e2e_skip_exit`。等到 `PHASE=PROTECTED_READY`
   后由宿主执行探测，完成后在日志指定位置创建 `w16_e2e_proceed.flag`，测试才会继续停机检查。
 

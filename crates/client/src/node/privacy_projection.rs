@@ -28,8 +28,8 @@ use super::authorization::NodeCommandContext;
 use super::command::{
     NodeBlacklistSnapshot, NodeCommandOutcome, NodeCommandResult, NodeCreatedNetwork,
     NodeDiagnosticsSnapshot, NodeIdentityRotationSnapshot, NodeJoinRequestListResult,
-    NodeJoinRequestReviewAck, NodeNetworkAllocationSnapshot, NodeNetworkJoinPreview,
-    NodePeerProbeSnapshot, NodeResidualCleanupResult,
+    NodeJoinRequestReviewAck, NodeMemberLifecycleBatchResult, NodeNetworkAllocationSnapshot,
+    NodeNetworkJoinPreview, NodePeerProbeSnapshot, NodeResidualCleanupResult,
 };
 use super::event::{NodeEvent, NodeEventKind};
 use super::state::{
@@ -267,6 +267,7 @@ pub enum ProjectedNodeCommandOutcome {
     NetworkMembers(Box<ProjectedNetworkMemberDirectory>),
     MemberRemovalPreview(Box<MemberRemovalPreview>),
     MemberLifecycleChanged(Box<MemberLifecycleChange>),
+    MemberLifecycleBatch(Box<NodeMemberLifecycleBatchResult>),
     JoinRequestsReviewed(Box<NodeJoinRequestReviewAck>),
     JoinRequestUpdated(Box<JoinRequest>),
     InvitationCreated(Box<IssuedInvitation>),
@@ -452,6 +453,9 @@ pub fn project_node_command_result(
         }
         NodeCommandOutcome::MemberLifecycleChanged(change) => {
             ProjectedNodeCommandOutcome::MemberLifecycleChanged(change.clone())
+        }
+        NodeCommandOutcome::MemberLifecycleBatch(batch) => {
+            ProjectedNodeCommandOutcome::MemberLifecycleBatch(batch.clone())
         }
         NodeCommandOutcome::JoinRequestsReviewed(reviewed) => {
             ProjectedNodeCommandOutcome::JoinRequestsReviewed(reviewed.clone())

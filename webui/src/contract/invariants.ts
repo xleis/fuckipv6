@@ -1,5 +1,6 @@
 import type {
   CapabilityKind,
+  MemberLifecycleAction,
   NodeApiCommandResponse,
   NodeApiManifestResponse,
   NodeApiOperationResponse,
@@ -48,6 +49,7 @@ import type {
   NodeUiActionBlockReason,
   NodeUiField,
   NodeJoinRequestReviewItem,
+  NodeMemberLifecycleBatchTarget,
   AdminRecoveryRequest,
   AdminRecoveryStatusView,
   NodeUiManifest,
@@ -275,6 +277,7 @@ const OUTCOME_STATUSES = new Set([
   "network_members",
   "member_removal_preview",
   "member_lifecycle_changed",
+  "member_lifecycle_batch",
   "join_requests_reviewed",
   "join_request_updated",
   "invitation_created",
@@ -514,6 +517,11 @@ function validateAction(action: NodeUiAction, seen: Set<string>): void {
   if (!expectedCommand) fail(`unknown action ${action.id}`);
   if (action.command !== expectedCommand)
     fail(`command mismatch for ${action.id}`);
+  if (action.member_lifecycle_batch_limit != null && (
+    action.command !== "change_member_lifecycle" ||
+    !Number.isSafeInteger(action.member_lifecycle_batch_limit) ||
+    action.member_lifecycle_batch_limit < 1 || action.member_lifecycle_batch_limit > 16
+  )) fail("invalid member lifecycle batch capacity");
   if (!PERMISSIONS.has(action.permission))
     fail(`unknown permission for ${action.id}`);
   if (!AVAILABILITIES.has(action.availability))
@@ -2886,6 +2894,9 @@ export function buildCommand(
   values: ActionValues,
   locale: Locale,
 ): NodeCommand {
+  if (values.member_lifecycle_batch_targets !== undefined) {
+    return buildMemberLifecycleBatchCommand(action, values, locale);
+  }
   const errors = validateActionValues(action, values, locale);
   if (errors.length)
     throw new Error(errors.join(label(locale, "common.list_separator")));
@@ -3692,6 +3703,42 @@ export function buildCommand(
   }
 }
 
+function buildMemberLifecycleBatchCommand(
+  action: NodeUiAction,
+  values: ActionValues,
+  locale: Locale,
+): Extract<NodeCommand, { command: "change_member_lifecycle_batch" }> {
+  const invalid = () => { throw new Error(label(locale, "member_lifecycle.error.invalid_batch")); };
+  const limit = action.member_lifecycle_batch_limit;
+  if (action.command !== "change_member_lifecycle" || !limit || limit > 16) return invalid();
+  const networkId = values.network_id;
+  const memberAction = values.action;
+  if (typeof networkId !== "string" || !NETWORK_ID_PATTERN.test(networkId) ||
+      typeof memberAction !== "string" || !MEMBER_LIFECYCLE_ACTIONS.has(memberAction) || memberAction === "exit") return invalid();
+  const encoded = values.member_lifecycle_batch_targets;
+  if (typeof encoded !== "string" || encoded.length > 4096) return invalid();
+  let raw: unknown;
+  try { raw = JSON.parse(encoded); } catch { return invalid(); }
+  if (!Array.isArray(raw) || !raw.length || raw.length > limit) return invalid();
+  const seen = new Set<string>();
+  const targets = raw.map((target: unknown): NodeMemberLifecycleBatchTarget => {
+    if (!record(target) || typeof target.target_node_id !== "string" ||
+        !NODE_ID_PATTERN.test(target.target_node_id) || seen.has(target.target_node_id)) return invalid();
+    const revision = target.expected_revision;
+    if (revision !== undefined && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)) return invalid();
+    seen.add(target.target_node_id);
+    return { target_node_id: target.target_node_id, ...(revision === undefined ? {} : { expected_revision: revision }) };
+  });
+  const reason = optional(values, "reason")?.trim();
+  if (reason && (Array.from(reason).length > 512 || /\p{Cc}/u.test(reason))) {
+    throw new Error(label(locale, "validation.member_lifecycle_reason"));
+  }
+  return {
+    command: "change_member_lifecycle_batch",
+    payload: { network_id: networkId, action: memberAction as Exclude<MemberLifecycleAction, "exit">, targets, ...(reason ? { reason } : {}) },
+  };
+}
+
 export function commandEnvelope(
   requestId: number,
   action: NodeUiAction,
@@ -3867,6 +3914,42 @@ function memberLifecycleChange(value: unknown): void {
   ]) {
     booleanValueRaw(value[flag], `member lifecycle ${flag} invalid`);
   }
+}
+
+function memberLifecycleBatch(value: unknown): void {
+  if (!record(value) || typeof value.network_id !== "string" || !NETWORK_ID_PATTERN.test(value.network_id) ||
+      typeof value.action !== "string" || !MEMBER_LIFECYCLE_ACTIONS.has(value.action) || value.action === "exit")
+    fail("invalid member lifecycle batch scope");
+  const items = arrayValue(value.items, "invalid member lifecycle batch items");
+  if (items.length < 1 || items.length > 16) fail("invalid member lifecycle batch item count");
+  const ids: string[] = [];
+  for (const item of items) {
+    if (!record(item) || typeof item.target_node_id !== "string" || !NODE_ID_PATTERN.test(item.target_node_id) ||
+        !record(item.outcome) || !record(item.outcome.data)) fail("invalid member lifecycle batch item");
+    ids.push(item.target_node_id);
+    const { status, data } = item.outcome;
+    switch (status) {
+      case "changed":
+        memberLifecycleChange(data);
+        if (data.target_node_id !== item.target_node_id || data.action !== value.action || data.network_id !== value.network_id || data.revision === 0)
+          fail("member lifecycle change does not match its batch item");
+        break;
+      case "skipped":
+        stringValue(data.reason_key, "invalid member lifecycle skip reason", true);
+        break;
+      case "failed":
+        stringValue(data.code, "invalid member lifecycle failure code", true);
+        stringValue(data.category, "invalid member lifecycle failure category", true);
+        stringValue(data.message, "invalid member lifecycle failure message", true);
+        stringValue(data.message_key, "invalid member lifecycle failure key", true);
+        booleanValueRaw(data.retryable, "invalid member lifecycle failure retry flag");
+        if (data.params !== undefined && !record(data.params)) fail("invalid member lifecycle failure parameters");
+        break;
+      default:
+        fail("unknown member lifecycle batch status");
+    }
+  }
+  unique(ids, "member lifecycle batch target");
 }
 
 function memberDirectory(value: unknown): NetworkMemberDirectory {
@@ -4162,6 +4245,7 @@ export function validateCommandOutcome(value: unknown): NodeCommandOutcome {
     memberRemovalPreview(outcome.data);
   if (outcome.status === "member_lifecycle_changed")
     memberLifecycleChange(outcome.data);
+  if (outcome.status === "member_lifecycle_batch") memberLifecycleBatch(outcome.data);
   if (outcome.status === "configuration") configurationDocument(outcome.data);
   if (outcome.status === "configuration_preview")
     configurationPreview(outcome.data);
@@ -4541,6 +4625,15 @@ export function outcomeSummary(
       action: label(locale, `choice.member_lifecycle.${outcome.data.action}`),
       member: outcome.data.target_node_id,
       revision: i18n().formatInteger(locale, outcome.data.revision),
+    });
+  }
+  if (outcome.status === "member_lifecycle_batch") {
+    const counts = { success: 0, skipped: 0, failed: 0 };
+    for (const { outcome: item } of outcome.data.items) {
+      counts[item.status === "changed" ? "success" : item.status]++;
+    }
+    return i18n().tr(locale, "topology.batch.result.summary", {
+      success: String(counts.success), skipped: String(counts.skipped), failed: String(counts.failed),
     });
   }
   if (outcome.status === "network_joined") {

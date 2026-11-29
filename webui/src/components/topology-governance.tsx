@@ -12,6 +12,8 @@ import type {
 import {
   label,
   outcomeSummary,
+  problemText,
+  validateCommandOutcome,
   validateActionValues,
   type ActionValues,
 } from "../contract/invariants";
@@ -238,6 +240,8 @@ export function TopologyGovernancePanel({
     plan.candidates.map(({ nodeId, member, skipReason }) => [nodeId, member?.revision, skipReason]),
   ]);
   const previewStale = previewOpen && !busy && planKey !== confirmedPlanKey;
+  const batchLimit = lifecycleAction?.member_lifecycle_batch_limit;
+  const overBatchLimit = batchLimit != null && plan.candidates.length > batchLimit;
 
   function finishResults(): void {
     setResults([]);
@@ -261,14 +265,66 @@ export function TopologyGovernancePanel({
       !action ||
       busy ||
       stale ||
-      previewStale
+      previewStale ||
+      overBatchLimit
     ) {
       return;
     }
     setBusy(true);
-    setResults(skipCandidates(plan.skipped, locale));
+    setResults(batchLimit ? [] : skipCandidates(plan.skipped, locale));
     const successes: string[] = [];
     try {
+      if (batchLimit) {
+        const confirmed = new Set(plan.eligible.map((item) => item.nodeId));
+        const targets = plan.candidates.map((item) => ({
+          target_node_id: item.nodeId,
+          ...(confirmed.has(item.nodeId) ? { expected_revision: item.member!.revision } : {}),
+        }));
+        try {
+          const trimmedReason = reason.trim();
+          const submission = await onSubmit(lifecycleAction, {
+            network_id: networkId,
+            action,
+            member_lifecycle_batch_targets: JSON.stringify(targets),
+            ...(trimmedReason ? { reason: trimmedReason } : {}),
+          }, () => {});
+          if (submission.outcome?.status !== "member_lifecycle_batch") {
+            throw new Error(submission.outcome?.status === "rejected"
+              ? outcomeSummary(submission.outcome, locale)
+              : submission.operation?.error
+                ? operationFailureText(submission.operation, locale)
+                : label(locale, "topology.batch.result.unconfirmed"));
+          }
+          validateCommandOutcome(submission.outcome);
+          const receipt = submission.outcome.data;
+          const items = new Map(receipt.items.map((item) => [item.target_node_id, item.outcome]));
+          if (receipt.network_id !== networkId || receipt.action !== action || items.size !== targets.length ||
+              targets.some((target) => {
+                const result = items.get(target.target_node_id);
+                return !result || (target.expected_revision === undefined && result.status !== "skipped");
+              })) {
+            throw new Error(label(locale, "topology.batch.result.unconfirmed"));
+          }
+          setResults(plan.candidates.map((candidate): BatchResult => {
+            const item = items.get(candidate.nodeId)!;
+            const base = { nodeId: candidate.nodeId, name: candidate.name };
+            switch (item.status) {
+              case "changed":
+                successes.push(candidate.nodeId);
+                return { ...base, status: "success", reason: label(locale, "topology.batch.result.command_succeeded"), auditId: item.data.audit_id };
+              case "skipped":
+                return { ...base, status: "skipped", reason: candidate.skipReason ? skipReasonLabel(locale, candidate.skipReason) : label(locale, item.data.reason_key) };
+              case "failed":
+                return { ...base, status: "failed", reason: problemText(item.data, locale) };
+            }
+          }));
+        } catch (error) {
+          setResults(plan.candidates.map((candidate) => ({
+            nodeId: candidate.nodeId, name: candidate.name, status: "failed", reason: errorText(error, locale),
+          })));
+        }
+        return;
+      }
       for (const candidate of plan.eligible) {
         const member = candidate.member;
         if (!member) {
@@ -284,7 +340,7 @@ export function TopologyGovernancePanel({
           continue;
         }
 
-        let expectedRevision = member.revision;
+        const expectedRevision = member.revision;
         if (action === "remove") {
           if (!previewAction) {
             appendResult({
@@ -317,7 +373,10 @@ export function TopologyGovernancePanel({
                 });
                 continue;
               }
-              expectedRevision = preview.revision;
+              if (preview.network_id !== networkId || preview.target_node_id !== candidate.nodeId || preview.revision !== expectedRevision) {
+                appendResult({ nodeId: candidate.nodeId, name: candidate.name, status: "skipped", reason: label(locale, "topology.batch.directory_stale") });
+                continue;
+              }
             } else if (previewSubmission.outcome?.status === "rejected") {
               appendResult({
                 nodeId: candidate.nodeId,
@@ -510,7 +569,7 @@ export function TopologyGovernancePanel({
     const key = candidate.skipReason ?? "none";
     skippedByReason.set(key, (skippedByReason.get(key) ?? 0) + 1);
   }
-  const canExecute = !stale && Boolean(selectedOption) && plan.eligible.length > 0;
+  const canExecute = !stale && !overBatchLimit && Boolean(selectedOption) && plan.eligible.length > 0;
 
   return (
     <section
@@ -652,6 +711,7 @@ export function TopologyGovernancePanel({
       <p className="topology-batch-policy">
         {label(locale, "topology.batch.failure_policy")}
       </p>
+      {overBatchLimit ? <p role="status">{tr(locale, "topology.batch.limit", { limit: String(batchLimit) })}</p> : null}
       {plan.skipped.length > 0 ? (
         <details className="topology-batch-skip-details">
           <summary>

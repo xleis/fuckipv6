@@ -57,11 +57,22 @@ public final class NodeContractV1Test {
 
     public static void main(String[] args) throws Exception {
         assertTrue(
-                NodeContractV1.DTO_CLASS_NAMES.length == 322,
+                NodeContractV1.DTO_CLASS_NAMES.length == 327,
                 "generated DTO inventory changed without updating the contract test");
         for (String name : NodeContractV1.DTO_CLASS_NAMES) {
             Class.forName("cc.xlei.fuckipv6.contract.NodeContractV1$" + name);
         }
+        assertSame(NodeCommandKind.CHANGE_MEMBER_LIFECYCLE_BATCH,
+                NodeCommandKind.fromWireName("change_member_lifecycle_batch"),
+                "member lifecycle batch command wire name");
+        assertSame(Long.class, NodeContractV1.NodeUiAction.class
+                .getDeclaredField("member_lifecycle_batch_limit").getType(),
+                "legacy manifests may omit the batch limit");
+        NodeContractV1.NodeMemberLifecycleBatchOutcome skipped =
+                new NodeContractV1.NodeMemberLifecycleBatchOutcome.Skipped(
+                        new NodeContractV1.NodeMemberLifecycleBatchOutcome.Skipped.SkippedData(
+                                "topology.batch.skip.not_confirmed"));
+        assertTrue("skipped".equals(skipped.status), "batch skips have a distinct wire status");
 
         for (String field : new String[] {
             "actor",
@@ -834,7 +845,8 @@ public final class NodeContractV1Test {
                 "unknown envelope command");
 
         for (NodeCommandKind command : NodeCommandKind.values()) {
-            boolean expected = command != NodeCommandKind.GET_UI_MANIFEST;
+            boolean expected = command != NodeCommandKind.GET_UI_MANIFEST
+                    && command != NodeCommandKind.CHANGE_MEMBER_LIFECYCLE_BATCH;
             assertTrue(
                     NodeContractV1.isManifestAction(command) == expected,
                     "unexpected manifest action classification for " + command.wireName());

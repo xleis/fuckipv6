@@ -26,7 +26,7 @@ const translated = (key: string) => `translated:${key}`;
 const BOB_ID = `node_${"B".repeat(43)}`;
 const CAROL_ID = `node_${"C".repeat(43)}`;
 const manifest = manifestFixture as NodeUiManifest;
-const governanceActions = manifest.pages
+const currentGovernanceActions = manifest.pages
   .flatMap((page) => page.actions)
   .filter((action) =>
     new Set([
@@ -35,6 +35,10 @@ const governanceActions = manifest.pages
       "change_member_lifecycle",
     ]).has(action.id),
   ) as NodeUiAction[];
+const governanceActions = currentGovernanceActions.map((action) => ({
+  ...action,
+  member_lifecycle_batch_limit: undefined,
+}));
 
 function member(
   nodeId: string,
@@ -791,6 +795,66 @@ describe("TopologyPage interactions and governance", () => {
     ]);
   });
 
+  it("submits a capability-gated batch once and matches every returned item", async () => {
+    const user = userEvent.setup();
+    const networkId = `net_${"A".repeat(43)}`;
+    const data = { ...directory(), network_id: networkId };
+    const topology = snapshot();
+    topology.boundaries[0].network_id = networkId;
+    for (const node of topology.nodes) node.networks[0].network_id = networkId;
+    const bob = { ...member(BOB_ID, "Former Bob", ["invite"], 21), status: "removed" as const, lifecycle_state: "removed" as const };
+    const carol = { ...member(CAROL_ID, "Former Carol", ["invite"], 34), status: "exited" as const, lifecycle_state: "exited" as const };
+    data.members = [bob, carol];
+    const submit = vi.fn<TopologyActionSubmit>(async (action, values) => {
+      if (action.id === "list_network_members") return { outcome: { status: "network_members", data } };
+      if (action.id !== "change_member_lifecycle") return {};
+      const targets = JSON.parse(values.member_lifecycle_batch_targets as string) as Array<{ target_node_id: string; expected_revision?: number }>;
+      return {
+        outcome: {
+          status: "member_lifecycle_batch",
+          data: {
+            network_id: networkId,
+            action: "invite",
+            items: targets.map((target, index) => index === 0 ? {
+              target_node_id: target.target_node_id,
+              outcome: { status: "changed", data: {
+                network_id: networkId, target_node_id: target.target_node_id,
+                action: "invite", status: "invited", revision: 22, access_epoch: 5,
+                operation_id: "op-batch-bob", audit_id: "audit-batch-bob", idempotent: false,
+                access_revoked: false, requires_reauthentication: false, requires_reapproval: true,
+              } },
+            } : {
+              target_node_id: target.target_node_id,
+              outcome: { status: "failed", data: {
+                code: "conflict", category: "state", message: "revision changed",
+                message_key: "member_lifecycle.error.stale_revision", retryable: false,
+              } },
+            }),
+          },
+        },
+      };
+    });
+
+    render(<TopologyPage topology={topology} locale="zh-CN" actions={currentGovernanceActions} onSubmitAction={submit} />);
+    await user.click(screen.getByText(translated("topology.governance.more")));
+    await user.click(await screen.findByText(translated("topology.batch.reinvite_targets")));
+    await user.click(screen.getByRole("checkbox", { name: "Former Bob" }));
+    await user.click(screen.getByRole("checkbox", { name: "Former Carol" }));
+    await user.click(screen.getByRole("button", { name: translated("topology.batch.preview") }));
+    await user.click(within(await screen.findByTestId("topology-batch-dialog")).getByRole("button", { name: translated("topology.batch.execute") }));
+
+    const results = await screen.findByTestId("topology-batch-results");
+    expect(within(results).getByTestId(`topology-batch-result-${BOB_ID}`)).toHaveTextContent("audit-batch-bob");
+    expect(within(results).getByTestId(`topology-batch-result-${CAROL_ID}`)).toHaveTextContent(translated("topology.batch.result.failed"));
+    const writes = submit.mock.calls.filter(([action]) => action.id === "change_member_lifecycle");
+    expect(writes).toHaveLength(1);
+    expect(writes[0][1]).toMatchObject({ network_id: networkId, action: "invite" });
+    expect(JSON.parse(writes[0][1].member_lifecycle_batch_targets as string)).toEqual([
+      { target_node_id: BOB_ID, expected_revision: 21 },
+      { target_node_id: CAROL_ID, expected_revision: 34 },
+    ]);
+  });
+
   it.each([
     ["approve", "approved"],
     ["reject", "rejected"],
@@ -823,7 +887,7 @@ describe("TopologyPage interactions and governance", () => {
                   role: "member" as const,
                   status: "degraded" as const,
                   lifecycle_state: "degraded" as const,
-                  revision: Number(values.target_node_id === BOB_ID ? 17 : 19),
+                  revision: values.target_node_id === BOB_ID ? 7 : 9,
                   access_epoch: 4,
                   presence: {
                     state: "offline" as const,
@@ -922,12 +986,12 @@ describe("TopologyPage interactions and governance", () => {
         expect.objectContaining({
           target_node_id: BOB_ID,
           action: lifecycleAction,
-          expected_revision: lifecycleAction === "remove" ? "17" : "7",
+          expected_revision: "7",
         }),
         expect.objectContaining({
           target_node_id: CAROL_ID,
           action: lifecycleAction,
-          expected_revision: lifecycleAction === "remove" ? "19" : "9",
+          expected_revision: "9",
         }),
       ]);
       const previewCalls = onSubmit.mock.calls.filter(

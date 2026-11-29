@@ -6048,6 +6048,34 @@
       ],
       "type": "object"
     },
+    "NodeChangeMemberLifecycleBatchCommand": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/MemberLifecycleAction"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/NodeMemberLifecycleBatchTarget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "network_id",
+        "action",
+        "targets"
+      ],
+      "type": "object"
+    },
     "NodeChangeMemberLifecycleCommand": {
       "properties": {
         "action": {
@@ -6561,6 +6589,23 @@
             },
             "payload": {
               "$ref": "#/$defs/NodeChangeMemberLifecycleCommand"
+            }
+          },
+          "required": [
+            "command",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Contextual topology operation, advertised by the lifecycle action.",
+          "properties": {
+            "command": {
+              "const": "change_member_lifecycle_batch",
+              "type": "string"
+            },
+            "payload": {
+              "$ref": "#/$defs/NodeChangeMemberLifecycleBatchCommand"
             }
           },
           "required": [
@@ -8973,6 +9018,123 @@
       ],
       "type": "object"
     },
+    "NodeMemberLifecycleBatchItem": {
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/NodeMemberLifecycleBatchOutcome"
+        },
+        "target_node_id": {
+          "$ref": "#/$defs/NodeId"
+        }
+      },
+      "required": [
+        "target_node_id",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "NodeMemberLifecycleBatchOutcome": {
+      "oneOf": [
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/MemberLifecycleChange"
+            },
+            "status": {
+              "const": "changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "reason_key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason_key"
+              ],
+              "type": "object"
+            },
+            "status": {
+              "const": "skipped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/NodeProblem"
+            },
+            "status": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "data"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NodeMemberLifecycleBatchResult": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/MemberLifecycleAction"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/NodeMemberLifecycleBatchItem"
+          },
+          "type": "array"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        }
+      },
+      "required": [
+        "network_id",
+        "action",
+        "items"
+      ],
+      "type": "object"
+    },
+    "NodeMemberLifecycleBatchTarget": {
+      "properties": {
+        "expected_revision": {
+          "description": "Missing directory revision denotes an unconfirmed target. The node\nrecords a skip without attempting to mutate that target.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_node_id": {
+          "$ref": "#/$defs/NodeId"
+        }
+      },
+      "required": [
+        "target_node_id"
+      ],
+      "type": "object"
+    },
     "NodeMemberRemovalPreviewCommand": {
       "properties": {
         "network_id": {
@@ -10983,6 +11145,15 @@
         },
         "label_key": {
           "type": "string"
+        },
+        "member_lifecycle_batch_limit": {
+          "description": "Capacity of the contextual batch command, absent on older nodes.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "permission": {
           "$ref": "#/$defs/NodePermission"
@@ -13138,6 +13309,22 @@
             },
             "status": {
               "const": "member_lifecycle_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/NodeMemberLifecycleBatchResult"
+            },
+            "status": {
+              "const": "member_lifecycle_batch",
               "type": "string"
             }
           },

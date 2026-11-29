@@ -619,6 +619,7 @@ fn is_network_governance(kind: NodeCommandKind) -> bool {
             | NodeCommandKind::ReviewJoinRequest
             | NodeCommandKind::BatchReviewJoinRequests
             | NodeCommandKind::ChangeMemberLifecycle
+            | NodeCommandKind::ChangeMemberLifecycleBatch
             | NodeCommandKind::CreateInvitation
             | NodeCommandKind::RevokeInvitation
             | NodeCommandKind::SetNetworkRole
@@ -852,6 +853,7 @@ fn required_permission(kind: NodeCommandKind) -> NodePermission {
         | NodeCommandKind::ReviewJoinRequest
         | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::ChangeMemberLifecycle
+        | NodeCommandKind::ChangeMemberLifecycleBatch
         | NodeCommandKind::WithdrawJoinRequest
         | NodeCommandKind::ResubmitJoinRequest
         | NodeCommandKind::CreateInvitation
@@ -1008,6 +1010,7 @@ fn policy_target_kind(kind: NodeCommandKind) -> (PolicyAction, ResourceKind) {
         NodeCommandKind::ReviewJoinRequest
         | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::ChangeMemberLifecycle
+        | NodeCommandKind::ChangeMemberLifecycleBatch
         | NodeCommandKind::WithdrawJoinRequest
         | NodeCommandKind::ResubmitJoinRequest => (PolicyAction::Update, ResourceKind::Membership),
         NodeCommandKind::LeaveNetwork => (PolicyAction::Remove, ResourceKind::Membership),
@@ -1125,6 +1128,9 @@ fn command_network_targets(command: &NodeCommand) -> NetworkTargets {
         }
         NodeCommand::ChangeMemberLifecycle(command) => {
             NetworkTargets::Named(vec![command.network_id.clone()])
+        }
+        NodeCommand::ChangeMemberLifecycleBatch(command) => {
+            NetworkTargets::Named(vec![command.network_id.to_string()])
         }
         NodeCommand::SubmitJoinRequest(command) => {
             NetworkTargets::Named(vec![command.network_id.clone()])
@@ -1475,6 +1481,47 @@ mod tests {
                 ResourceKind::Membership,
             )],
         )
+    }
+
+    #[test]
+    fn lifecycle_batch_preserves_network_role_reauthentication_and_freeze_gates() {
+        use crate::node::{NodeChangeMemberLifecycleBatchCommand, NodeMemberLifecycleBatchTarget};
+        use fuckipv6_common::domain::MemberLifecycleAction;
+
+        let network_id = network_id("home");
+        let command =
+            NodeCommand::ChangeMemberLifecycleBatch(NodeChangeMemberLifecycleBatchCommand {
+                network_id: network_id.clone(),
+                action: MemberLifecycleAction::Remove,
+                targets: vec![NodeMemberLifecycleBatchTarget {
+                    target_node_id: actor(),
+                    expected_revision: Some(1),
+                }],
+                reason: None,
+            });
+        let make_context = |role| {
+            let (local, network) = membership_policies(PolicyAction::Update);
+            owner_scoped_context(role, local, network)
+        };
+        let mut owner = make_context(NetworkRole::Owner);
+        authorize_command(&owner, &command).expect("authorized network owner");
+        assert!(authorize_command(&make_context(NetworkRole::Member), &command).is_err());
+        assert!(authorize_command(
+            &NodeCommandContext::local_owner(actor(), "unscoped"),
+            &command
+        )
+        .is_err());
+        owner.recent_reauthentication = false;
+        assert_eq!(
+            authorize_command(&owner, &command).unwrap_err().code,
+            PermissionDenialCode::RecentAuthenticationRequired.as_str()
+        );
+        owner.recent_reauthentication = true;
+        owner.governance_frozen_networks.insert(network_id);
+        assert_eq!(
+            authorize_command(&owner, &command).unwrap_err().code,
+            PermissionDenialCode::CoordinatorGovernanceFrozen.as_str()
+        );
     }
 
     fn review_join_request() -> NodeCommand {

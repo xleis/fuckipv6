@@ -458,6 +458,17 @@ mod tests {
                 expected_revision: 2,
                 reason: Some("Remove a compromised member identity.".into()),
             }),
+            NodeCommand::ChangeMemberLifecycleBatch(
+                crate::node::command::NodeChangeMemberLifecycleBatchCommand {
+                    network_id: NetworkId::from_public_key(b"join-request-network"),
+                    action: MemberLifecycleAction::Invite,
+                    targets: vec![crate::node::command::NodeMemberLifecycleBatchTarget {
+                        target_node_id: NodeId::from_public_key(b"member-lifecycle-target"),
+                        expected_revision: Some(2),
+                    }],
+                    reason: None,
+                },
+            ),
             NodeCommand::ReviewJoinRequest(crate::node::command::NodeReviewJoinRequestCommand {
                 network_id: fuckipv6_common::domain::NetworkId::from_public_key(
                     b"join-request-network",

@@ -1376,6 +1376,7 @@ fn status_for_command_result(result: &NodeCommandResult) -> StatusCode {
         | NodeCommandOutcome::AdminRecoveries(_)
         | NodeCommandOutcome::MemberRemovalPreview(_)
         | NodeCommandOutcome::MemberLifecycleChanged(_)
+        | NodeCommandOutcome::MemberLifecycleBatch(_)
         | NodeCommandOutcome::Completed { .. } => StatusCode::OK,
     }
 }
@@ -1451,6 +1452,7 @@ fn operation_kind(command: &NodeCommand) -> OperationKind {
         | NodeCommand::ReviewJoinRequest(_)
         | NodeCommand::BatchReviewJoinRequests(_)
         | NodeCommand::ChangeMemberLifecycle(_)
+        | NodeCommand::ChangeMemberLifecycleBatch(_)
         | NodeCommand::WithdrawJoinRequest(_)
         | NodeCommand::ResubmitJoinRequest(_)
         | NodeCommand::CreateInvitation(_)
@@ -1542,6 +1544,9 @@ fn operation_target(command: &NodeCommand, local_node_id: &NodeId) -> DomainObje
         NodeCommand::ListNetworkMembers(command) => network_target(&command.network_id),
         NodeCommand::PreviewMemberRemoval(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycle(command) => network_target(&command.network_id),
+        NodeCommand::ChangeMemberLifecycleBatch(command) => {
+            network_target(command.network_id.as_str())
+        }
         NodeCommand::SubmitJoinRequest(command) => network_target(&command.network_id),
         NodeCommand::ReviewJoinRequest(command) => network_target(&command.network_id),
         NodeCommand::BatchReviewJoinRequests(command) => network_target(&command.network_id),

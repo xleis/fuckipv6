@@ -2,7 +2,7 @@
 // Regenerate with scripts/generate-contracts.sh.
 
 export const NODE_CONTRACT_SCHEMA_VERSION = 1 as const;
-export const NODE_COMMAND_KINDS = ["acknowledge_membership_policy", "apply_configuration", "apply_policy", "apply_traffic_policy", "ban_client", "batch_review_join_requests", "change_member_lifecycle", "cleanup_node_residuals", "create_invitation", "create_network", "execute_admin_recovery", "get_admin_recovery_status", "get_blacklist", "get_configuration", "get_configuration_history", "get_coordinator_candidates", "get_invitation_status", "get_network_allocation", "get_node_diagnostics", "get_policy", "get_policy_history", "get_snapshot", "get_traffic_policy", "get_traffic_policy_history", "get_ui_manifest", "join_network", "leave_network", "list_admin_recoveries", "list_invitations", "list_join_requests", "list_network_members", "preview_configuration", "preview_invitation", "preview_join_network", "preview_member_removal", "preview_network_profile", "preview_policy", "preview_policy_rollback", "preview_traffic_policy", "preview_traffic_policy_rollback", "probe_peer", "publish_coordinator_candidate_declaration", "publish_network_discovery", "rebuild_tun", "redeem_invitation", "refresh_discovery_index", "restart_networks", "restart_node", "resubmit_join_request", "retry_discovery_index", "review_join_request", "revoke_admin_recovery", "revoke_invitation", "rollback_configuration", "rollback_policy", "rollback_traffic_policy", "rotate_node_identity", "set_local_exit_capability", "set_network_role", "set_node_display_name", "shutdown", "start_networks", "start_node", "stop_networks", "stop_node", "submit_admin_recovery", "submit_join_request", "test_policy", "test_traffic_policy", "unban_client", "unpublish_network_discovery", "update_coordinator_candidates", "update_network_allocation", "update_network_discovery", "update_network_profile", "update_routing", "withdraw_join_request"] as const;
+export const NODE_COMMAND_KINDS = ["acknowledge_membership_policy", "apply_configuration", "apply_policy", "apply_traffic_policy", "ban_client", "batch_review_join_requests", "change_member_lifecycle", "change_member_lifecycle_batch", "cleanup_node_residuals", "create_invitation", "create_network", "execute_admin_recovery", "get_admin_recovery_status", "get_blacklist", "get_configuration", "get_configuration_history", "get_coordinator_candidates", "get_invitation_status", "get_network_allocation", "get_node_diagnostics", "get_policy", "get_policy_history", "get_snapshot", "get_traffic_policy", "get_traffic_policy_history", "get_ui_manifest", "join_network", "leave_network", "list_admin_recoveries", "list_invitations", "list_join_requests", "list_network_members", "preview_configuration", "preview_invitation", "preview_join_network", "preview_member_removal", "preview_network_profile", "preview_policy", "preview_policy_rollback", "preview_traffic_policy", "preview_traffic_policy_rollback", "probe_peer", "publish_coordinator_candidate_declaration", "publish_network_discovery", "rebuild_tun", "redeem_invitation", "refresh_discovery_index", "restart_networks", "restart_node", "resubmit_join_request", "retry_discovery_index", "review_join_request", "revoke_admin_recovery", "revoke_invitation", "rollback_configuration", "rollback_policy", "rollback_traffic_policy", "rotate_node_identity", "set_local_exit_capability", "set_network_role", "set_node_display_name", "shutdown", "start_networks", "start_node", "stop_networks", "stop_node", "submit_admin_recovery", "submit_join_request", "test_policy", "test_traffic_policy", "unban_client", "unpublish_network_discovery", "update_coordinator_candidates", "update_network_allocation", "update_network_discovery", "update_network_profile", "update_routing", "withdraw_join_request"] as const;
 export type NodeCommandKindWire = (typeof NODE_COMMAND_KINDS)[number];
 export const NODE_MANIFEST_ACTION_COMMAND_KINDS = ["acknowledge_membership_policy", "apply_configuration", "apply_policy", "apply_traffic_policy", "ban_client", "batch_review_join_requests", "change_member_lifecycle", "cleanup_node_residuals", "create_invitation", "create_network", "execute_admin_recovery", "get_admin_recovery_status", "get_blacklist", "get_configuration", "get_configuration_history", "get_coordinator_candidates", "get_invitation_status", "get_network_allocation", "get_node_diagnostics", "get_policy", "get_policy_history", "get_snapshot", "get_traffic_policy", "get_traffic_policy_history", "join_network", "leave_network", "list_admin_recoveries", "list_invitations", "list_join_requests", "list_network_members", "preview_configuration", "preview_invitation", "preview_join_network", "preview_member_removal", "preview_network_profile", "preview_policy", "preview_policy_rollback", "preview_traffic_policy", "preview_traffic_policy_rollback", "probe_peer", "publish_coordinator_candidate_declaration", "publish_network_discovery", "rebuild_tun", "redeem_invitation", "refresh_discovery_index", "restart_networks", "restart_node", "resubmit_join_request", "retry_discovery_index", "review_join_request", "revoke_admin_recovery", "revoke_invitation", "rollback_configuration", "rollback_policy", "rollback_traffic_policy", "rotate_node_identity", "set_local_exit_capability", "set_network_role", "set_node_display_name", "shutdown", "start_networks", "start_node", "stop_networks", "stop_node", "submit_admin_recovery", "submit_join_request", "test_policy", "test_traffic_policy", "unban_client", "unpublish_network_discovery", "update_coordinator_candidates", "update_network_allocation", "update_network_discovery", "update_network_profile", "update_routing", "withdraw_join_request"] as const;
 export type NodeManifestActionCommandKind =
@@ -1303,6 +1303,13 @@ export type NodeCapabilitySnapshot = {
   "state": CapabilityState;
 };
 
+export type NodeChangeMemberLifecycleBatchCommand = {
+  "action": MemberLifecycleAction;
+  "network_id": NetworkId;
+  "reason"?: string | null;
+  "targets": Array<NodeMemberLifecycleBatchTarget>;
+};
+
 export type NodeChangeMemberLifecycleCommand = {
   "action": MemberLifecycleAction;
   "expected_revision": number;
@@ -1407,6 +1414,9 @@ export type NodeCommand = {
 } | {
   "command": "change_member_lifecycle";
   "payload": NodeChangeMemberLifecycleCommand;
+} | {
+  "command": "change_member_lifecycle_batch";
+  "payload": NodeChangeMemberLifecycleBatchCommand;
 } | {
   "command": "review_join_request";
   "payload": NodeReviewJoinRequestCommand;
@@ -1633,6 +1643,9 @@ export type NodeCommandOutcome = {
 } | {
   "data": MemberLifecycleChange;
   "status": "member_lifecycle_changed";
+} | {
+  "data": NodeMemberLifecycleBatchResult;
+  "status": "member_lifecycle_batch";
 } | {
   "data": NodeJoinRequestReviewAck;
   "status": "join_requests_reviewed";
@@ -2168,6 +2181,35 @@ export type NodeManifestResponse = {
   "schema_version": number;
 };
 
+export type NodeMemberLifecycleBatchItem = {
+  "outcome": NodeMemberLifecycleBatchOutcome;
+  "target_node_id": NodeId;
+};
+
+export type NodeMemberLifecycleBatchOutcome = {
+  "data": MemberLifecycleChange;
+  "status": "changed";
+} | {
+  "data": {
+  "reason_key": string;
+};
+  "status": "skipped";
+} | {
+  "data": NodeProblem;
+  "status": "failed";
+};
+
+export type NodeMemberLifecycleBatchResult = {
+  "action": MemberLifecycleAction;
+  "items": Array<NodeMemberLifecycleBatchItem>;
+  "network_id": NetworkId;
+};
+
+export type NodeMemberLifecycleBatchTarget = {
+  "expected_revision"?: number | null;
+  "target_node_id": NodeId;
+};
+
 export type NodeMemberRemovalPreviewCommand = {
   "network_id": string;
   "target_node_id": string;
@@ -2672,6 +2714,7 @@ export type NodeUiAction = {
   "group_label_key": string;
   "id": string;
   "label_key": string;
+  "member_lifecycle_batch_limit"?: number | null;
   "permission": NodePermission;
 };
 
@@ -3078,6 +3121,9 @@ export type ProjectedNodeCommandOutcome = {
 } | {
   "data": MemberLifecycleChange;
   "status": "member_lifecycle_changed";
+} | {
+  "data": NodeMemberLifecycleBatchResult;
+  "status": "member_lifecycle_batch";
 } | {
   "data": NodeJoinRequestReviewAck;
   "status": "join_requests_reviewed";

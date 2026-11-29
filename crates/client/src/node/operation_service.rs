@@ -1,9 +1,9 @@
 //! Authoritative node operation lifecycle owned by the node process.
 //!
 //! Adapters submit commands here, but never own idempotency or operation state.
-//! The registry is persisted before any side effect is dispatched. Results are
-//! intentionally not persisted because command results can contain sensitive
-//! one-time material such as invitation tickets.
+//! The registry is persisted before any side effect is dispatched. Only typed
+//! membership batch receipts are durable; other outcomes can carry one-time
+//! material such as invitation tickets.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -29,7 +29,8 @@ use crate::local_ipc::{self, IpcRole, LocalEndpoint, LocalError};
 use crate::node::{
     NodeCommand, NodeCommandBus, NodeCommandBusError, NodeCommandContext, NodeCommandOutcome,
     NodeCommandRequest, NodeCommandResult, NodeErrorCategory, NodeEventBus, NodeEventKind,
-    NodeProblem, NodeProblemCode, NodeSnapshot, NodeStateStore,
+    NodeMemberLifecycleBatchOutcome, NodeMemberLifecycleBatchResult, NodeProblem, NodeProblemCode,
+    NodeSnapshot, NodeStateStore,
 };
 
 const STORE_FILE: &str = "operations.json";
@@ -37,8 +38,7 @@ const INTERRUPTED_ERROR_CODE: &str = "operation.interrupted";
 const INTERRUPTED_MESSAGE_KEY: &str = "error.operation_interrupted";
 const CANCEL_NOT_SUPPORTED: &str = "operation.cancel.not_supported";
 
-/// Transport projection of the shared operation state machine. A result is
-/// available only while the node process that executed the operation is alive.
+/// Transport projection of the shared operation state machine.
 #[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeOperationSnapshot {
     #[serde(flatten)]
@@ -135,6 +135,27 @@ struct OperationRegistry {
     /// as invitation tickets must never be copied into durable state.
     #[serde(skip)]
     results: BTreeMap<String, NodeCommandResult>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    membership_receipts: BTreeMap<String, MembershipBatchReceipt>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct MembershipBatchReceipt {
+    request_id: u64,
+    batch: NodeMemberLifecycleBatchResult,
+}
+
+impl OperationRegistry {
+    fn result(&self, id: &str) -> Option<NodeCommandResult> {
+        self.results.get(id).cloned().or_else(|| {
+            self.membership_receipts.get(id).map(|receipt| {
+                NodeCommandResult::completed(
+                    receipt.request_id,
+                    NodeCommandOutcome::MemberLifecycleBatch(Box::new(receipt.batch.clone())),
+                )
+            })
+        })
+    }
 }
 
 impl OperationService {
@@ -312,7 +333,7 @@ impl OperationService {
                         .get(operation_id.as_str())
                         .map(|operation| NodeOperationSnapshot {
                             operation: operation.clone(),
-                            result: current.results.get(operation_id.as_str()).cloned(),
+                            result: current.result(operation_id.as_str()),
                         })
                         .ok_or_else(|| {
                             OperationSubmitError::Internal(
@@ -408,7 +429,7 @@ impl OperationService {
             }
             NodeOperationSnapshot {
                 operation: operation.clone(),
-                result: registry.results.get(operation_id).cloned(),
+                result: registry.result(operation_id),
             }
         };
 
@@ -439,7 +460,7 @@ impl OperationService {
             .get(operation_id)
             .map(|operation| NodeOperationSnapshot {
                 operation: operation.clone(),
-                result: registry.results.get(operation_id).cloned(),
+                result: registry.result(operation_id),
             })
     }
 
@@ -480,32 +501,7 @@ impl OperationService {
         match command_result {
             Ok(result) => {
                 let result = result_for_control_client(result);
-                let finished = match result.outcome.clone() {
-                    NodeCommandOutcome::Rejected(problem)
-                        if problem.code == NodeProblemCode::Cancelled =>
-                    {
-                        self.finish_cancelled(&operation_id, problem)
-                    }
-                    NodeCommandOutcome::Rejected(problem)
-                        if problem.code == NodeProblemCode::TimedOut =>
-                    {
-                        self.finish_failed(&operation_id, problem, true)
-                    }
-                    NodeCommandOutcome::Rejected(problem) => {
-                        self.finish_failed(&operation_id, problem, false)
-                    }
-                    _ => self.finish_succeeded(&operation_id),
-                };
-                if finished {
-                    self.remember_result(&operation_id, result);
-                    // The terminal transition is published before the
-                    // ephemeral result is attached. Publish once more so
-                    // event-driven clients do not retain a terminal snapshot
-                    // with a permanently missing result.
-                    if let Some(snapshot) = self.lookup(operation_id.as_str()) {
-                        self.publish(&snapshot.operation);
-                    }
-                }
+                self.finish_result(&operation_id, result);
             }
             Err(error) => {
                 let (code, retryable) = match error {
@@ -534,12 +530,6 @@ impl OperationService {
         self.mutate_and_publish(id, |operation| operation.progress(stage, unix_time_ms()))
     }
 
-    fn finish_succeeded(&self, id: &OperationId) -> bool {
-        self.mutate_and_publish(id, |operation| {
-            operation.transition(OperationState::Succeeded, "succeeded", unix_time_ms())
-        })
-    }
-
     fn finish_failed(&self, id: &OperationId, problem: NodeProblem, timed_out: bool) -> bool {
         self.mutate_and_publish(id, |operation| {
             let error = operation_error_for_problem(&problem, &operation.target);
@@ -547,16 +537,58 @@ impl OperationService {
         })
     }
 
-    fn finish_cancelled(&self, id: &OperationId, problem: NodeProblem) -> bool {
-        self.mutate_and_publish(id, |operation| {
-            let error = operation_error_for_problem(&problem, &operation.target);
-            operation.finish_cancelled(Some(error), unix_time_ms())
-        })
-    }
-
     fn mutate_and_publish(
         &self,
         id: &OperationId,
+        mutate: impl FnOnce(&mut Operation) -> Result<(), fuckipv6_common::domain::DomainError>,
+    ) -> bool {
+        self.commit_transition(id, None, mutate)
+    }
+
+    fn finish_result(&self, id: &OperationId, result: NodeCommandResult) -> bool {
+        let outcome = result.outcome.clone();
+        self.commit_transition(id, Some(result), |operation| {
+            let now = unix_time_ms();
+            match outcome {
+                NodeCommandOutcome::Rejected(problem) => {
+                    let error = operation_error_for_problem(&problem, &operation.target);
+                    if problem.code == NodeProblemCode::Cancelled {
+                        operation.finish_cancelled(Some(error), now)
+                    } else {
+                        operation.fail(error, problem.code == NodeProblemCode::TimedOut, now)
+                    }
+                }
+                NodeCommandOutcome::MemberLifecycleBatch(batch) if !batch.all_changed() => {
+                    let error = OperationError {
+                        code: "membership.batch.incomplete".into(),
+                        message_key: "topology.batch.result.summary".into(),
+                        params: batch.summary_params(),
+                        object: Some(operation.target.clone()),
+                        retryable: false,
+                        recovery: None,
+                        partial_changes: batch
+                            .items
+                            .iter()
+                            .filter_map(|item| {
+                                matches!(item.outcome, NodeMemberLifecycleBatchOutcome::Changed(_))
+                                    .then(|| DomainObjectRef {
+                                        kind: ObjectKind::Node,
+                                        id: item.target_node_id.to_string(),
+                                    })
+                            })
+                            .collect(),
+                    };
+                    operation.fail(error, false, now)
+                }
+                _ => operation.transition(OperationState::Succeeded, "succeeded", now),
+            }
+        })
+    }
+
+    fn commit_transition(
+        &self,
+        id: &OperationId,
+        result: Option<NodeCommandResult>,
         mutate: impl FnOnce(&mut Operation) -> Result<(), fuckipv6_common::domain::DomainError>,
     ) -> bool {
         let changed = {
@@ -574,6 +606,22 @@ impl OperationService {
                 }
                 operation.clone()
             };
+            if let Some(result) = result {
+                match result.outcome {
+                    NodeCommandOutcome::MemberLifecycleBatch(batch) => {
+                        next.membership_receipts.insert(
+                            id.to_string(),
+                            MembershipBatchReceipt {
+                                request_id: result.request_id,
+                                batch: *batch,
+                            },
+                        );
+                    }
+                    _ => {
+                        next.results.insert(id.to_string(), result);
+                    }
+                }
+            }
             if let Err(error) = self.persist_candidate(&next) {
                 tracing::error!(%error, operation_id = id.as_str(), "operation 状态持久化失败");
                 return false;
@@ -589,14 +637,6 @@ impl OperationService {
         }
         self.publish(&changed);
         true
-    }
-
-    fn remember_result(&self, id: &OperationId, result: NodeCommandResult) {
-        self.registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .results
-            .insert(id.as_str().to_owned(), result);
     }
 
     fn publish(&self, operation: &Operation) {
@@ -741,6 +781,7 @@ pub(crate) fn operation_kind(command: &NodeCommand) -> OperationKind {
         | NodeCommand::ReviewJoinRequest(_)
         | NodeCommand::BatchReviewJoinRequests(_)
         | NodeCommand::ChangeMemberLifecycle(_)
+        | NodeCommand::ChangeMemberLifecycleBatch(_)
         | NodeCommand::WithdrawJoinRequest(_)
         | NodeCommand::ResubmitJoinRequest(_)
         | NodeCommand::CreateInvitation(_)
@@ -828,6 +869,9 @@ pub(crate) fn operation_target(command: &NodeCommand, local_node_id: &NodeId) ->
         NodeCommand::ListNetworkMembers(command) => network_target(&command.network_id),
         NodeCommand::PreviewMemberRemoval(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycle(command) => network_target(&command.network_id),
+        NodeCommand::ChangeMemberLifecycleBatch(command) => {
+            network_target(command.network_id.as_str())
+        }
         NodeCommand::SubmitJoinRequest(command) => network_target(&command.network_id),
         NodeCommand::ReviewJoinRequest(command) => network_target(&command.network_id),
         NodeCommand::BatchReviewJoinRequests(command) => network_target(&command.network_id),
@@ -990,6 +1034,15 @@ pub(crate) fn result_for_control_client(mut result: NodeCommandResult) -> NodeCo
         NodeCommandOutcome::Rejected(problem) => {
             *problem = sanitize_problem_for_client(problem.clone());
         }
+        NodeCommandOutcome::MemberLifecycleBatch(batch) => {
+            for item in &mut batch.items {
+                if let NodeMemberLifecycleBatchOutcome::Failed(problem) = &mut item.outcome {
+                    **problem = NodeProblem::new(problem.code, "成员治理失败")
+                        .with_message_key(problem.message_key.clone())
+                        .retryable(problem.retryable);
+                }
+            }
+        }
         _ => {}
     }
     result
@@ -1049,6 +1102,26 @@ fn validate_registry(registry: &OperationRegistry) -> Result<()> {
             bail!("operation registry key does not match operation id");
         }
         operation.validate()?;
+    }
+    for (id, receipt) in &registry.membership_receipts {
+        let operation = registry
+            .records
+            .get(id)
+            .context("membership receipt is missing its operation")?;
+        let expected_state = if receipt.batch.all_changed() {
+            OperationState::Succeeded
+        } else {
+            OperationState::Failed
+        };
+        if receipt.request_id == 0
+            || operation.kind != OperationKind::NetworkApply
+            || operation.state != expected_state
+            || operation.target.kind != ObjectKind::Network
+            || operation.target.id != receipt.batch.network_id.as_str()
+            || !receipt.batch.valid_items()
+        {
+            bail!("invalid membership receipt");
+        }
     }
     Ok(())
 }
@@ -1158,11 +1231,19 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::node::command::NodeMemberLifecycleBatchItem;
     use crate::node::{
-        NodeCommandFuture, NodeCommandHandler, NodeCommandRequest, NodeCommandResult,
-        NodeCreateNetworkCommand, NodeCreatedNetwork, NodeNetworkCreationNextStep,
+        NetworkCommandScope, NodeChangeMemberLifecycleBatchCommand, NodeCommandFuture,
+        NodeCommandHandler, NodeCommandRequest, NodeCommandResult, NodeCreateNetworkCommand,
+        NodeCreatedNetwork, NodeMemberLifecycleBatchTarget, NodeNetworkCreationNextStep,
     };
-    use fuckipv6_common::domain::MembershipRole;
+    use crate::owner_security::audit::OwnerSecurityAudit;
+    use fuckipv6_common::domain::{
+        AuditExportFilter, AuditId, AuditOutcome, MemberLifecycleAction, MemberLifecycleChange,
+        MemberLifecycleStatus, MembershipRole, MembershipState, NetworkId, NetworkRole,
+        PermissionCondition, PermissionEffect, PermissionRule, PolicyAction, ResourceKind,
+        SecurityRuleId, SubjectSelector,
+    };
 
     #[derive(Clone)]
     struct TestHandler {
@@ -1234,6 +1315,64 @@ mod tests {
                             invitation_ticket,
                         }),
                     ),
+                    NodeCommand::ChangeMemberLifecycleBatch(command) => {
+                        let items = command
+                            .targets
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, target)| {
+                                let outcome = match target.expected_revision {
+                                    None => NodeMemberLifecycleBatchOutcome::Skipped {
+                                        reason_key: "topology.batch.skip.not_confirmed".into(),
+                                    },
+                                    Some(revision) if index == 0 => {
+                                        NodeMemberLifecycleBatchOutcome::Changed(Box::new(
+                                            MemberLifecycleChange {
+                                                network_id: command.network_id.clone(),
+                                                target_node_id: target.target_node_id.clone(),
+                                                action: command.action,
+                                                status: MemberLifecycleStatus::Invited,
+                                                revision: revision + 1,
+                                                access_epoch: 2,
+                                                operation_id: OperationId::from_public_key(
+                                                    b"coordinator-operation",
+                                                ),
+                                                audit_id: AuditId::from_public_key(
+                                                    b"coordinator-audit",
+                                                ),
+                                                idempotent: false,
+                                                access_revoked: false,
+                                                requires_reauthentication: false,
+                                                requires_reapproval: true,
+                                            },
+                                        ))
+                                    }
+                                    Some(_) => NodeMemberLifecycleBatchOutcome::Failed(Box::new(
+                                        NodeProblem::new(
+                                            NodeProblemCode::Conflict,
+                                            invitation_ticket.clone(),
+                                        )
+                                        .with_message_key("member_lifecycle.error.stale_revision")
+                                        .with_param("internal", invitation_ticket.clone()),
+                                    )),
+                                };
+                                NodeMemberLifecycleBatchItem {
+                                    target_node_id: target.target_node_id,
+                                    outcome,
+                                }
+                            })
+                            .collect();
+                        NodeCommandResult::completed(
+                            request_id,
+                            NodeCommandOutcome::MemberLifecycleBatch(Box::new(
+                                NodeMemberLifecycleBatchResult {
+                                    network_id: command.network_id,
+                                    action: command.action,
+                                    items,
+                                },
+                            )),
+                        )
+                    }
                     _ => NodeCommandResult::completed(
                         request_id,
                         NodeCommandOutcome::Completed {
@@ -1283,13 +1422,20 @@ mod tests {
         let events = NodeEventBus::new(64);
         let state = NodeStateStore::with_events(events.clone());
         let write_count = Arc::new(AtomicUsize::new(0));
-        let commands = NodeCommandBus::spawn(
+        let ledger = OwnerSecurityAudit::new(
+            store_path.parent().unwrap(),
+            NodeId::from_public_key(b"operation-test-ledger"),
+        )
+        .expect("audit ledger fixture");
+        let commands = NodeCommandBus::spawn_with_state_and_durable_audit(
             Arc::new(TestHandler {
                 write_count: write_count.clone(),
                 invitation_ticket: invitation_ticket.into(),
             }),
             events.clone(),
             8,
+            state.clone(),
+            Arc::new(ledger),
         );
         let service =
             OperationService::with_store_path(commands, state.clone(), events, store_path)
@@ -1575,6 +1721,129 @@ mod tests {
         let terminal = wait_for_terminal(&service, first.operation.operation_id.as_str()).await;
         assert_eq!(terminal.operation.state, OperationState::Succeeded);
         assert_eq!(write_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn membership_batch_receipt_survives_restart_and_matches_durable_audit() {
+        let directory = TestDirectory::new("membership-batch");
+        let store_path = directory.path.join(STORE_FILE);
+        let secret = "test-secret-failure-details";
+        let (service, state, writes) = service_fixture(store_path.clone(), secret);
+        let network_id = NetworkId::from_public_key(b"batch-network");
+        let allow = |id: &[u8]| PermissionRule {
+            rule_id: SecurityRuleId::from_public_key(id),
+            effect: PermissionEffect::Allow,
+            subjects: vec![SubjectSelector::AnyMember],
+            resources: vec![ResourceKind::Membership],
+            actions: vec![PolicyAction::Update],
+            conditions: vec![PermissionCondition::MembershipActive],
+        };
+        let context = context(&state)
+            .await
+            .with_local_policy(vec![allow(b"batch-local")])
+            .with_network_scopes([(
+                network_id.to_string(),
+                NetworkCommandScope::new(
+                    network_id.clone(),
+                    NetworkRole::Owner,
+                    MembershipState::Active,
+                    vec![allow(b"batch-network")],
+                ),
+            )]);
+        let key = IdempotencyKey::from_public_key(b"membership-batch-submit");
+        let request = NodeCommandRequest::new(
+            32,
+            NodeCommand::ChangeMemberLifecycleBatch(NodeChangeMemberLifecycleBatchCommand {
+                network_id,
+                action: MemberLifecycleAction::Invite,
+                reason: Some(secret.into()),
+                targets: [Some(3), None, Some(5)]
+                    .into_iter()
+                    .enumerate()
+                    .map(
+                        |(index, expected_revision)| NodeMemberLifecycleBatchTarget {
+                            target_node_id: NodeId::from_public_key(&[index as u8]),
+                            expected_revision,
+                        },
+                    )
+                    .collect(),
+            }),
+        );
+        let (submitted, _) = service
+            .submit(context.clone(), request.clone(), key.clone())
+            .await
+            .unwrap();
+        let terminal = wait_for_terminal(&service, submitted.diagnostic_id()).await;
+        assert_eq!(
+            terminal.operation.state,
+            OperationState::Failed,
+            "{terminal:?}"
+        );
+        assert_eq!(
+            terminal
+                .operation
+                .error
+                .as_ref()
+                .unwrap()
+                .partial_changes
+                .len(),
+            1,
+            "{terminal:?}"
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+        let outcome = &terminal.result.as_ref().unwrap().outcome;
+        let NodeCommandOutcome::MemberLifecycleBatch(batch) = outcome else {
+            panic!("batch receipt missing: {outcome:?}")
+        };
+        assert_eq!(
+            batch.summary_params().values().collect::<Vec<_>>(),
+            vec!["1", "1", "1"]
+        );
+        let records = service
+            .commands
+            .durable_audit()
+            .unwrap()
+            .export(&AuditExportFilter::default())
+            .unwrap()
+            .records;
+        assert_eq!(records.len(), 1);
+        let entry = &records[0].entry;
+        assert_eq!(
+            entry.operation_id,
+            Some(terminal.operation.operation_id.clone())
+        );
+        assert_eq!(entry.outcome, AuditOutcome::Failed);
+        assert!(entry.details["batch_item_00"]
+            .contains(AuditId::from_public_key(b"coordinator-audit").as_str()));
+        assert!(entry.details["batch_item_01"].contains("skipped"));
+        assert!(entry.details["batch_item_02"].contains("failed"));
+        let snapshot = state.snapshot().await;
+        assert!(snapshot
+            .recent_activity
+            .iter()
+            .any(|activity| activity.audit_id == entry.audit_id
+                && activity.details["batch_failed"] == "1"));
+        assert!(!serde_json::to_string(entry).unwrap().contains(secret));
+        assert!(!std::fs::read_to_string(&store_path)
+            .unwrap()
+            .contains(secret));
+
+        drop(service);
+        let (reloaded, _, second_writes) = service_fixture(store_path, secret);
+        let (replayed, created) = reloaded
+            .submit(
+                context,
+                NodeCommandRequest {
+                    request_id: 33,
+                    ..request
+                },
+                key,
+            )
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(replayed, terminal);
+        assert_eq!(second_writes.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

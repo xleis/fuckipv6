@@ -1473,6 +1473,12 @@ async function main() {
   let state;
   try {
     const manifest = JSON.parse(await readFile(join(FIXTURE_ROOT, "node-manifest.json"), "utf8"));
+    // This journey exercises the per-member fallback used by older nodes.
+    for (const page of manifest.pages) {
+      for (const action of page.actions) {
+        delete action.member_lifecycle_batch_limit;
+      }
+    }
     const fixture = JSON.parse(
       await readFile(join(FIXTURE_ROOT, "product-visual-snapshot.json"), "utf8"),
     );

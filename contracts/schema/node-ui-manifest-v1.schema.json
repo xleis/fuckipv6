@@ -136,6 +136,15 @@
         "label_key": {
           "type": "string"
         },
+        "member_lifecycle_batch_limit": {
+          "description": "Capacity of the contextual batch command, absent on older nodes.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "permission": {
           "$ref": "#/$defs/NodePermission"
         }

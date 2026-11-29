@@ -1333,6 +1333,7 @@ function AppShell({
       }
       if (
         submission.outcome?.status !== "rejected" &&
+        submission.outcome?.status !== "member_lifecycle_batch" &&
         (!submission.operation || submission.operation.state === "succeeded")
       ) {
         idempotencyKeys.current.delete(fingerprint);

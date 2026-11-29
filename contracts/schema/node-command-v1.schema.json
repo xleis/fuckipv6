@@ -1576,6 +1576,34 @@
       ],
       "type": "object"
     },
+    "NodeChangeMemberLifecycleBatchCommand": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/MemberLifecycleAction"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/NodeMemberLifecycleBatchTarget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "network_id",
+        "action",
+        "targets"
+      ],
+      "type": "object"
+    },
     "NodeChangeMemberLifecycleCommand": {
       "properties": {
         "action": {
@@ -2055,6 +2083,26 @@
         "issued_at_unix_ms",
         "expires_at_unix_ms",
         "network_scope"
+      ],
+      "type": "object"
+    },
+    "NodeMemberLifecycleBatchTarget": {
+      "properties": {
+        "expected_revision": {
+          "description": "Missing directory revision denotes an unconfirmed target. The node\nrecords a skip without attempting to mutate that target.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_node_id": {
+          "$ref": "#/$defs/NodeId"
+        }
+      },
+      "required": [
+        "target_node_id"
       ],
       "type": "object"
     },
@@ -4076,6 +4124,23 @@
         },
         "payload": {
           "$ref": "#/$defs/NodeChangeMemberLifecycleCommand"
+        }
+      },
+      "required": [
+        "command",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Contextual topology operation, advertised by the lifecycle action.",
+      "properties": {
+        "command": {
+          "const": "change_member_lifecycle_batch",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/NodeChangeMemberLifecycleBatchCommand"
         }
       },
       "required": [

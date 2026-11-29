@@ -805,7 +805,8 @@
             "consequence_key": "confirm.change_member_lifecycle.consequence",
             "destructive": true,
             "recent_authentication_required": true
-          }
+          },
+          "member_lifecycle_batch_limit": 16
         },
         {
           "id": "review_join_request",

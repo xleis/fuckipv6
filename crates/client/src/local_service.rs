@@ -787,6 +787,7 @@ fn command_timeout(command: &crate::node::NodeCommand) -> Duration {
         | NodeCommandKind::ReviewJoinRequest
         | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::ChangeMemberLifecycle
+        | NodeCommandKind::ChangeMemberLifecycleBatch
         | NodeCommandKind::WithdrawJoinRequest
         | NodeCommandKind::ResubmitJoinRequest
         | NodeCommandKind::CreateInvitation

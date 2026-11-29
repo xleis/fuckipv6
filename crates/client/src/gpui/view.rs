@@ -15,9 +15,9 @@ use fuckipv6_common::domain::{
     NetworkMemberDirectory, NetworkMemberGroup, NetworkMemberObservationSource,
     NetworkMemberOnlineState, NetworkMemberStatus, NetworkProfileApplyResult,
     NetworkProfilePreview, NetworkProfileProjections, NetworkProfileWarningCode,
-    NetworkPublicProfileDocument, NetworkVisibility, OperationError, OperationId, OperationState,
-    SymlinkPolicy, TopologyConnectionState, TopologySnapshot, TrafficProtectionState, TransferId,
-    JOIN_REQUEST_MAX_REASON_CHARS,
+    NetworkPublicProfileDocument, NetworkVisibility, NodeId, OperationError, OperationId,
+    OperationState, SymlinkPolicy, TopologyConnectionState, TopologySnapshot,
+    TrafficProtectionState, TransferId, JOIN_REQUEST_MAX_REASON_CHARS,
 };
 #[cfg(test)]
 use fuckipv6_common::domain::{
@@ -85,13 +85,14 @@ use crate::network_discovery::{
 };
 use crate::node::{
     NodeAdminRecoveryStatusCommand, NodeApplyConfigurationCommand,
-    NodeChangeMemberLifecycleCommand, NodeCommand, NodeCommandBus, NodeCommandBusError,
-    NodeCommandContext, NodeCommandKind, NodeCommandOutcome, NodeCommandRequest, NodeCommandResult,
-    NodeControlHealth, NodeDiagnosticCheck, NodeDiagnosticLayer, NodeDiagnosticState,
-    NodeDiagnosticsSnapshot, NodeExecuteAdminRecoveryCommand, NodeJoinRequestListResult,
-    NodeJoinRequestReviewAck, NodeJoinRequestReviewItem, NodeNetworkCreationNextStep,
-    NodeNetworkJoinPreview, NodeNetworkStatus, NodeOperationSnapshot, NodePermission, NodePhase,
-    NodePreviewConfigurationCommand, NodePrimaryStatus, NodeProblem,
+    NodeChangeMemberLifecycleBatchCommand, NodeChangeMemberLifecycleCommand, NodeCommand,
+    NodeCommandBus, NodeCommandBusError, NodeCommandContext, NodeCommandKind, NodeCommandOutcome,
+    NodeCommandRequest, NodeCommandResult, NodeControlHealth, NodeDiagnosticCheck,
+    NodeDiagnosticLayer, NodeDiagnosticState, NodeDiagnosticsSnapshot,
+    NodeExecuteAdminRecoveryCommand, NodeJoinRequestListResult, NodeJoinRequestReviewAck,
+    NodeJoinRequestReviewItem, NodeMemberLifecycleBatchOutcome, NodeMemberLifecycleBatchTarget,
+    NodeNetworkCreationNextStep, NodeNetworkJoinPreview, NodeNetworkStatus, NodeOperationSnapshot,
+    NodePermission, NodePhase, NodePreviewConfigurationCommand, NodePrimaryStatus, NodeProblem,
     NodeRollbackConfigurationCommand, NodeSnapshot, NodeStateStore, NodeUiAction,
     NodeUiBackendStatus, NodeUiField, NodeUiInputKind, NodeUiManifest, NodeUiPage,
     OperationClientError, NODE_UI_ACTION_GROUPS,
@@ -375,7 +376,7 @@ struct PendingTopologyLifecycle {
 
 #[derive(Clone, PartialEq, Eq)]
 struct TopologyReinviteTarget {
-    node_id: String,
+    node_id: NodeId,
     name: String,
     revision: u64,
 }
@@ -1310,7 +1311,7 @@ impl GpuiShell {
                     .contains(member.node_id.as_str())
             })
             .map(|member| TopologyReinviteTarget {
-                node_id: member.node_id.to_string(),
+                node_id: member.node_id.clone(),
                 name: member
                     .display_name
                     .as_deref()
@@ -1362,6 +1363,154 @@ impl GpuiShell {
             return;
         };
         let current = self.topology_reinvite_targets(&network_id);
+        let batch_limit = self
+            .configuration_action("change_member_lifecycle")
+            .and_then(|action| action.member_lifecycle_batch_limit);
+        if let Some(limit) = batch_limit {
+            if preview.len() > limit {
+                self.error = Some(tr(
+                    self.locale,
+                    "topology.batch.limit",
+                    &[("limit", &limit.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+            let request_id = self.next_request_id;
+            self.next_request_id = request_id.saturating_add(1).max(1);
+            let targets: Vec<_> = preview
+                .iter()
+                .map(|target| NodeMemberLifecycleBatchTarget {
+                    target_node_id: target.node_id.clone(),
+                    expected_revision: current
+                        .iter()
+                        .any(|member| {
+                            member.node_id == target.node_id && member.revision == target.revision
+                        })
+                        .then_some(target.revision),
+                })
+                .collect();
+            let request = NodeCommandRequest::new(
+                request_id,
+                NodeCommand::ChangeMemberLifecycleBatch(NodeChangeMemberLifecycleBatchCommand {
+                    network_id: network_id.clone(),
+                    action: MemberLifecycleAction::Invite,
+                    reason: None,
+                    targets: targets.clone(),
+                }),
+            );
+            let context = NodeCommandContext::local_owner_for_snapshot(&self.snapshot, "gpui");
+            let locale = self.locale;
+            self.pending_commands += 1;
+            self.topology_reinvite_results.clear();
+            self.error = None;
+            cx.notify();
+            cx.spawn(async move |weak, cx| {
+                let result = async {
+                    let mut operation = operations
+                        .submit(context, request, new_idempotency_key())
+                        .await
+                        .map_err(|error| match error {
+                            OperationClientError::Invalid(problem) => {
+                                format_operation_problem(locale, &problem)
+                            }
+                            error => error.to_string(),
+                        })?;
+                    let deadline = std::time::Instant::now() + OPERATION_LOOKUP_DEADLINE;
+                    while !operation_state_is_terminal(operation.operation.state) {
+                        if std::time::Instant::now() >= deadline {
+                            return Err(format!(
+                                "{} · {}",
+                                t(locale, "gpui.operation_lookup_timeout"),
+                                operation.diagnostic_id()
+                            ));
+                        }
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(400))
+                            .await;
+                        if let Ok(Some(next)) = operations.lookup(operation.diagnostic_id()).await {
+                            operation = next;
+                        }
+                    }
+                    let failure = operation
+                        .operation
+                        .error
+                        .as_ref()
+                        .map(|error| format_operation_error(locale, error))
+                        .unwrap_or_else(|| {
+                            t(locale, "topology.batch.result.unconfirmed").to_string()
+                        });
+                    match operation.result.map(|result| result.outcome) {
+                        Some(NodeCommandOutcome::MemberLifecycleBatch(batch))
+                            if batch.network_id == network_id
+                                && batch.action == MemberLifecycleAction::Invite
+                                && batch.valid_items()
+                                && batch.items.len() == targets.len()
+                                && targets.iter().all(|target| {
+                                    batch.items.iter().any(|item| {
+                                        item.target_node_id == target.target_node_id
+                                            && match (&item.outcome, target.expected_revision) {
+                                                (
+                                                    NodeMemberLifecycleBatchOutcome::Changed(
+                                                        change,
+                                                    ),
+                                                    Some(revision),
+                                                ) => change.revision > revision,
+                                                (
+                                                    NodeMemberLifecycleBatchOutcome::Skipped {
+                                                        ..
+                                                    },
+                                                    _,
+                                                ) => true,
+                                                (
+                                                    NodeMemberLifecycleBatchOutcome::Failed(_),
+                                                    Some(_),
+                                                ) => true,
+                                                _ => false,
+                                            }
+                                    })
+                                }) =>
+                        {
+                            Ok(batch)
+                        }
+                        _ => Err(failure),
+                    }
+                }
+                .await;
+                let _ = weak.update(cx, |shell, cx| {
+                    shell.pending_commands = shell.pending_commands.saturating_sub(1);
+                    if shell.topology_network_id().as_ref() == Some(&network_id) {
+                        match result {
+                            Ok(batch) => {
+                                shell.topology_reinvite_selection.clear();
+                                shell.topology_reinvite_results = preview
+                                    .into_iter()
+                                    .map(|target| {
+                                        let outcome = batch
+                                            .items
+                                            .iter()
+                                            .find(|item| item.target_node_id == target.node_id)
+                                            .map(|item| &item.outcome);
+                                        let (status_key, detail) =
+                                            topology_batch_item_text(locale, outcome);
+                                        TopologyReinviteResult {
+                                            name: target.name,
+                                            status_key,
+                                            detail,
+                                        }
+                                    })
+                                    .collect();
+                            }
+                            Err(error) => shell.error = Some(error),
+                        }
+                        shell.refresh_topology_directory(cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         let context = NodeCommandContext::local_owner_for_snapshot(&self.snapshot, "gpui");
         let mut request_id = self.next_request_id;
         self.next_request_id = request_id.saturating_add(preview.len() as u64).max(1);
@@ -1388,7 +1537,7 @@ impl GpuiShell {
                     request_id,
                     NodeCommand::ChangeMemberLifecycle(NodeChangeMemberLifecycleCommand {
                         network_id: network_id.to_string(),
-                        target_node_id: target.node_id.clone(),
+                        target_node_id: target.node_id.to_string(),
                         action: MemberLifecycleAction::Invite,
                         role: MembershipRole::Member,
                         expected_revision: target.revision,
@@ -1430,7 +1579,7 @@ impl GpuiShell {
                             match operation.result.map(|result| result.outcome) {
                                 Some(NodeCommandOutcome::MemberLifecycleChanged(change))
                                     if change.network_id == network_id
-                                        && change.target_node_id.as_str() == target.node_id
+                                        && change.target_node_id == target.node_id
                                         && change.action == MemberLifecycleAction::Invite =>
                                 {
                                     Ok(format!(
@@ -2596,6 +2745,22 @@ impl GpuiShell {
                         cx,
                     );
                 }
+            }
+            NodeCommandOutcome::MemberLifecycleBatch(batch) => {
+                self.topology_reinvite_results = batch
+                    .items
+                    .iter()
+                    .map(|item| {
+                        let (status_key, detail) =
+                            topology_batch_item_text(self.locale, Some(&item.outcome));
+                        TopologyReinviteResult {
+                            name: item.target_node_id.to_string(),
+                            status_key,
+                            detail,
+                        }
+                    })
+                    .collect();
+                self.refresh_topology_directory(cx);
             }
             NodeCommandOutcome::JoinRequestsReviewed(result) => {
                 self.apply_join_request_review_ack(&result);
@@ -21096,6 +21261,34 @@ fn operation_state_key(state: OperationState) -> &'static str {
         OperationState::Failed => "operation.state.failed",
         OperationState::Cancelled => "operation.state.cancelled",
         OperationState::TimedOut => "operation.state.timed_out",
+    }
+}
+
+fn topology_batch_item_text(
+    locale: Locale,
+    outcome: Option<&NodeMemberLifecycleBatchOutcome>,
+) -> (&'static str, String) {
+    match outcome {
+        Some(NodeMemberLifecycleBatchOutcome::Changed(change)) => (
+            "topology.batch.result.success",
+            format!(
+                "{}: {}",
+                t(locale, "topology.batch.audit_id"),
+                change.audit_id
+            ),
+        ),
+        Some(NodeMemberLifecycleBatchOutcome::Skipped { reason_key }) => (
+            "topology.batch.result.skipped",
+            t(locale, reason_key).to_string(),
+        ),
+        Some(NodeMemberLifecycleBatchOutcome::Failed(problem)) => (
+            "topology.batch.result.failed",
+            format_operation_problem(locale, problem),
+        ),
+        None => (
+            "topology.batch.result.failed",
+            t(locale, "topology.batch.result.unconfirmed").to_string(),
+        ),
     }
 }
 

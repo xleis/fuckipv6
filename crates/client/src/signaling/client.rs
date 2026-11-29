@@ -19,10 +19,11 @@ use fuckipv6_common::{
 };
 use futures::{SinkExt, StreamExt};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{mpsc, oneshot, watch, Mutex, RwLock};
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, Duration};
+use tokio::time::{sleep, Duration, Instant};
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{protocol::WebSocketConfig, Message},
@@ -59,7 +60,7 @@ fn signaling_websocket_config() -> WebSocketConfig {
 
 /// 信令客户端
 pub struct SignalingClient {
-    tx: mpsc::UnboundedSender<SignalingMessage>,
+    tx: mpsc::UnboundedSender<OutboundMessage>,
     event_rx: Arc<RwLock<mpsc::UnboundedReceiver<SignalingEvent>>>,
     assigned_ip_rx: watch::Receiver<Option<Ipv6Addr>>,
     assigned_virtual_ips_rx: watch::Receiver<Option<VirtualIps>>,
@@ -79,6 +80,38 @@ pub struct SignalingClient {
     coordinator_candidate_gate: Arc<Mutex<()>>,
     admin_recoveries: Arc<AdminRecoveryResponseHub>,
     admin_recovery_gate: Arc<Mutex<()>>,
+}
+
+struct OutboundMessage {
+    message: SignalingMessage,
+    dispatch: Option<Arc<ScopedDispatch>>,
+}
+
+struct ScopedDispatch {
+    deadline: Instant,
+    attempted: AtomicBool,
+}
+
+#[cfg(test)]
+pub(crate) struct TestSignalingReceiver {
+    outbound_rx: mpsc::UnboundedReceiver<OutboundMessage>,
+    join_requests: Arc<JoinRequestResponseHub>,
+}
+
+#[cfg(test)]
+impl TestSignalingReceiver {
+    pub(crate) async fn recv(&mut self) -> Option<SignalingMessage> {
+        while let Some(outbound) = self.outbound_rx.recv().await {
+            if outbound
+                .dispatch
+                .as_ref()
+                .is_none_or(|dispatch| self.join_requests.begin_dispatch(dispatch))
+            {
+                return Some(outbound.message);
+            }
+        }
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +141,8 @@ pub(crate) enum JoinRequestControlError {
     Disconnected,
     #[error("审批控制请求超时")]
     TimedOut,
+    #[error("审批控制请求尚未发送，执行窗口已结束")]
+    DispatchExpired,
     #[error("审批控制请求被拒绝")]
     Rejected(u16),
     #[error("审批控制响应无效")]
@@ -121,6 +156,7 @@ impl JoinRequestControlError {
         match self {
             Self::Disconnected | Self::Unavailable => "join_request.error.unavailable",
             Self::TimedOut => "join_request.error.timeout",
+            Self::DispatchExpired => "topology.batch.skip.deadline",
             Self::Rejected(401) => "join_request.error.unauthorized",
             Self::Rejected(403) => "join_request.error.forbidden",
             Self::Rejected(404) => "join_request.error.not_found",
@@ -147,6 +183,7 @@ enum PendingJoinRequest {
 struct PendingJoinRequestResponse {
     expected: PendingJoinRequest,
     sender: oneshot::Sender<std::result::Result<JoinRequestResponse, JoinRequestControlError>>,
+    dispatch: Option<Arc<ScopedDispatch>>,
 }
 
 #[derive(Default)]
@@ -158,6 +195,7 @@ impl JoinRequestResponseHub {
     fn register(
         &self,
         expected: PendingJoinRequest,
+        dispatch: Option<Arc<ScopedDispatch>>,
     ) -> std::result::Result<
         oneshot::Receiver<std::result::Result<JoinRequestResponse, JoinRequestControlError>>,
         JoinRequestControlError,
@@ -167,11 +205,34 @@ impl JoinRequestResponseHub {
             .pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if pending.is_some() {
+        if pending
+            .as_ref()
+            .is_some_and(|pending| !pending.sender.is_closed())
+        {
             return Err(JoinRequestControlError::Unavailable);
         }
-        *pending = Some(PendingJoinRequestResponse { expected, sender });
+        *pending = Some(PendingJoinRequestResponse {
+            expected,
+            sender,
+            dispatch,
+        });
         Ok(receiver)
+    }
+
+    fn begin_dispatch(&self, dispatch: &Arc<ScopedDispatch>) -> bool {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Instant::now() < dispatch.deadline
+            && pending.as_ref().is_some_and(|pending| {
+                !pending.sender.is_closed()
+                    && pending
+                        .dispatch
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(active, dispatch))
+            })
+            && !dispatch.attempted.swap(true, Ordering::AcqRel)
     }
 
     /// Route an approval response only when it belongs to the active request.
@@ -1341,7 +1402,7 @@ struct ConnectionConfig {
 }
 
 struct ConnectionRuntime<'a> {
-    outbound_rx: &'a mut mpsc::UnboundedReceiver<SignalingMessage>,
+    outbound_rx: &'a mut mpsc::UnboundedReceiver<OutboundMessage>,
     pending_outbound: &'a mut Vec<SignalingMessage>,
     channels: ConnectionChannels<'a>,
     shutdown_rx: &'a mut watch::Receiver<bool>,
@@ -1398,7 +1459,7 @@ impl SignalingClient {
         nat_type: NatType,
         candidate_endpoints: Vec<SocketAddr>,
     ) -> Result<Self> {
-        let (outbound_tx, outbound_rx) = mpsc::unbounded_channel::<SignalingMessage>();
+        let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::unbounded_channel::<SignalingEvent>();
         let (assigned_ip_tx, assigned_ip_rx) = watch::channel(None);
         let (assigned_virtual_ips_tx, assigned_virtual_ips_rx) = watch::channel(None);
@@ -1479,8 +1540,8 @@ impl SignalingClient {
     /// observed on the returned receiver and authoritative responses can be
     /// routed without opening a socket.
     #[cfg(test)]
-    pub(crate) fn test_channel() -> (Self, mpsc::UnboundedReceiver<SignalingMessage>) {
-        let (tx, outbound_rx) = mpsc::unbounded_channel::<SignalingMessage>();
+    pub(crate) fn test_channel() -> (Self, TestSignalingReceiver) {
+        let (tx, outbound_rx) = mpsc::unbounded_channel();
         let (_, event_rx) = mpsc::unbounded_channel::<SignalingEvent>();
         let (_, assigned_ip_rx) = watch::channel(None);
         let (_, assigned_virtual_ips_rx) = watch::channel(None);
@@ -1488,6 +1549,7 @@ impl SignalingClient {
         let (_, relay_endpoints_rx) = watch::channel(Vec::new());
         let (_, known_peers_rx) = watch::channel(Vec::new());
         let (shutdown_tx, _) = watch::channel(false);
+        let join_requests = Arc::new(JoinRequestResponseHub::default());
         (
             Self {
                 tx,
@@ -1500,7 +1562,7 @@ impl SignalingClient {
                 shutdown_tx,
                 reconnect: Arc::new(tokio::sync::Notify::new()),
                 task: StdMutex::new(None),
-                join_requests: Arc::new(JoinRequestResponseHub::default()),
+                join_requests: join_requests.clone(),
                 join_request_gate: Arc::new(Mutex::new(())),
                 invitations: Arc::new(InvitationResponseHub::default()),
                 invitation_gate: Arc::new(Mutex::new(())),
@@ -1511,7 +1573,10 @@ impl SignalingClient {
                 admin_recoveries: Arc::new(AdminRecoveryResponseHub::default()),
                 admin_recovery_gate: Arc::new(Mutex::new(())),
             },
-            outbound_rx,
+            TestSignalingReceiver {
+                outbound_rx,
+                join_requests,
+            },
         )
     }
 
@@ -1523,6 +1588,17 @@ impl SignalingClient {
         message: SignalingMessage,
     ) -> bool {
         self.coordinator_candidates.route(&message)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn route_join_request_test_response(&self, message: &SignalingMessage) -> bool {
+        self.join_requests.route(message)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn disconnect_join_request_test_transport(&self) {
+        self.join_requests
+            .fail_pending(JoinRequestControlError::Disconnected);
     }
 
     /// 获取分配的虚拟IP (IPv6)
@@ -1550,7 +1626,10 @@ impl SignalingClient {
 
     /// 发送消息
     pub fn send(&self, msg: SignalingMessage) -> Result<()> {
-        self.tx.send(msg)?;
+        self.tx.send(OutboundMessage {
+            message: msg,
+            dispatch: None,
+        })?;
         Ok(())
     }
 
@@ -1600,12 +1679,21 @@ impl SignalingClient {
         &self,
         network_id: NetworkId,
     ) -> std::result::Result<NetworkMemberDirectory, JoinRequestControlError> {
+        self.list_network_members_until(network_id, None).await
+    }
+
+    pub(crate) async fn list_network_members_until(
+        &self,
+        network_id: NetworkId,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<NetworkMemberDirectory, JoinRequestControlError> {
         match self
-            .send_join_request_operation(
+            .send_join_request_operation_until(
                 SignalingMessage::MemberDirectoryList {
                     network_id: network_id.clone(),
                 },
                 PendingJoinRequest::MemberDirectory(network_id),
+                deadline,
             )
             .await?
         {
@@ -1660,12 +1748,21 @@ impl SignalingClient {
         &self,
         request: MemberRemovalPreviewRequest,
     ) -> std::result::Result<MemberRemovalPreview, JoinRequestControlError> {
+        self.preview_member_removal_until(request, None).await
+    }
+
+    pub(crate) async fn preview_member_removal_until(
+        &self,
+        request: MemberRemovalPreviewRequest,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<MemberRemovalPreview, JoinRequestControlError> {
         match self
-            .send_join_request_operation(
+            .send_join_request_operation_until(
                 SignalingMessage::MemberRemovalPreview {
                     request: request.clone(),
                 },
                 PendingJoinRequest::RemovalPreview(request),
+                deadline,
             )
             .await?
         {
@@ -1678,12 +1775,21 @@ impl SignalingClient {
         &self,
         request: MemberLifecycleChangeRequest,
     ) -> std::result::Result<MemberLifecycleChange, JoinRequestControlError> {
+        self.change_member_lifecycle_until(request, None).await
+    }
+
+    pub(crate) async fn change_member_lifecycle_until(
+        &self,
+        request: MemberLifecycleChangeRequest,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<MemberLifecycleChange, JoinRequestControlError> {
         match self
-            .send_join_request_operation(
+            .send_join_request_operation_until(
                 SignalingMessage::MemberLifecycleChange {
                     request: request.clone(),
                 },
                 PendingJoinRequest::LifecycleChange(request),
+                deadline,
             )
             .await?
         {
@@ -1741,20 +1847,59 @@ impl SignalingClient {
         message: SignalingMessage,
         expected: PendingJoinRequest,
     ) -> std::result::Result<JoinRequestResponse, JoinRequestControlError> {
-        let _gate = self.join_request_gate.lock().await;
-        let receiver = self.join_requests.register(expected)?;
-        if self.send(message).is_err() {
+        self.send_join_request_operation_until(message, expected, None)
+            .await
+    }
+
+    async fn send_join_request_operation_until(
+        &self,
+        message: SignalingMessage,
+        expected: PendingJoinRequest,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<JoinRequestResponse, JoinRequestControlError> {
+        let _gate = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, self.join_request_gate.lock())
+                .await
+                .map_err(|_| JoinRequestControlError::DispatchExpired)?,
+            None => self.join_request_gate.lock().await,
+        };
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(JoinRequestControlError::DispatchExpired);
+        }
+        let response_deadline = Instant::now() + JOIN_REQUEST_RESPONSE_TIMEOUT;
+        let dispatch = deadline.map(|deadline| {
+            Arc::new(ScopedDispatch {
+                deadline: deadline.min(response_deadline),
+                attempted: AtomicBool::new(false),
+            })
+        });
+        let receiver = self.join_requests.register(expected, dispatch.clone())?;
+        if self
+            .tx
+            .send(OutboundMessage {
+                message,
+                dispatch: dispatch.clone(),
+            })
+            .is_err()
+        {
             self.join_requests
                 .fail_pending(JoinRequestControlError::Disconnected);
             return Err(JoinRequestControlError::Unavailable);
         }
-        match tokio::time::timeout(JOIN_REQUEST_RESPONSE_TIMEOUT, receiver).await {
+        let deadline = dispatch
+            .as_ref()
+            .map_or(response_deadline, |dispatch| dispatch.deadline);
+        match tokio::time::timeout_at(deadline, receiver).await {
             Ok(Ok(response)) => response,
             Ok(Err(_)) => Err(JoinRequestControlError::Disconnected),
             Err(_) => {
                 self.join_requests
                     .fail_pending(JoinRequestControlError::TimedOut);
-                Err(JoinRequestControlError::TimedOut)
+                if dispatch.is_some_and(|dispatch| !dispatch.attempted.load(Ordering::Acquire)) {
+                    Err(JoinRequestControlError::DispatchExpired)
+                } else {
+                    Err(JoinRequestControlError::TimedOut)
+                }
             }
         }
     }
@@ -2399,7 +2544,7 @@ impl Drop for SignalingClient {
 #[allow(clippy::too_many_arguments)]
 async fn connection_manager(
     config: ConnectionConfig,
-    mut outbound_rx: mpsc::UnboundedReceiver<SignalingMessage>,
+    mut outbound_rx: mpsc::UnboundedReceiver<OutboundMessage>,
     event_tx: mpsc::UnboundedSender<SignalingEvent>,
     assigned_ip_tx: watch::Sender<Option<Ipv6Addr>>,
     assigned_virtual_ips_tx: watch::Sender<Option<VirtualIps>>,
@@ -2500,7 +2645,7 @@ async fn handle_connected_signaling<S>(
     ws_stream: tokio_tungstenite::WebSocketStream<S>,
     config: &ConnectionConfig,
     state: &mut ConnectionState,
-    outbound_rx: &mut mpsc::UnboundedReceiver<SignalingMessage>,
+    outbound_rx: &mut mpsc::UnboundedReceiver<OutboundMessage>,
     pending_outbound: &mut Vec<SignalingMessage>,
     channels: ConnectionChannels<'_>,
     shutdown_rx: &mut watch::Receiver<bool>,
@@ -2605,10 +2750,7 @@ where
                     return Ok(());
                 };
 
-                if let Err(e) = send_signaling_message(&mut ws_sender, msg.clone()).await {
-                    runtime.pending_outbound.push(msg);
-                    return Err(e);
-                }
+                write_outbound(&mut ws_sender, runtime.channels.join_requests, runtime.pending_outbound, msg).await?;
             }
 
             maybe_ws_msg = ws_receiver.next() => {
@@ -2620,6 +2762,35 @@ where
             }
         }
     }
+}
+
+async fn write_outbound<S>(
+    ws_sender: &mut S,
+    join_requests: &JoinRequestResponseHub,
+    pending_outbound: &mut Vec<SignalingMessage>,
+    outbound: OutboundMessage,
+) -> Result<()>
+where
+    S: SinkExt<Message> + Unpin,
+    <S as futures::Sink<Message>>::Error: std::error::Error + Send + Sync + 'static,
+{
+    let OutboundMessage { message, dispatch } = outbound;
+    if let Some(dispatch) = dispatch {
+        if join_requests.begin_dispatch(&dispatch) {
+            // A canceled write can have buffered or delivered part of a frame.
+            // Drop the socket on failure and never replay this request.
+            tokio::time::timeout_at(
+                dispatch.deadline,
+                send_signaling_message(ws_sender, message),
+            )
+            .await
+            .context("scoped signaling write timed out")??;
+        }
+    } else if let Err(error) = send_signaling_message(ws_sender, message.clone()).await {
+        pending_outbound.push(message);
+        return Err(error);
+    }
+    Ok(())
 }
 
 async fn handle_ws_message<S>(
@@ -3310,7 +3481,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_timeout_preserves_task_owner_and_retry_succeeds() -> Result<()> {
-        let (tx, _) = mpsc::unbounded_channel::<SignalingMessage>();
+        let (tx, _) = mpsc::unbounded_channel();
         let (_, event_rx) = mpsc::unbounded_channel::<SignalingEvent>();
         let (_, assigned_ip_rx) = watch::channel::<Option<Ipv6Addr>>(None);
         let (_, assigned_virtual_ips_rx) = watch::channel::<Option<VirtualIps>>(None);
@@ -3539,6 +3710,68 @@ mod tests {
         assert_eq!(error, AdminRecoveryControlError::Unavailable);
     }
 
+    #[tokio::test]
+    async fn scoped_governance_expires_at_gate_and_in_outbound_queue() {
+        let (client, mut transport) = SignalingClient::test_channel();
+        let network = NetworkId::from_public_key(b"governance-expiry");
+        let gate = client.join_request_gate.lock().await;
+        let deadline = Instant::now() + Duration::from_millis(20);
+        assert_eq!(
+            client
+                .list_network_members_until(network.clone(), Some(deadline))
+                .await,
+            Err(JoinRequestControlError::DispatchExpired)
+        );
+        assert!(transport.outbound_rx.try_recv().is_err());
+        drop(gate);
+
+        let deadline = Instant::now() + Duration::from_millis(20);
+        assert_eq!(
+            client
+                .list_network_members_until(network, Some(deadline))
+                .await,
+            Err(JoinRequestControlError::DispatchExpired)
+        );
+        let queued = transport.outbound_rx.try_recv().unwrap();
+        let mut pending = Vec::new();
+        let mut sink = futures::sink::drain();
+        assert!(!client.join_requests.has_pending());
+        assert!(!client
+            .join_requests
+            .begin_dispatch(queued.dispatch.as_ref().unwrap()));
+        write_outbound(&mut sink, &client.join_requests, &mut pending, queued)
+            .await
+            .unwrap();
+        assert!(pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn scoped_governance_write_failure_is_not_replayed() {
+        let (client, mut transport) = SignalingClient::test_channel();
+        let network = NetworkId::from_public_key(b"governance-write-failure");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let request = client.list_network_members_until(network, Some(deadline));
+        let socket = async {
+            let queued = transport.outbound_rx.recv().await.unwrap();
+            let mut sink = Box::pin(futures::sink::unfold((), |(), _: Message| async {
+                Err::<(), _>(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            }));
+            let mut pending = Vec::new();
+            assert!(
+                write_outbound(&mut sink, &client.join_requests, &mut pending, queued)
+                    .await
+                    .is_err()
+            );
+            assert!(pending.is_empty());
+            client
+                .join_requests
+                .fail_pending(JoinRequestControlError::Disconnected);
+        };
+        let (result, ()) = tokio::join!(request, socket);
+        assert_eq!(result, Err(JoinRequestControlError::Disconnected));
+        assert!(!client.join_requests.has_pending());
+    }
+
     #[test]
     fn register_message_has_valid_signature() -> Result<()> {
         let identity = Identity::generate()?;
@@ -3596,7 +3829,7 @@ mod tests {
         let hub = JoinRequestResponseHub::default();
         let request_id = JoinRequestId::from_public_key(b"correlated-request");
         let receiver = hub
-            .register(PendingJoinRequest::Status(request_id.clone()))
+            .register(PendingJoinRequest::Status(request_id.clone()), None)
             .expect("register pending approval request");
 
         assert!(hub.route(&SignalingMessage::JoinRequestStatus {
@@ -4114,7 +4347,7 @@ mod tests {
         let hub = JoinRequestResponseHub::default();
         let network_id = NetworkId::from_public_key(b"disconnect-network");
         let receiver = hub
-            .register(PendingJoinRequest::List(network_id))
+            .register(PendingJoinRequest::List(network_id), None)
             .expect("register pending list request");
         hub.fail_pending(JoinRequestControlError::Disconnected);
         assert_eq!(

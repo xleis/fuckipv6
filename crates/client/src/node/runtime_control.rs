@@ -16,11 +16,11 @@ use fuckipv6_common::domain::{
     InvitationPreview, InvitationRedeemRequest, InvitationRedemption, InvitationStatusView,
     IssuedInvitation, JoinRequest, JoinRequestId, LeakDetectionEvidence,
     LeakDetectionEvidenceState, LeakDetectionIsolationAction, LeakDetectionProtocol,
-    LeakDetectionSnapshot, LeakDetectionSource, LeakDetectionTarget, MemberLifecycleChange,
-    MemberLifecycleChangeRequest, MemberRemovalPreview, MemberRemovalPreviewRequest,
-    MembershipRole, NetworkId, NetworkMemberDirectory, NodeId, RelayAuthorizationAuditSnapshot,
-    RelayGovernanceAuditSnapshot, RelayHealthSnapshot, TrafficPolicy, TrafficProtectionState,
-    TrafficRoutingObservation,
+    LeakDetectionSnapshot, LeakDetectionSource, LeakDetectionTarget, MemberLifecycleAction,
+    MemberLifecycleChange, MemberLifecycleChangeRequest, MemberRemovalPreview,
+    MemberRemovalPreviewRequest, MembershipRole, NetworkId, NetworkMemberDirectory, NodeId,
+    RelayAuthorizationAuditSnapshot, RelayGovernanceAuditSnapshot, RelayHealthSnapshot,
+    TrafficPolicy, TrafficProtectionState, TrafficRoutingObservation,
 };
 use fuckipv6_common::{
     ClientConfig, ExitNodeCapabilities, ExitNodeUnsupportedReason, JoinRequestBatchReviewItem,
@@ -32,7 +32,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep, sleep_until, timeout, Instant};
 
 use super::command::{
-    NodeAdminRecoveryListCommand, NodeAdminRecoveryStatusCommand, NodeExecuteAdminRecoveryCommand,
+    NodeAdminRecoveryListCommand, NodeAdminRecoveryStatusCommand,
+    NodeChangeMemberLifecycleBatchCommand, NodeExecuteAdminRecoveryCommand,
+    NodeMemberLifecycleBatchItem, NodeMemberLifecycleBatchOutcome, NodeMemberLifecycleBatchResult,
     NodePublishCoordinatorCandidateDeclarationCommand, NodeRevokeAdminRecoveryCommand,
     NodeSubmitAdminRecoveryCommand, NodeUpdateCoordinatorCandidatesCommand,
 };
@@ -348,7 +350,9 @@ fn map_join_request_error(error: JoinRequestControlError) -> RuntimeControlError
         | JoinRequestControlError::Unavailable
         | JoinRequestControlError::Rejected(429)
         | JoinRequestControlError::Rejected(503) => NodeProblemCode::Unavailable,
-        JoinRequestControlError::TimedOut => NodeProblemCode::TimedOut,
+        JoinRequestControlError::TimedOut | JoinRequestControlError::DispatchExpired => {
+            NodeProblemCode::TimedOut
+        }
         JoinRequestControlError::Rejected(401) => NodeProblemCode::AuthenticationRequired,
         JoinRequestControlError::Rejected(403) => NodeProblemCode::PermissionDenied,
         JoinRequestControlError::Rejected(404) => NodeProblemCode::NotFound,
@@ -369,6 +373,141 @@ fn join_request_unavailable(message: impl Into<String>) -> RuntimeControlError {
         message_key: "join_request.error.unavailable",
         message: message.into(),
     }
+}
+
+async fn execute_member_lifecycle_batch(
+    signaling: &SignalingClient,
+    command: NodeChangeMemberLifecycleBatchCommand,
+    deadline: Instant,
+) -> Result<NodeMemberLifecycleBatchResult, RuntimeControlError> {
+    use NodeMemberLifecycleBatchOutcome::{Changed, Failed, Skipped};
+
+    let directory = signaling
+        .list_network_members_until(command.network_id.clone(), Some(deadline))
+        .await
+        .map_err(map_join_request_error)?;
+    if directory.network_id != command.network_id
+        || !directory.can_manage_members
+        || directory.viewer_role == MembershipRole::Member
+    {
+        return Err(RuntimeControlError::JoinRequest {
+            code: NodeProblemCode::PermissionDenied,
+            message_key: "member_lifecycle.error.permission_denied",
+            message: "无权管理此网络的成员".into(),
+        });
+    }
+    let members: HashMap<_, _> = directory
+        .members
+        .into_iter()
+        .map(|member| (member.node_id.clone(), member))
+        .collect();
+    let stale = || {
+        Failed(Box::new(
+            NodeProblem::new(NodeProblemCode::Conflict, "成员版本已变化")
+                .with_message_key("member_lifecycle.error.stale_revision"),
+        ))
+    };
+    let skipped = |reason_key: &str| Skipped {
+        reason_key: reason_key.to_owned(),
+    };
+    let failure = |error| {
+        let problem = runtime_control_problem(&map_join_request_error(error));
+        if matches!(
+            problem.code,
+            NodeProblemCode::TimedOut | NodeProblemCode::Unavailable
+        ) {
+            Failed(Box::new(
+                problem.with_message_key("topology.batch.result.unconfirmed"),
+            ))
+        } else {
+            Failed(Box::new(problem))
+        }
+    };
+    let mut items = Vec::with_capacity(command.targets.len());
+    for target in command.targets {
+        let target_node_id = target.target_node_id;
+        let outcome = async {
+            let Some(revision) = target.expected_revision else {
+                return skipped("topology.batch.skip.not_confirmed");
+            };
+            let Some(member) = members.get(&target_node_id) else {
+                return skipped("topology.batch.skip.member_missing");
+            };
+            if member.revision != revision {
+                return stale();
+            }
+            if !member.available_actions.contains(&command.action) {
+                return skipped("topology.batch.skip.action_unavailable");
+            }
+            if Instant::now() >= deadline {
+                return skipped("topology.batch.skip.deadline");
+            }
+            if command.action == MemberLifecycleAction::Remove {
+                let preview = match signaling
+                    .preview_member_removal_until(
+                        MemberRemovalPreviewRequest {
+                            network_id: command.network_id.clone(),
+                            target_node_id: target_node_id.clone(),
+                        },
+                        Some(deadline),
+                    )
+                    .await
+                {
+                    Ok(preview) => preview,
+                    Err(JoinRequestControlError::DispatchExpired) => {
+                        return skipped("topology.batch.skip.deadline")
+                    }
+                    Err(error) => {
+                        return Failed(Box::new(runtime_control_problem(&map_join_request_error(
+                            error,
+                        ))))
+                    }
+                };
+                if !preview.can_remove {
+                    return skipped("topology.batch.remove_blocked");
+                }
+                if preview.revision != revision {
+                    return stale();
+                }
+                if Instant::now() >= deadline {
+                    return skipped("topology.batch.skip.deadline");
+                }
+            }
+            let role = if command.action == MemberLifecycleAction::Invite {
+                MembershipRole::Member
+            } else {
+                member.role
+            };
+            let request = super::runtime_handler::member_lifecycle_request(
+                command.network_id.clone(),
+                target_node_id.clone(),
+                command.action,
+                role,
+                revision,
+                command.reason.as_deref(),
+            );
+            match signaling
+                .change_member_lifecycle_until(request, Some(deadline))
+                .await
+            {
+                Ok(change) => Changed(Box::new(change)),
+                Err(JoinRequestControlError::DispatchExpired) => {
+                    skipped("topology.batch.skip.deadline")
+                }
+                Err(error) => failure(error),
+            }
+        }
+        .await;
+        items.push(NodeMemberLifecycleBatchItem {
+            target_node_id,
+            outcome,
+        });
+    }
+    Ok(NodeMemberLifecycleBatchResult {
+        network_id: command.network_id,
+        action: command.action,
+        items,
+    })
 }
 
 fn map_invitation_error(error: InvitationControlError) -> RuntimeControlError {
@@ -2185,6 +2324,11 @@ enum JoinRequestRuntimeCommand {
         request: MemberLifecycleChangeRequest,
         coordinator_url: Option<String>,
     },
+    LifecycleBatch {
+        command: NodeChangeMemberLifecycleBatchCommand,
+        coordinator_url: Option<String>,
+        deadline: Instant,
+    },
     Review {
         network_id: NetworkId,
         reviews: Vec<JoinRequestBatchReviewItem>,
@@ -2209,6 +2353,7 @@ enum JoinRequestExecutionResult {
     Members(NetworkMemberDirectory),
     RemovalPreview(MemberRemovalPreview),
     LifecycleChanged(MemberLifecycleChange),
+    LifecycleBatch(NodeMemberLifecycleBatchResult),
     Review(Vec<JoinRequestReviewResult>),
 }
 
@@ -2834,6 +2979,30 @@ impl NetworkRuntimeManager {
                 message_key: "join_request.error.unavailable",
                 message: "审批控制返回了不匹配的生命周期变更响应".into(),
             }),
+        }
+    }
+
+    pub(crate) async fn change_member_lifecycle_batch(
+        &self,
+        command: NodeChangeMemberLifecycleBatchCommand,
+        coordinator_url: Option<String>,
+    ) -> Result<NodeMemberLifecycleBatchResult, RuntimeControlError> {
+        // The actor checks the same deadline before starting, even if this
+        // caller times out while the command is still queued.
+        let deadline = Instant::now() + Duration::from_secs(75);
+        let result = timeout(
+            Duration::from_secs(105),
+            self.execute_join_request(JoinRequestRuntimeCommand::LifecycleBatch {
+                command,
+                coordinator_url,
+                deadline,
+            }),
+        )
+        .await
+        .map_err(|_| RuntimeControlError::Timeout("成员治理批量回执超时".into()))??;
+        match result {
+            JoinRequestExecutionResult::LifecycleBatch(batch) => Ok(batch),
+            _ => Err(join_request_unavailable("成员治理批量响应类型错误")),
         }
     }
 
@@ -4232,6 +4401,24 @@ impl NetworkRuntimeActor {
                 result
                     .map(JoinRequestExecutionResult::LifecycleChanged)
                     .map_err(map_join_request_error)
+            }
+            JoinRequestRuntimeCommand::LifecycleBatch {
+                command,
+                coordinator_url,
+                deadline,
+            } => {
+                if Instant::now() >= deadline {
+                    return Err(RuntimeControlError::Timeout(
+                        "成员治理批量请求排队超时".into(),
+                    ));
+                }
+                let (signaling, ephemeral) = self
+                    .join_request_signaling(&command.network_id, coordinator_url.as_deref(), true)
+                    .await?;
+                let result = execute_member_lifecycle_batch(&signaling, command, deadline).await;
+                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
+                    .await;
+                result.map(JoinRequestExecutionResult::LifecycleBatch)
             }
             JoinRequestRuntimeCommand::Review {
                 network_id,
@@ -8988,6 +9175,157 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
     use tokio::sync::broadcast;
+
+    #[tokio::test]
+    async fn lifecycle_batch_removal_preserves_confirmed_revisions_and_receipts() {
+        use super::super::command::NodeMemberLifecycleBatchTarget;
+        use fuckipv6_common::domain::{
+            AuditId, MemberLifecycleStatus, NetworkMember, NetworkMemberPresence,
+            NetworkMemberStatus, OperationId,
+        };
+        use fuckipv6_common::SignalingMessage;
+        use NodeMemberLifecycleBatchOutcome::{Changed, Failed, Skipped};
+
+        let (signaling, mut outbound) = SignalingClient::test_channel();
+        let network_id = NetworkId::from_public_key(b"batch-runtime");
+        let ids: Vec<_> = (0..4).map(|n| NodeId::from_public_key(&[n])).collect();
+        let command = NodeChangeMemberLifecycleBatchCommand {
+            network_id: network_id.clone(),
+            action: MemberLifecycleAction::Remove,
+            targets: ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| NodeMemberLifecycleBatchTarget {
+                    target_node_id: id.clone(),
+                    expected_revision: (index != 1).then_some(2),
+                })
+                .collect(),
+            reason: None,
+        };
+        let audit_id = AuditId::from_public_key(b"batch-coordinator-audit");
+        let authority = async {
+            assert!(
+                matches!(outbound.recv().await.unwrap(), SignalingMessage::MemberDirectoryList { network_id: id } if id == network_id)
+            );
+            assert!(signaling.route_join_request_test_response(
+                &SignalingMessage::MemberDirectoryListAck {
+                    directory: NetworkMemberDirectory {
+                        network_id: network_id.clone(),
+                        generated_at_unix_ms: 1,
+                        viewer_role: MembershipRole::Owner,
+                        can_manage_members: true,
+                        exit_selection_policy: Default::default(),
+                        exit_selection_policy_revision: 0,
+                        network_revision: 1,
+                        capability_declarations: vec![],
+                        members: ids
+                            .iter()
+                            .map(|id| NetworkMember {
+                                node_id: id.clone(),
+                                display_name: None,
+                                identity_fingerprint: None,
+                                role: MembershipRole::Member,
+                                groups: vec![],
+                                capabilities: None,
+                                status: NetworkMemberStatus::Active,
+                                lifecycle_state: MemberLifecycleStatus::Active,
+                                revision: 2,
+                                access_epoch: 1,
+                                available_actions: vec![MemberLifecycleAction::Remove],
+                                presence: NetworkMemberPresence::unknown(),
+                                exit_availability: Default::default(),
+                                joined_at_unix_ms: None,
+                            })
+                            .collect(),
+                    },
+                }
+            ));
+            for index in [0, 2, 3] {
+                let id = &ids[index];
+                assert!(
+                    matches!(outbound.recv().await.unwrap(), SignalingMessage::MemberRemovalPreview { request } if request.target_node_id == *id)
+                );
+                assert!(signaling.route_join_request_test_response(
+                    &SignalingMessage::MemberRemovalPreviewAck {
+                        preview: MemberRemovalPreview {
+                            network_id: network_id.clone(),
+                            target_node_id: id.clone(),
+                            display_name: None,
+                            role: MembershipRole::Member,
+                            status: NetworkMemberStatus::Active,
+                            lifecycle_state: MemberLifecycleStatus::Active,
+                            revision: if index == 2 { 3 } else { 2 },
+                            access_epoch: 1,
+                            presence: NetworkMemberPresence::unknown(),
+                            active_capabilities: vec![],
+                            can_remove: true,
+                            denial_key: None,
+                            network_access_revoked: true,
+                            file_access_revoked: true,
+                            incomplete_transfers_resume_blocked: true,
+                            credentials_revoked: true,
+                            old_access_epoch_invalidated: true,
+                            local_files_deleted: false,
+                            safe_undo_requires_reapproval: true,
+                            safe_undo_restores_old_credentials: false,
+                            impact_keys: vec![],
+                        },
+                    }
+                ));
+                if index == 2 {
+                    continue;
+                }
+                assert!(
+                    matches!(outbound.recv().await.unwrap(), SignalingMessage::MemberLifecycleChange { request } if request.target_node_id == *id && request.expected_revision == 2)
+                );
+                if index == 3 {
+                    signaling.disconnect_join_request_test_transport();
+                    continue;
+                }
+                assert!(signaling.route_join_request_test_response(
+                    &SignalingMessage::MemberLifecycleChangeAck {
+                        change: MemberLifecycleChange {
+                            network_id: network_id.clone(),
+                            target_node_id: id.clone(),
+                            action: MemberLifecycleAction::Remove,
+                            status: MemberLifecycleStatus::Removed,
+                            revision: 3,
+                            access_epoch: 2,
+                            operation_id: OperationId::from_public_key(
+                                b"batch-coordinator-operation"
+                            ),
+                            audit_id: audit_id.clone(),
+                            idempotent: false,
+                            access_revoked: true,
+                            requires_reauthentication: false,
+                            requires_reapproval: true,
+                        },
+                    }
+                ));
+            }
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (result, ()) = timeout(Duration::from_secs(3), async {
+            tokio::join!(
+                execute_member_lifecycle_batch(&signaling, command, deadline),
+                authority
+            )
+        })
+        .await
+        .unwrap();
+        let result = result.unwrap();
+        assert!(matches!(&result.items[0].outcome, Changed(change) if change.audit_id == audit_id));
+        assert!(
+            matches!(&result.items[1].outcome, Skipped { reason_key } if reason_key == "topology.batch.skip.not_confirmed")
+        );
+        assert!(
+            matches!(&result.items[2].outcome, Failed(problem) if problem.code == NodeProblemCode::Conflict)
+        );
+        assert!(
+            matches!(&result.items[3].outcome, Failed(problem) if problem.message_key == "topology.batch.result.unconfirmed")
+        );
+        assert!(outbound.recv().now_or_never().is_none());
+    }
 
     fn identity_snapshot(
         node_id: &str,

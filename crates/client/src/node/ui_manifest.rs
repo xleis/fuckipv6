@@ -419,6 +419,9 @@ pub struct NodeUiAction {
     pub availability: NodeUiAvailability,
     pub fields: Vec<NodeUiField>,
     pub confirmation: Option<NodeUiConfirmation>,
+    /// Capacity of the contextual batch command, absent on older nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_lifecycle_batch_limit: Option<usize>,
 }
 
 fn ui_action_command_schema(generator: &mut SchemaGenerator) -> Schema {
@@ -527,6 +530,7 @@ pub fn audit_for_command(command: NodeCommandKind) -> NodeUiAudit {
         NodeCommandKind::SubmitJoinRequest => NodeUiAudit::record("network.join_request.submit"),
         NodeCommandKind::ReviewJoinRequest => NodeUiAudit::record("network.join_request.review"),
         NodeCommandKind::ChangeMemberLifecycle => NodeUiAudit::record("membership.change"),
+        NodeCommandKind::ChangeMemberLifecycleBatch => NodeUiAudit::record("membership.change"),
         NodeCommandKind::BatchReviewJoinRequests => {
             NodeUiAudit::record("network.join_request.batch_review")
         }
@@ -3220,6 +3224,8 @@ fn action(
         availability,
         fields,
         confirmation,
+        member_lifecycle_batch_limit: (command == NodeCommandKind::ChangeMemberLifecycle)
+            .then_some(super::command::MEMBER_LIFECYCLE_BATCH_LIMIT),
     }
 }
 
@@ -3236,6 +3242,7 @@ const fn action_group_for_command(command: NodeCommandKind) -> NodeUiActionGroup
         | NodeCommandKind::ListNetworkMembers
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ChangeMemberLifecycle
+        | NodeCommandKind::ChangeMemberLifecycleBatch
         | NodeCommandKind::ReviewJoinRequest
         | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::CreateInvitation

@@ -28,7 +28,7 @@ use fuckipv6_common::domain::{DEFAULT_NETWORK_ICON, DEFAULT_NETWORK_LANGUAGE};
 use fuckipv6_common::{validate_ipv4_cidr, validate_ipv6_cidr, NetworkAllocation, NetworkMode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,7 +54,6 @@ use crate::traffic_policy_transaction::{
     TrafficPolicyHistorySnapshot, TrafficPolicyPreview, TrafficPolicyRollbackResult,
 };
 
-#[cfg(test)]
 use fuckipv6_common::domain::NodeId;
 
 /// One request accepted by the node command layer from CLI, IPC, WebUI or GPUI.
@@ -106,6 +105,7 @@ pub enum NodeCommandKind {
     ListNetworkMembers,
     PreviewMemberRemoval,
     ChangeMemberLifecycle,
+    ChangeMemberLifecycleBatch,
     ReviewJoinRequest,
     BatchReviewJoinRequests,
     WithdrawJoinRequest,
@@ -165,7 +165,7 @@ pub enum NodeCommandKind {
 }
 
 impl NodeCommandKind {
-    pub const ALL: [Self; 77] = [
+    pub const ALL: [Self; 78] = [
         Self::GetSnapshot,
         Self::GetUiManifest,
         Self::GetDiagnostics,
@@ -188,6 +188,7 @@ impl NodeCommandKind {
         Self::ListNetworkMembers,
         Self::PreviewMemberRemoval,
         Self::ChangeMemberLifecycle,
+        Self::ChangeMemberLifecycleBatch,
         Self::ReviewJoinRequest,
         Self::BatchReviewJoinRequests,
         Self::WithdrawJoinRequest,
@@ -346,6 +347,7 @@ impl NodeCommandKind {
                 | Self::RotateNodeIdentity
                 | Self::CleanupResiduals
                 | Self::ChangeMemberLifecycle
+                | Self::ChangeMemberLifecycleBatch
                 | Self::CreateInvitation
                 | Self::RevokeInvitation
                 | Self::PreviewInvitation
@@ -381,6 +383,7 @@ impl NodeCommandKind {
             Self::ListNetworkMembers => "list_network_members",
             Self::PreviewMemberRemoval => "preview_member_removal",
             Self::ChangeMemberLifecycle => "change_member_lifecycle",
+            Self::ChangeMemberLifecycleBatch => "change_member_lifecycle_batch",
             Self::ReviewJoinRequest => "review_join_request",
             Self::BatchReviewJoinRequests => "batch_review_join_requests",
             Self::WithdrawJoinRequest => "withdraw_join_request",
@@ -466,6 +469,7 @@ impl NodeCommandKind {
                 | Self::WithdrawJoinRequest
                 | Self::ResubmitJoinRequest
                 | Self::ChangeMemberLifecycle
+                | Self::ChangeMemberLifecycleBatch
                 | Self::CreateInvitation
                 | Self::RevokeInvitation
                 | Self::RedeemInvitation
@@ -521,6 +525,7 @@ impl NodeCommandKind {
                 | Self::WithdrawJoinRequest
                 | Self::ResubmitJoinRequest
                 | Self::ChangeMemberLifecycle
+                | Self::ChangeMemberLifecycleBatch
                 | Self::CreateInvitation
                 | Self::RevokeInvitation
                 | Self::RedeemInvitation
@@ -613,6 +618,8 @@ pub enum NodeCommand {
     PreviewMemberRemoval(NodeMemberRemovalPreviewCommand),
     /// Apply one revision-checked member lifecycle governance action.
     ChangeMemberLifecycle(NodeChangeMemberLifecycleCommand),
+    /// Contextual topology operation, advertised by the lifecycle action.
+    ChangeMemberLifecycleBatch(NodeChangeMemberLifecycleBatchCommand),
     /// Apply one revision-checked approval decision.
     ReviewJoinRequest(NodeReviewJoinRequestCommand),
     /// Apply a revision-checked approval batch atomically.
@@ -756,6 +763,7 @@ impl NodeCommand {
             Self::ListNetworkMembers(_) => NodeCommandKind::ListNetworkMembers,
             Self::PreviewMemberRemoval(_) => NodeCommandKind::PreviewMemberRemoval,
             Self::ChangeMemberLifecycle(_) => NodeCommandKind::ChangeMemberLifecycle,
+            Self::ChangeMemberLifecycleBatch(_) => NodeCommandKind::ChangeMemberLifecycleBatch,
             Self::ReviewJoinRequest(_) => NodeCommandKind::ReviewJoinRequest,
             Self::BatchReviewJoinRequests(_) => NodeCommandKind::BatchReviewJoinRequests,
             Self::WithdrawJoinRequest(_) => NodeCommandKind::WithdrawJoinRequest,
@@ -902,6 +910,7 @@ impl NodeCommand {
             Self::ListNetworkMembers(command) => command.validate(),
             Self::PreviewMemberRemoval(command) => command.validate(),
             Self::ChangeMemberLifecycle(command) => command.validate(),
+            Self::ChangeMemberLifecycleBatch(command) => command.validate(),
             Self::ReviewJoinRequest(command) => command.validate(),
             Self::BatchReviewJoinRequests(command) => command.validate(),
             Self::WithdrawJoinRequest(command) => command.validate(),
@@ -1683,6 +1692,93 @@ pub struct NodeChangeMemberLifecycleCommand {
     pub reason: Option<String>,
 }
 
+#[derive(Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeChangeMemberLifecycleBatchCommand {
+    pub network_id: NetworkId,
+    pub action: MemberLifecycleAction,
+    pub targets: Vec<NodeMemberLifecycleBatchTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+pub const MEMBER_LIFECYCLE_BATCH_LIMIT: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeMemberLifecycleBatchTarget {
+    pub target_node_id: NodeId,
+    /// Missing directory revision denotes an unconfirmed target. The node
+    /// records a skip without attempting to mutate that target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeMemberLifecycleBatchResult {
+    pub network_id: NetworkId,
+    pub action: MemberLifecycleAction,
+    pub items: Vec<NodeMemberLifecycleBatchItem>,
+}
+
+impl NodeMemberLifecycleBatchResult {
+    pub(crate) fn all_changed(&self) -> bool {
+        self.items
+            .iter()
+            .all(|item| matches!(item.outcome, NodeMemberLifecycleBatchOutcome::Changed(_)))
+    }
+
+    pub(crate) fn summary_params(&self) -> BTreeMap<String, String> {
+        let (mut success, mut skipped, mut failed) = (0, 0, 0);
+        for item in &self.items {
+            match item.outcome {
+                NodeMemberLifecycleBatchOutcome::Changed(_) => success += 1,
+                NodeMemberLifecycleBatchOutcome::Skipped { .. } => skipped += 1,
+                NodeMemberLifecycleBatchOutcome::Failed(_) => failed += 1,
+            }
+        }
+        [
+            ("success", success),
+            ("skipped", skipped),
+            ("failed", failed),
+        ]
+        .into_iter()
+        .map(|(key, count)| (key.to_owned(), count.to_string()))
+        .collect()
+    }
+
+    pub(crate) fn valid_items(&self) -> bool {
+        let mut seen = BTreeSet::new();
+        !self.items.is_empty()
+            && self.items.len() <= MEMBER_LIFECYCLE_BATCH_LIMIT
+            && self.action != MemberLifecycleAction::Exit
+            && self.items.iter().all(|item| {
+                seen.insert(&item.target_node_id)
+                    && match &item.outcome {
+                        NodeMemberLifecycleBatchOutcome::Changed(change) => {
+                            change.network_id == self.network_id
+                                && change.action == self.action
+                                && change.target_node_id == item.target_node_id
+                                && change.revision > 0
+                        }
+                        _ => true,
+                    }
+            })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeMemberLifecycleBatchItem {
+    pub target_node_id: NodeId,
+    pub outcome: NodeMemberLifecycleBatchOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
+#[serde(tag = "status", content = "data", rename_all = "snake_case")]
+pub enum NodeMemberLifecycleBatchOutcome {
+    Changed(Box<MemberLifecycleChange>),
+    Skipped { reason_key: String },
+    Failed(Box<NodeProblem>),
+}
+
 impl NodeChangeMemberLifecycleCommand {
     fn validate(&self) -> Result<(), NodeProblem> {
         validate_network_id_field(&self.network_id)?;
@@ -1693,20 +1789,41 @@ impl NodeChangeMemberLifecycleCommand {
                 "只有首次邀请可以使用 revision 0",
             ));
         }
-        if let Some(reason) = self.reason.as_deref() {
-            let reason = reason.trim();
-            if reason.is_empty()
-                || reason.chars().count() > 512
-                || reason.chars().any(char::is_control)
-            {
-                return Err(join_request_invalid(
-                    "member_lifecycle.error.invalid_reason",
-                    "成员治理原因必须为 1 至 512 个字符且不能包含控制字符",
-                ));
-            }
-        }
-        Ok(())
+        validate_lifecycle_reason(self.reason.as_deref())
     }
+}
+
+impl NodeChangeMemberLifecycleBatchCommand {
+    fn validate(&self) -> Result<(), NodeProblem> {
+        let mut seen = BTreeSet::new();
+        if self.targets.is_empty()
+            || self.targets.len() > MEMBER_LIFECYCLE_BATCH_LIMIT
+            || self.action == MemberLifecycleAction::Exit
+            || self.targets.iter().any(|target| {
+                target.expected_revision == Some(0) || !seen.insert(&target.target_node_id)
+            })
+        {
+            return Err(join_request_invalid(
+                "member_lifecycle.error.invalid_batch",
+                "成员治理批量请求包含无效动作、目标、版本或数量",
+            ));
+        }
+        validate_lifecycle_reason(self.reason.as_deref())
+    }
+}
+
+fn validate_lifecycle_reason(reason: Option<&str>) -> Result<(), NodeProblem> {
+    if let Some(reason) = reason {
+        let reason = reason.trim();
+        if reason.is_empty() || reason.chars().count() > 512 || reason.chars().any(char::is_control)
+        {
+            return Err(join_request_invalid(
+                "member_lifecycle.error.invalid_reason",
+                "成员治理原因必须为 1 至 512 个字符且不能包含控制字符",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn default_member_lifecycle_role() -> MembershipRole {
@@ -1722,6 +1839,18 @@ impl std::fmt::Debug for NodeChangeMemberLifecycleCommand {
             .field("action", &self.action)
             .field("role", &self.role)
             .field("expected_revision", &self.expected_revision)
+            .field("reason", &self.reason.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for NodeChangeMemberLifecycleBatchCommand {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NodeChangeMemberLifecycleBatchCommand")
+            .field("network_id", &self.network_id)
+            .field("action", &self.action)
+            .field("targets", &self.targets)
             .field("reason", &self.reason.as_ref().map(|_| "[redacted]"))
             .finish()
     }
@@ -2994,6 +3123,7 @@ pub enum NodeCommandOutcome {
     NetworkMembers(Box<NetworkMemberDirectory>),
     MemberRemovalPreview(Box<MemberRemovalPreview>),
     MemberLifecycleChanged(Box<MemberLifecycleChange>),
+    MemberLifecycleBatch(Box<NodeMemberLifecycleBatchResult>),
     JoinRequestsReviewed(Box<NodeJoinRequestReviewAck>),
     JoinRequestUpdated(Box<JoinRequest>),
     InvitationCreated(Box<IssuedInvitation>),
@@ -3162,11 +3292,55 @@ impl CommandAuditTrail {
                 );
             }
         }
+        if let NodeCommand::ChangeMemberLifecycleBatch(command) = &request.command {
+            details.insert("member_action".into(), command.action.audit_action().into());
+            details.insert("batch_selected".into(), command.targets.len().to_string());
+        }
         insert_membership_policy_audit_details(&mut details, request, result, snapshot);
-        let summary = match outcome {
-            AuditOutcome::Succeeded => "节点命令执行成功",
-            AuditOutcome::Failed => "节点命令执行失败",
-            AuditOutcome::Denied => "节点命令授权被拒绝",
+        let mut outcome = outcome;
+        let summary = if let Some(NodeCommandResult {
+            outcome: NodeCommandOutcome::MemberLifecycleBatch(batch),
+            ..
+        }) = result
+        {
+            let mut changed = 0;
+            let mut skipped = 0;
+            let mut failed = 0;
+            for (index, item) in batch.items.iter().enumerate() {
+                let item_summary = match &item.outcome {
+                    NodeMemberLifecycleBatchOutcome::Changed(change) => {
+                        changed += 1;
+                        format!("changed {} {}", change.audit_id, change.operation_id)
+                    }
+                    NodeMemberLifecycleBatchOutcome::Skipped { reason_key } => {
+                        skipped += 1;
+                        format!("skipped {reason_key}")
+                    }
+                    NodeMemberLifecycleBatchOutcome::Failed(problem) => {
+                        failed += 1;
+                        format!("failed {}", problem.message_key)
+                    }
+                };
+                details.insert(
+                    format!("batch_item_{index:02}"),
+                    format!("{} {item_summary}", item.target_node_id),
+                );
+            }
+            details.insert("batch_changed".into(), changed.to_string());
+            details.insert("batch_skipped".into(), skipped.to_string());
+            details.insert("batch_failed".into(), failed.to_string());
+            if skipped > 0 || failed > 0 {
+                outcome = AuditOutcome::Failed;
+                details.insert("reason_code".into(), "membership.batch.incomplete".into());
+            }
+            format!("成员治理批量执行完成（成功 {changed}，跳过 {skipped}，失败 {failed}）")
+        } else {
+            match outcome {
+                AuditOutcome::Succeeded => "节点命令执行成功",
+                AuditOutcome::Failed => "节点命令执行失败",
+                AuditOutcome::Denied => "节点命令授权被拒绝",
+            }
+            .into()
         };
         let entry = AuditEntry {
             audit_id,
@@ -3177,7 +3351,7 @@ impl CommandAuditTrail {
             resource: format!("node_command:{}", request.command.kind().as_str()),
             outcome,
             occurred_at_unix_ms,
-            summary: summary.into(),
+            summary,
             details,
             sensitive_keys: Default::default(),
         };
@@ -3301,6 +3475,7 @@ fn activity_network_id(
         NodeCommand::ListNetworkMembers(command) => Some(command.network_id.as_str()),
         NodeCommand::PreviewMemberRemoval(command) => Some(command.network_id.as_str()),
         NodeCommand::ChangeMemberLifecycle(command) => Some(command.network_id.as_str()),
+        NodeCommand::ChangeMemberLifecycleBatch(command) => Some(command.network_id.as_str()),
         NodeCommand::ReviewJoinRequest(command) => Some(command.network_id.as_str()),
         NodeCommand::BatchReviewJoinRequests(command) => Some(command.network_id.as_str()),
         NodeCommand::WithdrawJoinRequest(command) => Some(command.network_id.as_str()),
@@ -4190,6 +4365,40 @@ mod tests {
 
     static NEXT_DURABLE_AUDIT_DIR: AtomicU64 = AtomicU64::new(0);
 
+    #[test]
+    fn lifecycle_batch_is_bounded_unique_and_never_creates_or_exits_memberships() {
+        let mut command = NodeChangeMemberLifecycleBatchCommand {
+            network_id: NetworkId::from_public_key(b"batch-validation"),
+            action: MemberLifecycleAction::Invite,
+            targets: (0..MEMBER_LIFECYCLE_BATCH_LIMIT)
+                .map(|index| NodeMemberLifecycleBatchTarget {
+                    target_node_id: NodeId::from_public_key(&[index as u8]),
+                    expected_revision: Some(1),
+                })
+                .collect(),
+            reason: None,
+        };
+        assert!(command.validate().is_ok());
+        command.targets.push(NodeMemberLifecycleBatchTarget {
+            target_node_id: NodeId::from_public_key(b"extra"),
+            expected_revision: None,
+        });
+        assert!(command.validate().is_err());
+        command.targets.pop();
+        command.targets[1] = command.targets[0].clone();
+        assert!(command.validate().is_err());
+        command.targets.truncate(1);
+        command.targets[0].expected_revision = Some(0);
+        assert!(command.validate().is_err());
+        command.targets[0].expected_revision = None;
+        assert!(command.validate().is_ok());
+        command.action = MemberLifecycleAction::Exit;
+        assert!(command.validate().is_err());
+        command.action = MemberLifecycleAction::Invite;
+        command.targets.clear();
+        assert!(command.validate().is_err());
+    }
+
     fn durable_audit_dir(name: &str) -> std::path::PathBuf {
         let sequence = NEXT_DURABLE_AUDIT_DIR.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -4531,6 +4740,15 @@ mod tests {
                 role: MembershipRole::Member,
                 expected_revision: 1,
                 reason: Some("No longer participates in this network.".into()),
+            }),
+            NodeCommand::ChangeMemberLifecycleBatch(NodeChangeMemberLifecycleBatchCommand {
+                network_id: NetworkId::from_public_key(b"join-request-network"),
+                targets: vec![NodeMemberLifecycleBatchTarget {
+                    target_node_id: NodeId::from_public_key(b"member-lifecycle-target"),
+                    expected_revision: Some(1),
+                }],
+                action: MemberLifecycleAction::Remove,
+                reason: None,
             }),
             NodeCommand::ReviewJoinRequest(NodeReviewJoinRequestCommand {
                 network_id: fuckipv6_common::domain::NetworkId::from_public_key(
@@ -4878,7 +5096,7 @@ mod tests {
 
     #[test]
     fn command_kind_inventory_and_sensitive_reauth_contract_are_complete() {
-        assert_eq!(NodeCommandKind::ALL.len(), 77);
+        assert_eq!(NodeCommandKind::ALL.len(), 78);
         assert_eq!(NodeCommandKind::ACTIONS.len(), 76);
         for kind in [
             NodeCommandKind::CreateInvitation,
@@ -4886,6 +5104,7 @@ mod tests {
             NodeCommandKind::PreviewInvitation,
             NodeCommandKind::RedeemInvitation,
             NodeCommandKind::ChangeMemberLifecycle,
+            NodeCommandKind::ChangeMemberLifecycleBatch,
             NodeCommandKind::ApplyTrafficPolicy,
             NodeCommandKind::RollbackTrafficPolicy,
             NodeCommandKind::RevokeAdminRecovery,
@@ -4938,6 +5157,7 @@ mod tests {
         for kind in [
             NodeCommandKind::SetNetworkRole,
             NodeCommandKind::ChangeMemberLifecycle,
+            NodeCommandKind::ChangeMemberLifecycleBatch,
             NodeCommandKind::CreateInvitation,
             NodeCommandKind::ApplyPolicy,
             NodeCommandKind::ApplyConfiguration,

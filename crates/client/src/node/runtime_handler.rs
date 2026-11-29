@@ -9,10 +9,10 @@ use fuckipv6_common::domain::{
     ExitContributionObligation, ExitContributionScope, IdempotencyKey, InvitationCreateRequest,
     InvitationPreview, InvitationRedeemRequest, InvitationRedemption, InvitationState,
     JoinApplicantProfile, JoinRequest, JoinRequestGrantPreview, JoinRequestId, JoinTermsAck,
-    MemberLifecycleChangeRequest, MemberRemovalPreviewRequest, MembershipRole, MembershipTerms,
-    NetworkDiscoveryRecord, NetworkId, NetworkJoinPreview, NetworkMembership,
-    NetworkProfileWarning, NetworkProfileWarningCode, NetworkRecord, NodeId, OperationId,
-    TrafficRoutingWorkflowState, JOIN_REQUEST_DEFAULT_EXPIRY_MS,
+    MemberLifecycleAction, MemberLifecycleChangeRequest, MemberRemovalPreviewRequest,
+    MembershipRole, MembershipTerms, NetworkDiscoveryRecord, NetworkId, NetworkJoinPreview,
+    NetworkMembership, NetworkProfileWarning, NetworkProfileWarningCode, NetworkRecord, NodeId,
+    OperationId, TrafficRoutingWorkflowState, JOIN_REQUEST_DEFAULT_EXPIRY_MS,
 };
 use fuckipv6_common::{Identity, JoinRequestBatchReviewItem, NetworkTicket};
 
@@ -39,9 +39,10 @@ use crate::file_share::FileOwnerService;
 use crate::ipc::MultiNetworkRegistry;
 use crate::network_setup::NetworkSetupStage;
 use crate::node::command::{
-    NodeChangeMemberLifecycleCommand, NodeJoinRequestListResult, NodeJoinRequestReviewAck,
-    NodeJoinRequestReviewOutcome, NodeMemberRemovalPreviewCommand, NodeNetworkProfileCommand,
-    NodeResubmitJoinRequestCommand, NodeSubmitJoinRequestCommand,
+    NodeChangeMemberLifecycleBatchCommand, NodeChangeMemberLifecycleCommand,
+    NodeJoinRequestListResult, NodeJoinRequestReviewAck, NodeJoinRequestReviewOutcome,
+    NodeMemberRemovalPreviewCommand, NodeNetworkProfileCommand, NodeResubmitJoinRequestCommand,
+    NodeSubmitJoinRequestCommand,
 };
 use crate::policy_transaction::{PolicySnapshot, PolicyTransactionError, PolicyTransactionStore};
 use crate::symmetric::EmbeddedServiceManager;
@@ -779,6 +780,18 @@ impl NodeRuntimeHandler {
                             .await
                     }
                     None => unavailable(request_id, "变更成员生命周期需要运行中的节点控制面"),
+                },
+                super::NodeCommand::ChangeMemberLifecycleBatch(command) => match runtime {
+                    Some(runtime) => {
+                        change_member_lifecycle_batch(
+                            &runtime,
+                            discovery.as_ref(),
+                            request_id,
+                            command,
+                        )
+                        .await
+                    }
+                    None => unavailable(request_id, "批量变更成员生命周期需要运行中的节点控制面"),
                 },
                 super::NodeCommand::ReviewJoinRequest(command) => match runtime {
                     Some(runtime) => {
@@ -4182,31 +4195,14 @@ async fn change_member_lifecycle(
             )
         }
     };
-    let reason = command.reason.map(|reason| reason.trim().to_owned());
-    let idempotency_seed = serde_json::to_vec(&(
-        network_id.as_str(),
-        target_node_id.as_str(),
+    let request = member_lifecycle_request(
+        network_id.clone(),
+        target_node_id,
         command.action,
         command.role,
         command.expected_revision,
-        reason.as_deref(),
-    ))
-    .unwrap_or_else(|_| {
-        format!(
-            "{}:{}:{:?}:{:?}:{}",
-            network_id, target_node_id, command.action, command.role, command.expected_revision
-        )
-        .into_bytes()
-    });
-    let request = MemberLifecycleChangeRequest {
-        network_id: network_id.clone(),
-        target_node_id,
-        action: command.action,
-        role: command.role,
-        expected_revision: command.expected_revision,
-        idempotency_key: IdempotencyKey::from_public_key(&idempotency_seed),
-        reason,
-    };
+        command.reason.as_deref(),
+    );
     let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
     match runtime
         .change_member_lifecycle(request, coordinator_url)
@@ -4217,6 +4213,61 @@ async fn change_member_lifecycle(
             NodeCommandOutcome::MemberLifecycleChanged(Box::new(change)),
         ),
         Err(error) => runtime_rejection_for_network(request_id, error, network_id.to_string()),
+    }
+}
+
+async fn change_member_lifecycle_batch(
+    runtime: &NetworkRuntimeManager,
+    discovery: Option<&DiscoveryIndexManager>,
+    request_id: u64,
+    command: NodeChangeMemberLifecycleBatchCommand,
+) -> NodeCommandResult {
+    let network_id = command.network_id.clone();
+    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
+    match runtime
+        .change_member_lifecycle_batch(command, coordinator_url)
+        .await
+    {
+        Ok(batch) => NodeCommandResult::completed(
+            request_id,
+            NodeCommandOutcome::MemberLifecycleBatch(Box::new(batch)),
+        ),
+        Err(error) => runtime_rejection_for_network(request_id, error, network_id.to_string()),
+    }
+}
+
+pub(super) fn member_lifecycle_request(
+    network_id: NetworkId,
+    target_node_id: NodeId,
+    action: MemberLifecycleAction,
+    role: MembershipRole,
+    expected_revision: u64,
+    reason: Option<&str>,
+) -> MemberLifecycleChangeRequest {
+    let reason = reason.map(|reason| reason.trim().to_owned());
+    let idempotency_seed = serde_json::to_vec(&(
+        network_id.as_str(),
+        target_node_id.as_str(),
+        action,
+        role,
+        expected_revision,
+        reason.as_deref(),
+    ))
+    .unwrap_or_else(|_| {
+        format!(
+            "{}:{}:{:?}:{:?}:{}",
+            network_id, target_node_id, action, role, expected_revision
+        )
+        .into_bytes()
+    });
+    MemberLifecycleChangeRequest {
+        network_id,
+        target_node_id,
+        action,
+        role,
+        expected_revision,
+        idempotency_key: IdempotencyKey::from_public_key(&idempotency_seed),
+        reason,
     }
 }
 

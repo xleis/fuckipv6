@@ -12,6 +12,7 @@
 #
 # Run as root:
 #   scripts/test-w12-p2p-invite-netns.sh
+# Set W7_VERIFY_TUN_REBUILD=1 to also check the owner operation on a live TUN.
 
 set -Eeuo pipefail
 
@@ -122,12 +123,12 @@ socket_namespace() {
 }
 
 ipc_command() {
-    local socket_path=$1 command_json=$2 ns
+    local socket_path=$1 command_json=$2 mode=${3:-execute} ns
     ns=$(socket_namespace "$socket_path")
     if [ -n "$ns" ]; then
-        ip netns exec "$ns" python3 "$WORK/ipc_client.py" "$socket_path" "$command_json"
+        ip netns exec "$ns" python3 "$WORK/ipc_client.py" "$socket_path" "$command_json" "$mode"
     else
-        python3 "$WORK/ipc_client.py" "$socket_path" "$command_json"
+        python3 "$WORK/ipc_client.py" "$socket_path" "$command_json" "$mode"
     fi
 }
 
@@ -138,7 +139,7 @@ import socket
 import struct
 import sys
 
-socket_path, command_json = sys.argv[1:3]
+socket_path, command_json, mode = sys.argv[1:4]
 command = json.loads(command_json)
 request_id = 1
 # Kept in sync with crates/client/src/local_ipc.rs PROTOCOL_VERSION.
@@ -180,20 +181,11 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
     kind, hello = recv_frame(stream)
     if kind != 2 or hello.get("protocol_version") != PROTOCOL_VERSION:
         raise RuntimeError(f"local IPC handshake failed: {hello}")
-    send_frame(
-        stream,
-        3,
-        {
-            "request_id": request_id,
-            "command": {
-                "type": "execute",
-                "data": {
-                    "request_id": request_id,
-                    "command": command,
-                },
-            },
-        },
-    )
+    if mode == "execute":
+        command = {"type": "execute", "data": {"request_id": request_id, "command": command}}
+    elif mode != "raw":
+        raise ValueError(f"unexpected IPC request mode: {mode}")
+    send_frame(stream, 3, {"request_id": request_id, "command": command})
     while True:
         kind, value = recv_frame(stream)
         if kind == 5:
@@ -203,6 +195,10 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
         if kind != 4:
             raise RuntimeError(f"unexpected local IPC frame kind: {kind}")
         break
+
+if mode == "raw":
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+    raise SystemExit(0)
 
 if value.get("type") != "node_command":
     raise RuntimeError(f"unexpected local IPC response: {value}")
@@ -222,6 +218,91 @@ PYCLIENT
 snapshot_to() {
     local socket_path=$1 output=$2
     ipc_command "$socket_path" '{"command":"get_snapshot"}' >"$output"
+}
+
+verify_tun_rebuild() {
+    local socket_path=$1 ns=$2 tun=$3 peer_v4=$4 peer_v6=$5
+    local before after submit lookup operation_id audit_id resolver_path binlog phase family address i
+    resolver_path="$WORK/w7-resolv-before.txt"
+    binlog="$WORK/w7-rebuild-operation.json"
+    info "W7: rebuilding a live Linux TUN through the owner operation service"
+
+    ip netns exec "$ns" cat /etc/resolv.conf >"$resolver_path"
+    before=$(ip -n "$ns" -j link show dev "$tun" | jq -er '.[0].ifindex')
+    snapshot_to "$socket_path" "$WORK/w7-before.json"
+    jq -e '
+        .data.tun_capabilities | .platform == "linux" and .supported and .can_rebuild
+    ' "$WORK/w7-before.json" >/dev/null || fail "Linux TUN rebuild is not available"
+
+    submit=$(jq -cn --arg network "$NETWORK" --arg key "$(python3 -c '
+import secrets
+print("idem_" + secrets.token_urlsafe(32))')" '
+        {type:"submit_operation",data:{request:{request_id:1,command:{command:"rebuild_tun",
+          payload:{network_name:$network}}},idempotency_key:$key,source:"w7-linux-netns"}}')
+    ipc_command "$socket_path" "$submit" raw >"$binlog"
+    operation_id=$(jq -er '.data.operation_id' "$binlog")
+    lookup=$(jq -cn --arg id "$operation_id" '{type:"lookup_operation",data:{operation_id:$id}}')
+    phase=""
+    for ((i = 0; i < 90; i++)); do
+        phase=$(jq -er '.data.state' "$binlog")
+        case "$phase" in
+            succeeded|failed|cancelled|timed_out) break ;;
+        esac
+        sleep 1
+        ipc_command "$socket_path" "$lookup" raw >"$binlog"
+    done
+    jq -e --arg network "$NETWORK" '
+        .type == "operation" and (.data | .state == "succeeded" and .kind == "tun_rebuild"
+          and .target.kind == "network" and .target.id == $network
+          and .result.outcome.status == "completed")
+    ' "$binlog" >/dev/null || { jq -c '.data | {kind,target,state,error}' "$binlog" >&2; fail "TUN rebuild operation did not succeed"; }
+
+    wait_for_peer "$socket_path" "$WORK/w7-after.json" "$peer_v6" 90 || fail "peer did not recover after TUN rebuild"
+    after=$(ip -n "$ns" -j link show dev "$tun" | jq -er '.[0].ifindex')
+    [ "$after" != "$before" ] || fail "TUN interface was not replaced"
+    jq -e --arg tun "$tun" --argjson index "$after" '
+        any(.data.interfaces[]?; .name == $tun and .index == $index and .kind == "tun"
+          and .ownership == "product" and .mtu == 1280 and .status == "up"
+          and any(.addresses[]; .address | contains(":"))
+          and any(.addresses[]; .address | contains(".")))
+    ' "$WORK/w7-after.json" >/dev/null || fail "authoritative interface snapshot does not match the rebuilt TUN"
+    audit_id=$(jq -er --arg op "$operation_id" '
+        first(.data.recent_activity[]? | select(.operation_id == $op and .action == "node.tun.rebuild"
+          and .outcome == "succeeded")) | .audit_id
+    ' "$WORK/w7-after.json")
+    find "$WORK/node1" -name 'owner-security-audit.*.jsonl' -exec jq -c --arg id "$audit_id" --arg op "$operation_id" '
+        .entry | select(.audit_id == $id and .operation_id == $op and .outcome == "succeeded")
+        | {action,outcome}
+    ' {} + >"$WORK/w7-rebuild-audit.json"
+    [ -s "$WORK/w7-rebuild-audit.json" ] || fail "TUN rebuild activity has no matching durable audit"
+
+    for family in 4 6; do
+        address=$peer_v4
+        [ "$family" = 4 ] || address=$peer_v6
+        ip -n "$ns" -j "-$family" route get "$address" | jq -e --arg tun "$tun" '.[0].dev == $tun' >/dev/null \
+            || fail "IPv$family peer route was not restored"
+        ip netns exec "$ns" ping "-$family" -c 3 -W 2 "$address" >"$WORK/w7-ping-ipv$family.log" \
+            || fail "IPv$family traffic did not recover after TUN rebuild"
+    done
+
+    ipc_command "$socket_path" "$(jq -cn --arg network "$NETWORK" '
+        {command:"stop_networks",payload:{networks:[$network],all:false}}')" >"$WORK/w7-stop.json"
+    if ip -n "$ns" link show dev "$tun" >/dev/null 2>&1; then
+        fail "rebuilt TUN survived stop_networks"
+    fi
+    for family in 4 6; do
+        # MeshOnly must not leave an owned policy rule or a virtual route behind.
+        ip -n "$ns" "-$family" rule show >"$WORK/w7-ipv$family-rules-after.txt"
+        if grep -Eq '(proto|protocol) (openr|99)([[:space:]]|$)' "$WORK/w7-ipv$family-rules-after.txt"; then
+            fail "IPv$family product policy rule survived stop_networks"
+        fi
+        ip -n "$ns" "-$family" route show table all >"$WORK/w7-ipv$family-routes-after.txt"
+        if grep -Eq "dev $tun([[:space:]]|$)" "$WORK/w7-ipv$family-routes-after.txt"; then
+            fail "IPv$family TUN route survived stop_networks"
+        fi
+    done
+    ip netns exec "$ns" cat /etc/resolv.conf | cmp -s "$resolver_path" - || fail "MeshOnly changed resolver configuration"
+    info "PASS W7: Linux TUN replaced (ifindex $before -> $after), IPv4/IPv6 restored, audit recorded, TUN/routes removed on stop"
 }
 
 wait_for_file() {
@@ -378,7 +459,7 @@ main() {
         fi
     done
 
-    mkdir -p "$WORK"
+    mkdir -m 0700 "$WORK"
     trap cleanup EXIT INT TERM
     cat >"$WORK/tcp_echo_server.py" <<'PY'
 import socket
@@ -839,6 +920,10 @@ SH
         || { sed -n '1,240p' "$WORK/tun1.log" >&2; fail "node1 TUN capture did not contain UDP traffic from node1 to node2"; }
     grep -Eq "$IP2\\.[0-9]+ > $IP1\\.$UDP_ECHO_PORT:" "$WORK/tun2.log" \
         || { sed -n '1,240p' "$WORK/tun2.log" >&2; fail "node2 TUN capture did not contain UDP traffic from node2 to node1"; }
+
+    if [ "${W7_VERIFY_TUN_REBUILD:-0}" = 1 ]; then
+        verify_tun_rebuild "$NODE1_SOCK" "$NS1" "$TUN1" "$IP2_V4" "$IP2"
+    fi
 
     ip rule show >"$WORK/host-ip-rule.after"
     ip -6 rule show >"$WORK/host-ip6-rule.after"

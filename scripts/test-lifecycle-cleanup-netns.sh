@@ -4,8 +4,8 @@
 #
 # The test runs in private network and mount namespaces. It creates a real TUN
 # interface, installs real policy rules/table routes and a temporary resolver
-# file, injects one route-delete and one TUN-delete failure, then verifies that
-# cleanup can be retried without touching the host network or /etc/resolv.conf.
+# and NSS configuration, injects one route-delete and one TUN-delete failure,
+# then verifies cleanup can be retried without touching the host network or DNS.
 
 set -euo pipefail
 
@@ -73,6 +73,9 @@ prepare_isolated_files() {
     local resolv_conf="${!RESOLV_CONF_ENV}"
     printf '# isolated baseline\nsearch cleanup.invalid\nnameserver 203.0.113.53\n' >"$resolv_conf"
     mount --bind "$resolv_conf" /etc/resolv.conf
+    local nsswitch_conf="${!WORK_ENV}/nsswitch.conf"
+    printf 'hosts: files resolve [!UNAVAIL=return] dns\n' >"$nsswitch_conf"
+    mount --bind "$nsswitch_conf" /etc/nsswitch.conf
 }
 
 create_fault_wrapper() {

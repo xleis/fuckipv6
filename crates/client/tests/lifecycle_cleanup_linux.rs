@@ -14,6 +14,8 @@ const RULE_FAULT_ARM_ENV: &str = "FUCKIPV6_LIFECYCLE_RULE_FAULT_ARM";
 const TUN_FAULT_MARKER_ENV: &str = "FUCKIPV6_LIFECYCLE_TUN_FAULT_MARKER";
 const TUN_NAME: &str = "fip6clean";
 const BACKUP_PATH: &str = "/run/fuckipv6-resolv.conf.backup";
+const NSSWITCH_PATH: &str = "/etc/nsswitch.conf";
+const NSSWITCH_BACKUP_PATH: &str = "/run/fuckipv6-nsswitch.conf.backup";
 
 fn require_isolated_topology() {
     assert_eq!(
@@ -99,6 +101,7 @@ async fn native_cleanup_recovery_restores_dns_routes_and_tun() {
     let tun_fault_marker = env_path(TUN_FAULT_MARKER_ENV);
     let original_resolver =
         std::fs::read(&resolv_conf).expect("read isolated resolver configuration");
+    let original_nsswitch = std::fs::read(NSSWITCH_PATH).expect("read isolated NSS configuration");
 
     assert!(!link_exists(TUN_NAME), "test TUN name must start unused");
     assert!(!owns_protocol_99_rule(&ip_stdout(&["-4", "rule", "show"])));
@@ -181,6 +184,10 @@ async fn native_cleanup_recovery_restores_dns_routes_and_tun() {
     assert!(routes.global_proxy_active());
     let managed_resolver = std::fs::read_to_string(&resolv_conf).expect("read managed resolver");
     assert!(managed_resolver.contains("nameserver 127.0.0.2"));
+    assert_eq!(
+        std::fs::read_to_string(NSSWITCH_PATH).expect("read managed NSS configuration"),
+        "hosts: files dns\n"
+    );
     assert!(has_catch_all_rule(&ip_stdout(&["-4", "rule", "show"])));
 
     std::fs::write(&rule_fault_arm, b"armed").expect("arm rule deletion fault");
@@ -197,6 +204,11 @@ async fn native_cleanup_recovery_restores_dns_routes_and_tun() {
         "one transient route cleanup failure must not leave the host DNS redirected"
     );
     assert!(!Path::new(BACKUP_PATH).exists());
+    assert_eq!(
+        std::fs::read(NSSWITCH_PATH).expect("read restored NSS configuration"),
+        original_nsswitch
+    );
+    assert!(!Path::new(NSSWITCH_BACKUP_PATH).exists());
     assert!(owns_protocol_99_rule(&ip_stdout(&["-4", "rule", "show"])));
 
     routes
@@ -220,6 +232,11 @@ async fn native_cleanup_recovery_restores_dns_routes_and_tun() {
         "DNS must be restored even when one route deletion fails"
     );
     assert!(!Path::new(BACKUP_PATH).exists());
+    assert_eq!(
+        std::fs::read(NSSWITCH_PATH).expect("read restored NSS configuration"),
+        original_nsswitch
+    );
+    assert!(!Path::new(NSSWITCH_BACKUP_PATH).exists());
     assert!(
         !ip_stdout(&["-4", "route", "show", "table", &table_id]).contains(TUN_NAME),
         "owned table route must be removed before reporting the retained rule"

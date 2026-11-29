@@ -964,13 +964,15 @@ Linux 报告还强制要求策略路由/代理路由表、DoH DNS、TUN 和 Exit
 - [x] TUN 创建失败、地址冲突、路由失败、DNS 失败分别可解释；
 - [x] 平台不支持或权限不足时禁用动作并显示原因；
 - [x] UI 不直接调用系统命令修改路由或 DNS。
-- [ ] 在真实 TUN、路由与 DNS 环境完成平台验收（Linux 已验证产品重建操作及 DNS 回滚；macOS/Windows 仍需 W17-02/03 实机，W17-04 只完成能力矩阵）。
+- [ ] 在真实 TUN、路由与 DNS 环境完成平台验收（Linux 已验证 MeshOnly 与 Exit 重建、DNS 恢复及故障回滚；macOS/Windows 仍需 W17-02/03 实机，W17-04 只完成能力矩阵）。
 
 **证据（2026-11-02）**：GPUI 与 WebUI 节点运行页均直接投影服务端 `NodeSnapshot.interfaces` 和 `interface_problems`，展示接口名称、类型、系统/产品/未知归属、up/down/unknown 状态、MTU、IPv4/IPv6 地址及 IPv4/IPv6 默认路由归属；中英文共享 i18n，诊断消息优先使用稳定 `message_key` 和参数本地化。新增 `RebuildTun` 领域命令和 manifest 动作，按网络校验本地所有者权限，经统一 operation 服务执行，operation kind 为 `TunRebuild`、目标为对应 Network，并记录 `node.tun.rebuild` 审计动作；UI 不直接运行系统网络命令。本轮新增 `NetworkSetupStage` 错误链标记，将 TUN 创建、地址冲突、路由、DNS、权限、平台、设备、工具及未知失败映射为稳定 `message_key`，公开命令响应不复制底层 stderr；Linux TUN/路由/DNS 配置失败改为 fail-closed，不再 warning 后伪装成功。`TunCapabilities` 由节点进程预检并进入权威 `NodeSnapshot`，缺失/旧数据默认不可重建；GPUI/WebUI 同时展示平台、支持状态、可重建状态和全部阻断原因，平台或权限不足时禁用入口。`RebuildTun` 在销毁现有会话前再次检查权威能力，不可重建时保持原会话运行，可重建时才走同一网络的停止、清理、重启流程。契约生成已增加 `TunCapabilities`、`TunPlatform` 和 `TunCapabilityReason`，Android DTO 清单与 fail-closed 枚举测试同步更新。验证通过：`cargo test -p fuckipv6-client --all-features`（lib 685 passed、3 ignored；`register_check_process` 1 passed；`w2_runtime_process` 11 passed；`lifecycle_cleanup_linux` 1 ignored）、WebUI 8 个测试文件 67/67、`cargo test -p fuckipv6-common i18n` 9/9、`./scripts/check-contracts.sh` 与 `cargo fmt --all -- --check`。本轮没有执行真实 TUN、路由、DNS 或断网环境测试，因此 W7-02 保持进行中，不宣称完整平台可用。
 
 **Linux 补测（2026-11-30，`904fe29`，x86_64 `7.3.6-zen1-1-zen`）**：在独立网络、挂载和 PID 命名空间运行 `W7_VERIFY_TUN_REBUILD=1 bash scripts/test-w12-p2p-invite-netns.sh`。真实加入的 MeshOnly 节点通过本地 `submit_operation` 执行 `rebuild_tun`，操作成功且活动与持久化审计以同一操作 ID 关联。内核接口编号从 3 变为 4；节点快照准确报告新 TUN 的接口编号、产品归属、MTU 与双栈地址。重建后 IPv4、IPv6 路由均指向新接口，双栈探测各 3/3 通过；`stop_networks` 后无该 TUN、路由或策略规则残留，MeshOnly 未改变 DNS。另在隔离环境运行 `scripts/test-lifecycle-cleanup-netns.sh`，真实路由/TUN 清理故障注入通过（1/1），DNS 与 NSS 配置均逐字节复原，备份文件无残留。这两条 Linux 证据不替代 macOS/Windows 实机，也不将 MeshOnly 重建视为 Exit 下 DNS 重建测试。
 
 **验收**：接口状态来自服务端快照；所有修改可恢复、可审计；不存在“看起来已开启”但实际 TUN 未建立的伪状态。
+
+**Linux Exit 补测（2026-11-30）**：用 `W7_VERIFY_TUN_REBUILD=1 W12_DOWNLOAD_BYTES=262144 scripts/w12-rootless-netns.sh bash scripts/test-w12-exit-local-netns.sh` 在无特权、隔离网络和 DNS 的夹具中验证。生产 `rebuild_tun` Operation 成功，TUN ifindex 从 2 变为 4；不手工配置客户端 TUN 默认路由，重建后重新达到 `protected`，四项验证（TUN、路由、DNS、可达性）通过，系统解析器重新指向产品回环 DNS，重建前后 `getent ahostsv4` 均成功。256 KiB 下载 HTTP 200，成员和 Exit TUN 分别捕获 630/629 个 IPv4 包；停止后 TUN 和虚拟路由消失，DNS/NSS 逐字节复原。此结果是 Linux 内核实测，不是 macOS/Windows 验收。
 
 ### W7-03 流量路由摘要与入口 `[x]`
 

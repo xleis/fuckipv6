@@ -16,8 +16,10 @@
 # networking changes are three private network namespaces and two 10.78.x/24
 # veth pairs; all TUN, route and policy changes stay inside those namespaces.
 #
-# Run as root:
-#   scripts/test-w12-p2p-invite-netns.sh
+# Run with a private uplink, firewall and resolver mount:
+#   scripts/w12-rootless-netns.sh bash scripts/test-w12-exit-local-netns.sh
+# Set W7_VERIFY_TUN_REBUILD=1 to verify that an Exit session recovers after
+# rebuilding its TUN, without installing the client's default routes by hand.
 
 set -Eeuo pipefail
 
@@ -137,12 +139,12 @@ socket_namespace() {
 }
 
 ipc_command() {
-    local socket_path=$1 command_json=$2 ns
+    local socket_path=$1 command_json=$2 mode=${3:-execute} ns
     ns=$(socket_namespace "$socket_path")
     if [ -n "$ns" ]; then
-        ip netns exec "$ns" python3 "$WORK/ipc_client.py" "$socket_path" "$command_json"
+        ip netns exec "$ns" python3 "$WORK/ipc_client.py" "$socket_path" "$command_json" "$mode"
     else
-        python3 "$WORK/ipc_client.py" "$socket_path" "$command_json"
+        python3 "$WORK/ipc_client.py" "$socket_path" "$command_json" "$mode"
     fi
 }
 
@@ -153,7 +155,7 @@ import socket
 import struct
 import sys
 
-socket_path, command_json = sys.argv[1:3]
+socket_path, command_json, mode = sys.argv[1:4]
 command = json.loads(command_json)
 request_id = 1
 # Kept in sync with crates/client/src/local_ipc.rs PROTOCOL_VERSION.
@@ -195,20 +197,11 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
     kind, hello = recv_frame(stream)
     if kind != 2 or hello.get("protocol_version") != PROTOCOL_VERSION:
         raise RuntimeError(f"local IPC handshake failed: {hello}")
-    send_frame(
-        stream,
-        3,
-        {
-            "request_id": request_id,
-            "command": {
-                "type": "execute",
-                "data": {
-                    "request_id": request_id,
-                    "command": command,
-                },
-            },
-        },
-    )
+    if mode == "execute":
+        command = {"type": "execute", "data": {"request_id": request_id, "command": command}}
+    elif mode != "raw":
+        raise ValueError(f"unexpected IPC request mode: {mode}")
+    send_frame(stream, 3, {"request_id": request_id, "command": command})
     while True:
         kind, value = recv_frame(stream)
         if kind == 5:
@@ -218,6 +211,10 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
         if kind != 4:
             raise RuntimeError(f"unexpected local IPC frame kind: {kind}")
         break
+
+if mode == "raw":
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+    raise SystemExit(0)
 
 if value.get("type") != "node_command":
     raise RuntimeError(f"unexpected local IPC response: {value}")
@@ -237,6 +234,52 @@ PYCLIENT
 snapshot_to() {
     local socket_path=$1 output=$2
     ipc_command "$socket_path" '{"command":"get_snapshot"}' >"$output"
+}
+
+verify_exit_tun_rebuild() {
+    local sock=$1 ns=$2 old_tun=$3 before after new_tun submit lookup operation_id i
+    local receipt="$WORK/w7-exit-rebuild.json" snapshot="$WORK/w7-exit-protected.json"
+    local resolver_before="$WORK/w7-exit-resolv-before.txt" resolver_after="$WORK/w7-exit-resolv-after.txt"
+    before=$(ip -n "$ns" -j link show dev "$old_tun" | jq -er '.[0].ifindex')
+    ip netns exec "$ns" cat /etc/resolv.conf >"$resolver_before"
+    ! cmp -s "$WORK/resolv-before.txt" "$resolver_before" || fail "Exit did not activate the protected resolver"
+    ip netns exec "$ns" timeout 30 getent ahostsv4 www.youtube.com >"$WORK/w7-exit-dns-before.txt" \
+        || fail "DNS resolution failed before the rebuild"
+    submit=$(jq -cn --arg network "$NETWORK" --arg key "$(python3 -c 'import secrets; print("idem_" + secrets.token_urlsafe(32))')" '
+        {type:"submit_operation",data:{request:{request_id:1,command:{command:"rebuild_tun",
+          payload:{network_name:$network}}},idempotency_key:$key,source:"w7-linux-exit-netns"}}')
+    ipc_command "$sock" "$submit" raw >"$receipt"
+    operation_id=$(jq -er '.data.operation_id' "$receipt")
+    lookup=$(jq -cn --arg id "$operation_id" '{type:"lookup_operation",data:{operation_id:$id}}')
+    for ((i = 0; i < 90; i++)); do
+        case $(jq -er '.data.state' "$receipt") in
+            succeeded|failed|cancelled|timed_out) break ;;
+        esac
+        sleep 1
+        ipc_command "$sock" "$lookup" raw >"$receipt"
+    done
+    jq -e '.type == "operation" and (.data | .kind == "tun_rebuild" and .state == "succeeded"
+        and .result.outcome.status == "completed")' "$receipt" >/dev/null \
+        || { jq -c '.data | {kind,state,error}' "$receipt" >&2; fail "Exit TUN rebuild did not succeed"; }
+    for ((i = 0; i < 120; i++)); do
+        snapshot_to "$sock" "$snapshot"
+        if jq -e '.data.traffic_session | .state == "protected" and (.validation |
+            .tun_validated and .routes_validated and .dns_validated and .reachability_validated)' "$snapshot" >/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+    [ "$i" -lt 120 ] || fail "the rebuilt Exit session did not regain protection"
+    new_tun=$(jq -er --arg n "$NETWORK" '.data.networks[] | select(.name == $n) | .tun_name' "$snapshot")
+    after=$(ip -n "$ns" -j link show dev "$new_tun" | jq -er '.[0].ifindex')
+    [ "$after" != "$before" ] || fail "Exit TUN was not replaced"
+    ip netns exec "$ns" cat /etc/resolv.conf >"$resolver_after"
+    ! cmp -s "$WORK/resolv-before.txt" "$resolver_after" || fail "protected DNS was not reapplied"
+    ip netns exec "$ns" timeout 30 getent ahostsv4 www.youtube.com >"$WORK/w7-exit-dns-after.txt" \
+        || fail "DNS resolution failed after the rebuild"
+    # Update the download capture target only after verifying the replacement.
+    TUN1=$new_tun
+    info "PASS W7: Exit TUN replaced (ifindex $before -> $after), protection and DNS resolution recovered"
 }
 
 wait_for_file() {
@@ -849,8 +892,10 @@ SH
     ipc_command "$NODE1_SOCK" "$routing_command" >"$WORK/node1-routing.json" || fail "update_routing was rejected"
     TUN1=$(jq -r --arg n "$NETWORK" '.data.networks[]? | select(.name==$n) | .tun_name' "$WORK/node1-exit.json" | head -1)
     [ -n "$TUN1" ] && [ "$TUN1" != null ] || fail "the member did not report a TUN name"
-    ip netns exec "$CLIENT_NS" ip route replace default dev "$TUN1"
-    ip netns exec "$CLIENT_NS" ip -6 route replace default dev "$TUN1"
+    if [ "${W7_VERIFY_TUN_REBUILD:-0}" != 1 ]; then
+        ip netns exec "$CLIENT_NS" ip route replace default dev "$TUN1"
+        ip netns exec "$CLIENT_NS" ip -6 route replace default dev "$TUN1"
+    fi
     routed=0
     for ((i = 0; i < 60; i++)); do
         snapshot_to "$NODE1_SOCK" "$WORK/node1-routed.json" || true
@@ -874,6 +919,10 @@ SH
     [ "$protected" = 1 ] || { jq -c '.data.traffic_session' "$WORK/node1-protected.json" >&2 || true; fail "the Exit session never reached the protected state"; }
     jq -c '.data.traffic_session' "$WORK/node1-protected.json" >"$WORK/traffic-session.json"
     info "traffic session: $(cat "$WORK/traffic-session.json")"
+
+    if [ "${W7_VERIFY_TUN_REBUILD:-0}" = 1 ]; then
+        verify_exit_tun_rebuild "$NODE1_SOCK" "$CLIENT_NS" "$TUN1"
+    fi
 
     info "capturing both sides of the tunnel during the download"
     ip netns exec "$CLIENT_NS" timeout 240 tcpdump -ni "$TUN1" -nn -c 20000 'tcp' >"$WORK/client-tun.txt" 2>"$WORK/client-tun.err" &

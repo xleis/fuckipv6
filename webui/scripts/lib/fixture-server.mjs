@@ -14,8 +14,8 @@ import { join } from "node:path";
 const FIXED_SERVER_TIME = "2026-01-01T00:00:05Z";
 const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-function jsonResponse(response, value) {
-  response.writeHead(200, {
+function jsonResponse(response, value, status = 200) {
+  response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
   });
@@ -30,7 +30,7 @@ function fileResponse(response, body, contentType) {
   response.end(body);
 }
 
-export async function startFixtureServer({ manifest, fixture, distRoot, sharedAssets }) {
+export async function startFixtureServer({ manifest, fixture, distRoot, sharedAssets, commandOutcomes = {} }) {
   const appHtml = await readFile(join(distRoot, "index.html"));
   const appJs = await readFile(join(distRoot, "assets/app.js"));
   const appCss = await readFile(join(distRoot, "assets/app.css"));
@@ -78,6 +78,41 @@ export async function startFixtureServer({ manifest, fixture, distRoot, sharedAs
           snapshot: fixture.snapshot,
         });
         return;
+      case "/api/v1/commands": {
+        if (request.method !== "POST") {
+          response.writeHead(405, { allow: "POST" }).end();
+          return;
+        }
+        request.setEncoding("utf8");
+        let body = "";
+        request.on("data", (chunk) => { body += chunk; });
+        request.on("end", () => {
+          let envelope;
+          try {
+            envelope = JSON.parse(body);
+          } catch {
+            jsonResponse(response, { error: "invalid fixture command JSON" }, 400);
+            return;
+          }
+          const id = envelope?.request?.request_id;
+          const command = envelope?.request?.command?.command;
+          if (envelope?.schema_version !== 1 || !Number.isSafeInteger(id) || typeof command !== "string") {
+            jsonResponse(response, { error: "invalid fixture command envelope" }, 400);
+            return;
+          }
+          if (!Object.hasOwn(commandOutcomes, command)) {
+            jsonResponse(response, { error: `unsupported fixture command: ${command}` }, 404);
+            return;
+          }
+          jsonResponse(response, {
+            schema_version: 1,
+            request_id: id,
+            server_time: FIXED_SERVER_TIME,
+            result: { request_id: id, outcome: commandOutcomes[command] },
+          });
+        });
+        return;
+      }
       default:
         if (url.pathname.startsWith("/assets/")) {
           const assetName = url.pathname.slice("/assets/".length);

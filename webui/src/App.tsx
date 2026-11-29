@@ -447,6 +447,7 @@ function NavigationPanel({
               key={module.id}
               type="button"
               className={selected ? "module-button selected" : "module-button"}
+              aria-label={label(locale, module.labelKey)}
               aria-current={selected ? "page" : undefined}
               disabled={disabled}
               onClick={() => onSelect?.(module)}

@@ -240,6 +240,7 @@ jobs:
           cache-dependency-path: webui/package-lock.json
 
       - name: Install Chrome
+        id: chrome
         uses: browser-actions/setup-chrome@v1
 
       - name: Cache cargo
@@ -260,7 +261,10 @@ jobs:
       - name: Compare GPUI and WebUI
         run: xvfb-run -a npm run visual:regression --prefix webui
 
-      - name: End-to-end workflows in a real browser
+      - name: Playwright end-to-end workflows
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: xvfb-run -a npm run e2e --prefix webui
 
       - name: Upload end-to-end report
@@ -272,6 +276,9 @@ jobs:
           if-no-files-found: warn
 
       - name: Keyboard and touch walk over the topology surface
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        env:
+          TOPOLOGY_E2E_MOBILE: '1'
         run: xvfb-run -a node webui/scripts/topology-keyboard-e2e.mjs
 
       - name: Member governance and multi-network topology E2E

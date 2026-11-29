@@ -647,11 +647,57 @@ export function TopologyPage({
     );
   }
 
+  const heading = (
+    <header className="topology-hero">
+      <div className="topology-hero-copy">
+        <span className="topology-hero-icon" aria-hidden="true">
+          <Network size={20} />
+        </span>
+        <div className="topology-hero-title">
+          <span className="topology-eyebrow">
+            {label(locale, "topology.hero.eyebrow")}
+          </span>
+          <h1 id="page-title">{label(locale, "page.topology")}</h1>
+          {topology ? (
+            <p>
+              {tr(locale, "topology.hero.summary", {
+                networks: String(topology.boundaries.length),
+                nodes: String(networkNodes.length),
+                exit: exitNode
+                  ? (exitNode.display_name?.trim() || exitNode.node_id)
+                  : label(locale, "common.none"),
+              })}
+            </p>
+          ) : null}
+        </div>
+      </div>
+      <div className="topology-hero-actions">
+        {headingActions}
+        {topology ? (
+          <button
+            className="primary-icon-button"
+            type="button"
+            title={label(locale, "topology.hero.sync")}
+            aria-label={label(locale, "topology.hero.sync")}
+            disabled={directoryLoad.state === "loading" || !listAction}
+            onClick={() => void refreshDirectory()}
+          >
+            <RefreshCw
+              className={directoryLoad.state === "loading" ? "spin" : undefined}
+              size={18}
+            />
+          </button>
+        ) : null}
+      </div>
+    </header>
+  );
+
   if (!topology) {
     // No topology data yet: the workspace keeps its shape so the canvas stays
     // the visual centre, but nothing pretends to be a node or a link.
     return (
       <div className="topology-page">
+        {heading}
         <section
           className="topology-state-band"
           aria-label={label(locale, "topology.hero.status")}
@@ -709,44 +755,7 @@ export function TopologyPage({
 
   return (
     <div className="topology-page">
-      <header className="topology-hero">
-        <div className="topology-hero-copy">
-          <span className="topology-hero-icon" aria-hidden="true">
-            <Network size={20} />
-          </span>
-          <div className="topology-hero-title">
-            <span className="topology-eyebrow">
-              {label(locale, "topology.hero.eyebrow")}
-            </span>
-            <h1 id="page-title">{label(locale, "page.topology")}</h1>
-            <p>
-              {tr(locale, "topology.hero.summary", {
-                networks: String(topology.boundaries.length),
-                nodes: String(networkNodes.length),
-                exit: exitNode
-                  ? (exitNode.display_name?.trim() || exitNode.node_id)
-                  : label(locale, "common.none"),
-              })}
-            </p>
-          </div>
-        </div>
-        <div className="topology-hero-actions">
-          {headingActions}
-          <button
-            className="primary-icon-button"
-            type="button"
-            title={label(locale, "topology.hero.sync")}
-            aria-label={label(locale, "topology.hero.sync")}
-            disabled={directoryLoad.state === "loading" || !listAction}
-            onClick={() => void refreshDirectory()}
-          >
-            <RefreshCw
-              className={directoryLoad.state === "loading" ? "spin" : undefined}
-              size={18}
-            />
-          </button>
-        </div>
-      </header>
+      {heading}
 
       <section className="topology-state-band" aria-label={label(locale, "topology.hero.status")}>
         <div className="topology-state-primary">

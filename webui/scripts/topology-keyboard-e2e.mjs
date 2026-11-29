@@ -901,6 +901,7 @@ async function main() {
     // and reset-zoom is disabled at 100% so it never enters the order at all. What this
     // script verifies from here on is the key behaviour of each control, not the tab
     // order to reach it; the tab-order question is tracked separately.
+    const skipped = [];
     if (await tryFocusSelector(cdp, 'button[aria-label="Locate current node"]')) {
       await pressKey(cdp, "Enter");
       await waitForActive(
@@ -908,9 +909,9 @@ async function main() {
         `el?.matches('g.topology-node[data-node-id="${SELF_ID}"]')`,
         "current node after keyboard locate",
       );
+      checks.push("locate-current focuses the current graph node");
     } else {
-      // The control is display:none in this layout, so it cannot be exercised here.
-      checks.push("locate-current is hidden in this layout and was not exercised");
+      skipped.push("locate-current could not be focused in this layout");
     }
     // Open the options disclosure so the freeze control exists; focusing it directly is
     // the same escape hatch as above.
@@ -931,7 +932,7 @@ async function main() {
       `[...document.querySelectorAll("button")].some((button) => (button.textContent || "").trim() === "Resume live layout" && button.getAttribute("aria-pressed") === "true")`,
       "frozen topology state",
     );
-    checks.push("zoom, reset, freeze and locate-current work with keyboard only");
+    checks.push("zoom, reset and freeze work with keyboard only");
 
     // The context menu is a node-scoped shortcut, so focus must be back on a node.
     if (!(await tryFocusSelector(cdp, `g.topology-node[data-node-id="${BOB_ID}"]`))) {
@@ -997,16 +998,13 @@ async function main() {
     );
     checks.push("Shift+F10 menu supports Arrow/Home/End, Escape and Enter");
 
-    // The narrow-viewport phase is not maintained: the mobile shell hides the page
-    // switcher and the topology search field, so a keyboard walk there needs its own
-    // selectors and its own assertions. It runs only when explicitly asked for, and the
-    // desktop phase above is what gates this script.
+    // Run the separate narrow-viewport phase when touch emulation is requested.
     if (process.env.TOPOLOGY_E2E_MOBILE !== "1") {
       process.stderr.write(
         "topology-keyboard-e2e: desktop phase passed; narrow-viewport phase skipped (set TOPOLOGY_E2E_MOBILE=1 to attempt it)\n",
       );
       process.stdout.write(
-        `${JSON.stringify({ checks, skipped: ["narrow-viewport keyboard and touch phase"] }, null, 2)}\n`,
+        `${JSON.stringify({ checks, skipped: [...skipped, "narrow-viewport keyboard and touch phase"] }, null, 2)}\n`,
       );
       return;
     }
@@ -1041,11 +1039,11 @@ async function main() {
     assert.equal(rowCount, 2, `narrow list rows, got ${rowCount}`);
     checks.push("narrow viewport defaults to the searchable object list");
 
+    await tabTo(cdp, `el?.matches('.topology-options > summary')`, "narrow topology options");
+    await pressKey(cdp, "Enter");
     const searchSelector =
       'input[type="search"][aria-controls="topology-object-navigation"]';
-    if (!(await tryFocusSelector(cdp, searchSelector))) {
-      throw new Error(`could not focus ${searchSelector}`);
-    }
+    await tabTo(cdp, `el?.matches(${JSON.stringify(searchSelector)})`, "topology list search");
     await cdp.send("Input.insertText", { text: "Bob" });
     await waitFor(
       cdp,
@@ -1058,7 +1056,7 @@ async function main() {
         cdp,
         `document.querySelector(".topology-filter-count")?.textContent?.trim()`,
       ),
-      "Showing 1 of 3 nodes",
+      `Showing 1 of ${fixture.snapshot.topology.nodes.length} nodes`,
     );
     checks.push("list filtering exposes a live visible/total result count");
 
@@ -1073,6 +1071,8 @@ async function main() {
       `document.querySelector('[data-testid="topology-node-detail"] h2')?.textContent?.trim() === "Bob"`,
       "Bob detail from list Enter",
     );
+    await pressKey(cdp, "Escape");
+    await waitForActive(cdp, `el?.matches('tr[data-node-id="${BOB_ID}"]')`, "list row after closing details");
     await pressKey(cdp, "F10", { shift: true });
     await waitFor(
       cdp,
@@ -1111,6 +1111,7 @@ async function main() {
           viewports: { desktop: DESKTOP_VIEWPORT, mobile: MOBILE_VIEWPORT },
           reduced_motion: "reduce",
           checks,
+          skipped,
         },
         null,
         2,

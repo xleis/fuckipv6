@@ -4657,14 +4657,11 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 | Android (`arm64-v8a`, `minSdk 28`) | Samsung Galaxy S24 (`SM-S9210`, Android 16 / SDK 36) | 真机 ARM64 `libfuckipv6_android.so` JNI 回环 API + `stop_node` + `notifyNetworkPathChanged` 通过；真机实网 VPN Exit/Doze/长时间移动网待补测 | 1080×2340 @ 480dpi / en+zh；5 模块 48dp 无障碍 + 1,000 节点/5,000 连接拓扑（首帧 121 ms，堆 24.4 MiB）实机通过 | 前台 `FuckIpv6VpnService` + `BootRecoveryReceiver` 落地；真机 `stop_node` 控制面保活通过，强杀进程/重启待补测 | SAF 边界与配额单测 + Galaxy S24 卡片通过；真机 SAF 跨节点传输待补测 | Debug APK 实机安装与 instrumentation 运行通过 |
 | Windows x86_64 | **无**（缺 Windows 实机） | 无 | 无 | 无 | Wine 下重解析点/句柄兼容测试通过，实机无 | 无 |
 | macOS（Intel / Apple Silicon） | **无**（缺 macOS 实机） | 无 | 无 | 无 | 缺 Apple SDK 原生实机验证 | 无 |
-| Android（API 36 构建） | **无真机**；仅 CI 的构建/lint/单测 | 无真机网络证据 | Compose 页面有单测与截图；真机无 | VpnService 未实现 | SAF 未实现 | 无 |
 | iOS | `ios/` 存在占位与 bridge；无构建证据 | 无 | 无 | 无 | 无 | 无 |
 
-据此 W17-08 的八项全部不勾：第 1 项只有一台非支持矩阵内的 Linux；第 2 项缺 Windows/macOS/Android；
-第 3 项的 UI 证据只有 Linux 一个平台；第 4 项的服务证据来自 CI runner 而非目标发行版；
-第 5 项 Windows/macOS 无实机路径证据；第 6 项安装/升级/回滚/卸载在任何平台都未演练；
-第 7 项尚无可供 UI 与能力表引用的"不支持/实验性"标记（本表是它的输入）；第 8 项是元规则，
-本轮的 Linux gate 通过明确**不**替代实机运行。
+2026-11-30 更新：S24 已完成 LAN 实网 VPN 入网、签名发现、File 双向传输与散列核验，详见 W16-08；
+SAF 选择器、WAN Exit、Doze、强杀及重启仍待验。macOS 和 Windows 缺原生机器，暂不关闭 W17-08；
+Wine、交叉编译和 CI 不替代实机。
 
 ## 21. W18：发布门禁
 
@@ -4884,19 +4881,16 @@ node 进程**，那个孙进程仍持有管道写端，EOF 永不到来。现在
 
 ### W18-03 前端质量门禁 `[ ]`
 
-**补充（2026-11-26，真实浏览器 E2E）**：新增 `webui/scripts/e2e-workflows.mjs`（`npm run e2e --prefix webui`），用
-**Chrome DevTools 协议**驱动真实浏览器渲染真实构建产物 + 契约夹具，覆盖 21 项检查：外壳渲染、5 个模块逐个点击并核对
-`#page-title` 文案、每步 `aria-current=page` 选中态、`document.lang`、图标按钮必须有可读标签、Tab 键进入外壳焦点域，以及
-**任何 console error 即失败**；报告写入 `target/e2e-webui/report.json`，已接入 `verify.yml` 的 visual-regression job（含 artifact 上传）。
-
-边界必须写明：这是 CDP 驱动，**不是 Playwright**——仓库没有 Playwright 依赖，本机离线也无法安装浏览器。因此
-"Playwright E2E 通过"一条仍不勾选（工具名不符），但"有真实浏览器 E2E 门禁"这一实质已具备。可访问性一条同样保持未勾：
-自动化断言（标签、焦点、语义区域）已覆盖，屏幕阅读器人工走查仍无证据。
+**补测（2026-11-30，Linux / Chrome 158.0.8127.88 / Playwright 1.65.1）**：`npm run e2e --prefix webui` **23/23、零 console error**。
+用真实构建产物和契约夹具验证五模块按可访问名称导航、一级标题及其命名区域、选中态、Tab 焦点、语言、拓扑空态和设置页文档版本。
+补齐桌面侧栏的本地化可访问名称和拓扑空态一级标题；为设置页夹具提供限于配置、策略及历史的只读响应，未知命令仍报错。
+报告 `target/e2e-webui/report.json`；CI 接入 Playwright 与 Chrome 路径，本次提交按项目约定跳过云端 CI。
+本轮 `typecheck`、`lint`、生产构建、WebUI 单测 **351/351（24 文件）**、i18n 和自动无障碍检查均通过。人工屏幕阅读器走查仍待验。
 
 - [x] TypeScript 严格类型检查通过；
 - [x] ESLint/等价 Lint 通过；
 - [x] 单元测试和组件测试通过；
-- [ ] Playwright E2E 通过；
+- [x] Playwright E2E 通过；
 - [x] i18n 键完整性、伪本地化和截断通过；
 - [ ] 可访问性自动与人工测试通过；
 - [x] 构建产物嵌入单一二进制并可离线加载；
@@ -4919,9 +4913,6 @@ node 进程**，那个孙进程仍持有管道写端，EOF 永不到来。现在
   `activity` 与 `files` 页判为多余；期望列表已与 `ui-navigation.json` 对齐；
 - `npm run build` 通过，`app.js` 1,051.29 kB（gzip 274.67 kB）、`app.css` 192.71 kB，产物已随提交重建，
   其中 `snapshot-worker` 文件名随哈希更新。
-
-未完成部分：仓库没有 Playwright 依赖与用例，"Playwright E2E" 一条仍空；可访问性检查是脚本化的
-DOM/契约断言，人工屏幕阅读器走查没有证据。
 
 **补充（2026-11-21，嵌入与离线加载）**：`webui/node_surface.rs` 用 `include_str!` 在编译期把
 `dist/index.html`、`dist/assets/app.js`、`dist/assets/app.css` 收进二进制，运行期不读文件系统；
@@ -5028,6 +5019,11 @@ traffic failure kind、traffic protection state）。至此 **38/43** 个集合�
 - [x] 视觉证据与 commit 绑定。
 
 **验收**：UI 像素级目标通过可复核基线验证，不存在功能分叉。
+
+**补测（2026-11-30，Linux / 1440×900 / DPR 2 / Inter / 英文）**：全新目录 `target/w18-visual.vwpH2D` 生成两端截图、几何和对比报告。
+拓扑通过语义、几何（最大偏差 1 px）与像素（RMSE 20.628，阈值 22）；概览语义通过，但快捷区半宽与全宽相差 665 px，
+RMSE 25.715，大于 32 的像素占比 3.253%（阈值 3%），整体门禁失败。未放宽阈值、未使用旧截图或几何记录。
+`TOPOLOGY_E2E_MOBILE=1` 的键盘/触摸回归 11 项通过，1 项定位控件无法聚焦而跳过；补齐窄屏键盘展开选项、筛选、详情关闭焦点恢复及真实浏览器触摸长按。人工屏幕阅读器、全状态视觉和物理设备证据仍待验。
 
 **证据（2026-11-21，本地 `xvfb-run -a npm run visual:regression --prefix webui`，commit `5b6300c` 工作区）**：
 
@@ -5528,23 +5524,22 @@ artifact 上传，找不到 APK 时直接失败。两端资产哈希因此都有
 
 **验收**：签核不是形式勾选；任一阻断条件失败均阻止发布。
 
-**当前签核状态（2026-11-21，commit `81301ed`）**：逐项核对结论如下，任何一项为"否"即阻止发布：
+**当前签核状态（2026-11-30）**：任一项未满足即阻止发布：
 
 | 签核项 | 结论 | 依据 |
 |---|---|---|
-| 所有 P0 工作包完成 | **否** | W12-07（完整文件下载与自动 DNS 清理）、W15 剩余两项、W16、W17 未完成；W18 自身已完成 4/11 |
-| 所有可见动作真实闭环 | **是**（2026-11-27 更新） | commit `213287f` 已接通最后 6 个流量策略生产动作与 TUN 数据面，77/77 可见动作全部 `Implemented`（`docs/FEATURE_EVIDENCE.zh-CN.md`），尚未支持的进程级应用身份与跨模式域名匹配诚实返回 `Unsupported` 失败关闭 |
+| 所有 P0 工作包完成 | **否** | W18 已完成 5/11，功能走查、前端人工无障碍、视觉、系统重启、平台证据和最终签核仍缺 |
+| 所有可见动作真实闭环 | 部分 | 77/77 桌面动作已接真实后端（`docs/FEATURE_EVIDENCE.zh-CN.md`），W18-01 的实际控件与全能力走查尚未完成 |
 | 无伪按钮、假图表、静态成功 | 是（就 WebUI/GPUI 契约面） | 同 W18-01 第 3 条；活动/拓扑数据均来自权威快照投影 |
 | Exit 失败关闭和泄漏检查通过 | 部分 | W12-06 已复核 DNS/IPv4/IPv6，IPv6 外部目标仍 `not_tested` 且 `fail_closed_required=true` |
 | 临时 Coordinator 权限冻结通过 | 是 | W14-07 及其自动化证据 |
 | 无手工 kill 依赖 | **是**（2026-11-26 更新） | W12-09 已用当前构建在隔离 netns 复跑：`stop_networks` 删除 TUN，`SIGKILL` 后的残留由控制面 1 秒内接管重建，第二个 `host` 被 `Conflict` 拒绝；W18-08 第 5、7 条据此勾选 |
-| 所有平台证据齐全 | **否** | W18-09 八项全空；Linux 有本机与 CI 的 release gate 通过，macOS/Windows 从未产出报告，Android 无真机 |
+| 所有平台证据齐全 | **否** | Linux 实机证据有效；macOS/Windows 缺原生验收；S24 有真机 LAN VPN 和双向 File 证据，但 WAN Exit、Doze、强杀/重启及人工无障碍尚缺 |
 | 文档、README 和能力声明与证据一致 | 是（就本轮范围） | `check-docs` 通过且状态与 checklist 绑定；README/CHANGELOG 的密码学与性能边界未放宽 |
 | 所有未解决问题有公开影响说明 | 是 | 各未勾条目均在正文写明缺口；供应链十条 advisory 在 `deny.toml` 与 CHANGELOG 披露 |
 | 所有者/维护者完成最终签核 | **否** | 需要人签署，自动化只能提供上表 |
 
-结论：仍有三项为"否"、一项为"部分"（2026-11-26 "无手工 kill 依赖"转为"是"，2026-11-27 "所有可见动作真实闭环"转为"是"），**发布仍被阻断**。这张表就是 W18-11 的反面证据：它记录的是"现在还不能发"，
-而不是"已经发得出去"。
+结论：仍有三项为"否"、两项为"部分"，且 W18-05 的概览视觉比较实际失败，**发布仍被阻断**。
 
 **闸门本身是否有效（`aggregate` 的阻断规则）**：`release-gate.py aggregate` 只在以下全部成立时才输出
 `release_ready=true`——每个上游 job 结果必须 `success`（`validate_upstream_results`）；每份平台报告

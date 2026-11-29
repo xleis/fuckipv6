@@ -5027,7 +5027,15 @@ traffic failure kind、traffic protection state）。至此 **38/43** 个集合�
 拓扑比较 48 项，最大偏差 1 px，RMSE 20.628。报告为 `visual-regression.json` 与 `topology-report.json`。
 WebUI 单测 353/353、Playwright 25/25 且零 console error，增测 320 px / 390 px 无横向溢出及快捷入口可见；
 报告和窄屏截图在 `target/w18-e2e.leeZyC`。这两张桌面夹具与窄屏检查不替代五模块、全状态、原生平台或人工无障碍验收。
-`TOPOLOGY_E2E_MOBILE=1` 的键盘/触摸回归 11 项通过，1 项定位控件无法聚焦而跳过；补齐窄屏键盘展开选项、筛选、详情关闭焦点恢复及真实浏览器触摸长按。人工屏幕阅读器、全状态视觉和物理设备证据仍待验。
+
+**拓扑补测（2026-11-30）**：移除 CSS 隐藏的定位按钮，将操作放入 WebUI「拓扑视图与显示选项」。
+`TOPOLOGY_E2E_MOBILE=1` 的浏览器键盘／触摸回归 **13/13，零跳过**：桌面图与 480 px 列表均能用 Tab 到达定位操作；
+激活后关闭选项并聚焦本机节点，筛掉本机节点时禁用操作，不以其他节点替代。成员治理浏览器回归 **17/17**，含指针右键和触摸长按。
+`npm run visual:topology-baseline --prefix webui -- --skip-build` 逐网验证 **6 个场景的 8 张网络视图、5 个交互状态和 1 项布局持久化**，
+严格比对选中网络的节点和连线身份、共享标记、能力、详情及菜单；治理用例验证一次批量暂停请求的目标和预期版本，以及回执中的新版本与审计 ID。
+报告 `target/w18-topology-locate-20261130/manifest.json`，记录源码 commit、工作区是否干净和嵌入资源哈希；
+键盘回归记录在 `target/w18-keyboard-locate-20261130/report.json`，同轮概览与拓扑截图对比记录在 `target/w18-visual-locate-20261130/`。
+这补齐了 WebUI 拓扑夹具回归，尚不替代 GPUI 的完整拓扑交互对照、五模块全状态基线、人工屏幕阅读器或物理设备验收。
 
 **证据（2026-11-21，本地 `xvfb-run -a npm run visual:regression --prefix webui`，commit `5b6300c` 工作区）**：
 
@@ -5156,7 +5164,7 @@ nav-footer 依赖）与页切换器（同 tablist 依赖）已改，但仍停在
 - commit `7480cf5` 已将 `xvfb-run -a node webui/scripts/topology-member-e2e.mjs --skip-build` 及拓扑 E2E 报告上传（`target/topology-keyboard-e2e/report.json`、`target/topology-member-e2e/report.json`）接入 `.github/workflows/verify.yml` 的 `visual-regression` job；
 - `webui/scripts/topology-capacity-e2e.mjs`（commit `94fad70`）修复切回 Graph 视图图标按钮 `aria-label` 匹配后，在 `xvfb-run -a node webui/scripts/topology-capacity-e2e.mjs --skip-build` 下 **11/11 项全部通过**（含 1,000 节点 / 5,000 连接、500 事件合并、虚拟列表 `End` 键跳转、断线重连同步、无 >50ms Long Task、JS Heap <256MB）；因共享 CI runner 上 50ms Long Task 时序预算对 CPU 抖动敏感，继续作为本机可复核容量基线而不加入 CI 门禁。
 
-第 4 条仍不勾：键盘、右键与真实触摸长按 E2E 现已全部通过并接入 CI，但屏幕阅读器人工走查仍无证据，因此不勾选。
+第 4 条仍不勾：截至 2026-11-30，键盘、右键与浏览器触摸长按 E2E 已通过，CI 配置已接入；屏幕阅读器人工走查仍无证据。
 
 ### W18-06 网络质量与抗干扰证据 `[x]`
 

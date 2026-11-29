@@ -311,7 +311,12 @@ export function TopologyGovernancePanel({
             switch (item.status) {
               case "changed":
                 successes.push(candidate.nodeId);
-                return { ...base, status: "success", reason: label(locale, "topology.batch.result.command_succeeded"), auditId: item.data.audit_id };
+                return {
+                  ...base,
+                  status: "success",
+                  reason: tr(locale, "topology.batch.result.changed", { revision: String(item.data.revision) }),
+                  auditId: item.data.audit_id,
+                };
               case "skipped":
                 return { ...base, status: "skipped", reason: candidate.skipReason ? skipReasonLabel(locale, candidate.skipReason) : label(locale, item.data.reason_key) };
               case "failed":

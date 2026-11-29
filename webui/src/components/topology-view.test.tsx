@@ -788,14 +788,19 @@ describe("Topology keyboard, touch and accessibility behavior", () => {
       "1",
     );
 
-    await user.click(
-      screen.getByRole("button", {
-        name: translated("topology.locate.current"),
-      }),
-    );
+    const options = container.querySelector<HTMLDetailsElement>(".topology-options")!;
+    const summary = options.querySelector("summary")!;
+    await user.click(summary);
+    const locate = screen.getByRole("button", {
+      name: translated("topology.locate.current"),
+    });
+    locate.focus();
+    await user.keyboard("{Enter}");
+    expect(options.open).toBe(false);
     expect(container.querySelector('[data-node-id="node-self"]')).toHaveFocus();
     expect(scrollIntoView).toHaveBeenCalled();
 
+    await user.click(summary);
     await user.click(
       screen.getByRole("button", {
         name: translated("topology.freeze.freeze"),

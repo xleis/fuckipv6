@@ -603,20 +603,6 @@ async function tryFocusSelector(session, selector) {
   return focused === true;
 }
 
-async function focusByText(session, tag, text, description) {
-  const focused = await evaluate(
-    session,
-    `(() => {
-       const target = [...document.querySelectorAll(${JSON.stringify(tag)})].find((element) => (element.textContent || "").trim() === ${JSON.stringify(text)});
-       if (!target) return null;
-       target.focus();
-       return document.activeElement === target;
-     })()`,
-  );
-  if (!focused) throw new Error(`could not focus ${description} with text ${text}`);
-  return activeElement(session);
-}
-
 async function tabTo(session, predicate, description, maxTabs = 100) {
   for (let index = 0; index < maxTabs; index += 1) {
     await pressKey(session, "Tab");
@@ -627,6 +613,34 @@ async function tabTo(session, predicate, description, maxTabs = 100) {
     if (matched) return activeElement(session);
   }
   throw new Error(`could not reach ${description} with Tab; focus is ${JSON.stringify(await activeElement(session))}`);
+}
+
+async function openTopologyOptions(session) {
+  await tabTo(session, `el?.matches('.topology-options > summary')`, "topology options");
+  await pressKey(session, "Enter");
+  await waitFor(
+    session,
+    `Boolean(document.querySelector(".topology-options[open]"))`,
+    "open topology options",
+  );
+}
+
+async function locateCurrentNodeWithKeyboard(session, nodeSelector) {
+  await tabTo(
+    session,
+    `el?.matches('.topology-options button') && el.textContent?.trim() === "Locate current node"`,
+    "locate current node",
+  );
+  await pressKey(session, "Enter");
+  await waitForActive(
+    session,
+    `el?.matches(${JSON.stringify(nodeSelector)})`,
+    "current node after keyboard locate",
+  );
+  assert.equal(
+    await evaluate(session, `Boolean(document.querySelector(".topology-options[open]"))`),
+    false,
+  );
 }
 
 async function navigateToTopologyWithKeyboard(session) {
@@ -895,37 +909,12 @@ async function main() {
       "focus restored to the node after closing details",
     );
     checks.push("graph roving focus, Enter open and Space selection work by keyboard");
-    // The control sweep below focuses its targets directly instead of tabbing to them.
-    // Reason: this page renders the layout controls in a collapsed disclosure whose
-    // placement relative to the graph makes a strict tab order cover some controls only,
-    // and reset-zoom is disabled at 100% so it never enters the order at all. What this
-    // script verifies from here on is the key behaviour of each control, not the tab
-    // order to reach it; the tab-order question is tracked separately.
-    const skipped = [];
-    if (await tryFocusSelector(cdp, 'button[aria-label="Locate current node"]')) {
-      await pressKey(cdp, "Enter");
-      await waitForActive(
-        cdp,
-        `el?.matches('g.topology-node[data-node-id="${SELF_ID}"]')`,
-        "current node after keyboard locate",
-      );
-      checks.push("locate-current focuses the current graph node");
-    } else {
-      skipped.push("locate-current could not be focused in this layout");
-    }
-    // Open the options disclosure so the freeze control exists; focusing it directly is
-    // the same escape hatch as above.
-    if (!(await tryFocusSelector(cdp, ".topology-options > summary"))) {
-      throw new Error("could not focus the topology options summary");
-    }
-    await pressKey(cdp, "Enter");
-    await waitFor(
+    await openTopologyOptions(cdp);
+    await tabTo(
       cdp,
-      `document.querySelector(".topology-options")?.hasAttribute("open") === true`,
-      "open topology options",
+      `el?.matches('.topology-options button') && el.textContent?.trim() === "Freeze live layout"`,
+      "freeze control",
     );
-    // The freeze control carries its label as visible text rather than aria-label.
-    await focusByText(cdp, "button", "Freeze live layout", "freeze control");
     await pressKey(cdp, "Enter");
     await waitFor(
       cdp,
@@ -933,6 +922,8 @@ async function main() {
       "frozen topology state",
     );
     checks.push("zoom, reset and freeze work with keyboard only");
+    await locateCurrentNodeWithKeyboard(cdp, `g.topology-node[data-node-id="${SELF_ID}"]`);
+    checks.push("locate-current is reachable by Tab and focuses the current graph node");
 
     // The context menu is a node-scoped shortcut, so focus must be back on a node.
     if (!(await tryFocusSelector(cdp, `g.topology-node[data-node-id="${BOB_ID}"]`))) {
@@ -1004,7 +995,7 @@ async function main() {
         "topology-keyboard-e2e: desktop phase passed; narrow-viewport phase skipped (set TOPOLOGY_E2E_MOBILE=1 to attempt it)\n",
       );
       process.stdout.write(
-        `${JSON.stringify({ checks, skipped: [...skipped, "narrow-viewport keyboard and touch phase"] }, null, 2)}\n`,
+        `${JSON.stringify({ checks, skipped: ["narrow-viewport keyboard and touch phase"] }, null, 2)}\n`,
       );
       return;
     }
@@ -1039,8 +1030,11 @@ async function main() {
     assert.equal(rowCount, 2, `narrow list rows, got ${rowCount}`);
     checks.push("narrow viewport defaults to the searchable object list");
 
-    await tabTo(cdp, `el?.matches('.topology-options > summary')`, "narrow topology options");
-    await pressKey(cdp, "Enter");
+    await openTopologyOptions(cdp);
+    await locateCurrentNodeWithKeyboard(cdp, `tr[data-node-id="${SELF_ID}"]`);
+    checks.push("locate-current focuses the current row in the narrow list");
+
+    await openTopologyOptions(cdp);
     const searchSelector =
       'input[type="search"][aria-controls="topology-object-navigation"]';
     await tabTo(cdp, `el?.matches(${JSON.stringify(searchSelector)})`, "topology list search");
@@ -1057,6 +1051,11 @@ async function main() {
         `document.querySelector(".topology-filter-count")?.textContent?.trim()`,
       ),
       `Showing 1 of ${fixture.snapshot.topology.nodes.length} nodes`,
+    );
+    assert.equal(
+      await evaluate(cdp, `[...document.querySelectorAll('.topology-options button')].find((button) => button.textContent?.trim() === "Locate current node")?.disabled`),
+      true,
+      "locate-current must not substitute a peer when the current node is filtered out",
     );
     checks.push("list filtering exposes a live visible/total result count");
 
@@ -1111,7 +1110,7 @@ async function main() {
           viewports: { desktop: DESKTOP_VIEWPORT, mobile: MOBILE_VIEWPORT },
           reduced_motion: "reduce",
           checks,
-          skipped,
+          skipped: [],
         },
         null,
         2,

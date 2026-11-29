@@ -1020,6 +1020,7 @@ const GraphView = memo(function GraphView({
   );
   const longPress = useTouchLongPress(showNodeMenu);
   const focusTargetNodeRef = useRef(focusTargetNodeId);
+  const handledFocusRequest = useRef(focusRequest);
   const focusNode = useCallback((nodeId: string): void => {
     setActiveNodeId(nodeId);
     focusedNodeIdRef.current = nodeId;
@@ -1107,15 +1108,16 @@ const GraphView = memo(function GraphView({
   }, [graphTopology.nodes, resolvedActiveNodeId]);
 
   useEffect(() => {
-    if (focusRequest === 0) return;
+    if (focusRequest === handledFocusRequest.current) return;
     const nodeId = focusTargetNodeRef.current;
     const element = nodeId ? nodeRefs.current.get(nodeId) : undefined;
     if (!nodeId || !element) return;
+    handledFocusRequest.current = focusRequest;
     setActiveNodeId(nodeId);
     focusedNodeIdRef.current = nodeId;
     element.focus({ preventScroll: true });
     element.scrollIntoView?.({ block: "center", inline: "center" });
-  }, [focusRequest]);
+  }, [focusRequest, layout]);
 
   if (!layout) {
     return (
@@ -1887,6 +1889,7 @@ function ListView({
     : rows[0]?.nodeId ?? null;
   const longPress = useTouchLongPress(onShowMenu);
   const focusTargetNodeRef = useRef(focusTargetNodeId);
+  const handledFocusRequest = useRef(focusRequest);
   const tryFocusPendingRow = useCallback((): boolean => {
     const nodeId = pendingFocusRowIdRef.current;
     if (!nodeId) return true;
@@ -1956,7 +1959,8 @@ function ListView({
   }, [focusRow, resolvedActiveRowId, rows]);
 
   useEffect(() => {
-    if (focusRequest === 0) return;
+    if (focusRequest === handledFocusRequest.current) return;
+    handledFocusRequest.current = focusRequest;
     const nodeId = focusTargetNodeRef.current;
     if (!nodeId) return;
     focusRow(nodeId);
@@ -2393,9 +2397,7 @@ export function TopologyView({
     return createTopologyIndex(displayed, sourceIndex);
   }, [displayed, sourceIndex, sourceTopology]);
   const focusTargetNodeId =
-    visible?.nodes.find((node) => node.is_self)?.node_id ??
-    visible?.nodes[0]?.node_id ??
-    null;
+    visible?.nodes.find((node) => node.is_self)?.node_id ?? null;
   const visibleTopologyRef = useRef(visible);
 
   useEffect(() => {
@@ -2548,8 +2550,10 @@ export function TopologyView({
     setFrozenTopology((current) => (current ? null : topology));
   }
 
-  function locateCurrentNode(): void {
+  function locateCurrentNode(event: ReactMouseEvent<HTMLButtonElement>): void {
     if (!focusTargetNodeId) return;
+    const options = event.currentTarget.closest("details");
+    if (options) options.open = false;
     setFocusRequest((current) => current + 1);
   }
 
@@ -2693,16 +2697,6 @@ export function TopologyView({
           >
             <RotateCcw size={15} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className="topology-icon-button"
-            aria-label={label(locale, "topology.locate.current")}
-            title={label(locale, "topology.locate.current")}
-            disabled={!focusTargetNodeId}
-            onClick={locateCurrentNode}
-          >
-            <LocateFixed size={15} aria-hidden="true" />
-          </button>
         </div>
 
         <div
@@ -2797,6 +2791,15 @@ export function TopologyView({
                         : "topology.freeze.freeze",
                     )}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  className="topology-control-button topology-control-wide"
+                  disabled={!focusTargetNodeId}
+                  onClick={locateCurrentNode}
+                >
+                  <LocateFixed size={15} aria-hidden="true" />
+                  <span>{label(locale, "topology.locate.current")}</span>
                 </button>
               </div>
               <FilterToolbar

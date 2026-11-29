@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -28,14 +28,10 @@ const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const HEALTH_VALUES = ["healthy", "unknown", "degraded", "unreachable"];
 const CAPABILITY_ORDER = ["coordinator", "relay", "exit", "file"];
 const INTERACTION_SCENARIO_ID = "multi-network";
-const INTERACTION_NODE_IDS = [
-  "node-multi-self",
-  "node_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-  "node-multi-studio",
-];
 const INTERACTION_NODE_ID = "node-multi-studio";
+const INTERACTION_NETWORK_ID = "studio";
 const ACTION_NODE_ID = "node_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const ACTION_NETWORK_ID = "home";
+const ACTION_NETWORK_ID = `net_${"A".repeat(43)}`;
 const TOPOLOGY_LAYOUT_STORAGE_KEY = "fuckipv6.topology.layout.v1";
 
 function sha256(value) {
@@ -119,6 +115,30 @@ function contentType(pathname) {
 
 function expectedConnectionStates(scenario) {
   return scenario.topology.connections.map((connection) => connection.state);
+}
+
+function graphForNetwork(topology, networkId) {
+  const nodes = topology.nodes.filter((node) =>
+    node.networks.some((membership) => membership.network_id === networkId),
+  );
+  const ids = new Set(nodes.map((node) => node.node_id));
+  return {
+    ...topology,
+    nodes,
+    // A connection between visible members can describe more than one network.
+    connections: topology.connections.filter(({ from, to }) => ids.has(from) && ids.has(to)),
+  };
+}
+
+function batchScenario(scenario) {
+  const topology = structuredClone(scenario.topology);
+  const networkId = (id) => id === "home" ? ACTION_NETWORK_ID : id;
+  for (const boundary of topology.boundaries) boundary.network_id = networkId(boundary.network_id);
+  for (const node of topology.nodes) {
+    for (const membership of node.networks) membership.network_id = networkId(membership.network_id);
+  }
+  for (const connection of topology.connections) connection.networks = connection.networks.map(networkId);
+  return { ...scenario, topology };
 }
 
 function validateScenarioFixture(document) {
@@ -314,52 +334,55 @@ async function startFixtureServer(manifest, getSnapshot, sharedAssets) {
             });
             return;
           }
-          if (command === "change_member_lifecycle") {
-            const targetNodeId = String(payload.target_node_id ?? "");
-            const action = String(payload.action ?? "");
+          if (command === "change_member_lifecycle_batch") {
+            const action = payload.action;
+            const target = payload.targets?.[0];
+            const targetNodeId = target?.target_node_id;
             const member = snapshot.topology.nodes.find(
               (node) =>
                 node.node_id === targetNodeId &&
                 node.networks.some((network) => network.network_id === networkId),
             );
-            if (!member || action !== "suspend") {
+            if (!member || action !== "suspend" || networkId !== ACTION_NETWORK_ID ||
+                targetNodeId !== ACTION_NODE_ID || payload.targets.length !== 1 ||
+                target.expected_revision !== snapshot.topology.revision) {
               jsonResponse(
                 response,
                 {
                   schema_version: 1,
                   error: {
                     code: "invalid_fixture_action",
-                    message: "fixture supports suspend for a visible network member",
+                    message: "fixture requires the confirmed Home Peer suspend target and revision",
                   },
                 },
                 400,
               );
               return;
             }
-            const expectedRevision = Number(payload.expected_revision);
-            const revision =
-              Number.isSafeInteger(expectedRevision) && expectedRevision > 0
-                ? expectedRevision + 1
-                : snapshot.topology.revision + 1;
+            const change = {
+              network_id: networkId,
+              target_node_id: targetNodeId,
+              action,
+              status: "suspended",
+              revision: target.expected_revision + 1,
+              access_epoch: 2,
+              operation_id: `fixture-operation-${action}-${targetNodeId}`,
+              audit_id: `fixture-audit-${action}-${targetNodeId}`,
+              idempotent: false,
+              access_revoked: true,
+              requires_reauthentication: true,
+              requires_reapproval: true,
+            };
             jsonResponse(response, {
               schema_version: 1,
               result: {
                 request_id: envelope.request.request_id,
                 outcome: {
-                  status: "member_lifecycle_changed",
+                  status: "member_lifecycle_batch",
                   data: {
                     network_id: networkId,
-                    target_node_id: targetNodeId,
                     action,
-                    status: "suspended",
-                    revision,
-                    access_epoch: 2,
-                    operation_id: `fixture-operation-${action}-${targetNodeId}`,
-                    audit_id: `fixture-audit-${action}-${targetNodeId}`,
-                    idempotent: false,
-                    access_revoked: true,
-                    requires_reauthentication: true,
-                    requires_reapproval: true,
+                    items: [{ target_node_id: targetNodeId, outcome: { status: "changed", data: change } }],
                   },
                 },
               },
@@ -889,10 +912,11 @@ async function clickTopologyControl(session, ariaLabel) {
   });
 }
 
-async function reloadTopology(session, nodeCount) {
+async function reloadTopology(session, topology, networkId) {
   await session.send("Page.reload", { ignoreCache: true });
   await waitForReady(session);
-  await navigateToTopology(session, nodeCount);
+  await navigateToTopology(session);
+  await selectTopologyNetwork(session, topology, networkId);
 }
 
 async function captureViewport(session) {
@@ -908,7 +932,7 @@ async function captureViewport(session) {
   return { image, dimensions, sha256: sha256(image) };
 }
 
-async function navigateToTopology(session, nodeCount) {
+async function navigateToTopology(session) {
   await waitFor(
     session,
     `[...document.querySelectorAll(".module-button")].some((element) => element.textContent?.trim() === "Networks")`,
@@ -953,15 +977,32 @@ async function navigateToTopology(session, nodeCount) {
       return Boolean(option);
     })()`,
   );
+}
+
+async function selectTopologyNetwork(session, topology, networkId) {
+  const boundary = topology.boundaries.find((item) => item.network_id === networkId);
+  assert.ok(boundary, `unknown fixture network ${networkId}`);
+  const chip = `[...document.querySelectorAll(".topology-network-chips button")].find((button) => button.textContent?.trim() === ${JSON.stringify(boundary.name)})`;
+  await waitFor(session, `Boolean(${chip})`, `${boundary.name} network chip`);
+  if (!(await evaluate(session, `(${chip}).getAttribute("aria-pressed") === "true"`))) {
+    await clickElement(session, chip, `${boundary.name} network chip`);
+    await movePointerAway(session);
+  }
+  const graph = graphForNetwork(topology, networkId);
+  const nodeIds = graph.nodes.map((node) => node.node_id);
+  const connectionIds = graph.connections.map((connection) => connection.connection_id);
   await waitFor(
     session,
     `Boolean(
+      (${chip})?.getAttribute("aria-pressed") === "true" &&
       document.querySelector(".topology-view[data-view='graph']") &&
       document.querySelector(".topology-canvas[data-layout-pending='false']") &&
-      Number(document.querySelector(".topology-canvas")?.dataset.renderedNodes) === ${nodeCount}
+      JSON.stringify([...document.querySelectorAll("g.topology-node")].map((node) => node.dataset.nodeId)) === ${JSON.stringify(JSON.stringify(nodeIds))} &&
+      JSON.stringify([...document.querySelectorAll("g.topology-connection")].map((edge) => edge.dataset.connectionId)) === ${JSON.stringify(JSON.stringify(connectionIds))}
     )`,
-    "committed topology graph",
+    `committed topology graph for ${boundary.name}`,
   );
+  await evaluate(session, 'document.querySelector(".workspace")?.scrollTo(0, 0); true');
   await evaluate(session, "document.fonts.ready.then(() => true)");
   await sleep(300);
 }
@@ -1200,7 +1241,7 @@ function interactionSemantics(session) {
   );
 }
 
-function assertInteractionSemantics(state, semantics) {
+function assertInteractionSemantics(state, semantics, graph, totalNodes) {
   assert.equal(semantics.viewport.width, VIEWPORT.width, `${state} viewport width`);
   assert.equal(semantics.viewport.height, VIEWPORT.height, `${state} viewport height`);
   assert.equal(
@@ -1215,12 +1256,12 @@ function assertInteractionSemantics(state, semantics) {
     assert.equal(semantics.filter.search, "", `${state} search must be empty`);
     assert.equal(
       semantics.filter.rendered_nodes,
-      INTERACTION_NODE_IDS.length,
+      graph.nodes.length,
       `${state} rendered node count`,
     );
     assert.deepEqual(
       semantics.filter.node_ids,
-      INTERACTION_NODE_IDS,
+      graph.nodes.map((node) => node.node_id),
       `${state} rendered node ids`,
     );
   }
@@ -1246,7 +1287,7 @@ function assertInteractionSemantics(state, semantics) {
     assert.equal(semantics.menu, null);
     assert.deepEqual(semantics.selection.selected_ids, []);
     assert.equal(semantics.filter.search, "Studio");
-    assert.equal(semantics.filter.count, "Showing 1 of 3 nodes");
+    assert.equal(semantics.filter.count, `Showing 1 of ${totalNodes} nodes`);
     assert.equal(semantics.filter.rendered_nodes, 1);
     assert.deepEqual(semantics.filter.node_ids, [INTERACTION_NODE_ID]);
     return;
@@ -1270,7 +1311,7 @@ function assertInteractionSemantics(state, semantics) {
       { text: "Open node details", disabled: false },
       { text: "Add to batch selection", disabled: false },
       { text: "Pin current layout", disabled: false },
-      { text: "The server exposes no actions for this object", disabled: true },
+      { text: "Suspend", disabled: false },
     ]);
     assert.deepEqual(semantics.selection.selected_ids, []);
     return;
@@ -1414,8 +1455,14 @@ async function main() {
     await readFile(join(FIXTURE_ROOT, "node-manifest.json"), "utf8"),
   );
   const report = {
-    schema_version: 1,
+    schema_version: 2,
     kind: "topology-visual-baseline",
+    source: {
+      commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim(),
+      dirty: Boolean(execFileSync("git", ["status", "--porcelain"], { cwd: REPO_ROOT, encoding: "utf8" }).trim()),
+      webui_js_sha256: sha256(await readFile(join(DIST_ROOT, "assets/app.js"))),
+      webui_css_sha256: sha256(await readFile(join(DIST_ROOT, "assets/app.css"))),
+    },
     fixture: {
       path: "contracts/typescript/fixtures/topology-presentation-scenarios.json",
       sha256: sha256(scenarioText),
@@ -1516,7 +1563,7 @@ async function main() {
     report.environment.node = process.version;
 
     let scenarioLoadSequence = 0;
-    const loadScenario = async (scenario) => {
+    const loadScenario = async (scenario, networkId = scenario.topology.boundaries[0].network_id) => {
       activeFixture = {
         language_preference: scenarioDocument.language_preference,
         snapshot: scenarioSnapshot(baseFixture, scenario),
@@ -1530,7 +1577,8 @@ async function main() {
         `scenario document ${loadId}`,
       );
       await waitForReady(cdp);
-      await navigateToTopology(cdp, scenario.topology.nodes.length);
+      await navigateToTopology(cdp);
+      await selectTopologyNetwork(cdp, scenario.topology, networkId);
     };
 
     // The first local-font layout can select a different rasterization path than
@@ -1538,9 +1586,16 @@ async function main() {
     await loadScenario(scenarioDocument.scenarios[0]);
 
     for (const scenario of scenarioDocument.scenarios) {
-      await loadScenario(scenario);
+      for (const [index, boundary] of scenario.topology.boundaries.entries()) {
+        await loadScenario(scenario, boundary.network_id);
+        await captureScenarioNetwork(scenario, boundary.network_id, index === 0);
+      }
+    }
+
+    async function captureScenarioNetwork(scenario, networkId, isFirstNetwork) {
+      const topology = graphForNetwork(scenario.topology, networkId);
       const semantics = await topologySemantics(cdp);
-      assertScenarioSemantics(scenario, semantics);
+      assertScenarioSemantics({ id: `${scenario.id}/${networkId}`, topology }, semantics);
       const screenshot = await cdp.send("Page.captureScreenshot", {
         format: "png",
         fromSurface: true,
@@ -1550,26 +1605,27 @@ async function main() {
       const dimensions = pngDimensions(image);
       assert.equal(dimensions.width, VIEWPORT.width * VIEWPORT.deviceScaleFactor);
       assert.equal(dimensions.height, VIEWPORT.height * VIEWPORT.deviceScaleFactor);
-      const detail = await detailEvidence(cdp, scenario.expect.detail_node_id);
-      for (const expectedText of scenario.expect.detail_contains) {
-        assert.ok(
-          detail.text.includes(expectedText),
-          `${scenario.id} detail must include ${JSON.stringify(expectedText)}; received ${JSON.stringify(detail.text)}`,
-        );
+      const detailNode = topology.nodes.find((node) => node.node_id === scenario.expect.detail_node_id);
+      const detail = detailNode ? await detailEvidence(cdp, detailNode.node_id) : null;
+      if (detail) {
+        for (const expectedText of scenario.expect.detail_contains) {
+          assert.ok(
+            detail.text.includes(expectedText),
+            `${scenario.id}/${networkId} detail must include ${JSON.stringify(expectedText)}; received ${JSON.stringify(detail.text)}`,
+          );
+        }
+        assert.equal(detail.heading, detailNode.display_name);
       }
-      assert.equal(detail.heading, (
-        scenario.topology.nodes.find(
-          (node) => node.node_id === scenario.expect.detail_node_id,
-        )
-      ).display_name);
 
-      const imageName = `${scenario.id}.png`;
-      const metadataName = `${scenario.id}.json`;
+      const basename = isFirstNetwork ? scenario.id : `${scenario.id}-${networkId}`;
+      const imageName = `${basename}.png`;
+      const metadataName = `${basename}.json`;
       const imagePath = join(OUTPUT_ROOT, imageName);
       const metadataPath = join(OUTPUT_ROOT, metadataName);
       const imageSha256 = sha256(image);
       const scenarioReport = {
         id: scenario.id,
+        network_id: networkId,
         title: scenario.title,
         topology_revision: scenario.topology.revision,
         topology_sha256: sha256(JSON.stringify(scenario.topology)),
@@ -1582,17 +1638,17 @@ async function main() {
         detail,
         assertions: {
           boundary_ids: scenario.expect.boundary_ids,
-          node_ids: scenario.expect.node_ids,
-          shared_node_ids: scenario.expect.shared_node_ids,
-          connection_states: scenario.expect.connection_states,
-          detail_contains: scenario.expect.detail_contains,
+          node_ids: topology.nodes.map((node) => node.node_id),
+          shared_node_ids: topology.nodes.filter((node) => node.networks.length > 1).map((node) => node.node_id),
+          connection_states: topology.connections.map((connection) => connection.state),
+          detail_contains: detail ? scenario.expect.detail_contains : [],
         },
       };
       await writeFile(imagePath, image);
       await writeFile(metadataPath, `${JSON.stringify(scenarioReport, null, 2)}\n`);
       report.scenarios.push(scenarioReport);
       process.stdout.write(
-        `${scenario.id}: ${dimensions.width}x${dimensions.height} ${imageSha256}\n`,
+        `${scenario.id}/${networkId}: ${dimensions.width}x${dimensions.height} ${imageSha256}\n`,
       );
     }
 
@@ -1602,8 +1658,10 @@ async function main() {
     assert.ok(interactionScenario, "interaction scenario must exist");
     for (const state of ["hover", "filtered", "selected", "menu", "action-result"]) {
       const commandStart = fixtureServer.commands.length;
-      await loadScenario(interactionScenario);
-      const point = await nodeCenter(cdp, INTERACTION_NODE_ID);
+      const scenario = state === "action-result" ? batchScenario(interactionScenario) : interactionScenario;
+      const networkId = state === "action-result" ? ACTION_NETWORK_ID : INTERACTION_NETWORK_ID;
+      await loadScenario(scenario, networkId);
+      const point = await nodeCenter(cdp, state === "action-result" ? ACTION_NODE_ID : INTERACTION_NODE_ID);
       if (state === "hover") {
         await dispatchMouse(cdp, "mouseMoved", point.x, point.y, {
           button: "none",
@@ -1673,15 +1731,16 @@ async function main() {
         await waitForRecordedCommand(
           fixtureServer,
           commandStart,
-          "change_member_lifecycle",
+          "change_member_lifecycle_batch",
         );
-        const actionCommand = fixtureServer.commands
+        const actionCommands = fixtureServer.commands
           .slice(commandStart)
-          .find((entry) => entry.command === "change_member_lifecycle");
-        assert.equal(actionCommand.payload.network_id, ACTION_NETWORK_ID);
-        assert.equal(actionCommand.payload.target_node_id, ACTION_NODE_ID);
-        assert.equal(actionCommand.payload.action, "suspend");
-        assert.equal(actionCommand.payload.expected_revision, 9002);
+          .filter((entry) => entry.command === "change_member_lifecycle_batch");
+        assert.deepEqual(actionCommands.map(({ payload }) => payload), [{
+          network_id: ACTION_NETWORK_ID,
+          action: "suspend",
+          targets: [{ target_node_id: ACTION_NODE_ID, expected_revision: 9002 }],
+        }]);
         await evaluate(
           cdp,
           `document.querySelector('[data-testid="topology-batch-results"]')?.scrollIntoView({ block: "center" }); true`,
@@ -1689,7 +1748,7 @@ async function main() {
       }
       await sleep(150);
       const semantics = await interactionSemantics(cdp);
-      assertInteractionSemantics(state, semantics);
+      assertInteractionSemantics(state, semantics, graphForNetwork(scenario.topology, networkId), scenario.topology.nodes.length);
       const screenshot = await cdp.send("Page.captureScreenshot", {
         format: "png",
         fromSurface: true,
@@ -1706,10 +1765,11 @@ async function main() {
       const serverCommands = fixtureServer.commands.slice(commandStart);
       const interactionReport = {
         scenario_id: INTERACTION_SCENARIO_ID,
+        network_id: networkId,
         node_id: state === "action-result" ? ACTION_NODE_ID : INTERACTION_NODE_ID,
         state,
-        topology_revision: interactionScenario.topology.revision,
-        topology_sha256: sha256(JSON.stringify(interactionScenario.topology)),
+        topology_revision: scenario.topology.revision,
+        topology_sha256: sha256(JSON.stringify(scenario.topology)),
         image: {
           path: imageName,
           dimensions,
@@ -1737,7 +1797,7 @@ async function main() {
       cdp,
       `localStorage.removeItem(${JSON.stringify(TOPOLOGY_LAYOUT_STORAGE_KEY)}); true`,
     );
-    await loadScenario(interactionScenario);
+    await loadScenario(interactionScenario, INTERACTION_NETWORK_ID);
     const initialLayout = await layoutPersistenceEvidence(cdp, INTERACTION_NODE_ID);
     assert.equal(initialLayout.fixed_count, 0, "initial fixed position count");
     assert.equal(initialLayout.pinned, "false", "initial pin state");
@@ -1783,7 +1843,7 @@ async function main() {
     await sleep(150);
     const pinnedCapture = await captureViewport(cdp);
 
-    await reloadTopology(cdp, interactionScenario.topology.nodes.length);
+    await reloadTopology(cdp, interactionScenario.topology, INTERACTION_NETWORK_ID);
     const restoredLayout = await layoutPersistenceEvidence(cdp, INTERACTION_NODE_ID);
     assert.deepEqual(
       transformTranslation(restoredLayout.transform),
@@ -1816,7 +1876,7 @@ async function main() {
     );
     assert.equal(resetLayout.storage_raw, null, "reset must clear layout storage");
 
-    await reloadTopology(cdp, interactionScenario.topology.nodes.length);
+    await reloadTopology(cdp, interactionScenario.topology, INTERACTION_NETWORK_ID);
     const resetReloadLayout = await layoutPersistenceEvidence(cdp, INTERACTION_NODE_ID);
     assert.deepEqual(
       transformTranslation(resetReloadLayout.transform),
@@ -1835,6 +1895,7 @@ async function main() {
     await writeFile(join(OUTPUT_ROOT, resetImageName), resetCapture.image);
     report.layout_persistence = {
       scenario_id: INTERACTION_SCENARIO_ID,
+      network_id: INTERACTION_NETWORK_ID,
       node_id: INTERACTION_NODE_ID,
       storage_key: TOPOLOGY_LAYOUT_STORAGE_KEY,
       storage_schema: {
@@ -1876,7 +1937,7 @@ async function main() {
       `${JSON.stringify(report, null, 2)}\n`,
     );
     process.stdout.write(
-      `topology visual baseline passed (${report.scenarios.length} scenarios, ` +
+      `topology visual baseline passed (${report.fixture.scenario_count} scenarios across ${report.scenarios.length} network views, ` +
         `${report.interactions.length} interaction states, 1 layout persistence check)\n` +
         `${join(OUTPUT_ROOT, "manifest.json")}\n`,
     );

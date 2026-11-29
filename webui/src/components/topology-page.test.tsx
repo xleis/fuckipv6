@@ -845,6 +845,7 @@ describe("TopologyPage interactions and governance", () => {
 
     const results = await screen.findByTestId("topology-batch-results");
     expect(within(results).getByTestId(`topology-batch-result-${BOB_ID}`)).toHaveTextContent("audit-batch-bob");
+    expect(within(results).getByTestId(`topology-batch-result-${BOB_ID}`)).toHaveTextContent(translated("topology.batch.result.changed"));
     expect(within(results).getByTestId(`topology-batch-result-${CAROL_ID}`)).toHaveTextContent(translated("topology.batch.result.failed"));
     const writes = submit.mock.calls.filter(([action]) => action.id === "change_member_lifecycle");
     expect(writes).toHaveLength(1);

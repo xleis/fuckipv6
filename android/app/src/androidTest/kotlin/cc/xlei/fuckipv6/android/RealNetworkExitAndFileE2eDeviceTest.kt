@@ -366,7 +366,7 @@ class RealNetworkExitAndFileE2eDeviceTest {
                 val item = list.value.firstOrNull { it.transferId == upId } ?: return@waitUntil false
                 uploadState = item.state ?: "unknown"
                 uploadError = item.errorCode
-                uploadState in setOf("completed", "failed", "cancelled")
+                uploadState in setOf("completed", "failed", "cancelled", "expired")
             }
             Log.i(TAG, "PHASE=FILE_UPLOADED ok=$upDone state=$uploadState sha256=$uploadSha bytes=${uploadBytes.size}")
             assertTrue("Upload did not complete: $uploadState ($uploadError)", upDone && uploadState == "completed")
@@ -433,6 +433,7 @@ class RealNetworkExitAndFileE2eDeviceTest {
         }
 
         // 9. W16-02 #4: ACTION_STOP_DATA_PLANE stops TUN/networks while keeping loopback control HTTP API online.
+        assertTrue("Expected a live TUN before stopping it", (EmbeddedNodeHost.refreshTelemetry()?.activeTunnelSessions ?: 0) > 0)
         context.startService(FuckIpv6VpnService.stopDataPlaneIntent(context))
         assertTrue("VPN data plane did not stop", waitUntil(15_000) {
             EmbeddedNodeHost.refreshTelemetry()?.activeTunnelSessions == 0

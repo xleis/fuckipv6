@@ -423,13 +423,14 @@ mod tests {
         let n2 = device.read(&mut read_buf).await.expect("read v6");
         assert_eq!(&read_buf[..n2], v6.as_slice());
 
+        // Packet delivery can wake the receiver before the pump updates its counters.
+        tokio::time::timeout(std::time::Duration::from_secs(2), pump.stop())
+            .await
+            .expect("pump stop completes promptly");
+
         let snap = counters.snapshot();
         assert_eq!(snap.rx_packets, 2);
         assert_eq!(snap.tx_packets, 1);
         assert_eq!(snap.dropped_packets, 1);
-
-        tokio::time::timeout(std::time::Duration::from_secs(2), pump.stop())
-            .await
-            .expect("pump stop completes promptly");
     }
 }

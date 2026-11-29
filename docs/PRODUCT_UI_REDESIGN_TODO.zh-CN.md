@@ -4482,7 +4482,11 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - `AndroidShellAndAccessibilityTest`：**PASS**（5 模块导航、Compose 标题语义、48dp 触控最小高度、VPN 预授权说明弹窗、流量策略窄屏 `FlowRow` 编辑器与预览回调、SAF 卡片、Credential Manager 能力探测与敏感缓存清理、真实电池优化设置 Intent）；
 - `NativeEmbeddedNodeDeviceTest`：**PASS**（ARM64 release strip 后 31 MiB `libfuckipv6_android.so` ABI v1 真机加载，回环 `127.0.0.1` HTTP API 鉴权与 401 失败关闭、权威 `get_traffic_policy`、`stop_node` `202 Accepted` 后控制面保持在线、`notifyNetworkPathChanged` 与遥测计数）；
 - `TopologyCapacity1kDeviceTest`：**PASS**（1,000 节点 / 5,000 连接：`first_frame_ms=121`、`scroll_nodes_ms=74`、`filter_ms=285`、`scroll_links_ms=233`、`heap_mb=24.4`）。
-- 未完成（待下次连接真机补测，绝不以模拟器替代）：真机实网 VPN 授权后的 Exit Google/YouTube 实网探测、真机交互式 Passkey 仪式、真机 SAF 跨节点文件传输、Activity 关闭/Doze/切网/强杀进程实网演练与耗电/流量记录。
+
+**本地跨端文件回归（2026-11-30，Galaxy S24 `SM-S9210` / Android 16 / SDK 36，隔离安装 + Linux 节点）**：
+- `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e`（`e2e_skip_exit=true`）：**PASS**。验证 VPN 授权、创建、邀请兑换、Mesh 入网和真实 TUN 建立。通过显式共享 ID 列目录；128 KiB 下载与样本 SHA-256 一致，64 KiB 上传与 Linux 落盘文件 SHA-256 一致。
+- `ACTION_STOP_DATA_PLANE` 从活跃 TUN 降到零，控制 HTTP API 仍可用；`ACTION_STOP` 后无测试 VPN 接口和服务残留。`NativeEmbeddedNodeDeviceTest` 同版 JNI 复测通过。
+- 未完成：发现索引刷新返回 `Rejected`，`/file/targets` 为空；本次未走 SAF 选择器，也未验证香港 Exit、Google/YouTube 公网探测、DNS/IPv6 泄漏、Passkey、Activity 关闭/Doze/切网/强杀恢复或耗电/流量。
 
 - [ ] 真机完成首次启动、Passkey、节点启停；
 - [ ] 完成创建/发现/加入/审批；
@@ -4504,7 +4508,7 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - [x] 活动术语和脱敏规则一致（共享 `i18n.json` + `check-android-i18n.py` 202 keys 0 问题）；
 - [x] 视觉差异只包含平台导航、控件和窗口习惯（共享纸面设计令牌，无自定义第二套语义）；
 - [x] 建立跨平台契约快照（`contracts/` + `scripts/check-contracts.sh` + `android-bridge` 集成测试）；
-- [ ] 完成桌面—Android 互动 E2E（待下次连接真机执行实网跨端入网与文件互传）。
+- [ ] 完成桌面—Android 互动 E2E（2026-11-30 Linux 节点与 Galaxy S24 已通过 LAN 邀请入网、显式共享目录浏览和双向文件完整性校验；发现及 SAF 交互仍待验证）。
 
 **验收**：同一用户跨平台看到同一事实，仅交互形态随平台变化。
 

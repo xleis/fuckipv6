@@ -342,6 +342,17 @@ impl DownloadStaging {
         if let Err(error) = file.flush().and_then(|()| file.sync_all()) {
             return Err(PersistStagingError { file: self, error });
         }
+        // Android app sandboxes can deny hard links even within private storage.
+        #[cfg(target_os = "android")]
+        let result = rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &self.path,
+            rustix::fs::CWD,
+            destination,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+        .map_err(std::io::Error::from);
+        #[cfg(not(target_os = "android"))]
         let result = std::fs::hard_link(&self.path, destination)
             .and_then(|()| std::fs::remove_file(&self.path));
         match result {
@@ -880,7 +891,7 @@ impl FileNetworkOrigin {
             .as_ref()
             .expect("pending response exists")
             .kind;
-        if let Err(error) = self.validate_response(transfer, kind, &response) {
+        if let Err(error) = self.validate_response(transfer, kind, &response, now_unix_ms) {
             let code = error.code();
             self.fail_transfer_at(&key, now_unix_ms, code, true);
             return Err(error);
@@ -1435,20 +1446,17 @@ impl FileNetworkOrigin {
         transfer: &OriginTransfer,
         kind: OriginRequestKind,
         response: &FileNetworkResponse,
+        now_unix_ms: u64,
     ) -> Result<(), FileNetworkOriginError> {
         match (kind, response) {
-            (OriginRequestKind::OpenUpload, FileNetworkResponse::Opened { session }) => {
-                validate_opened_upload(transfer, session, &self.local_node_id)
-            }
-            (OriginRequestKind::OpenDownload, FileNetworkResponse::Opened { session }) => {
-                validate_opened_download(transfer, session, &self.local_node_id)
-            }
-            (OriginRequestKind::ResumeUpload, FileNetworkResponse::Opened { session }) => {
-                validate_opened_upload(transfer, session, &self.local_node_id)
-            }
-            (OriginRequestKind::ResumeDownload, FileNetworkResponse::Opened { session }) => {
-                validate_opened_download(transfer, session, &self.local_node_id)
-            }
+            (
+                OriginRequestKind::OpenUpload | OriginRequestKind::ResumeUpload,
+                FileNetworkResponse::Opened { session },
+            ) => validate_opened_upload(transfer, session, &self.local_node_id, now_unix_ms),
+            (
+                OriginRequestKind::OpenDownload | OriginRequestKind::ResumeDownload,
+                FileNetworkResponse::Opened { session },
+            ) => validate_opened_download(transfer, session, &self.local_node_id, now_unix_ms),
             (
                 OriginRequestKind::UploadChunk {
                     chunk_index,
@@ -2784,13 +2792,20 @@ fn validate_opened_upload(
     transfer: &OriginTransfer,
     session: &TransferSession,
     local_node_id: &NodeId,
+    now_unix_ms: u64,
 ) -> Result<(), FileNetworkOriginError> {
     validate_network_manifest(&session.manifest)
         .map_err(|_| FileNetworkOriginError::BindingMismatch)?;
     let OriginTransferState::Upload(upload) = &transfer.state else {
         return Err(FileNetworkOriginError::UnexpectedResponse);
     };
-    validate_session_binding(transfer, session, TransferDirection::Upload, local_node_id)?;
+    validate_session_binding(
+        transfer,
+        session,
+        TransferDirection::Upload,
+        local_node_id,
+        now_unix_ms,
+    )?;
     if session.manifest != upload.manifest
         || session.state != TransferState::Active
         || session.binding.file_version.is_some()
@@ -2804,6 +2819,7 @@ fn validate_opened_download(
     transfer: &OriginTransfer,
     session: &TransferSession,
     local_node_id: &NodeId,
+    now_unix_ms: u64,
 ) -> Result<(), FileNetworkOriginError> {
     validate_network_manifest(&session.manifest)
         .map_err(|_| FileNetworkOriginError::BindingMismatch)?;
@@ -2812,6 +2828,7 @@ fn validate_opened_download(
         session,
         TransferDirection::Download,
         local_node_id,
+        now_unix_ms,
     )?;
     let OriginTransferState::Download(download) = &transfer.state else {
         return Err(FileNetworkOriginError::UnexpectedResponse);
@@ -2836,6 +2853,7 @@ fn validate_session_binding(
     session: &TransferSession,
     direction: TransferDirection,
     local_node_id: &NodeId,
+    now_unix_ms: u64,
 ) -> Result<(), FileNetworkOriginError> {
     if &session.binding.actor != local_node_id
         || session.binding.transfer_id != transfer.transfer_id
@@ -2845,13 +2863,17 @@ fn validate_session_binding(
         || session.binding.direction != direction
         || session.binding.access_epoch == 0
         || session.binding.share_revision == 0
-        || session.binding.expires_at_unix_ms < transfer.deadline_unix_ms
         || transfer
             .binding
             .as_ref()
             .is_some_and(|binding| binding != &session.binding)
     {
         return Err(FileNetworkOriginError::BindingMismatch);
+    }
+    // Owner and requester calculate deadlines on different clocks. The caller
+    // caps the transfer at the earlier deadline after accepting a live session.
+    if now_unix_ms >= session.binding.expires_at_unix_ms {
+        return Err(FileTransferError::Expired.into());
     }
     session
         .manifest
@@ -3920,6 +3942,73 @@ mod tests {
         ));
         assert_eq!(origin.active_count(), 0);
         assert!(origin.pop_outbound().is_none());
+    }
+
+    #[test]
+    fn staging_does_not_overwrite_a_destination_created_during_download() {
+        let temporary = TempDir::new().expect("tempdir");
+        let destination = temporary.path().join("download.bin");
+        let mut staging = DownloadStaging::create(temporary.path()).expect("staging");
+        let staging_path = staging.path().to_path_buf();
+        staging.write_all(b"download").expect("write staging");
+        std::fs::write(&destination, b"existing").expect("create destination");
+
+        let error = staging
+            .persist_noclobber(&destination)
+            .expect_err("must not overwrite the destination");
+        assert_eq!(error.error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&destination).expect("existing"), b"existing");
+        drop(error);
+        assert!(!staging_path.exists());
+    }
+
+    #[test]
+    fn opened_responses_use_the_earlier_live_deadline() {
+        let temporary = TempDir::new().expect("tempdir");
+        let source = temporary.path().join("source.bin");
+        std::fs::write(&source, b"ok").expect("source");
+        let destination = temporary.path().join("download.bin");
+        let local_node_id = node(4);
+        let local_deadline = NOW + FILE_NETWORK_TRANSFER_TTL_MS;
+
+        for (owner_deadline, expected_deadline) in [
+            (local_deadline - 90, Some(local_deadline - 90)),
+            (local_deadline + 90, Some(local_deadline)),
+            (NOW + 1, None),
+        ] {
+            let mut origin = FileNetworkOrigin::new(local_node_id.clone());
+            let mut upload = start_upload(&mut origin, &local_node_id, &source, 2, b"ok", 2);
+            let mut download =
+                start_download(&mut origin, &local_node_id, &destination, 3, b"ok", 2);
+            for (request_id, session) in [&mut upload, &mut download] {
+                session.binding.expires_at_unix_ms = owner_deadline;
+                let key = OriginTransferKey::new(
+                    &session.binding.transfer_id,
+                    &session.binding.operation_id,
+                );
+                let result = origin.handle_response(
+                    &peer(),
+                    *request_id,
+                    FileNetworkResponse::Opened {
+                        session: Box::new(session.clone()),
+                    },
+                    NOW + 1,
+                );
+                if let Some(expected_deadline) = expected_deadline {
+                    result.expect("live owner deadline must be accepted");
+                    let active = origin.transfers.get(&key).expect("active transfer");
+                    assert_eq!(active.deadline_unix_ms, expected_deadline);
+                    assert_eq!(active.binding.as_ref(), Some(&session.binding));
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(FileNetworkOriginError::Transfer(FileTransferError::Expired))
+                    ));
+                    assert!(!origin.transfers.contains_key(&key));
+                }
+            }
+        }
+        assert!(!destination.exists());
     }
 
     #[test]

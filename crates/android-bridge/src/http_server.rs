@@ -573,10 +573,7 @@ async fn handle_upload(
                     .iter()
                     .find(|s| s.transfer_id == transfer_id && s.operation_id == operation_id)
                 {
-                    if matches!(
-                        status.state,
-                        TransferState::Completed | TransferState::Failed | TransferState::Cancelled
-                    ) {
+                    if status.is_terminal() {
                         break;
                     }
                 }
@@ -684,7 +681,7 @@ async fn handle_start_download(
                             completed = true;
                             break;
                         }
-                        TransferState::Failed | TransferState::Cancelled => {
+                        terminal if terminal.is_terminal() => {
                             return Err((
                                 StatusCode::BAD_GATEWAY,
                                 Json(ApiErrorDto {

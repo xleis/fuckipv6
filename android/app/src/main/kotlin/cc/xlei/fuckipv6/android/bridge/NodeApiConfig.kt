@@ -40,7 +40,7 @@ data class NodeApiConfig(
 /** Closed set of bridge failures; every one of them maps to a stable UI key. */
 sealed interface BridgeFailure {
     data class Unauthorized(val status: Int) : BridgeFailure
-    data class HttpStatus(val status: Int) : BridgeFailure
+    data class HttpStatus(val status: Int, val errorCode: String? = null) : BridgeFailure
     data object Unreachable : BridgeFailure
     data object Malformed : BridgeFailure
     data object Misconfigured : BridgeFailure

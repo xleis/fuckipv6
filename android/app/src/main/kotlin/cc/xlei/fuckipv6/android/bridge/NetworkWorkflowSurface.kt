@@ -16,18 +16,21 @@ object NetworkWorkflowSurface {
         purpose: String = "Android mobile mesh network",
         visibility: String = "unlisted",
         joinMode: String = "invite_only",
-        signalingPort: Int = 0,
-        relayPort: Int = 0,
+        signalingPort: Int = 28666,
+        relayPort: Int = 28667,
+        autoConnect: Boolean = false,
     ): JSONObject? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
+        if (signalingPort !in 1..65535 || relayPort !in 1..65535 || signalingPort == relayPort) return null
         val payload = JSONObject()
             .put("name", trimmed)
             .put("purpose", purpose.ifBlank { trimmed })
             .put("visibility", visibility)
             .put("join_mode", joinMode)
-        if (signalingPort > 0) payload.put("signaling_port", signalingPort)
-        if (relayPort > 0) payload.put("relay_port", relayPort)
+            .put("signaling_port", signalingPort)
+            .put("relay_port", relayPort)
+            .put("auto_connect", autoConnect)
         return JSONObject()
             .put("command", "create_network")
             .put("payload", payload)
@@ -95,9 +98,9 @@ object NetworkWorkflowSurface {
             )
     }
 
-    fun refreshDiscoveryIndexCommand(query: String? = null): JSONObject {
+    fun refreshDiscoveryIndexCommand(indexUrl: String? = null): JSONObject {
         val payload = JSONObject()
-        query?.trim()?.takeIf { it.isNotEmpty() }?.let { payload.put("query", it) }
+        indexUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { payload.put("index_url", it) }
         return JSONObject()
             .put("command", "refresh_discovery_index")
             .put("payload", payload)
@@ -110,17 +113,34 @@ object NetworkWorkflowSurface {
 
     fun stopNodeCommand(): JSONObject = JSONObject().put("command", "stop_node")
 
-    fun startNetworksCommand(networks: List<String>): JSONObject = JSONObject()
-        .put("command", "start_networks")
-        .put("payload", JSONObject().put("networks", JSONArray(networks)))
+    fun startNetworksCommand(networks: List<String>): JSONObject {
+        val selection: Any = if (networks.isEmpty()) {
+            "all"
+        } else {
+            JSONObject().put("named", JSONArray(networks))
+        }
+        return JSONObject()
+            .put("command", "start_networks")
+            .put("payload", JSONObject().put("selection", selection))
+    }
 
-    fun stopNetworksCommand(networks: List<String>): JSONObject = JSONObject()
+    fun stopNetworksCommand(networks: List<String>, all: Boolean = false): JSONObject = JSONObject()
         .put("command", "stop_networks")
-        .put("payload", JSONObject().put("networks", JSONArray(networks)))
+        .put(
+            "payload",
+            JSONObject()
+                .put("networks", JSONArray(if (all) emptyList() else networks))
+                .put("all", all),
+        )
 
-    fun restartNetworksCommand(networks: List<String>): JSONObject = JSONObject()
+    fun restartNetworksCommand(networks: List<String>, all: Boolean = false): JSONObject = JSONObject()
         .put("command", "restart_networks")
-        .put("payload", JSONObject().put("networks", JSONArray(networks)))
+        .put(
+            "payload",
+            JSONObject()
+                .put("networks", JSONArray(if (all) emptyList() else networks))
+                .put("all", all),
+        )
 
     fun rebuildTunCommand(networkName: String): JSONObject? {
         val trimmed = networkName.trim()

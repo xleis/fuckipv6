@@ -77,3 +77,22 @@
 | SAF 上传 | `OpenDocument` 选择文件后上传成功，`displayName` 正确 | 未执行 |
 | SAF 下载 | `CreateDocument` 落盘，中断后不留下半截文件 | 未执行 |
 | 深色模式 | 系统切换深色后界面可读（需先定义深色调色板） | 未实现 |
+
+## 6. 跨端文件回归
+
+`RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e` 默认跳过；仅在
+传入 `e2e_coordinator_url` 时运行。请用独立测试安装，测试会拒绝使用已有节点数据的安装。
+x86_64 模拟器可用 `ANDROID_NATIVE_ABI=x86_64 scripts/build-android-native.sh` 构建 JNI，
+再运行 `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`（在 `android/` 下）。
+用 `adb -s <serial>` 明确选定测试设备，避免误用其他已连接设备。
+
+- 本地文件回归：传入 `e2e_skip_exit=true` 和测试网络的 `e2e_network_name`、
+  `e2e_network_id`、`e2e_owner_id`、`e2e_invite_id`、`e2e_invite_code`。测试共享目录须允许
+  该成员列目录、下载和上传，并包含 `w16-e2e-sample.bin`。传入 `e2e_share_id` 和
+  `e2e_sample_sha`（样本的 SHA-256）。宿主侧核对 `PHASE=FILE_UPLOADED` 中的摘要与落盘文件；
+  默认文件名为 `w16-e2e-upload.bin`，可用 `e2e_upload_path` 指定未使用的路径。
+- Exit 验证：另外传入 `e2e_exit_v6`，不设 `e2e_skip_exit`。等到 `PHASE=PROTECTED_READY`
+  后由宿主执行探测，完成后在日志指定位置创建 `w16_e2e_proceed.flag`，测试才会继续停机检查。
+
+模拟器通过只代表回归通过，不计入 W16-08 实机或公网 Exit 证据。若文件传输失败，优先看
+`HttpStatus` 的 `errorCode`，不要记录邀请凭据或响应正文。

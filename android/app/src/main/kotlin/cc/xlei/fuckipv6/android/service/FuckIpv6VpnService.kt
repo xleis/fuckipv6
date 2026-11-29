@@ -12,6 +12,7 @@ import android.util.Log
 import cc.xlei.fuckipv6.android.MainActivity
 import cc.xlei.fuckipv6.android.R
 import cc.xlei.fuckipv6.android.bridge.CommandJson
+import cc.xlei.fuckipv6.android.bridge.NetworkWorkflowSurface
 import cc.xlei.fuckipv6.android.bridge.NodeApiConfig
 import cc.xlei.fuckipv6.android.bridge.NodeCommandClient
 import java.io.File
@@ -142,7 +143,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
                 lastAlert = null
                 if (autoStartNetworks && activeNetworks.isEmpty()) {
                     // Ask the authoritative embedded node to start any configured networks.
-                    submitLocalCommand(endpoint, JSONObject().put("command", "start_node"))
+                    submitLocalCommand(endpoint, NetworkWorkflowSurface.startNodeCommand())
                 }
                 refreshNotification()
             }.onFailure { error ->
@@ -173,14 +174,11 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
                         .apply()
                     val targetNetwork = config?.networkName
                     val command = if (!targetNetwork.isNullOrBlank()) {
-                        JSONObject()
-                            .put("command", "start_networks")
-                            .put(
-                                "payload",
-                                JSONObject().put("networks", org.json.JSONArray().put(targetNetwork)),
-                            )
+                        NetworkWorkflowSurface.startNetworksCommand(
+                            listOf(targetNetwork),
+                        )
                     } else {
-                        JSONObject().put("command", "start_node")
+                        NetworkWorkflowSurface.startNodeCommand()
                     }
                     submitLocalCommand(endpoint, command)
                     if (activeNetworks.isNotEmpty()) {

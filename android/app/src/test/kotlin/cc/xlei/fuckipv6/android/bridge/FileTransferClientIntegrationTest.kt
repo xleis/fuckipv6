@@ -90,6 +90,25 @@ class FileTransferClientIntegrationTest {
     }
 
     @Test
+    fun downloadFailureRetainsOnlyABoundedMachineReadableCode() {
+        val failures = listOf(
+            """{"error":"file_transfer_session_unavailable"}""" to "file_transfer_session_unavailable",
+            """{"error":"file.error.digest_mismatch"}""" to "file.error.digest_mismatch",
+            """{"error":"could not open /data/private"}""" to null,
+            """{"error":"file_transfer_session_unavailable"}""".padEnd(513) to null,
+            "not json" to null,
+        )
+        for ((body, code) in failures) {
+            TestHttpServer { _ -> TestHttpServer.Response(status = 502, body = body) }.use { server ->
+                assertEquals(
+                    TransferOutcome.Failed(BridgeFailure.HttpStatus(502, code)),
+                    client(server).startDownload(request),
+                )
+            }
+        }
+    }
+
+    @Test
     fun controlAndListingUseTheDocumentedPaths() {
         TestHttpServer { _ -> TestHttpServer.Response(status = 200, body = """{"status":"paused"}""") }.use { server ->
             val outcome = client(server).pause("tr/1", "op 1")

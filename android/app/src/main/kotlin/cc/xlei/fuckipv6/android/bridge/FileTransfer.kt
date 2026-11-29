@@ -301,7 +301,9 @@ class FileTransferClient(
                 }
                 status == HttpURLConnection.HTTP_UNAUTHORIZED || status == HttpURLConnection.HTTP_FORBIDDEN ->
                     TransferOutcome.Failed(BridgeFailure.Unauthorized(status))
-                else -> TransferOutcome.Failed(BridgeFailure.HttpStatus(status))
+                else -> TransferOutcome.Failed(
+                    BridgeFailure.HttpStatus(status, connection.readFileErrorCode()),
+                )
             }
         } catch (_: IOException) {
             TransferOutcome.Failed(BridgeFailure.Unreachable)
@@ -312,5 +314,29 @@ class FileTransferClient(
         } finally {
             connection.disconnect()
         }
+    }
+}
+
+private val FILE_ERROR_CODE = Regex("file[._][a-z0-9_.]{1,90}")
+private const val MAX_ERROR_BODY_BYTES = 512
+
+/** Retain stable File codes, never free-form error text (which may contain local paths). */
+private fun HttpURLConnection.readFileErrorCode(): String? {
+    return try {
+        val body = errorStream?.use { input ->
+            val buffer = ByteArray(MAX_ERROR_BODY_BYTES)
+            var size = 0
+            while (size < buffer.size) {
+                val read = input.read(buffer, size, buffer.size - size)
+                if (read < 0) break
+                size += read
+            }
+            if (size == buffer.size) null else String(buffer, 0, size, Charsets.UTF_8)
+        } ?: return null
+        JSONObject(body).stringOrNull("error")?.takeIf(FILE_ERROR_CODE::matches)
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
     }
 }

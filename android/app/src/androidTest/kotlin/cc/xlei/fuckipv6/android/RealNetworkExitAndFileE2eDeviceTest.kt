@@ -1,12 +1,18 @@
 package cc.xlei.fuckipv6.android
 
+import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cc.xlei.fuckipv6.android.bridge.BridgeFailure
 import cc.xlei.fuckipv6.android.bridge.BrowseRequest
 import cc.xlei.fuckipv6.android.bridge.BrowseResult
 import cc.xlei.fuckipv6.android.bridge.CommandJson
@@ -51,6 +57,7 @@ import org.junit.runner.RunWith
  * When invoked with live server arguments:
  *   - Starts production `FuckIpv6VpnService` + `EmbeddedNodeHost` (`libfuckipv6_android.so`)
  *   - Verifies local network creation, optional signed index refresh, invitation preview & redeem
+ *   - Destroys MainActivity and verifies the foreground VPN remains active before file probes
  *   - Verifies cross-device File Share directory listing, download SHA-256 & upload
  *   - Switches to `global_proxy` -> remote Exit and waits for `traffic_session=protected`
  *   - Holds the live TUN for host `adb shell` probes (Google/YouTube 204, egress IP,
@@ -104,6 +111,11 @@ class RealNetworkExitAndFileE2eDeviceTest {
         val uploadPath = args.getString("e2e_upload_path") ?: "w16-e2e-upload.bin"
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue(
+            "Unlock the device and keep its screen on for the real VPN Activity lifecycle test",
+            context.getSystemService(PowerManager::class.java).isInteractive &&
+                !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked,
+        )
         val storage = File(context.filesDir, "fuckipv6-node")
         assertFalse("Use a disposable test app install; existing node data was not touched", storage.exists())
         assertFalse("Refusing to stop an already running node", EmbeddedNodeHost.isRunning)
@@ -232,6 +244,25 @@ class RealNetworkExitAndFileE2eDeviceTest {
         }
         assertTrue("Android node did not come online on $networkName", online)
         Log.i(TAG, "PHASE=MESH_ONLINE v4=$assignedV4 v6=$assignedV6")
+
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        fun hasServiceNotification(): Boolean = notifications.activeNotifications.any {
+            it.id == FuckIpv6VpnService.NOTIFICATION_ID
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            assertTrue("Expected a live VPN in the Activity", waitUntil(10_000) {
+                (EmbeddedNodeHost.refreshTelemetry()?.activeTunnelSessions ?: 0) > 0 &&
+                    hasServiceNotification()
+            })
+            scenario.moveToState(Lifecycle.State.DESTROYED)
+            assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+        }
+        assertTrue("MainActivity destruction must not stop the VPN", waitUntil(10_000) {
+            (EmbeddedNodeHost.refreshTelemetry()?.activeTunnelSessions ?: 0) > 0 &&
+                hasServiceNotification() && snapshotSource.fetchSnapshot() is SnapshotResult.Ok
+        })
+        Log.i(TAG, "PHASE=ACTIVITY_DESTROYED_VPN_ACTIVE")
 
         // 5. Grant local policy permission for relay, exit_grant, and file_share.
         val getPolicyOut = submitAndWait(cmdClient, JSONObject().put("command", "get_policy"), null)
@@ -477,11 +508,14 @@ class RealNetworkExitAndFileE2eDeviceTest {
         })
         Log.i(TAG, "PHASE=DATA_PLANE_STOPPED control_api_ok=true")
 
-        // 10. W16-02 #5: ACTION_STOP releases TUN, routes, DNS, notification, and runtime cleanly.
+        // 10. The data plane is already stopped; verify full control/notification shutdown.
         context.startService(FuckIpv6VpnService.stopIntent(context))
-        val stopped = waitUntil(15_000) { !EmbeddedNodeHost.isRunning }
-        assertTrue("EmbeddedNodeHost did not stop cleanly after ACTION_STOP", stopped)
-        assertFalse(EmbeddedNodeHost.isRunning)
+        assertTrue("The control runtime and foreground notification must stop", waitUntil(15_000) {
+            !EmbeddedNodeHost.isRunning && !hasServiceNotification()
+        })
+        assertTrue("Loopback control API must stop after ACTION_STOP", waitUntil(10_000) {
+            (snapshotSource.fetchSnapshot() as? SnapshotResult.Failed)?.failure == BridgeFailure.Unreachable
+        })
         Log.i(TAG, "PHASE=ALL_STOPPED_CLEAN")
     }
 

@@ -4410,6 +4410,10 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 
 ### W16-02 前台 VpnService 生命周期 `[~]`
 
+**补测（2026-11-30，Galaxy S24 / Android 16）**：实网回归用例已加入 Activity 销毁后的 TUN 会话、前台通知、回环快照保活检查，以及停止数据面后再全停时的通知移除及回环连接失败检查。首轮到达 `MESH_ONLINE`，但安全锁屏下 `MainActivity` 只进入 `CREATED`，未达到 `RESUMED`，因此失败且未执行新增全停断言。已加亮屏及解锁前置检查；需解锁重跑，并另核对系统接口、路由和 DNS。失败后的夹具清理不算全停验收。
+
+新增断言的隔离版 `:app:assembleDebugAndroidTest` 构建成功，测试 APK 已装入 S24；尚无解锁后的通过记录。
+
 > 当前进展（2026-11-27，commit `4c213bb`/`16b3851`）：已新增原生 `crates/android-bridge`（ARM64 release strip 后 31 MiB `libfuckipv6_android.so`）、全双工 Unix `TunPump`、`EmbeddedNodeHost`、`BootRecoveryReceiver` 与完整 `FuckIpv6VpnService`（`FOREGROUND_SERVICE_TYPE_SPECIAL_USE`、`addDisallowedApplication(packageName)`、`ACTION_START_CONTROL`、`ACTION_STOP_DATA_PLANE`、`ACTION_STOP`）。已在真实 Samsung Galaxy S24（`SM-S9210`，Android 16）验证 ARM64 JNI 加载、回环控制面与 `stop_node` (`202 Accepted`) 不停止控制服务（`NativeEmbeddedNodeDeviceTest`）以及 VPN 授权前用途/影响说明弹窗（`AndroidShellAndAccessibilityTest`）。真机实网 VPN 隧道下关闭 Activity、强杀进程与系统重启恢复留待下次连接真机补测，因此本项保持 `[~]`。
 
 

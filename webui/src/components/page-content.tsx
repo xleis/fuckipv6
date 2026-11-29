@@ -26,12 +26,14 @@ import {
   Globe2,
   KeyRound,
   Network,
+  Plus,
   RadioTower,
   RefreshCw,
   Search,
   Server,
   ShieldCheck,
   SlidersHorizontal,
+  UserPlus,
   Waypoints,
   Wifi,
   WifiOff,
@@ -875,6 +877,12 @@ function activityCommandLabel(locale: Locale, command: string): string {
   return text === key ? "" : text;
 }
 
+const OVERVIEW_SHORTCUTS = [
+  ["create_network", "action.create_network", Plus],
+  ["refresh_discovery_index", "shortcut.discover_networks", Search],
+  ["join_network", "action.join_network", UserPlus],
+] as const;
+
 function Overview({
   snapshot,
   locale,
@@ -895,10 +903,66 @@ function Overview({
   const nodeName =
     snapshot.identity?.display_name?.trim() ||
     label(locale, "overview.node_name_fallback");
+  const nodeId = snapshot.identity?.node_id;
+  const nodeIdCharacters = Array.from(nodeId ?? "");
+  const shownNodeId =
+    nodeIdCharacters.length <= 20
+      ? nodeId
+      : `${nodeIdCharacters.slice(0, 12).join("")}…${nodeIdCharacters.slice(-6).join("")}`;
+  const unknown = label(locale, "common.unknown");
+  const tun = snapshot.tun_capabilities;
+  const observedTun = tun?.reasons?.includes("unknown") ? undefined : tun;
+  const metrics = [
+    ["overview.row.networks", snapshot.networks.length],
+    [
+      "overview.metric.peers",
+      snapshot.networks.reduce((total, network) => total + network.peer_count, 0),
+    ],
+    [
+      "runtime.metric.configured_networks",
+      snapshot.configuration?.networks.length ?? unknown,
+    ],
+    ["common.snapshot", `v${snapshot.revision}`],
+  ] as const;
+  const environment = [
+    [
+      "runtime.row.tun_platform",
+      observedTun
+        ? label(locale, `runtime.value.tun_platform.${observedTun.platform}`)
+        : unknown,
+    ],
+    [
+      "runtime.row.tun_supported",
+      observedTun
+        ? label(locale, observedTun.supported ? "common.yes" : "common.no")
+        : unknown,
+    ],
+    ["runtime.section.services", snapshot.embedded_services?.length ?? unknown],
+    [
+      "settings.row.granted_permissions",
+      snapshot.permissions?.permissions.length ?? unknown,
+    ],
+  ] as const;
   const shortcut = (actionId: string) => {
     onNavigate("networks");
     onRequestAction(actionId);
   };
+  const shortcutButtons = (
+    <div className="overview-shortcuts">
+      {OVERVIEW_SHORTCUTS.map(([id, key, Icon]) => (
+        <button
+          className="overview-shortcut"
+          type="button"
+          key={id}
+          onClick={() => shortcut(id)}
+        >
+          <Icon size={18} aria-hidden="true" />
+          <span>{label(locale, key)}</span>
+        </button>
+      ))}
+    </div>
+  );
+  const hasNetworks = snapshot.networks.length > 0;
 
   return (
     <div className="page-stack overview-stack">
@@ -915,8 +979,15 @@ function Overview({
         <div className="hero-status-copy">
           <span>{label(locale, "common.primary_status")}</span>
           <h2>{nodeName}</h2>
-          <p>
-            <strong>{status.label}</strong> · {status.detail}
+          {nodeId ? (
+            <div className="hero-node-identity">
+              <span>{label(locale, "overview.node_id")}</span>
+              <code title={nodeId}>{shownNodeId}</code>
+            </div>
+          ) : null}
+          <p className="overview-status-line">
+            <strong>{status.label}</strong>
+            <span>{status.detail}</span>
           </p>
         </div>
         <button
@@ -927,6 +998,15 @@ function Overview({
           {label(locale, "overview.manage_runtime")}
         </button>
       </section>
+
+      <dl className="overview-metrics" data-testid="overview-metrics">
+        {metrics.map(([key, value]) => (
+          <div key={key}>
+            <dt>{label(locale, key)}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
 
       <div className="overview-content-grid">
         <div className="overview-column">
@@ -956,7 +1036,7 @@ function Overview({
             <h3>{label(locale, "overview.networks_title")}</h3>
             <span>{snapshot.networks.length}</span>
           </div>
-          {snapshot.networks.length === 0
+          {!hasNetworks
             ? empty(label(locale, "common.no_running_networks"))
             : snapshot.networks.map((network) => {
                 const config = snapshot.configuration?.networks.find(
@@ -1000,6 +1080,31 @@ function Overview({
                 );
               })}
           </section>
+
+          {hasNetworks ? (
+            <section className="surface-card" data-testid="overview-shortcuts">
+              <div className="card-heading">
+                <h3>{label(locale, "overview.shortcuts")}</h3>
+                <Waypoints size={17} aria-hidden="true" />
+              </div>
+              {shortcutButtons}
+            </section>
+          ) : null}
+
+          <section className="surface-card" data-testid="overview-environment">
+            <div className="card-heading">
+              <h3>{label(locale, "overview.environment")}</h3>
+              <Cpu size={17} aria-hidden="true" />
+            </div>
+            <dl className="overview-environment">
+              {environment.map(([key, value]) => (
+                <div key={key}>
+                  <dt>{label(locale, key)}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         </div>
 
         <div className="overview-column">
@@ -1031,10 +1136,8 @@ function Overview({
         </div>
         <div className="traffic-session-summary">
           <span className={`status-pill ${traffic.tone}`}>{traffic.label}</span>
-          <code>{traffic.detail}</code>
         </div>
-        {trafficSession?.reason_code || trafficSession?.failure ? (
-          <div className="traffic-session-meta">
+        <div className="traffic-session-meta">
             {trafficSession?.reason_code ? (
               <span>
                 {label(locale, "traffic.session.reason")}
@@ -1047,8 +1150,7 @@ function Overview({
                 <code>{trafficFailureLabel(locale, trafficSession.failure)}</code>
               </span>
             ) : null}
-          </div>
-        ) : null}
+        </div>
         {trafficValidation ? (
           <>
             <h4>{label(locale, "traffic.session.validation.title")}</h4>
@@ -1157,35 +1259,17 @@ function Overview({
         </div>
       </div>
 
-      <section className="surface-card" data-testid="overview-shortcuts">
-        <div className="card-heading">
-          <h3>{label(locale, "overview.shortcuts")}</h3>
-          <Waypoints size={17} />
-        </div>
-        <div className="overview-shortcuts">
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => shortcut("create_network")}
-          >
-            {label(locale, "action.create_network")}
-          </button>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => shortcut("refresh_discovery_index")}
-          >
-            <span>{label(locale, "shortcut.discover_networks")}</span>
-          </button>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => shortcut("join_network")}
-          >
-            {label(locale, "action.join_network")}
-          </button>
-        </div>
-      </section>
+      {!hasNetworks ? (
+        <section
+          className="surface-card overview-onboarding"
+          data-testid="overview-onboarding"
+        >
+          <Network size={28} aria-hidden="true" />
+          <h3>{label(locale, "overview.onboarding.title")}</h3>
+          <p>{label(locale, "overview.onboarding.body")}</p>
+          {shortcutButtons}
+        </section>
+      ) : null}
     </div>
   );
 }

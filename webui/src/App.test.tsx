@@ -2678,6 +2678,43 @@ describe("React WebUI shell", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows only observed overview metrics and environment facts for older snapshots", async () => {
+    authenticate(populatedSnapshot);
+    renderApp();
+
+    const metrics = await screen.findByTestId("overview-metrics");
+    expect(metrics).toHaveTextContent("v4242");
+    expect(metrics.querySelectorAll("dd")[1]).toHaveTextContent(
+      String(populatedSnapshot.networks.reduce((sum, network) => sum + network.peer_count, 0)),
+    );
+    const environment = screen.getByTestId("overview-environment");
+    expect(Array.from(environment.querySelectorAll("dd"), (value) => value.textContent)).toEqual([
+      "translated:common.unknown",
+      "translated:common.unknown",
+      "2",
+      "7",
+    ]);
+    expect(screen.getByTitle("node-visual-01")).toHaveTextContent("node-visual-01");
+    expect(screen.getByTestId("overview-shortcuts").previousElementSibling)
+      .toHaveAttribute("data-testid", "overview-networks");
+    expect(screen.queryByTestId("overview-onboarding")).not.toBeInTheDocument();
+  });
+
+  it("keeps one set of real network shortcuts on a fresh, empty overview", async () => {
+    authenticate();
+    renderApp();
+
+    const onboarding = await screen.findByTestId("overview-onboarding");
+    expect(within(onboarding).getAllByRole("button")).toHaveLength(3);
+    expect(screen.queryByTestId("overview-shortcuts")).not.toBeInTheDocument();
+    expect(screen.getByTestId("overview-environment")).toHaveTextContent(
+      "translated:runtime.value.tun_platform.linux",
+    );
+    expect(screen.getByTestId("overview-networks")).toHaveTextContent(
+      "translated:common.no_running_networks",
+    );
+  });
+
   it("shows lifecycle and fail-closed traffic protection independently", async () => {
     if (!window.FuckIPV6I18n) throw new Error("i18n runtime is missing");
     window.FuckIPV6I18n.tr = (_locale, key, params) =>

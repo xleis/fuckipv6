@@ -5020,9 +5020,13 @@ traffic failure kind、traffic protection state）。至此 **38/43** 个集合�
 
 **验收**：UI 像素级目标通过可复核基线验证，不存在功能分叉。
 
-**补测（2026-11-30，Linux / 1440×900 / DPR 2 / Inter / 英文）**：全新目录 `target/w18-visual.vwpH2D` 生成两端截图、几何和对比报告。
-拓扑通过语义、几何（最大偏差 1 px）与像素（RMSE 20.628，阈值 22）；概览语义通过，但快捷区半宽与全宽相差 665 px，
-RMSE 25.715，大于 32 的像素占比 3.253%（阈值 3%），整体门禁失败。未放宽阈值、未使用旧截图或几何记录。
+**补测（2026-11-30，Linux / 1440×900 / DPR 2 / Inter / 英文）**：`target/w18-visual.vwpH2D` 初次复现概览快捷区宽度相差 665 px、RMSE 25.715。
+两端对齐节点身份、快照指标、网络摘要下的快捷入口、环境区和紧凑活动空态；旧快照未报告 TUN 能力时显示未知，空网络只显示一套入口。
+重新抓取的 `target/w18-visual.3iNTgL` 中，概览和多网络拓扑均通过语义、几何和像素检查，未改阈值或复用旧图。
+概览比较 124 项几何属性，最大偏差 2.188 px（状态文案宽度仍采用已有的 2.5 px 例外），RMSE 18.412，大于 32 的像素占比 2.476%；
+拓扑比较 48 项，最大偏差 1 px，RMSE 20.628。报告为 `visual-regression.json` 与 `topology-report.json`。
+WebUI 单测 353/353、Playwright 25/25 且零 console error，增测 320 px / 390 px 无横向溢出及快捷入口可见；
+报告和窄屏截图在 `target/w18-e2e.leeZyC`。这两张桌面夹具与窄屏检查不替代五模块、全状态、原生平台或人工无障碍验收。
 `TOPOLOGY_E2E_MOBILE=1` 的键盘/触摸回归 11 项通过，1 项定位控件无法聚焦而跳过；补齐窄屏键盘展开选项、筛选、详情关闭焦点恢复及真实浏览器触摸长按。人工屏幕阅读器、全状态视觉和物理设备证据仍待验。
 
 **证据（2026-11-21，本地 `xvfb-run -a npm run visual:regression --prefix webui`，commit `5b6300c` 工作区）**：
@@ -5539,14 +5543,13 @@ artifact 上传，找不到 APK 时直接失败。两端资产哈希因此都有
 | 所有未解决问题有公开影响说明 | 是 | 各未勾条目均在正文写明缺口；供应链十条 advisory 在 `deny.toml` 与 CHANGELOG 披露 |
 | 所有者/维护者完成最终签核 | **否** | 需要人签署，自动化只能提供上表 |
 
-结论：仍有三项为"否"、两项为"部分"，且 W18-05 的概览视觉比较实际失败，**发布仍被阻断**。
+结论：Linux 概览与拓扑视觉比较已通过，但完整视觉矩阵仍未验收。签核表仍有三项为"否"、两项为"部分"，**发布仍被阻断**。
 
 **闸门本身是否有效（`aggregate` 的阻断规则）**：`release-gate.py aggregate` 只在以下全部成立时才输出
 `release_ready=true`——每个上游 job 结果必须 `success`（`validate_upstream_results`）；每份平台报告
 `summary.status` 必须 `passed` 且 `release_ready` 为真；报告必须带 Git commit 且**互相同一**；
-`source.dirty` 必须为 false；`checks` 非空。因此当前 `visual-regression` 的 failure 会直接让
-aggregate 失败，不需要人工判断。这条规则的存在意味着"逐项签核"不是形式主义：机器已经先挡一层，
-人的签核是第二层。
+`source.dirty` 必须为 false；`checks` 非空。任何 `visual-regression` 上游失败都会直接让 aggregate
+失败；本地两页视觉比较通过不等于全部平台报告通过，也不替代维护者签核。
 
 ## 22. MVP / 第一轮实施队列
 

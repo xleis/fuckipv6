@@ -5352,7 +5352,7 @@ impl GpuiShell {
             .items_center()
             .justify_center()
             .gap_1()
-            .w(px(96.0))
+            .w(px(112.0))
             .py_3()
             .rounded(px(12.0))
             .border_1()
@@ -5751,10 +5751,7 @@ impl GpuiShell {
                             .font_weight(gpui::FontWeight(600.0))
                             .text_color(rgba(traffic_palette.foreground.rgba_hex()))
                             .child(traffic_state_label),
-                    )
-                    // The wire reason code is a diagnostic token; it stays out of
-                    // the summary line and is only visible in the audit surfaces.
-                    .when(overview.traffic_session.reason_code.is_none(), |row| row),
+                    ),
             )
             .child({
                 // Empty diagnostics used to render as two "无" form fields. Keep
@@ -5764,13 +5761,20 @@ impl GpuiShell {
                     .flex()
                     .flex_wrap()
                     .gap_2();
+                if let Some(reason) = overview.traffic_session.reason_code.clone() {
+                    meta = meta.child(meta_item(t(self.locale, "traffic.session.reason"), reason));
+                }
                 if let Some(failure) = overview.traffic_session.failure_label.clone() {
-                    meta = meta.mt_3().child(meta_item(
+                    meta = meta.child(meta_item(
                         t(self.locale, "traffic.session.failure"),
                         failure,
                     ));
                 }
-                meta
+                meta.when(
+                    overview.traffic_session.reason_code.is_some()
+                        || overview.traffic_session.failure_label.is_some(),
+                    |meta| meta.mt_3(),
+                )
             });
         if overview.traffic_session.validation.is_empty() {
             traffic_card = traffic_card.child(
@@ -6253,6 +6257,7 @@ impl GpuiShell {
                 div()
                     .debug_selector(|| "visual-shortcuts-grid".into())
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .children(shortcut_cards),
             );
@@ -6267,11 +6272,24 @@ impl GpuiShell {
 
         // Host facts the node already publishes. They give the left column the
         // same visual weight as the right one without inventing anything.
-        let platform_label = match self.snapshot.tun_capabilities.platform {
-            TunPlatform::Linux => t(self.locale, "runtime.value.tun_platform.linux"),
-            TunPlatform::Macos => t(self.locale, "runtime.value.tun_platform.macos"),
-            TunPlatform::Windows => t(self.locale, "runtime.value.tun_platform.windows"),
-            TunPlatform::Other => t(self.locale, "runtime.value.tun_platform.other"),
+        let tun = &self.snapshot.tun_capabilities;
+        let tun_known = !tun
+            .reasons
+            .contains(&crate::tun::TunCapabilityReason::Unknown);
+        let platform_label = t(
+            self.locale,
+            match (tun_known, tun.platform) {
+                (false, _) => "common.unknown",
+                (true, TunPlatform::Linux) => "runtime.value.tun_platform.linux",
+                (true, TunPlatform::Macos) => "runtime.value.tun_platform.macos",
+                (true, TunPlatform::Windows) => "runtime.value.tun_platform.windows",
+                (true, TunPlatform::Other) => "runtime.value.tun_platform.other",
+            },
+        );
+        let tun_supported_key = match (tun_known, tun.supported) {
+            (false, _) => "common.unknown",
+            (true, true) => "common.yes",
+            (true, false) => "common.no",
         };
         let environment_row = |label: String, value: String, first: bool| {
             let row = div()
@@ -6322,15 +6340,7 @@ impl GpuiShell {
             ))
             .child(environment_row(
                 t(self.locale, "runtime.row.tun_supported").to_string(),
-                t(
-                    self.locale,
-                    if self.snapshot.tun_capabilities.supported {
-                        "common.yes"
-                    } else {
-                        "common.no"
-                    },
-                )
-                .to_string(),
+                t(self.locale, tun_supported_key).to_string(),
                 false,
             ))
             .child(environment_row(
@@ -6411,12 +6421,18 @@ impl GpuiShell {
                             .child(t(self.locale, "overview.onboarding.body").to_string()),
                     )
                     .child(
-                        div().mt_3().flex().gap_2().children(
-                            overview
-                                .shortcuts
-                                .iter()
-                                .map(|shortcut| self.overview_shortcut_tile(shortcut, cx)),
-                        ),
+                        div()
+                            .mt_3()
+                            .flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap_2()
+                            .children(
+                                overview
+                                    .shortcuts
+                                    .iter()
+                                    .map(|shortcut| self.overview_shortcut_tile(shortcut, cx)),
+                            ),
                     )
                     .into_any_element(),
             )
@@ -21499,7 +21515,7 @@ mod tests {
         "visual-topology-detail",
     ];
 
-    const VISUAL_GEOMETRY_SELECTORS: [&str; 36] = [
+    const VISUAL_GEOMETRY_SELECTORS: [&str; 38] = [
         "visual-sidebar-icon-rail",
         "visual-topbar",
         "visual-toolbar",
@@ -21508,6 +21524,8 @@ mod tests {
         "visual-page-heading",
         "visual-hero",
         "visual-hero-copy",
+        "visual-overview-metrics",
+        "visual-environment",
         "visual-global-context",
         "visual-top-status-group",
         "visual-primary-status",

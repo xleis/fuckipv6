@@ -530,6 +530,8 @@ async function main() {
               ["page_heading", ".page-heading"],
               ["hero", ".hero-status"],
               ["hero_copy", ".hero-status-copy"],
+              ["overview_metrics", '[data-testid="overview-metrics"]'],
+              ["environment", '[data-testid="overview-environment"]'],
               ["global_context", ".global-context"],
               ["top_status_group", ".top-status-group"],
               ["primary_status", '[data-testid="top-lifecycle-status"]'],

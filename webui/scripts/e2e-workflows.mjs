@@ -73,6 +73,30 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
   });
 }
 
+async function verifyCompactOverview(page, messages, record) {
+  for (const width of [320, 390]) {
+    await record(`overview-${width}px-fits-and-keeps-shortcuts`, async () => {
+      await page.setViewportSize({ width, height: 844 });
+      const overview = page.locator(".overview-stack");
+      const shortcuts = overview.getByTestId("overview-shortcuts");
+      await shortcuts.waitFor();
+      await overview.evaluate((stack) => stack.ownerDocument.fonts.ready.then(() => undefined));
+      for (const key of ["action.create_network", "shortcut.discover_networks", "action.join_network"]) {
+        await shortcuts.getByRole("button", { name: messages[key], exact: true }).waitFor();
+      }
+      const overflow = await overview.evaluate((stack) => {
+        const elements = [stack, ...stack.querySelectorAll(".overview-column, .overview-shortcut, .overview-metrics")];
+        return elements.filter((element) => element.scrollWidth > element.clientWidth + 1)
+          .map((element) => element.className);
+      });
+      assert.deepEqual(overflow, []);
+      if (width === 390) {
+        await page.screenshot({ path: join(OUTPUT_ROOT, "overview-390.png"), fullPage: true });
+      }
+    });
+  }
+}
+
 async function main() {
   await mkdir(SHARED_ROOT, { recursive: true });
   const [manifest, fixture, { modules }, { messages }] = await Promise.all([
@@ -136,6 +160,7 @@ async function main() {
       }
     });
     await verifyShell(page, server, manifest, modules, messages.en, record);
+    await verifyCompactOverview(page, messages.en, record);
   } catch (error) {
     failures.push(`harness: ${error.message}`);
   } finally {

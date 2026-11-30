@@ -4419,6 +4419,11 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 **补测（2026-11-30，Galaxy S24 / Android 16）**：隔离安装的 `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e`
 在 Linux 夹具上以 `e2e_skip_exit=true` 真机复跑通过。`MainActivity` 从 `RESUMED` 进入 `DESTROYED` 后，真实 TUN、前台通知、回环快照与双向文件传输仍可用，上传校验与 Linux 落盘 SHA-256 一致。暂停数据面后 TUN 会话与文件目标清空、控制 API 仍在线；全停后前台通知移除、控制 API 不可达。Android 系统记录在运行中有 1 条该夹具的 VPN 传输及对应接口和路由，运行前后均为 0；这次 Mesh 未配置 VPN DNS，不能作为 DNS 恢复证据。测试前置校验亮屏解锁及通知授权，结束时检查临时节点目录已删除。复核未残留测试服务、ADB 转发、Linux 夹具进程或接口。
 
+**夹具收尾（2026-11-30）**：活动测试属于本轮 `.handoff`，已卸载该包和 `.handoff.test`，未动正式应用。
+实网用例现仅接受隔离构建；`scripts/with-android-vpn-fixture.sh` 拒绝接管活动 VPN 或已有隔离安装。
+在 S24 上实测启动命令失败和外层超时都卸载两个隔离包，保留原始退出码并复核无活动 VPN。
+这只验证夹具收尾，不计为新版隧道 E2E、VPN DNS 清理或恢复测试通过。
+
 > 当前进展（2026-11-27，commit `4c213bb`/`16b3851`）：已新增原生 `crates/android-bridge`（ARM64 release strip 后 31 MiB `libfuckipv6_android.so`）、全双工 Unix `TunPump`、`EmbeddedNodeHost`、`BootRecoveryReceiver` 与完整 `FuckIpv6VpnService`（`FOREGROUND_SERVICE_TYPE_SPECIAL_USE`、`addDisallowedApplication(packageName)`、`ACTION_START_CONTROL`、`ACTION_STOP_DATA_PLANE`、`ACTION_STOP`）。已在真实 Samsung Galaxy S24（`SM-S9210`，Android 16）验证 ARM64 JNI 加载、回环控制面与 `stop_node` (`202 Accepted`) 不停止控制服务（`NativeEmbeddedNodeDeviceTest`）以及 VPN 授权前用途/影响说明弹窗（`AndroidShellAndAccessibilityTest`）。真机实网 VPN 隧道下关闭 Activity、强杀进程与系统重启恢复留待下次连接真机补测，因此本项保持 `[~]`。
 
 

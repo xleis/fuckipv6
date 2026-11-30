@@ -81,10 +81,13 @@
 ## 6. 跨端文件回归
 
 `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e` 默认跳过；仅在
-传入 `e2e_coordinator_url` 时运行。请用独立测试安装，测试会拒绝使用已有节点数据的安装。
+传入 `e2e_coordinator_url` 时运行。测试只接受 `.handoff` 与 `.handoff.test` 包，且拒绝使用已有节点数据的安装。
 x86_64 模拟器可用 `ANDROID_NATIVE_ABI=x86_64 scripts/build-android-native.sh` 构建 JNI，
-再运行 `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`（在 `android/` 下）。
-用 `adb -s <serial>` 明确选定测试设备，避免误用其他已连接设备。
+再运行 `./gradlew -Pw16Isolated=true :app:assembleDebug :app:assembleDebugAndroidTest`（在 `android/` 下）。
+从仓库根目录通过 `scripts/with-android-vpn-fixture.sh <serial> -- <运行脚本>` 执行：运行脚本使用
+`ANDROID_SERIAL` 选定设备，在 Android 用户 0 安装两个隔离 APK、授予通知权限并执行有超时的测试。
+请保持亮屏解锁并在系统弹窗确认测试 VPN。宿主包装脚本拒绝接管已有隔离安装或活动 VPN；退出时卸载
+本次安装的两个测试包并核验无活动 VPN，不卸载正式包。调用脚本仍负责回收自己建立的 `adb reverse` 和 Linux 夹具。
 
 - 本地文件回归：传入 `e2e_skip_exit=true` 和测试网络的 `e2e_network_name`、
   `e2e_network_id`、`e2e_owner_id`、`e2e_invite_id`、`e2e_invite_code`。测试共享目录须允许

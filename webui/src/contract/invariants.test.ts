@@ -37,6 +37,7 @@ import {
   initialActionValues,
   operationStateIsTerminal,
   outcomeSummary,
+  parseInvitationLink,
   problemText,
   problemTextWithRecovery,
   primaryStatus,
@@ -496,6 +497,39 @@ describe("node UI contract invariants", () => {
         commandEnvelope(42, join, values, "zh-CN", "idempotency"),
       ).toThrow(error);
     }
+  });
+
+  it("parses one invitation link and maps it to the invitation preview command", () => {
+    const link = new URL("fk://invite");
+    link.searchParams.set("network_id", "net_stable_home");
+    link.searchParams.set(
+      "coordinator_url",
+      "wss://coordinator.example.test/signaling",
+    );
+    link.searchParams.set("code", `fkinv_${"A".repeat(43)}`);
+    const payload = {
+      network_id: "net_stable_home",
+      coordinator_url: "wss://coordinator.example.test/signaling",
+      code: `fkinv_${"A".repeat(43)}`,
+    };
+    const join = manifest.pages
+      .flatMap((page) => page.actions)
+      .find((action) => action.id === "join_network")!;
+    const preview = manifest.pages
+      .flatMap((page) => page.actions)
+      .find((action) => action.id === "preview_invitation")!;
+
+    expect(parseInvitationLink(` ${link.toString()} `)).toEqual(payload);
+    expect(parseInvitationLink("fk://invite?code=bad")).toBeNull();
+    expect(
+      validateActionValues(join, { target: link.toString(), start: true }, "en"),
+    ).toEqual([]);
+    expect(
+      buildCommand(join, { target: link.toString(), start: true }, "en"),
+    ).toEqual({ command: "preview_invitation", payload });
+    expect(
+      buildCommand(preview, { invitation_link: link.toString() }, "en"),
+    ).toEqual({ command: "preview_invitation", payload });
   });
 
   it("summarizes join preview, joined, and leave outcomes", () => {

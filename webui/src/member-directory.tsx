@@ -123,7 +123,7 @@ function operationFailureText(
   locale: Locale,
 ): string {
   const error = operation.error;
-  if (!error) return label(locale, "common.operation_failed");
+  if (!error) return label(locale, "common.operation_failed_generic");
   const message = tr(locale, error.message_key, error.params ?? {});
   return error.recovery
     ? `${message} · ${label(locale, error.recovery.hint_key)}`
@@ -482,12 +482,10 @@ export function MemberDirectoryCard({
           operationFailureText(submission.operation, locale),
         );
       } else {
-        setGovernanceFailure(label(locale, "common.operation_failed"));
+        setGovernanceFailure(label(locale, "common.operation_failed_generic"));
       }
-    } catch (error) {
-      setGovernanceFailure(
-        error instanceof Error ? error.message : String(error),
-      );
+    } catch {
+      setGovernanceFailure(label(locale, "common.operation_failed_generic"));
     } finally {
       setGoverning(false);
     }
@@ -552,12 +550,10 @@ export function MemberDirectoryCard({
           operationFailureText(submission.operation, locale),
         );
       } else {
-        setGovernanceFailure(label(locale, "common.operation_failed"));
+        setGovernanceFailure(label(locale, "common.operation_failed_generic"));
       }
-    } catch (error) {
-      setGovernanceFailure(
-        error instanceof Error ? error.message : String(error),
-      );
+    } catch {
+      setGovernanceFailure(label(locale, "common.operation_failed_generic"));
     } finally {
       setGoverning(false);
     }

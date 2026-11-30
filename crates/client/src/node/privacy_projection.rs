@@ -208,6 +208,8 @@ pub struct ProjectedNodeEmbeddedServiceSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signaling_addr: Option<SocketAddr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_coordinator_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_addr: Option<SocketAddr>,
     /// Relay listener, limits, usage and failure details are owner-visible.
     /// Ordinary members receive only the non-sensitive lifecycle projection.
@@ -955,6 +957,10 @@ impl<'a> SnapshotProjector<'a> {
             relay_status: service.relay_status,
             signaling_addr: endpoints.then_some(service.signaling_addr).flatten(),
             relay_addr: endpoints.then_some(service.relay_addr).flatten(),
+            public_coordinator_url: viewer
+                .local_owner
+                .then(|| service.public_coordinator_url.clone())
+                .flatten(),
             relay_health: viewer
                 .local_owner
                 .then(|| service.relay_health.clone())
@@ -1616,6 +1622,7 @@ mod tests {
                     dropped_events: 2,
                 }),
                 coordinator_candidates: None,
+                public_coordinator_url: Some("ws://coordinator.example.test:443".into()),
             }],
             ui_mode: None,
             tun_capabilities: TunCapabilities::default(),
@@ -1739,6 +1746,9 @@ mod tests {
         assert!(projected.embedded_services[0].relay_health.is_none());
         assert!(projected.embedded_services[0].relay_authorization.is_none());
         assert!(projected.embedded_services[0].relay_governance.is_none());
+        assert!(projected.embedded_services[0]
+            .public_coordinator_url
+            .is_none());
         assert_eq!(projected.traffic_session, snapshot.traffic_session);
         assert_eq!(json["traffic_session"]["state"], "connecting");
         for key in [
@@ -1834,6 +1844,10 @@ mod tests {
         assert_eq!(
             owner_projection.embedded_services[0].relay_governance,
             snapshot.embedded_services[0].relay_governance
+        );
+        assert_eq!(
+            owner_projection.embedded_services[0].public_coordinator_url,
+            snapshot.embedded_services[0].public_coordinator_url
         );
     }
 

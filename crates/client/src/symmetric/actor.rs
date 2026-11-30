@@ -115,6 +115,7 @@ pub struct EmbeddedServiceSnapshot {
     pub network_name: String,
     pub ticket: String,
     pub signaling_addr: SocketAddr,
+    pub public_coordinator_url: Option<String>,
     pub relay_addr: Option<SocketAddr>,
     pub relay_health: Option<RelayHealthSnapshot>,
     pub relay_authorization: Option<RelayAuthorizationAuditSnapshot>,
@@ -128,6 +129,10 @@ impl From<&EmbeddedCoordinator> for EmbeddedServiceSnapshot {
             network_name: coordinator.ticket.network_name.clone(),
             ticket: coordinator.ticket.to_string(),
             signaling_addr: coordinator.signaling_addr,
+            public_coordinator_url: coordinator
+                .external_host
+                .as_ref()
+                .map(|_| format!("ws://{}", coordinator.ticket.endpoint)),
             relay_addr: coordinator.relay_addr,
             relay_health: None,
             relay_authorization: None,

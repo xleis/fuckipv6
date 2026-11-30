@@ -65,9 +65,8 @@ function validNetworkId(
   return topology.boundaries[0]?.network_id ?? null;
 }
 
-function errorText(error: unknown, locale: Locale): string {
-  if (error instanceof Error && error.message) return error.message;
-  return label(locale, "common.operation_failed");
+function errorText(locale: Locale): string {
+  return label(locale, "common.operation_failed_generic");
 }
 
 function memberLifecycleActions(
@@ -447,7 +446,7 @@ export function TopologyPage({
           ? outcomeSummary(submission.outcome, activeLocale)
           : label(activeLocale, "topology.batch.directory_failed"),
       });
-    } catch (error) {
+    } catch {
       if (
         request !== requestSequence.current ||
         networkId !== activeNetworkId
@@ -457,7 +456,7 @@ export function TopologyPage({
       setDirectoryLoad({
         state: "error",
         networkId: activeNetworkId,
-        message: errorText(error, activeLocale),
+        message: errorText(activeLocale),
       });
     }
   }, [networkId]);

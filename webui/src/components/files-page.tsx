@@ -196,21 +196,6 @@ function isActiveTransfer(status: FileTransferStatus): boolean {
   );
 }
 
-function serverDetail(error: unknown): string | null {
-  if (!(error instanceof HttpError)) return null;
-  const payload = error.payload as unknown;
-  if (typeof payload !== "object" || payload === null) return null;
-  const record = payload as Record<string, unknown>;
-  if (typeof record.error === "string") return record.error;
-  const problem = record.problem;
-  if (typeof problem === "object" && problem !== null) {
-    const message = (problem as Record<string, unknown>).message;
-    if (typeof message === "string") return message;
-  }
-  if (typeof record.message === "string") return record.message;
-  return null;
-}
-
 function fileError(locale: Locale, error: unknown): FileError {
   if (
     error instanceof AuthenticationError ||
@@ -249,9 +234,7 @@ function fileError(locale: Locale, error: unknown): FileError {
   }
   return {
     titleKey: "file.page.error.generic",
-    detail:
-      serverDetail(error) ??
-      (error instanceof Error ? error.message : String(error)),
+    detail: label(locale, "common.operation_failed_generic"),
   };
 }
 
@@ -1159,7 +1142,6 @@ export function FilesPage({
                           `file.page.transfer.direction.${status.direction}`,
                         )}
                       </strong>
-                      <code>{status.transfer_id}</code>
                     </div>
                     <span
                       className={`status-pill ${transferStateTone(status.state)}`}
@@ -1179,7 +1161,6 @@ export function FilesPage({
                             locale,
                             `file.page.transfer.direction.${status.direction}`,
                           ),
-                          transfer: status.transfer_id,
                         },
                       )}
                     />
@@ -1190,33 +1171,16 @@ export function FilesPage({
                           status.transferred_bytes,
                         ),
                         total: formatBytes(locale, status.total_bytes),
-                        chunks: status.total_chunks,
                       })}
                     </span>
                   </div>
                   <dl className="file-transfer-meta">
-                    <div>
-                      <dt>{label(locale, "file.page.transfer.operation")}</dt>
-                      <dd>
-                        <code>{status.operation_id}</code>
-                      </dd>
-                    </div>
                     <div>
                       <dt>{label(locale, "file.page.transfer.updated")}</dt>
                       <dd>
                         {formatTimestamp(locale, status.updated_at_unix_ms)}
                       </dd>
                     </div>
-                    {status.error_code ? (
-                      <div>
-                        <dt>
-                          {label(locale, "file.page.transfer.error_code")}
-                        </dt>
-                        <dd>
-                          <code>{status.error_code}</code>
-                        </dd>
-                      </div>
-                    ) : null}
                   </dl>
                   {!terminal ? (
                     <div className="file-transfer-actions">
@@ -1272,9 +1236,6 @@ export function FilesPage({
         ) : null}
       </section>
 
-      <p className="field-help files-privacy-note">
-        {label(locale, "file.page.privacy_note")}
-      </p>
     </div>
   );
 }

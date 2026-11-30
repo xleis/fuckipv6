@@ -7968,6 +7968,7 @@ impl NetworkRuntimeActor {
             relay_authorization: None,
             relay_governance: None,
             coordinator_candidates: None,
+            public_coordinator_url: None,
         };
         self.state
             .update(|state| {
@@ -11703,6 +11704,7 @@ mod tests {
             relay_authorization: None,
             relay_governance: None,
             coordinator_candidates: None,
+            public_coordinator_url: None,
         };
         harness
             .state

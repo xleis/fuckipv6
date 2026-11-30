@@ -81,7 +81,7 @@ function operationFailureText(
   locale: Locale,
 ): string {
   const error = operation.error;
-  if (!error) return label(locale, "common.operation_failed");
+  if (!error) return label(locale, "common.operation_failed_generic");
   const message = tr(locale, error.message_key, error.params ?? {});
   return error.recovery
     ? `${message} · ${label(locale, error.recovery.hint_key)}`
@@ -125,9 +125,8 @@ function removalBlockedReason(
   ].join(" · ");
 }
 
-function errorText(error: unknown, locale: Locale): string {
-  if (error instanceof Error && error.message) return error.message;
-  return label(locale, "common.operation_failed");
+function errorText(locale: Locale): string {
+  return label(locale, "common.operation_failed_generic");
 }
 
 function BatchResults({
@@ -323,9 +322,9 @@ export function TopologyGovernancePanel({
                 return { ...base, status: "failed", reason: problemText(item.data, locale) };
             }
           }));
-        } catch (error) {
+        } catch {
           setResults(plan.candidates.map((candidate) => ({
-            nodeId: candidate.nodeId, name: candidate.name, status: "failed", reason: errorText(error, locale),
+            nodeId: candidate.nodeId, name: candidate.name, status: "failed", reason: errorText(locale),
           })));
         }
         return;
@@ -407,12 +406,12 @@ export function TopologyGovernancePanel({
               });
               continue;
             }
-          } catch (error) {
+          } catch {
             appendResult({
               nodeId: candidate.nodeId,
               name: candidate.name,
               status: "failed",
-              reason: errorText(error, locale),
+              reason: errorText(locale),
             });
             continue;
           }
@@ -478,15 +477,15 @@ export function TopologyGovernancePanel({
               nodeId: candidate.nodeId,
               name: candidate.name,
               status: "failed",
-              reason: label(locale, "common.operation_failed"),
+              reason: label(locale, "common.operation_failed_generic"),
             });
           }
-        } catch (error) {
+        } catch {
           appendResult({
             nodeId: candidate.nodeId,
             name: candidate.name,
             status: "failed",
-            reason: errorText(error, locale),
+            reason: errorText(locale),
           });
         }
       }

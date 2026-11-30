@@ -368,6 +368,12 @@ const POLICY_CHANGE_ACTIONS = new Set<string>(POLICY_CHANGE_ACTION_VALUES);
 export type ActionValues = Record<string, string | boolean>;
 export type BlockReason = NodeUiActionBlockReason;
 
+export type InvitationLinkPayload = {
+  network_id: string;
+  coordinator_url: string;
+  code: string;
+};
+
 function tunBlockReason(
   capabilities: NodeSnapshot["tun_capabilities"] | undefined,
 ): BlockReason {
@@ -1077,6 +1083,41 @@ function blank(value: string | boolean | undefined): boolean {
   return (
     value === undefined || (typeof value === "string" && value.trim() === "")
   );
+}
+
+export function parseInvitationLink(value: string): InvitationLinkPayload | null {
+  try {
+    const url = new URL(value.trim());
+    if (
+      url.protocol !== "fk:" ||
+      url.hostname !== "invite" ||
+      url.pathname !== ""
+    ) {
+      return null;
+    }
+
+    const networkId = url.searchParams.get("network_id")?.trim() ?? "";
+    const coordinatorUrl = url.searchParams.get("coordinator_url")?.trim() ?? "";
+    const code = url.searchParams.get("code")?.trim() ?? "";
+    const coordinator = new URL(coordinatorUrl);
+    if (
+      !networkId ||
+      !["ws:", "wss:"].includes(coordinator.protocol) ||
+      !coordinator.hostname ||
+      coordinator.username ||
+      coordinator.password ||
+      !/^fkinv_[A-Za-z0-9_-]{43}$/.test(code)
+    ) {
+      return null;
+    }
+    return {
+      network_id: networkId,
+      coordinator_url: coordinatorUrl,
+      code,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function validJoinRequestId(value: string): boolean {
@@ -2427,9 +2468,42 @@ export function validateActionValues(
   locale: Locale,
 ): string[] {
   const errors: string[] = [];
+  const invitationInput =
+    action.id === "preview_invitation"
+      ? String(values.invitation_link ?? "").trim()
+      : action.id === "join_network"
+        ? String(values.target ?? "").trim()
+        : "";
+  const invitationLink = parseInvitationLink(invitationInput);
+  const legacyInvitationValuesPresent =
+    action.id === "preview_invitation" &&
+    ["network_id", "coordinator_url", "code"].every(
+      (field) => !blank(values[field]),
+    );
+  const invitationPreviewLink =
+    action.id === "preview_invitation" &&
+    (Boolean(invitationInput) || !legacyInvitationValuesPresent);
+  if (invitationPreviewLink && !invitationInput) {
+    errors.push(
+      i18n().tr(locale, "validation.required", {
+        field: label(locale, "invitations.link"),
+      }),
+    );
+  } else if (
+    (invitationPreviewLink || invitationInput.startsWith("fk://invite")) &&
+    !invitationLink
+  ) {
+    errors.push(label(locale, "validation.invitation_link_invalid"));
+  }
   const previewJoin = action.id === "join_network" && !blank(values.network_id);
   for (const field of action.fields) {
     const value = values[field.id];
+    if (
+      invitationPreviewLink &&
+      ["network_id", "coordinator_url", "code"].includes(field.id)
+    ) {
+      continue;
+    }
     if (
       field.required &&
       !(previewJoin && field.id === "target") &&
@@ -3099,6 +3173,15 @@ export function buildCommand(
         payload: { network_id: requiredString("network_id") },
       };
     case "join_network": {
+      const invitationLink = parseInvitationLink(
+        optional(values, "target") ?? "",
+      );
+      if (invitationLink) {
+        return {
+          command: "preview_invitation",
+          payload: invitationLink,
+        };
+      }
       const networkId = optional(values, "network_id");
       const payload = {
         target: optional(values, "target") ?? "",
@@ -3276,15 +3359,21 @@ export function buildCommand(
           ),
         },
       };
-    case "preview_invitation":
+    case "preview_invitation": {
+      const invitationLink = parseInvitationLink(
+        optional(values, "invitation_link") ??
+          optional(values, "target") ??
+          "",
+      );
       return {
         command: "preview_invitation",
-        payload: {
+        payload: invitationLink ?? {
           network_id: requiredString("network_id"),
           coordinator_url: requiredString("coordinator_url"),
           code: requiredString("code"),
         },
       };
+    }
     case "redeem_invitation":
       return {
         command: "redeem_invitation",
@@ -4375,8 +4464,7 @@ export function problemText(
   const key = problem.message_key || `error.${problem.code}`;
   const localized = i18n().tr(locale, key, problem.params ?? {});
   if (localized !== key) return localized;
-  const fallback = problem.message.trim();
-  return fallback || key;
+  return label(locale, "common.operation_failed_generic");
 }
 
 export function problemTextWithRecovery(
@@ -4396,9 +4484,7 @@ export function outcomeSummary(
 ): string {
   if (outcome.status === "rejected") return problemText(outcome.data, locale);
   if (outcome.status === "accepted") {
-    return i18n().tr(locale, "outcome.accepted", {
-      operation: outcome.data.operation_id,
-    });
+    return label(locale, "outcome.accepted");
   }
   if (outcome.status === "completed") return label(locale, "outcome.completed");
   if (outcome.status === "admin_recovery_status") {

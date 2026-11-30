@@ -689,7 +689,7 @@ function errorMessage(error: unknown, locale: Locale): string {
       message: error.message,
     });
   }
-  return error instanceof Error ? error.message : String(error);
+  return label(locale, "common.operation_failed_generic");
 }
 
 function jsonPointerSelection(
@@ -1742,8 +1742,13 @@ export function PolicyWorkflow({
     values: ActionValues,
   ): Promise<NodeCommandOutcome> {
     if (!requestAction)
-      throw new Error(label(locale, "common.operation_failed"));
-    const outcome = await onSubmit(requestAction, values);
+      throw new Error(label(locale, "common.operation_failed_generic"));
+    let outcome: NodeCommandOutcome;
+    try {
+      outcome = await onSubmit(requestAction, values);
+    } catch {
+      throw new Error(label(locale, "common.operation_failed_generic"));
+    }
     const rejected = rejectedMessage(outcome, locale);
     if (rejected) throw new Error(rejected);
     return outcome;
@@ -1754,7 +1759,7 @@ export function PolicyWorkflow({
     try {
       const outcome = await request(historyAction, {});
       if (outcome.status !== "policy_history") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setHistory(outcome.data);
       setHistoryError("");
@@ -1776,7 +1781,7 @@ export function PolicyWorkflow({
     try {
       const outcome = await request(getAction, {});
       if (outcome.status !== "policy") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setCurrent(outcome.data);
       setPreview(null);
@@ -1969,11 +1974,11 @@ export function PolicyWorkflow({
       const rejected = rejectedMessage(outcome, locale);
       if (rejected) throw new Error(rejected);
       if (outcome.status !== "policy_test") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setResult(outcome.data);
-    } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : String(error));
+    } catch {
+      setSubmitError(label(locale, "common.operation_failed_generic"));
     } finally {
       setRunning(false);
     }
@@ -1994,7 +1999,7 @@ export function PolicyWorkflow({
         candidate_json: policyJson(candidate),
       });
       if (outcome.status !== "policy_preview") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setPreview(outcome.data);
       setNotice(outcomeSummary(outcome, locale));
@@ -2025,7 +2030,7 @@ export function PolicyWorkflow({
         confirm_privilege_expansion: String(confirmPrivilegeExpansion),
       });
       if (outcome.status !== "policy_applied") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setApplied(outcome.data);
       setCurrent({
@@ -2067,7 +2072,7 @@ export function PolicyWorkflow({
         target_revision: String(targetRevision),
       });
       if (outcome.status !== "policy_preview") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setPreview(outcome.data);
       setNotice(outcomeSummary(outcome, locale));
@@ -2105,7 +2110,7 @@ export function PolicyWorkflow({
         confirm_privilege_expansion: String(confirmPrivilegeExpansion),
       });
       if (outcome.status !== "policy_rolled_back") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setApplied(outcome.data);
       setCurrent({

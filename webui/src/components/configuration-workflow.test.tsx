@@ -353,7 +353,7 @@ describe("transactional configuration workflow", () => {
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "control service unavailable",
+      "translated:common.operation_failed_generic",
     );
     expect(onSubmit).not.toHaveBeenCalledWith(
       expect.objectContaining({ id: "apply_configuration" }),

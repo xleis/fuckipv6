@@ -72,6 +72,7 @@ import {
   label,
   operationStateIsTerminal,
   outcomeSummary,
+  parseInvitationLink,
   validateActionValues,
   type ActionValues,
 } from "../contract/invariants";
@@ -484,8 +485,7 @@ function FieldControl({
         type={
           numberInputs.has(field.input)
             ? "number"
-            : field.input === "url_or_ticket" ||
-                field.input === "discovery_index_url"
+            : field.input === "discovery_index_url"
               ? "url"
               : "text"
         }
@@ -518,11 +518,18 @@ function operationFailureSummary(
   locale: Locale,
 ): string {
   const error = operation.error;
-  if (!error) return label(locale, "common.operation_failed");
+  if (!error) return label(locale, "common.operation_failed_generic");
   const message = tr(locale, error.message_key, error.params ?? {});
-  return error.recovery
-    ? `${message} · ${label(locale, error.recovery.hint_key)}`
+  return message === error.message_key
+    ? label(locale, "common.operation_failed_generic")
     : message;
+}
+
+function actionFailureMessage(error: unknown, locale: Locale): string {
+  const cancelledMessage = label(locale, "owner_auth.reauth.cancelled");
+  return error instanceof Error && error.message === cancelledMessage
+    ? cancelledMessage
+    : label(locale, "common.operation_failed_generic");
 }
 
 type NetworkProfileOutcome = Extract<
@@ -953,10 +960,14 @@ function invitationPreviewValues(
   source: ActionValues,
   exitContributionAcknowledged: boolean,
 ): ActionValues {
+  const link = parseInvitationLink(
+    String(source.invitation_link ?? source.target ?? ""),
+  );
   return {
     network_id: preview.network_id,
-    coordinator_url: String(source.coordinator_url ?? ""),
-    code: String(source.code ?? ""),
+    coordinator_url:
+      link?.coordinator_url ?? String(source.coordinator_url ?? ""),
+    code: link?.code ?? String(source.code ?? ""),
     invitation_id: preview.invitation_id,
     expected_invitation_revision: String(preview.invitation_revision),
     preview_digest: preview.preview_digest,
@@ -966,6 +977,59 @@ function invitationPreviewValues(
       ? { exit_contribution_acknowledged: "true" }
       : {}),
   };
+}
+
+function invitationShareLink(
+  issued: IssuedInvitation,
+  coordinatorUrl: string | null | undefined,
+): string | null {
+  if (!coordinatorUrl) return null;
+  try {
+    const coordinator = new URL(coordinatorUrl);
+    if (
+      !["ws:", "wss:"].includes(coordinator.protocol) ||
+      !coordinator.hostname ||
+      coordinator.username ||
+      coordinator.password
+    ) {
+      return null;
+    }
+    const link = new URL("fk://invite");
+    link.searchParams.set("network_id", issued.status.invitation.network_id);
+    link.searchParams.set("coordinator_url", coordinatorUrl);
+    link.searchParams.set("code", issued.code);
+    return link.toString();
+  } catch {
+    return null;
+  }
+}
+
+function invitationLinkFromValues(values: ActionValues): string | null {
+  if (typeof values.invitation_link === "string" && values.invitation_link.trim()) {
+    return values.invitation_link.trim();
+  }
+  const coordinatorUrl = String(values.coordinator_url ?? "").trim();
+  const networkId = String(values.network_id ?? "").trim();
+  const code = String(values.code ?? "").trim();
+  if (!networkId || !coordinatorUrl || !code) return null;
+  try {
+    const coordinator = new URL(coordinatorUrl);
+    if (
+      !["ws:", "wss:"].includes(coordinator.protocol) ||
+      !coordinator.hostname ||
+      coordinator.username ||
+      coordinator.password
+    ) {
+      return null;
+    }
+    const link = new URL("fk://invite");
+    link.searchParams.set("network_id", networkId);
+    link.searchParams.set("coordinator_url", coordinatorUrl);
+    link.searchParams.set("code", code);
+    return link.toString();
+  } catch {
+    return null;
+  }
 }
 
 function invitationStateKey(state: InvitationState): string {
@@ -1019,19 +1083,22 @@ function invitationOutcomeSummary(
 
 function InvitationCodeCard({
   issued,
+  invitationLink,
   locale,
 }: {
   issued: IssuedInvitation;
+  invitationLink: string | null;
   locale: Locale;
 }) {
   const [copyNotice, setCopyNotice] = useState("");
   const { invitation, remaining_uses } = issued.status;
-  async function copyCode(): Promise<void> {
+  async function copyLink(): Promise<void> {
+    if (!invitationLink) return;
     try {
-      await navigator.clipboard.writeText(issued.code);
-      setCopyNotice(label(locale, "invitations.copied"));
+      await navigator.clipboard.writeText(invitationLink);
+      setCopyNotice(label(locale, "invitations.link_copied"));
     } catch {
-      setCopyNotice(label(locale, "invitations.copy_failed"));
+      setCopyNotice(label(locale, "invitations.link_copy_failed"));
     }
   }
   return (
@@ -1049,23 +1116,30 @@ function InvitationCodeCard({
         </div>
         <Check size={16} />
       </div>
-      <code
-        className="profile-fingerprint invitation-code"
-        data-testid="invitation-code"
-      >
-        {issued.code}
-      </code>
-      <div className="inline-notice warning">
-        <ShieldAlert size={15} />
-        <span>{label(locale, "invitations.code_once")}</span>
-      </div>
+      {invitationLink ? (
+        <label className="form-field invitation-link-field">
+          <span className="sr-only">{label(locale, "invitations.link")}</span>
+          <input
+            type="text"
+            value={invitationLink}
+            readOnly
+            data-testid="invitation-link"
+            aria-label={label(locale, "invitations.link")}
+          />
+        </label>
+      ) : (
+        <p className="form-error" role="alert">
+          {label(locale, "invitations.share_link_unavailable")}
+        </p>
+      )}
       <button
         className="secondary-button"
         type="button"
-        onClick={() => void copyCode()}
+        disabled={!invitationLink}
+        onClick={() => void copyLink()}
       >
         <Copy size={14} />
-        {label(locale, "invitations.copy")}
+        {label(locale, "invitations.copy_link")}
       </button>
       {copyNotice ? (
         <p className="profile-muted" role="status">
@@ -1077,15 +1151,6 @@ function InvitationCodeCard({
         remainingUses={remaining_uses}
         locale={locale}
       />
-      <p className="profile-muted">
-        {label(locale, "invitations.ordinary_membership")}
-      </p>
-      <p className="profile-muted">
-        {label(locale, "invitations.not_permanent")}
-      </p>
-      <p className="profile-muted">
-        {label(locale, "invitations.privacy_boundary")}
-      </p>
     </section>
   );
 }
@@ -1125,10 +1190,6 @@ function InvitationMetadata({
       <div>
         <dt>{label(locale, "invitations.expires_at")}</dt>
         <dd>{i18n().formatTimestamp(locale, invitation.expires_at_unix_ms)}</dd>
-      </div>
-      <div>
-        <dt>{label(locale, "invitations.revision")}</dt>
-        <dd>{i18n().formatInteger(locale, invitation.revision)}</dd>
       </div>
     </dl>
   );
@@ -1386,38 +1447,6 @@ function JoinPreviewCard({
       ) : null}
       <dl className="profile-definition-list join-preview-details">
         <div>
-          <dt>{label(locale, "join.network_id")}</dt>
-          <dd>
-            <code>{preview.network_id}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.owner")}</dt>
-          <dd>
-            <code>{preview.owner}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.administrators")}</dt>
-          <dd>{joinList(preview.administrators, locale)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.discovery_revision")}</dt>
-          <dd>{i18n().formatInteger(locale, preview.discovery_revision)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.network_policy_revision")}</dt>
-          <dd>
-            {i18n().formatInteger(locale, preview.network_policy_revision)}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.privacy_policy_revision")}</dt>
-          <dd>
-            {i18n().formatInteger(locale, preview.privacy_policy_revision)}
-          </dd>
-        </div>
-        <div>
           <dt>{label(locale, "join.members")}</dt>
           <dd>
             {tr(locale, "join.member_count", {
@@ -1469,18 +1498,6 @@ function JoinPreviewCard({
           <dt>{label(locale, "join.contribution_policy")}</dt>
           <dd>{label(locale, preview.contribution_policy_key)}</dd>
         </div>
-        <div>
-          <dt>{label(locale, "join.endpoints")}</dt>
-          <dd>
-            {joinList(
-              preview.endpoints.map(
-                (endpoint) =>
-                  `${endpoint.transport}://${endpoint.host}:${endpoint.port}`,
-              ),
-              locale,
-            )}
-          </dd>
-        </div>
       </dl>
       <div className="profile-signature-meta">
         <span>
@@ -1491,11 +1508,6 @@ function JoinPreviewCard({
         <span>
           {tr(locale, "join.expires_at", {
             time: i18n().formatTimestamp(locale, preview.expires_at_unix_ms),
-          })}
-        </span>
-        <span>
-          {tr(locale, "join.preview_digest", {
-            digest: preview.preview_digest,
           })}
         </span>
       </div>
@@ -1622,10 +1634,10 @@ function InvitationListCard({
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setFailure(label(locale, "common.operation_failed"));
+        setFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
     } finally {
       setBusy(false);
     }
@@ -1653,10 +1665,10 @@ function InvitationListCard({
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setFailure(label(locale, "common.operation_failed"));
+        setFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
     } finally {
       setBusy(false);
     }
@@ -1861,18 +1873,8 @@ function InvitationPreviewCard({
     !pending &&
     !blockedReason;
   const terms = [
-    tr(locale, "invitations.terms.network_policy", {
-      revision: i18n().formatInteger(
-        locale,
-        preview.terms.network_policy_revision,
-      ),
-    }),
-    tr(locale, "invitations.terms.privacy_policy", {
-      revision: i18n().formatInteger(
-        locale,
-        preview.terms.privacy_policy_revision,
-      ),
-    }),
+    label(locale, "invitations.terms.network_policy"),
+    label(locale, "invitations.terms.privacy_policy"),
     label(locale, invitationExitLabelKey(exitMode)),
     preview.terms.member_limit == null
       ? label(locale, "common.unlimited")
@@ -2037,30 +2039,10 @@ export function OperationStatusCard({
   onCancel(operationId: string): Promise<void>;
   onRetry?: () => Promise<void>;
 }) {
-  const [copied, setCopied] = useState(false);
-  const [copyFailure, setCopyFailure] = useState(false);
   const [cancelPending, setCancelPending] = useState(false);
   const [cancelFailure, setCancelFailure] = useState("");
   const [retryPending, setRetryPending] = useState(false);
   const [retryFailure, setRetryFailure] = useState("");
-  const cancellation = operation.cancellable
-    ? label(locale, "operation.cancellable_yes")
-    : tr(locale, "operation.cancellable_no", {
-        reason: operation.cancel_blocked_reason
-          ? label(locale, operation.cancel_blocked_reason)
-          : label(locale, "operation.cancellable_unknown"),
-      });
-
-  async function copyDiagnosticId(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(operation.operation_id);
-      setCopied(true);
-      setCopyFailure(false);
-    } catch {
-      setCopied(false);
-      setCopyFailure(true);
-    }
-  }
 
   async function cancel(): Promise<void> {
     if (cancelPending) return;
@@ -2068,12 +2050,8 @@ export function OperationStatusCard({
     setCancelFailure("");
     try {
       await onCancel(operation.operation_id);
-    } catch (error) {
-      setCancelFailure(
-        tr(locale, "operation.cancel_failed", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
+    } catch {
+      setCancelFailure(label(locale, "common.operation_failed_generic"));
     } finally {
       setCancelPending(false);
     }
@@ -2085,12 +2063,8 @@ export function OperationStatusCard({
     setRetryFailure("");
     try {
       await onRetry();
-    } catch (error) {
-      setRetryFailure(
-        tr(locale, "operation.retry_failed", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
+    } catch {
+      setRetryFailure(label(locale, "common.operation_failed_generic"));
     } finally {
       setRetryPending(false);
     }
@@ -2135,50 +2109,11 @@ export function OperationStatusCard({
                 : label(locale, "operation.cancel")}
             </button>
           ) : null}
-          <button
-            className="secondary-button operation-copy"
-            type="button"
-            onClick={() => {
-              setCopyFailure(false);
-              void copyDiagnosticId();
-            }}
-          >
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-            {label(
-              locale,
-              copied
-                ? "operation.diagnostic_copied"
-                : "operation.copy_diagnostic_id",
-            )}
-          </button>
         </div>
-      </div>
-      <div className="operation-metadata">
-        <span>
-          {label(locale, "operation.stage")}: <code>{operation.stage}</code>
-        </span>
-        <span>
-          {tr(locale, "operation.attempt", {
-            attempt: String(operation.attempt),
-            max: String(operation.max_attempts),
-          })}
-        </span>
-        <span>{cancellation}</span>
       </div>
       {operation.error ? (
         <div className="operation-error" role="alert">
-          <strong>
-            {label(locale, "operation.error_code")}: {operation.error.code}
-          </strong>
-          <p>{operationFailureSummary(operation, locale)}</p>
-          <span>
-            {label(
-              locale,
-              operation.error.retryable
-                ? "operation.retryable"
-                : "operation.not_retryable",
-            )}
-          </span>
+          <p>{label(locale, "common.operation_failed_generic")}</p>
         </div>
       ) : null}
       {cancelFailure ? (
@@ -2192,20 +2127,6 @@ export function OperationStatusCard({
           <AlertTriangle size={15} />
           <span>{retryFailure}</span>
         </div>
-      ) : null}
-      {copyFailure ? (
-        <p className="form-error" role="alert">
-          {label(locale, "diagnostic.copy_failed")}
-        </p>
-      ) : null}
-      <div className="operation-diagnostic-id">
-        <span>{label(locale, "operation.diagnostic_id")}</span>
-        <code>{operation.operation_id}</code>
-      </div>
-      {copied ? (
-        <span className="sr-only" role="status">
-          {label(locale, "operation.diagnostic_copied")}
-        </span>
       ) : null}
     </section>
   );
@@ -2429,10 +2350,10 @@ function JoinRequestListCard({
       } else if (submission.operation) {
         setReviewFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setReviewFailure(label(locale, "common.operation_failed"));
+        setReviewFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setReviewFailure(error instanceof Error ? error.message : String(error));
+      setReviewFailure(actionFailureMessage(error, locale));
     } finally {
       setSubmitting(false);
     }
@@ -3125,6 +3046,7 @@ function ActionCard({
     onOperation: (operation: NodeOperationSnapshot) => void,
   ): Promise<ActionSubmission>;
 }) {
+  const id = useId();
   const setOpen = (next: boolean): void => {
     if (next) onOpen();
     else onClose();
@@ -3133,6 +3055,11 @@ function ActionCard({
   const [values, setValues] = useState<ActionValues>(() => ({
     ...initialActionValues(action, snapshot, selectedNetwork),
     ...requestedValues,
+    ...(action.id === "preview_invitation" &&
+    requestedValues &&
+    !requestedValues.invitation_link
+      ? { invitation_link: invitationLinkFromValues(requestedValues) ?? "" }
+      : {}),
   }));
   const [errors, setErrors] = useState<string[]>([]);
   const [result, setResult] = useState("");
@@ -3409,7 +3336,7 @@ function ActionCard({
       setFailure(label(locale, "admin_recovery.error.status_unavailable"));
       return null;
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
       return null;
     }
   }
@@ -3473,12 +3400,8 @@ function ActionCard({
       // replaying an irreversible execute command is forbidden here.
       setFailure(label(locale, "admin_recovery.error.outcome_unknown"));
       await refreshAdminRecoveryStatus(networkName, requestId, false);
-    } catch (error) {
-      setFailure(
-        error instanceof Error && error.message
-          ? `${label(locale, "admin_recovery.error.outcome_unknown")} · ${error.message}`
-          : label(locale, "admin_recovery.error.outcome_unknown"),
-      );
+    } catch {
+      setFailure(label(locale, "admin_recovery.error.outcome_unknown"));
       await refreshAdminRecoveryStatus(networkName, requestId, false);
     }
   }
@@ -3561,10 +3484,10 @@ function ActionCard({
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setFailure(label(locale, "common.operation_failed"));
+        setFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
     }
   }
 
@@ -3605,10 +3528,10 @@ function ActionCard({
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setFailure(label(locale, "common.operation_failed"));
+        setFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
     }
   }
 
@@ -3636,10 +3559,10 @@ function ActionCard({
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setFailure(label(locale, "common.operation_failed"));
+        setFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
     }
   }
 
@@ -3683,15 +3606,17 @@ function ActionCard({
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setFailure(label(locale, "common.operation_failed"));
+        setFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
     }
   }
 
   async function retryInvitationPreview(): Promise<void> {
-    if (!previewInvitationAction) {
+    const retryAction =
+      action.id === "join_network" ? joinAction : previewInvitationAction;
+    if (!retryAction) {
       setFailure(label(locale, "invitations.actions_unavailable"));
       return;
     }
@@ -3700,7 +3625,7 @@ function ActionCard({
     setResult("");
     try {
       const submission = await onSubmit(
-        previewInvitationAction,
+        retryAction,
         values,
         () => {},
       );
@@ -3711,10 +3636,10 @@ function ActionCard({
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
-        setFailure(label(locale, "common.operation_failed"));
+        setFailure(label(locale, "common.operation_failed_generic"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(actionFailureMessage(error, locale));
     }
   }
 
@@ -3881,7 +3806,30 @@ function ActionCard({
         />
       ) : null}
       {issuedInvitation && action.id === "create_invitation" ? (
-        <InvitationCodeCard issued={issuedInvitation} locale={locale} />
+        (() => {
+          const networkId = issuedInvitation.status.invitation.network_id;
+          const networkName =
+            snapshot.memberships?.find(
+              (membership) => membership.network_id === networkId,
+            )?.network_name ??
+            snapshot.network_profiles?.find(
+              (profile) => profile.network_id === networkId,
+            )?.name ??
+            selectedNetwork;
+          const coordinatorUrl = snapshot.embedded_services?.find(
+            (service) => service.network_name === networkName,
+          )?.public_coordinator_url;
+          return (
+            <InvitationCodeCard
+              issued={issuedInvitation}
+              invitationLink={invitationShareLink(
+                issuedInvitation,
+                coordinatorUrl,
+              )}
+              locale={locale}
+            />
+          );
+        })()
       ) : null}
       {invitations && action.id === "list_invitations" ? (
         <InvitationListCard
@@ -3906,7 +3854,8 @@ function ActionCard({
           locale={locale}
         />
       ) : null}
-      {invitationPreview && action.id === "preview_invitation" ? (
+      {invitationPreview &&
+      (action.id === "preview_invitation" || action.id === "join_network") ? (
         <InvitationPreviewCard
           preview={invitationPreview}
           locale={locale}
@@ -3952,19 +3901,46 @@ function ActionCard({
             </div>
           ) : null}
           <div className="action-form-fields">
-            {action.fields.map((field) => (
-              <FieldControl
-                key={field.id}
-                field={field}
-                locale={locale}
-                snapshot={snapshot}
-                value={values[field.id] ?? ""}
-                onChange={(value) => {
-                  editedFields.current.add(field.id);
-                  setValues((current) => ({ ...current, [field.id]: value }));
-                }}
-              />
-            ))}
+            {action.id === "preview_invitation" ? (
+              <label className="form-field" htmlFor={`${id}-invitation-link`}>
+                <span>{label(locale, "invitations.link")}</span>
+                <input
+                  id={`${id}-invitation-link`}
+                  type="text"
+                  value={String(values.invitation_link ?? "")}
+                  required
+                  autoComplete="off"
+                  onChange={(event) => {
+                    editedFields.current.add("invitation_link");
+                    setValues((current) => ({
+                      ...current,
+                      invitation_link: event.target.value,
+                    }));
+                  }}
+                />
+              </label>
+            ) : null}
+            {action.fields
+              .filter(
+                (field) =>
+                  action.id !== "preview_invitation" ||
+                  !["network_id", "coordinator_url", "code"].includes(
+                    field.id,
+                  ),
+              )
+              .map((field) => (
+                <FieldControl
+                  key={field.id}
+                  field={field}
+                  locale={locale}
+                  snapshot={snapshot}
+                  value={values[field.id] ?? ""}
+                  onChange={(value) => {
+                    editedFields.current.add(field.id);
+                    setValues((current) => ({ ...current, [field.id]: value }));
+                  }}
+                />
+              ))}
           </div>
           {errors.length > 0 ? (
             <ul className="form-errors" role="alert">

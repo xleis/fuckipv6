@@ -84,8 +84,12 @@ function rejectedMessage(
     : null;
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+class ConfigurationWorkflowError extends Error {}
+
+function errorText(error: unknown, locale: Locale): string {
+  return error instanceof ConfigurationWorkflowError
+    ? error.message
+    : label(locale, "common.operation_failed_generic");
 }
 
 function jsonPointerSelection(
@@ -318,10 +322,19 @@ export function ConfigurationWorkflow({
     action: NodeUiAction | undefined,
     values: ActionValues,
   ): Promise<NodeCommandOutcome> {
-    if (!action) throw new Error(label(locale, "common.operation_failed"));
-    const outcome = await onSubmit(action, values);
+    if (!action) {
+      throw new ConfigurationWorkflowError(
+        label(locale, "common.operation_failed_generic"),
+      );
+    }
+    let outcome: NodeCommandOutcome;
+    try {
+      outcome = await onSubmit(action, values);
+    } catch {
+      throw new Error(label(locale, "common.operation_failed_generic"));
+    }
     const rejected = rejectedMessage(outcome, locale);
-    if (rejected) throw new Error(rejected);
+    if (rejected) throw new ConfigurationWorkflowError(rejected);
     return outcome;
   }
 
@@ -330,11 +343,14 @@ export function ConfigurationWorkflow({
     setHistoryError("");
     try {
       const outcome = await request(historyAction, {});
-      if (outcome.status !== "configuration_history")
-        throw new Error(label(locale, "common.operation_failed"));
+      if (outcome.status !== "configuration_history") {
+        throw new ConfigurationWorkflowError(
+          label(locale, "common.operation_failed_generic"),
+        );
+      }
       setHistory(outcome.data);
     } catch (historyFailure) {
-      setHistoryError(errorText(historyFailure));
+      setHistoryError(errorText(historyFailure, locale));
     }
   }
 
@@ -347,7 +363,9 @@ export function ConfigurationWorkflow({
     try {
       const outcome = await request(getAction, {});
       if (outcome.status !== "configuration") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new ConfigurationWorkflowError(
+          label(locale, "common.operation_failed_generic"),
+        );
       }
       setDocument(outcome.data);
       if (!preserveEditor || !editor) setEditor(configurationJson(outcome.data));
@@ -355,7 +373,7 @@ export function ConfigurationWorkflow({
       setApplied(null);
       await refreshHistory();
     } catch (loadFailure) {
-      setError(errorText(loadFailure));
+      setError(errorText(loadFailure, locale));
     } finally {
       setBusy(null);
     }
@@ -412,12 +430,24 @@ export function ConfigurationWorkflow({
     setActiveIssuePath("");
     try {
       parseConfigurationNetworks(editor, locale);
+    } catch (validationFailure) {
+      setError(
+        validationFailure instanceof Error
+          ? validationFailure.message
+          : errorText(validationFailure, locale),
+      );
+      setBusy(null);
+      return;
+    }
+    try {
       const outcome = await request(previewAction, {
         expected_revision: String(document.revision),
         networks: editor,
       });
       if (outcome.status !== "configuration_preview") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new ConfigurationWorkflowError(
+          label(locale, "common.operation_failed_generic"),
+        );
       }
       setPreview(outcome.data);
       if (outcome.data.revision_conflict) {
@@ -425,7 +455,7 @@ export function ConfigurationWorkflow({
       }
     } catch (previewFailure) {
       setPreview(null);
-      setError(errorText(previewFailure));
+      setError(errorText(previewFailure, locale));
     } finally {
       setBusy(null);
     }
@@ -443,7 +473,9 @@ export function ConfigurationWorkflow({
         networks: editor,
       });
       if (outcome.status !== "configuration_applied") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new ConfigurationWorkflowError(
+          label(locale, "common.operation_failed_generic"),
+        );
       }
       setApplied(outcome.data);
       setDocument(outcome.data.document);
@@ -452,7 +484,7 @@ export function ConfigurationWorkflow({
       setNotice(outcomeSummary(outcome, locale));
       await refreshHistory();
     } catch (applyFailure) {
-      setError(errorText(applyFailure));
+      setError(errorText(applyFailure, locale));
     } finally {
       setBusy(null);
     }
@@ -470,7 +502,9 @@ export function ConfigurationWorkflow({
         target_revision: String(target.revision),
       });
       if (outcome.status !== "configuration_applied") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new ConfigurationWorkflowError(
+          label(locale, "common.operation_failed_generic"),
+        );
       }
       setApplied(outcome.data);
       setDocument(outcome.data.document);
@@ -479,7 +513,7 @@ export function ConfigurationWorkflow({
       setNotice(outcomeSummary(outcome, locale));
       await refreshHistory();
     } catch (rollbackFailure) {
-      setError(errorText(rollbackFailure));
+      setError(errorText(rollbackFailure, locale));
     } finally {
       setBusy(null);
     }
@@ -489,12 +523,22 @@ export function ConfigurationWorkflow({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    let raw: string;
     try {
-      const raw = await file.text();
+      raw = await file.text();
+    } catch {
+      setError(errorText(null, locale));
+      return;
+    }
+    try {
       const networks = parseConfigurationNetworks(raw, locale);
       replaceEditor(JSON.stringify(networks, null, 2), file.name);
     } catch (importFailure) {
-      setError(errorText(importFailure));
+      setError(
+        importFailure instanceof Error
+          ? importFailure.message
+          : errorText(importFailure, locale),
+      );
     }
   }
 

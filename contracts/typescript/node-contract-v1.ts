@@ -1905,6 +1905,7 @@ export type NodeDiscoveryIndexState = "idle" | "pending" | "ready" | "degraded" 
 export type NodeEmbeddedServiceSnapshot = {
   "coordinator_candidates"?: CoordinatorCandidateStatus | null;
   "network_name": string;
+  "public_coordinator_url"?: string | null;
   "relay_addr"?: string | null;
   "relay_authorization"?: RelayAuthorizationAuditSnapshot | null;
   "relay_governance"?: RelayGovernanceAuditSnapshot | null;
@@ -3240,6 +3241,7 @@ export type ProjectedNodeCommandResult = {
 export type ProjectedNodeEmbeddedServiceSnapshot = {
   "coordinator_candidates"?: CoordinatorCandidateStatus | null;
   "network_name": string;
+  "public_coordinator_url"?: string | null;
   "relay_addr"?: string | null;
   "relay_authorization"?: RelayAuthorizationAuditSnapshot | null;
   "relay_governance"?: RelayGovernanceAuditSnapshot | null;

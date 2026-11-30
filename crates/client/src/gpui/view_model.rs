@@ -9653,6 +9653,7 @@ mod tests {
             network_name: network_name.into(),
             status: crate::node::NodeEmbeddedServiceStatus::Running,
             signaling_addr: None,
+            public_coordinator_url: None,
             relay_status: crate::node::NodeEmbeddedServiceStatus::Stopped,
             relay_addr: None,
             relay_health: None,
@@ -10744,6 +10745,7 @@ mod tests {
             network_name: network_name.into(),
             status: NodeEmbeddedServiceStatus::Running,
             signaling_addr: Some("127.0.0.1:6666".parse().expect("signaling socket")),
+            public_coordinator_url: None,
             relay_status: NodeEmbeddedServiceStatus::Stopped,
             relay_addr: None,
             relay_health: None,
@@ -10883,6 +10885,7 @@ mod tests {
                 network_name: "home".into(),
                 status: NodeEmbeddedServiceStatus::Running,
                 signaling_addr: Some("127.0.0.1:6666".parse().expect("signaling socket")),
+                public_coordinator_url: None,
                 relay_status: NodeEmbeddedServiceStatus::Stopped,
                 relay_addr: None,
                 relay_health: None,
@@ -10924,6 +10927,7 @@ mod tests {
                 relay_authorization: None,
                 relay_governance: None,
                 coordinator_candidates: None,
+                public_coordinator_url: None,
             });
 
         let page = node_ui_manifest()
@@ -10974,6 +10978,7 @@ mod tests {
                 network_name: "home".into(),
                 status: NodeEmbeddedServiceStatus::Running,
                 signaling_addr: None,
+                public_coordinator_url: None,
                 relay_status: NodeEmbeddedServiceStatus::Stopped,
                 relay_addr: None,
                 relay_health: None,
@@ -11136,6 +11141,7 @@ mod tests {
             relay_authorization: None,
             relay_governance: None,
             coordinator_candidates: None,
+            public_coordinator_url: None,
         }
     }
 
@@ -11452,6 +11458,7 @@ mod tests {
                 relay_authorization: None,
                 relay_governance: None,
                 coordinator_candidates: None,
+                public_coordinator_url: None,
             });
 
         let overview = project_overview(&snapshot, Locale::En);

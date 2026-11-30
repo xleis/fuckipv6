@@ -330,9 +330,10 @@ describe("FilesPage", () => {
     const user = userEvent.setup();
     const { container } = renderPage();
 
-    await screen.findByText("transfer-active");
-    const activeCard = screen.getByText("transfer-active").closest("article");
-    const pausedCard = screen.getByText("transfer-paused").closest("article");
+    await screen.findByText(translated("file.page.transfer.state.active"));
+    const [activeCard, pausedCard] = Array.from(
+      document.querySelectorAll<HTMLElement>(".file-transfer-card"),
+    );
     if (!activeCard || !pausedCard) throw new Error("transfer cards missing");
 
     await user.click(
@@ -391,6 +392,8 @@ describe("FilesPage", () => {
     expect(resume.init.method).toBe("POST");
     expect(cancel.init.method).toBe("DELETE");
     expect(container.querySelectorAll(".file-transfer-card")).toHaveLength(2);
+    expect(container).not.toHaveTextContent("transfer-active");
+    expect(container).not.toHaveTextContent("operation-active");
   });
 
   it.each([
@@ -410,6 +413,25 @@ describe("FilesPage", () => {
 
     expect(await screen.findByText(translated(titleKey))).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent(translated(titleKey));
+  });
+
+  it("keeps backend error details out of the File interface", async () => {
+    stubFetch(({ url }) => {
+      if (url.pathname === "/api/v1/file/targets") {
+        return json({ error: "/home/user/private-share: permission denied" }, 500);
+      }
+      if (url.pathname === "/api/v1/file/transfers") return json([]);
+      throw new Error(`unexpected request ${url.pathname}`);
+    });
+    renderPage();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(translated("file.page.error.generic"));
+    expect(alert).toHaveTextContent(
+      translated("common.operation_failed_generic"),
+    );
+    expect(alert).not.toHaveTextContent("/home/user/private-share");
+    expect(alert).not.toHaveTextContent("permission denied");
   });
 
   it("appends cursor pages without replacing the first directory page", async () => {

@@ -1162,6 +1162,10 @@ pub struct NodeEmbeddedServiceSnapshot {
     /// Coordinator/signaling runtime status.
     pub status: NodeEmbeddedServiceStatus,
     pub signaling_addr: Option<SocketAddr>,
+    /// Public endpoint used to construct invitations. The privacy projection
+    /// exposes it only to the local owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_coordinator_url: Option<String>,
     /// Relay is an independently owned capability; it can be stopped while the
     /// embedded Coordinator keeps running.
     #[serde(default)]
@@ -1218,6 +1222,7 @@ impl NodeEmbeddedServiceSnapshot {
             network_name: service.network_name.clone(),
             status: NodeEmbeddedServiceStatus::Running,
             signaling_addr: Some(service.signaling_addr),
+            public_coordinator_url: service.public_coordinator_url.clone(),
             relay_status,
             relay_addr: service.relay_addr,
             relay_health: service.relay_health.clone(),
@@ -2381,6 +2386,7 @@ mod tests {
             relay_authorization: None,
             relay_governance: None,
             coordinator_candidates: None,
+            public_coordinator_url: None,
         }
     }
 

@@ -5617,19 +5617,7 @@ function CapabilityPage({
               <AlertTriangle size={17} aria-hidden="true" />
               <div>
                 <strong>{label(locale, "gpui.local_exit.problem")}</strong>
-                <p>{localExit.problem.message}</p>
-                <small>
-                  <code>{localExit.problem.code}</code>
-                  {" · "}
-                  <code>{localExit.problem.message_key}</code>
-                  {" · "}
-                  {label(
-                    locale,
-                    localExit.problem.retryable
-                      ? "common.enabled"
-                      : "common.disabled",
-                  )}
-                </small>
+                <p>{problemText(localExit.problem, locale)}</p>
               </div>
             </div>
           ) : null}
@@ -6082,15 +6070,7 @@ function Settings({
                 <div key={service.network_name}>
                   <dt>{service.network_name}</dt>
                   <dd>
-                    {tr(locale, "gpui.embedded_service_detail", {
-                      status: label(locale, `status.service.${service.status}`),
-                      signal:
-                        service.signaling_addr ??
-                        label(locale, "common.not_available"),
-                      relay:
-                        service.relay_addr ??
-                        label(locale, "common.not_available"),
-                    })}
+                    {label(locale, `status.service.${service.status}`)}
                   </dd>
                 </div>
               ))
@@ -6124,32 +6104,6 @@ function Settings({
               </dd>
             </div>
             <div>
-              <dt>{label(locale, "settings.row.file_network")}</dt>
-              <dd data-file-network={fileCapability?.network_id ?? ""}>
-                {fileCapability?.network_id ??
-                  label(locale, "settings.file.not_configured")}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.file_revision")}</dt>
-              <dd
-                data-file-share-revision={fileCapability?.share_revision ?? ""}
-                data-file-access-epoch={fileCapability?.access_epoch ?? ""}
-              >
-                {fileCapability?.share_revision !== null &&
-                fileCapability?.share_revision !== undefined
-                  ? tr(locale, "settings.file.revision_detail", {
-                      share: String(fileCapability.share_revision),
-                      epoch:
-                        fileCapability.access_epoch === null ||
-                        fileCapability.access_epoch === undefined
-                          ? label(locale, "common.not_available")
-                          : String(fileCapability.access_epoch),
-                    })
-                  : label(locale, "settings.file.not_configured")}
-              </dd>
-            </div>
-            <div>
               <dt>{label(locale, "settings.row.file_available")}</dt>
               <dd
                 data-file-available-bytes={
@@ -6176,14 +6130,13 @@ function Settings({
             </div>
             <div>
               <dt>{label(locale, "settings.row.file_error")}</dt>
-              <dd data-file-root-error={fileCapability?.root_error ?? ""}>
-                {fileCapability?.root_error ??
-                  label(locale, "settings.file.no_root_error")}
+              <dd
+                data-file-root-state={fileCapability?.root_error ? "error" : "clear"}
+              >
+                {fileCapability?.root_error
+                  ? label(locale, "file.page.local_state.root_error")
+                  : label(locale, "settings.file.no_root_error")}
               </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.file_scope")}</dt>
-              <dd>{label(locale, "settings.file.owner_only_detail")}</dd>
             </div>
           </dl>
         </SettingsSection>

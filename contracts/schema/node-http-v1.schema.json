@@ -13938,6 +13938,12 @@
         "network_name": {
           "type": "string"
         },
+        "public_coordinator_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "relay_addr": {
           "type": [
             "string",

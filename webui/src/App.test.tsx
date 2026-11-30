@@ -813,6 +813,23 @@ describe("React WebUI shell", () => {
     expect(loadSnapshot).not.toHaveBeenCalled();
   });
 
+  it("keeps local endpoint errors out of the authentication screen", async () => {
+    vi.mocked(loadOwnerSession).mockRejectedValue(
+      new Error("request failed at http://127.0.0.1:8080/internal"),
+    );
+    renderApp();
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "translated:owner_auth.session.auth_failed",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("translated:common.operation_failed_generic"))
+      .toBeInTheDocument();
+    expect(screen.queryByText(/127\.0\.0\.1:8080/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/internal/)).not.toBeInTheDocument();
+  });
+
   it("renders five modules and all fourteen manifest-backed secondary pages", async () => {
     authenticate();
     const user = userEvent.setup();
@@ -1881,9 +1898,6 @@ describe("React WebUI shell", () => {
     expect(groups[3]).toHaveTextContent(
       "translated:status.capability.unsupported",
     );
-    expect(groups[3]).toHaveTextContent(
-      "translated:settings.file.owner_only_detail",
-    );
     expect(groups[4]).toHaveTextContent(
       "translated:settings.discovery_index.detail",
     );
@@ -2364,7 +2378,7 @@ describe("React WebUI shell", () => {
       );
     });
     const operationStatus = await screen.findByTestId("operation-status");
-    expect(operationStatus).toHaveTextContent("op-restart-failed");
+    expect(operationStatus).not.toHaveTextContent("op-restart-failed");
 
     await user.click(
       within(operationStatus).getByRole("button", {

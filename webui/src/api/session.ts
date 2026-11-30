@@ -18,7 +18,7 @@ export function ownerPasswordErrorKey(error: unknown): string {
       case "rate_limited": return "owner_auth.password.rate_limited";
     }
   }
-  return "common.operation_failed";
+  return "common.operation_failed_generic";
 }
 
 export type LanguagePreference = "system" | "zh-CN" | "en";

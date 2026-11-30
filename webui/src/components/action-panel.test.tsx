@@ -40,6 +40,7 @@ const snapshot: NodeSnapshot = {
   ...fixtureSnapshot,
   embedded_services: (fixtureSnapshot.embedded_services ?? []).map((service) => ({
     ...service,
+    public_coordinator_url: "ws://coordinator.example.test:29666",
     coordinator_candidates: {
       network_id: `net_${service.network_name}`,
       generated_at_unix_ms: 1_700_000_000_000,
@@ -266,6 +267,14 @@ const identitySnapshot: NodeSnapshot = {
 
 const invitationCode = `fkinv_${"A".repeat(43)}`;
 const invitationNetworkId = "net_stable_home";
+const invitationCoordinatorUrl = "wss://coordinator.example.test/signaling";
+const invitationLink = new URL("fk://invite");
+invitationLink.searchParams.set("network_id", invitationNetworkId);
+invitationLink.searchParams.set(
+  "coordinator_url",
+  invitationCoordinatorUrl,
+);
+invitationLink.searchParams.set("code", invitationCode);
 const invitationId = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const invitationCreatedAt = 1_700_000_000_000;
 const invitationStatus: InvitationStatusView = {
@@ -494,7 +503,7 @@ const joinRequest: JoinRequest = {
   },
   created_at_unix_ms: 1_700_000_000_000,
   updated_at_unix_ms: 1_700_000_100_000,
-  expires_at_unix_ms: 1_700_600_000_000,
+  expires_at_unix_ms: Date.now() + 12 * 60 * 60 * 1_000,
   reason_retention_until_unix_ms: 1_703_000_000_000,
 };
 
@@ -1086,7 +1095,7 @@ describe("action panel Coordinator governance gate", () => {
           actionId: "preview_invitation",
           values: {
             network_id: invitationNetworkId,
-            coordinator_url: "https://coordinator.example.test",
+            coordinator_url: "wss://coordinator.example.test/signaling",
             code: invitationCode,
           },
         }}
@@ -1110,6 +1119,8 @@ describe("action panel Coordinator governance gate", () => {
       }),
     );
     const preview = await screen.findByTestId("invitation-preview");
+    expect(preview).not.toHaveTextContent(invitationPreview.preview_digest);
+    expect(preview).not.toHaveTextContent("wss://coordinator.example.test");
     expect(preview).toHaveTextContent(
       "translated:coordinator_governance.reason.all_candidates_unavailable",
     );
@@ -1254,12 +1265,9 @@ describe("action panel selected network synchronization", () => {
 });
 
 describe("action panel operation status", () => {
-  it("shows structured failure details and copies the diagnostic id", async () => {
+  it("keeps internal diagnostics out of the status and still allows retry", async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn(async () => {});
-    const writeText = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockResolvedValue(undefined);
     const operation = {
       operation_id: "op-diagnostic-42",
       state: "failed",
@@ -1299,25 +1307,25 @@ describe("action panel operation status", () => {
 
     const status = screen.getByTestId("operation-status");
     expect(status).toHaveTextContent("translated:operation.state.failed");
-    expect(status).toHaveTextContent("cleanup");
-    expect(status).toHaveTextContent("translated:operation.attempt");
-    expect(status).toHaveTextContent("translated:operation.cancellable_no");
-    expect(status).toHaveTextContent("tun.route_conflict");
     expect(status).toHaveTextContent(
-      "translated:error.tun_route_conflict · translated:recovery.retry_after_route_check",
+      "translated:common.operation_failed_generic",
     );
-    expect(status).toHaveTextContent("translated:operation.retryable");
-    expect(status).toHaveTextContent("op-diagnostic-42");
-
-    await user.click(
-      within(status).getByRole("button", {
+    for (const detail of [
+      "cleanup",
+      "translated:operation.attempt",
+      "translated:operation.cancellable_no",
+      "tun.route_conflict",
+      "translated:error.tun_route_conflict",
+      "translated:recovery.retry_after_route_check",
+      "op-diagnostic-42",
+    ]) {
+      expect(status).not.toHaveTextContent(detail);
+    }
+    expect(
+      within(status).queryByRole("button", {
         name: "translated:operation.copy_diagnostic_id",
       }),
-    );
-    expect(writeText).toHaveBeenCalledWith("op-diagnostic-42");
-    expect(within(status).getByRole("status")).toHaveTextContent(
-      "translated:operation.diagnostic_copied",
-    );
+    ).not.toBeInTheDocument();
 
     await user.click(
       within(status).getByRole("button", {
@@ -1432,10 +1440,14 @@ describe("action panel operation status", () => {
     const status = screen.getByTestId("operation-status");
     await waitFor(() => {
       expect(status.querySelector(".inline-notice")).toHaveTextContent(
-        'translated:operation.cancel_failed:{"error":"cancel conflict"}',
+        "translated:common.operation_failed_generic",
       );
     });
-    expect(status).toHaveTextContent("translated:diagnostic.state.failed");
+    expect(status).toHaveTextContent(
+      "translated:common.operation_failed_generic",
+    );
+    expect(status).not.toHaveTextContent("cancel conflict");
+    expect(status).not.toHaveTextContent("op-cancel-failed");
   });
 
   it("renders the four profile projections, diff, warnings and conflict", async () => {
@@ -1524,9 +1536,10 @@ describe("action panel operation status", () => {
     await user.click(actionSubmitButton(previewJoin));
     const preview = await screen.findByTestId("network-join-preview");
     expect(preview).toHaveTextContent("translated:join.preview_title");
-    expect(preview).toHaveTextContent("network-family");
-    expect(preview).toHaveTextContent("owner-family");
-    expect(preview).toHaveTextContent("admin-one");
+    expect(preview).not.toHaveTextContent("network-family");
+    expect(preview).not.toHaveTextContent("owner-family");
+    expect(preview).not.toHaveTextContent("admin-one");
+    expect(preview).not.toHaveTextContent("preview-digest-family");
     expect(preview).toHaveTextContent(
       "Operators can observe connection metadata",
     );
@@ -1732,7 +1745,7 @@ describe("action panel operation status", () => {
 });
 
 describe("action panel private invitation workflows", () => {
-  it("creates an invitation, shows its code once and copies it without putting it in the notice", async () => {
+  it("creates and copies one invitation link", async () => {
     const user = userEvent.setup();
     const writeText = vi
       .spyOn(navigator.clipboard, "writeText")
@@ -1835,16 +1848,20 @@ describe("action panel private invitation workflows", () => {
       max_uses: "2",
       expires_in_ms: "3600000",
     });
-    expect(screen.getAllByText(invitationCode)).toHaveLength(1);
-    expect(created).toHaveTextContent("translated:invitations.code_once");
+    const shareLink = within(created).getByTestId("invitation-link");
+    const shareLinkValue = (shareLink as HTMLInputElement).value;
+    expect(shareLinkValue).toContain("fk://invite?network_id=net_stable_home");
+    const parsedShareLink = new URL(shareLinkValue);
+    expect(parsedShareLink.searchParams.get("network_id")).toBe(
+      invitationNetworkId,
+    );
+    expect(parsedShareLink.searchParams.get("code")).toBe(invitationCode);
+    expect(parsedShareLink.searchParams.get("coordinator_url")).toBe(
+      "ws://coordinator.example.test:29666",
+    );
     expect(created).toHaveTextContent(
       "translated:join_request.role.administrator",
     );
-    expect(created).toHaveTextContent(
-      "translated:invitations.ordinary_membership",
-    );
-    expect(created).toHaveTextContent("translated:invitations.not_permanent");
-
     const article = created.closest("article");
     expect(article?.querySelector(".form-success")).toHaveTextContent(
       "translated:invitations.created_notice",
@@ -1855,13 +1872,61 @@ describe("action panel private invitation workflows", () => {
 
     await user.click(
       within(created).getByRole("button", {
-        name: "translated:invitations.copy",
+        name: "translated:invitations.copy_link",
       }),
     );
-    expect(writeText).toHaveBeenCalledWith(invitationCode);
+    expect(writeText).toHaveBeenCalledWith(shareLinkValue);
     expect(within(created).getByRole("status")).toHaveTextContent(
-      "translated:invitations.copied",
+      "translated:invitations.link_copied",
     );
+  });
+
+  it("accepts a pasted invitation link from the join action", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn<
+      (
+        action: NodeUiAction,
+        values: ActionValues,
+        onOperation: (operation: NodeOperationSnapshot) => void,
+      ) => Promise<ActionSubmission>
+    >(async () => ({
+      outcome: {
+        status: "invitation_preview",
+        data: invitationPreview,
+      } as NodeCommandOutcome,
+    }));
+    render(
+      <ActionPanel
+        actions={[joinNetwork, previewInvitation, redeemInvitation]}
+        actionGroups={actionGroups}
+        snapshot={snapshot}
+        selectedNetwork="home"
+        locale="zh-CN"
+        pendingAction={null}
+        interactionBlocked={null}
+        requestedAction={null}
+        operation={null}
+        onRequestedActionOpened={() => {}}
+        onCancel={vi.fn(async () => {})}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    await openAction(user, joinNetwork);
+    const target = screen.getByRole("textbox", {
+      name: "translated:field.ticket_or_url",
+    });
+    expect(target).toHaveAttribute("type", "text");
+    await user.click(target);
+    await user.paste(String(invitationLink));
+    await user.click(actionSubmitButton(joinNetwork));
+
+    expect(await screen.findByTestId("invitation-preview")).toBeInTheDocument();
+    expect(onSubmit).toHaveBeenCalledOnce();
+    expect(onSubmit.mock.calls[0]?.[0]).toBe(joinNetwork);
+    expect(onSubmit.mock.calls[0]?.[1]).toMatchObject({
+      target: String(invitationLink),
+    });
   });
 
   it("lists only redacted metadata, refreshes status and revokes with a pinned revision", async () => {
@@ -1948,11 +2013,9 @@ describe("action panel private invitation workflows", () => {
       network_id: invitationNetworkId,
       invitation_id: invitationId,
     });
-    await waitFor(() =>
-      expect(screen.getByTestId("invitation-list")).toHaveTextContent(
-        "translated:invitations.revision",
-      ),
-    );
+    expect(
+      screen.queryByText("translated:invitations.revision"),
+    ).not.toBeInTheDocument();
 
     await user.click(
       within(screen.getByTestId("invitation-list")).getByRole("button", {
@@ -2034,7 +2097,7 @@ describe("action panel private invitation workflows", () => {
           actionId: "preview_invitation",
           values: {
             network_id: invitationNetworkId,
-            coordinator_url: "https://coordinator.example.test",
+            coordinator_url: "wss://coordinator.example.test/signaling",
             code: invitationCode,
           },
         }}
@@ -2084,7 +2147,7 @@ describe("action panel private invitation workflows", () => {
     expect(onSubmit.mock.calls[1]?.[0]).toBe(redeemInvitation);
     expect(onSubmit.mock.calls[1]?.[1]).toEqual({
       network_id: invitationNetworkId,
-      coordinator_url: "https://coordinator.example.test",
+      coordinator_url: "wss://coordinator.example.test/signaling",
       code: invitationCode,
       invitation_id: invitationId,
       expected_invitation_revision: "3",
@@ -2158,11 +2221,7 @@ describe("action panel private invitation workflows", () => {
           interactionBlocked={null}
           requestedAction={{
             actionId: "preview_invitation",
-            values: {
-              network_id: invitationNetworkId,
-              coordinator_url: "https://coordinator.example.test",
-              code: invitationCode,
-            },
+            values: { invitation_link: String(invitationLink) },
           }}
           operation={null}
           onRequestedActionOpened={() => {}}
@@ -2215,7 +2274,7 @@ describe("action panel private invitation workflows", () => {
     await waitFor(() => expect(supported.onSubmit).toHaveBeenCalledTimes(2));
     expect(supported.onSubmit.mock.calls[1]?.[1]).toEqual({
       network_id: invitationNetworkId,
-      coordinator_url: "https://coordinator.example.test",
+      coordinator_url: "wss://coordinator.example.test/signaling",
       code: invitationCode,
       invitation_id: invitationId,
       expected_invitation_revision: "3",
@@ -2330,11 +2389,7 @@ describe("action panel private invitation workflows", () => {
           interactionBlocked={null}
           requestedAction={{
             actionId: "preview_invitation",
-            values: {
-              network_id: invitationNetworkId,
-              coordinator_url: "https://coordinator.example.test",
-              code: invitationCode,
-            },
+            values: { invitation_link: String(invitationLink) },
           }}
           operation={null}
           onRequestedActionOpened={() => {}}
@@ -2371,10 +2426,8 @@ describe("action panel private invitation workflows", () => {
       );
       await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
       expect(onSubmit.mock.calls[1]?.[0]).toBe(previewInvitation);
-      expect(onSubmit.mock.calls[1]?.[1]).toEqual({
-        network_id: invitationNetworkId,
-        coordinator_url: "https://coordinator.example.test",
-        code: invitationCode,
+      expect(onSubmit.mock.calls[1]?.[1]).toMatchObject({
+        invitation_link: String(invitationLink),
       });
 
       await user.click(
@@ -2386,9 +2439,8 @@ describe("action panel private invitation workflows", () => {
         screen.queryByTestId("invitation-preview"),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByDisplayValue("https://coordinator.example.test"),
+        screen.getByDisplayValue(String(invitationLink)),
       ).toBeInTheDocument();
-      expect(screen.getByDisplayValue(invitationCode)).toBeInTheDocument();
       now.mockRestore();
     },
   );

@@ -498,6 +498,7 @@ impl AppController {
                         relay_authorization: None,
                         relay_governance: None,
                         coordinator_candidates: None,
+                        public_coordinator_url: None,
                     });
             })
             .await;
@@ -1711,6 +1712,7 @@ mod tests {
                 relay_authorization: None,
                 relay_governance: None,
                 coordinator_candidates: None,
+                public_coordinator_url: None,
             }],
             peers: vec![
                 node_peer("office", "peer-office", true),

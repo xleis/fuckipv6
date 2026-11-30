@@ -6501,6 +6501,13 @@
         "network_name": {
           "type": "string"
         },
+        "public_coordinator_url": {
+          "description": "Public endpoint used to construct invitations. The privacy projection\nexposes it only to the local owner.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "relay_addr": {
           "type": [
             "string",

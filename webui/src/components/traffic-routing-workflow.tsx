@@ -381,18 +381,6 @@ function RuleImpactPanel({
                       {label(locale, "traffic.routing.rule.impact_after")}:{" "}
                       {policyActionLabel(sample.after_action, page)}
                     </span>
-                    {sample.activity_id ? (
-                      <span data-activity-id={sample.activity_id}>
-                        {label(locale, "traffic.routing.rule.impact_activity")}:{" "}
-                        <code>{sample.activity_id}</code>
-                      </span>
-                    ) : null}
-                    {sample.diagnostic_id ? (
-                      <span data-diagnostic-id={sample.diagnostic_id}>
-                        {label(locale, "traffic.routing.rule.impact_diagnostic")}:{" "}
-                        <code>{sample.diagnostic_id}</code>
-                      </span>
-                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -965,7 +953,12 @@ export function TrafficRoutingWorkflow({
     values: ActionValues,
   ): Promise<NodeCommandOutcome> {
     if (!action) throw new Error(unavailableReason);
-    const outcome = await onSubmit(action, values);
+    let outcome: NodeCommandOutcome;
+    try {
+      outcome = await onSubmit(action, values);
+    } catch {
+      throw new Error(label(locale, "common.operation_failed_generic"));
+    }
     const rejected = rejectedMessage(outcome, locale);
     if (rejected) throw new Error(rejected);
     return outcome;
@@ -1016,7 +1009,7 @@ export function TrafficRoutingWorkflow({
         input_json: JSON.stringify(input),
       });
       if (outcome.status !== "traffic_policy_test") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setState((current) =>
         current ? { ...current, testResult: outcome.data, preview: null } : current,
@@ -1040,7 +1033,7 @@ export function TrafficRoutingWorkflow({
         draft_json: JSON.stringify(draftPolicy(activePage, activeState.rules)),
       });
       if (outcome.status !== "traffic_policy_preview") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setState((current) =>
         current
@@ -1068,7 +1061,7 @@ export function TrafficRoutingWorkflow({
         confirm_risk: true,
       });
       if (outcome.status !== "traffic_policy_applied") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setState((current) =>
         current
@@ -1097,7 +1090,7 @@ export function TrafficRoutingWorkflow({
     try {
       const outcome = await request(historyAction, {});
       if (outcome.status !== "traffic_policy_history") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setState((current) =>
         current ? { ...current, history: outcome.data } : current,
@@ -1121,7 +1114,7 @@ export function TrafficRoutingWorkflow({
         target_revision: String(targetRevision),
       });
       if (outcome.status !== "traffic_policy_preview") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setRollbackConfirmation({
         targetRevision,
@@ -1149,7 +1142,7 @@ export function TrafficRoutingWorkflow({
         confirm_risk: true,
       });
       if (outcome.status !== "traffic_policy_rolled_back") {
-        throw new Error(label(locale, "common.operation_failed"));
+        throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setState((current) =>
         current

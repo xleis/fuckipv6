@@ -1028,12 +1028,10 @@ describe("authoritative traffic routing workflow", () => {
     expect(
       deletedRule.querySelector('[data-hit-sample="sample-1"]'),
     ).toHaveTextContent("api.example.net:443");
-    expect(
-      deletedRule.querySelector('[data-activity-id="activity-1"]'),
-    ).toHaveTextContent("activity-1");
-    expect(
-      deletedRule.querySelector('[data-diagnostic-id="diagnostic-1"]'),
-    ).toHaveTextContent("diagnostic-1");
+    expect(deletedRule).not.toHaveTextContent("activity-1");
+    expect(deletedRule).not.toHaveTextContent("diagnostic-1");
+    expect(deletedRule.querySelector("[data-activity-id]")).toBeNull();
+    expect(deletedRule.querySelector("[data-diagnostic-id]")).toBeNull();
   });
 
   it("does not expose a raw traffic policy form through the action panel", () => {

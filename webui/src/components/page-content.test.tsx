@@ -696,12 +696,10 @@ describe("local Exit lifecycle", () => {
     );
 
     const problemNotice = within(status).getByTestId("local-exit-problem");
-    expect(problemNotice).toHaveTextContent(problem.message);
-    expect(within(problemNotice).getByText(problem.code)).toBeInTheDocument();
-    expect(
-      within(problemNotice).getByText(problem.message_key),
-    ).toBeInTheDocument();
-    expect(problemNotice).toHaveTextContent(translated("common.enabled"));
+    expect(problemNotice.textContent).toBe(
+      `${translated("gpui.local_exit.problem")}${translated(problem.message_key)}`,
+    );
+    expect(problemNotice).not.toHaveTextContent(problem.message);
 
     rerender(
       exitElement({
@@ -1118,24 +1116,14 @@ describe("security and privacy settings", () => {
     expect(section).not.toBeNull();
     expect(section).toHaveTextContent(translated("settings.section.file_share"));
     expect(card).toHaveTextContent(translated("status.capability.degraded"));
-    expect(card).toHaveTextContent("net_file_home");
-    expect(card).toHaveTextContent("file_root_unavailable");
-    expect(card).toHaveTextContent(translated("settings.file.owner_only_detail"));
+    expect(card).not.toHaveTextContent("net_file_home");
+    expect(card).not.toHaveTextContent("file_root_unavailable");
+    expect(card).toHaveTextContent(
+      translated("file.page.local_state.root_error"),
+    );
     expect(card.querySelector("[data-file-state]")).toHaveAttribute(
       "data-file-state",
       "degraded",
-    );
-    expect(card.querySelector("[data-file-network]")).toHaveAttribute(
-      "data-file-network",
-      "net_file_home",
-    );
-    expect(card.querySelector("[data-file-share-revision]")).toHaveAttribute(
-      "data-file-share-revision",
-      "7",
-    );
-    expect(card.querySelector("[data-file-access-epoch]")).toHaveAttribute(
-      "data-file-access-epoch",
-      "12",
     );
     expect(card.querySelector("[data-file-available-bytes]")).toHaveAttribute(
       "data-file-available-bytes",
@@ -1145,10 +1133,14 @@ describe("security and privacy settings", () => {
       "data-file-active-transfers",
       "3",
     );
-    expect(card.querySelector("[data-file-root-error]")).toHaveAttribute(
-      "data-file-root-error",
-      "file_root_unavailable",
+    expect(card.querySelector("[data-file-root-state]")).toHaveAttribute(
+      "data-file-root-state",
+      "error",
     );
+    expect(card).toHaveTextContent(
+      translated("file.page.local_state.root_error"),
+    );
+    expect(card).not.toHaveTextContent("file_root_unavailable");
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
   });
 

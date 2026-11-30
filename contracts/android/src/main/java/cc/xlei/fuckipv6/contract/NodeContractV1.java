@@ -6887,6 +6887,7 @@ public final class NodeContractV1 {
     public static final class NodeEmbeddedServiceSnapshot {
         public final CoordinatorCandidateStatus coordinator_candidates;
         public final String network_name;
+        public final String public_coordinator_url;
         public final String relay_addr;
         public final RelayAuthorizationAuditSnapshot relay_authorization;
         public final RelayGovernanceAuditSnapshot relay_governance;
@@ -6895,9 +6896,10 @@ public final class NodeContractV1 {
         public final String signaling_addr;
         public final NodeEmbeddedServiceStatus status;
 
-        public NodeEmbeddedServiceSnapshot(CoordinatorCandidateStatus coordinator_candidates, String network_name, String relay_addr, RelayAuthorizationAuditSnapshot relay_authorization, RelayGovernanceAuditSnapshot relay_governance, RelayHealthSnapshot relay_health, NodeEmbeddedServiceStatus relay_status, String signaling_addr, NodeEmbeddedServiceStatus status) {
+        public NodeEmbeddedServiceSnapshot(CoordinatorCandidateStatus coordinator_candidates, String network_name, String public_coordinator_url, String relay_addr, RelayAuthorizationAuditSnapshot relay_authorization, RelayGovernanceAuditSnapshot relay_governance, RelayHealthSnapshot relay_health, NodeEmbeddedServiceStatus relay_status, String signaling_addr, NodeEmbeddedServiceStatus status) {
             this.coordinator_candidates = coordinator_candidates;
             this.network_name = network_name;
+            this.public_coordinator_url = public_coordinator_url;
             this.relay_addr = relay_addr;
             this.relay_authorization = relay_authorization;
             this.relay_governance = relay_governance;
@@ -8892,6 +8894,7 @@ public final class NodeContractV1 {
     public static final class ProjectedNodeEmbeddedServiceSnapshot {
         public final CoordinatorCandidateStatus coordinator_candidates;
         public final String network_name;
+        public final String public_coordinator_url;
         public final String relay_addr;
         public final RelayAuthorizationAuditSnapshot relay_authorization;
         public final RelayGovernanceAuditSnapshot relay_governance;
@@ -8900,9 +8903,10 @@ public final class NodeContractV1 {
         public final String signaling_addr;
         public final NodeEmbeddedServiceStatus status;
 
-        public ProjectedNodeEmbeddedServiceSnapshot(CoordinatorCandidateStatus coordinator_candidates, String network_name, String relay_addr, RelayAuthorizationAuditSnapshot relay_authorization, RelayGovernanceAuditSnapshot relay_governance, RelayHealthSnapshot relay_health, NodeEmbeddedServiceStatus relay_status, String signaling_addr, NodeEmbeddedServiceStatus status) {
+        public ProjectedNodeEmbeddedServiceSnapshot(CoordinatorCandidateStatus coordinator_candidates, String network_name, String public_coordinator_url, String relay_addr, RelayAuthorizationAuditSnapshot relay_authorization, RelayGovernanceAuditSnapshot relay_governance, RelayHealthSnapshot relay_health, NodeEmbeddedServiceStatus relay_status, String signaling_addr, NodeEmbeddedServiceStatus status) {
             this.coordinator_candidates = coordinator_candidates;
             this.network_name = network_name;
+            this.public_coordinator_url = public_coordinator_url;
             this.relay_addr = relay_addr;
             this.relay_authorization = relay_authorization;
             this.relay_governance = relay_governance;

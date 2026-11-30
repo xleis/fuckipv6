@@ -183,8 +183,8 @@ const EMPTY_UI_SESSION: UiSessionMemo = {
   trafficPolicyDraft: null,
 };
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function errorMessage(locale: Locale): string {
+  return label(locale, "common.operation_failed_generic");
 }
 
 function isControlMaintenance(error: unknown): boolean {
@@ -1071,7 +1071,7 @@ function AppShell({
     isControlMaintenance(snapshotFailure) ||
     isControlMaintenance(refreshFailure);
   const controlFailure = snapshotFailure ?? refreshFailure;
-  const pageErrorMessage = controlFailure ? errorMessage(controlFailure) : null;
+  const pageErrorMessage = controlFailure ? errorMessage(locale) : null;
   const pageSignals = pageStateSignals(snapshot, activePage?.id ?? "overview", {
     browserOnline,
     refreshing: controlRefreshing,
@@ -1174,7 +1174,7 @@ function AppShell({
       };
     }
     if (operation.state === "succeeded") {
-      throw new Error(label(locale, "common.operation_failed"));
+      throw new Error(label(locale, "common.operation_failed_generic"));
     }
     return { operation };
   }
@@ -1316,7 +1316,7 @@ function AppShell({
         : response.operation
           ? await resolveOperationOutcome(response.operation, rememberOperation)
           : (() => {
-              throw new Error(label(locale, "common.operation_failed"));
+              throw new Error(label(locale, "common.operation_failed_generic"));
             })();
       if (submission.operation) {
         setActiveOperation(submission.operation);
@@ -1376,7 +1376,7 @@ function AppShell({
 
   async function retryActiveOperation(): Promise<void> {
     const last = lastOperationSubmission.current;
-    if (!last) throw new Error(label(locale, "common.operation_failed"));
+    if (!last) throw new Error(label(locale, "common.operation_failed_generic"));
     await submitAction(last.action, last.values, setActiveOperation);
   }
 
@@ -1401,7 +1401,7 @@ function AppShell({
   ): Promise<NodeCommandOutcome> {
     const submission = await submitAction(action, values, setActiveOperation);
     if (submission.outcome) return submission.outcome;
-    throw new Error(label(locale, "common.operation_failed"));
+    throw new Error(label(locale, "common.operation_failed_generic"));
   }
 
   function navigate(nextPage: string, networkName?: string): void {
@@ -1909,7 +1909,7 @@ export function App(): JSX.Element {
       <FatalScreen
         locale={locale}
         title={label(locale, "owner_auth.session.auth_failed")}
-        detail={errorMessage(sessionQuery.error)}
+        detail={errorMessage(locale)}
         onRetry={() => void sessionQuery.refetch()}
       />
     );
@@ -1927,8 +1927,8 @@ export function App(): JSX.Element {
     return (
       <FatalScreen
         locale={locale}
-        title={label(locale, "common.operation_failed")}
-        detail={errorMessage(manifestQuery.error ?? snapshotQuery.error)}
+        title={label(locale, "common.operation_failed_generic")}
+        detail={errorMessage(locale)}
         onRetry={() => {
           void manifestQuery.refetch();
           void snapshotQuery.refetch();

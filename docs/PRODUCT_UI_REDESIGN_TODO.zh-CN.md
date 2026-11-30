@@ -67,7 +67,7 @@
 | W15 File | `[~]` | P2 | W10 | W15-02/03/05/07 已完成（ACL 与字段隐私、上传下载与续传、符号链接与竞态、撤权与中断）；本地 domain/ACL/路径/临时文件/续传适配器、GPUI owner 设置与 IPC、GPUI/WebUI File 目录浏览/目标选择/上传下载/分页/暂停恢复/取消、并发/速率/磁盘/扫描/审计上界已落地；Linux 独立三节点真实网络传输、恢复与四槽满载控制面隔离验收已完成，Android File 表面/SAF、Windows/macOS 实机路径安全与传输竞态、跨平台验收及 OS/性能资源基线仍未完成 |
 | W16 Android | `[~]` | P2 | W2,W4,W5,W7-W15 | `crates/android-bridge`（ARM64 release `libfuckipv6_android.so`）、39/77 能力挂载、前台 `VpnService`/Passkey/SAF/流量策略编辑器/电池与恢复协调器/1k 节点 Compose 拓扑已落地；Samsung Galaxy S24（`SM-S9210`，Android 16）已验证系统明暗配置、五模块触控与语义、JNI 回环 API 与 `stop_node`、1k/5k 拓扑；人工 TalkBack、真机实网 VPN Exit/Doze/长时间移动网仍待验收 |
 | W17 跨平台硬化 | `[~]` | P2 | W6-W16 | W17-01 Linux（CentOS Stream 9 / RHEL 9 实机 Exit + systemd 安装/崩溃恢复/升级/回滚/卸载）与 W17-04 平台 TUN 矩阵（`docs/PLATFORM_TUN_MATRIX.zh-CN.md`）已完成；W17-05/06/08 Linux 侧已取证，macOS/Windows 实机（W17-02/03）待验证 |
-| W18 发布门禁 | `[~]` | P0 | 全部 | 自动化、实测、安全和发布证据；W18-02（Linux 门禁冻结副本整绿）、W18-04、W18-06、W18-07、W18-10（含真实发布说明）已取证，其余子项与平台门禁待 CI 转绿 |
+| W18 发布门禁 | `[~]` | P0 | 全部 | 自动化、实测、安全和发布证据；W18-02（Linux 门禁冻结副本整绿）、W18-03、W18-04、W18-06、W18-07、W18-10（含真实发布说明）已取证，功能、视觉、恢复、平台与签核仍待完成 |
 
 ## 2. 关键路径
 
@@ -4892,7 +4892,7 @@ node 进程**，那个孙进程仍持有管道写端，EOF 永不到来。现在
 `FAIL`（342 s），stderr 直接给出 `panicked at webui/mod.rs: resolution.effective.is_web_ui()`。
 教训记录在此：测试基建里的阻塞读比断言失败更难发现，因为它表现为"卡住"而不是"红"。
 
-### W18-03 前端质量门禁 `[ ]`
+### W18-03 前端质量门禁 `[x]`
 
 **补测（2026-11-30，Linux / Chrome 158.0.8127.88 / Playwright 1.65.1）**：`npm run e2e --prefix webui` **23/23、零 console error**。
 用真实构建产物和契约夹具验证五模块按可访问名称导航、一级标题及其命名区域、选中态、Tab 焦点、语言、拓扑空态和设置页文档版本。
@@ -4900,12 +4900,18 @@ node 进程**，那个孙进程仍持有管道写端，EOF 永不到来。现在
 报告 `target/e2e-webui/report.json`；CI 接入 Playwright 与 Chrome 路径，本次提交按项目约定跳过云端 CI。
 本轮 `typecheck`、`lint`、生产构建、WebUI 单测 **351/351（24 文件）**、i18n 和自动无障碍检查均通过。人工屏幕阅读器走查仍待验。
 
+**读屏复核（2026-11-30，`3c31baa`，Linux / Orca 51.2 / Chrome 158.0.8127.88）**：在独立 Xvfb 和 AT-SPI 会话中加载
+生产 WebUI 与契约夹具。用实际 Tab 和回车连续打开五个模块，逐一复核 Orca 输出的按钮名称与角色、页面一级标题及唯一选中项；
+同时核对跳过导航链接的播报和权限降级、策略加载的实时通知。`app.js` SHA-256 为 `9df0cec4c04922a0b9baadf8a069e2821b49289692b28815142fcfc69afe30b0`。
+同版 lint、生产构建、WebUI 单测 **353/353**、Playwright **25/25**、i18n 和自动可访问性检查均通过。此项只关 WebUI 门禁，
+不替代 W18-05 的完整交互矩阵或 W18-09 的 GPUI/Android 读屏验收。
+
 - [x] TypeScript 严格类型检查通过；
 - [x] ESLint/等价 Lint 通过；
 - [x] 单元测试和组件测试通过；
 - [x] Playwright E2E 通过；
 - [x] i18n 键完整性、伪本地化和截断通过；
-- [ ] 可访问性自动与人工测试通过；
+- [x] 可访问性自动与人工测试通过；
 - [x] 构建产物嵌入单一二进制并可离线加载；
 - [x] 构建哈希绑定 commit。
 

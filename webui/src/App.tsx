@@ -59,9 +59,12 @@ import {
 import {
   loadLanguagePreference,
   loadOwnerSession,
-  loginWithPasskey,
+  loginWithPassword,
   logoutOwnerSession,
-  reauthenticateWithPasskey,
+  reauthenticateWithPassword,
+  ownerPasswordErrorKey,
+  SESSION_QUERY_KEY,
+  type OwnerSession,
   saveLanguagePreference,
   type LanguagePreference,
 } from "./api/session";
@@ -71,7 +74,6 @@ import {
   type RelayAuditExportReceipt,
   type RelayAuditExportRequest,
 } from "./api/owner-audit";
-import { webAuthnIssue } from "./auth/webauthn";
 import { createCoalescedTask } from "./coalesced-task";
 import { tr } from "./i18n";
 import {
@@ -151,7 +153,6 @@ const MODULES: ModuleDefinition[] = NAVIGATION_MODULES.map(
   }),
 );
 
-const SESSION_QUERY_KEY = ["owner-session"] as const;
 const LANGUAGE_QUERY_KEY = ["language-preference"] as const;
 const MANIFEST_QUERY_KEY = ["node-manifest", 1] as const;
 const SNAPSHOT_QUERY_KEY = ["node-snapshot", 1] as const;
@@ -795,14 +796,12 @@ function FatalScreen({
   );
 }
 
-function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
+function LoginScreen({ locale, session }: { locale: Locale; session?: OwnerSession }): JSX.Element {
   const queryClient = useQueryClient();
-  const issue = webAuthnIssue();
-  const login = useMutation({
-    mutationFn: loginWithPasskey,
-    onSuccess: (session) =>
-      queryClient.setQueryData(SESSION_QUERY_KEY, session),
-  });
+  const passwordless = session?.passwordless_login === true;
+  const unavailable = session?.password_configured === false && !passwordless;
+  const [password, setPassword] = useState("");
+  const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState("");
 
   return (
@@ -810,10 +809,10 @@ function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
       <section className="auth-card" aria-labelledby="auth-title">
         <span className="eyebrow">fuckipv6</span>
         <h1 id="auth-title">{label(locale, "owner_auth.login.title")}</h1>
-        {issue ? (
+        {unavailable ? (
           <div className="inline-notice warning" role="alert">
             <AlertCircle size={16} />
-            <span>{issue}</span>
+            <span>{label(locale, "owner_auth.password.public_required")}</span>
           </div>
         ) : null}
         {failure ? (
@@ -821,21 +820,36 @@ function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
             {failure}
           </div>
         ) : null}
-        <button
-          className="primary-button auth-submit"
-          type="button"
-          disabled={Boolean(issue) || login.isPending}
-          onClick={() => {
+        {!unavailable && (
+          <form onSubmit={async (event) => {
+            event.preventDefault();
+            if (pending) return;
+            setPending(true);
             setFailure("");
-            login.mutate(undefined, {
-              onError: (error) => setFailure(errorMessage(error)),
-            });
-          }}
-        >
-          {login.isPending
-            ? label(locale, "owner_auth.passkey.waiting")
-            : label(locale, "owner_auth.passkey.login_button")}
-        </button>
+            try {
+              const result = await loginWithPassword(passwordless ? undefined : password);
+              queryClient.setQueryData(SESSION_QUERY_KEY, result);
+            } catch (error) {
+              setFailure(label(locale, ownerPasswordErrorKey(error)));
+              void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+            } finally {
+              setPassword("");
+              setPending(false);
+            }
+          }}>
+            {!passwordless && (
+              <label className="form-field">
+                <span>{label(locale, "owner_auth.password.label")}</span>
+                <input type="password" autoComplete="current-password" value={password}
+                  onChange={(event) => setPassword(event.target.value)} required autoFocus />
+              </label>
+            )}
+            <button className="primary-button auth-submit" type="submit" disabled={pending || (!passwordless && !password)}>
+              <KeyRound size={16} />
+              {label(locale, passwordless ? "owner_auth.password.login_no_password" : "owner_auth.password.login")}
+            </button>
+          </form>
+        )}
       </section>
     </main>
   );
@@ -1003,6 +1017,9 @@ function AppShell({
   const [reauthenticationOpen, setReauthenticationOpen] = useState(false);
   const [reauthenticationPending, setReauthenticationPending] = useState(false);
   const [reauthenticationFailure, setReauthenticationFailure] = useState("");
+  const [reauthenticationPassword, setReauthenticationPassword] = useState("");
+  const ownerSession = queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY);
+  const passwordConfigured = ownerSession?.password_configured !== false;
   const requestedActionSequence = useRef(0);
   const setPageId = (value: string) => onUiSessionChange({ pageId: value });
   const setSelectedNetworkState = (value: string) =>
@@ -1117,7 +1134,7 @@ function AppShell({
   const logoutMutation = useMutation({
     mutationFn: logoutOwnerSession,
     onSuccess: () =>
-      queryClient.setQueryData(SESSION_QUERY_KEY, { authenticated: false }),
+      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY }),
   });
 
   async function refresh(): Promise<void> {
@@ -1129,7 +1146,7 @@ function AppShell({
       queryClient.setQueryData(SNAPSHOT_QUERY_KEY, latest);
     } catch (error) {
       if (error instanceof AuthenticationError) {
-        queryClient.setQueryData(SESSION_QUERY_KEY, { authenticated: false });
+        queryClient.setQueryData<OwnerSession>(SESSION_QUERY_KEY, (current) => ({ ...current, authenticated: false }));
         return;
       }
       setRefreshFailure(error);
@@ -1210,6 +1227,7 @@ function AppShell({
     reauthenticationAttempt.current = null;
     setReauthenticationOpen(false);
     setReauthenticationFailure("");
+    setReauthenticationPassword("");
     attempt.reject(new Error(label(locale, "owner_auth.reauth.cancelled")));
   }
 
@@ -1219,15 +1237,21 @@ function AppShell({
     setReauthenticationPending(true);
     setReauthenticationFailure("");
 
-    let session: Awaited<ReturnType<typeof reauthenticateWithPasskey>>;
+    let session: OwnerSession;
     try {
-      session = await reauthenticateWithPasskey();
+      session = await reauthenticateWithPassword(passwordConfigured ? reauthenticationPassword : undefined);
     } catch (error) {
-      setReauthenticationFailure(
-        `${label(locale, "owner_auth.reauth.failed")} ${errorMessage(error)}`,
-      );
+      setReauthenticationFailure(label(locale, ownerPasswordErrorKey(error)));
       setReauthenticationPending(false);
+      if (error instanceof AuthenticationError) {
+        reauthenticationAttempt.current = null;
+        setReauthenticationOpen(false);
+        attempt.reject(error);
+        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+      }
       return;
+    } finally {
+      setReauthenticationPassword("");
     }
     queryClient.setQueryData(SESSION_QUERY_KEY, session);
 
@@ -1631,6 +1655,7 @@ function AppShell({
                   }
                 />
                 <PageContent
+                  ownerPasswordConfigured={ownerSession?.password_configured}
                   page={activePage}
                   snapshot={snapshot}
                   locale={locale}
@@ -1786,6 +1811,14 @@ function AppShell({
                   {reauthenticationFailure}
                 </p>
               ) : null}
+              <form onSubmit={(event) => { event.preventDefault(); void reauthenticateAndRetry(); }}>
+              {passwordConfigured && (
+                <label className="form-field">
+                  <span>{label(locale, "owner_auth.password.label")}</span>
+                  <input type="password" autoComplete="current-password" required
+                    value={reauthenticationPassword} onChange={(event) => setReauthenticationPassword(event.target.value)} />
+                </label>
+              )}
               <div className="dialog-actions">
                 <button
                   className="secondary-button"
@@ -1797,15 +1830,13 @@ function AppShell({
                 </button>
                 <button
                   className="primary-button"
-                  type="button"
+                  type="submit"
                   disabled={reauthenticationPending}
-                  onClick={() => void reauthenticateAndRetry()}
                 >
-                  {reauthenticationPending
-                    ? label(locale, "owner_auth.passkey.waiting")
-                    : label(locale, "owner_auth.passkey.reauth_button")}
+                  {label(locale, "owner_auth.password.confirm")}
                 </button>
               </div>
+              </form>
               <Dialog.Close asChild>
                 <button
                   className="icon-button dialog-close"
@@ -1871,7 +1902,7 @@ export function App(): JSX.Element {
     sessionQuery.error instanceof AuthenticationError ||
     sessionQuery.data?.authenticated === false
   ) {
-    return <LoginScreen locale={locale} />;
+    return <LoginScreen locale={locale} session={sessionQuery.data} />;
   }
   if (sessionQuery.error) {
     return (
@@ -1887,7 +1918,7 @@ export function App(): JSX.Element {
     manifestQuery.error instanceof AuthenticationError ||
     snapshotQuery.error instanceof AuthenticationError
   ) {
-    return <LoginScreen locale={locale} />;
+    return <LoginScreen locale={locale} session={sessionQuery.data} />;
   }
   if (
     (manifestQuery.error || snapshotQuery.error) &&

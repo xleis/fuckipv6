@@ -12,7 +12,9 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use subtle::ConstantTimeEq;
-use webauthn_rs::prelude::{AuthenticationResult, Passkey};
+#[cfg(test)]
+use webauthn_rs::prelude::AuthenticationResult;
+use webauthn_rs::prelude::Passkey;
 
 const OWNER_SCHEMA_VERSION: u32 = 2;
 const MAX_OWNER_SESSIONS: usize = 64;
@@ -54,7 +56,8 @@ impl SessionChannel {
 #[serde(deny_unknown_fields)]
 pub(crate) struct StoredSession {
     pub(crate) reference: SessionRef,
-    pub(crate) credential_id: PasskeyCredentialId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) credential_id: Option<PasskeyCredentialId>,
     pub(crate) channel: SessionChannel,
     pub(crate) rp_id: String,
     pub(crate) origin: String,
@@ -63,6 +66,7 @@ pub(crate) struct StoredSession {
     pub(crate) last_authenticated_at_unix_ms: u64,
 }
 
+#[cfg(test)]
 impl StoredSession {
     pub(crate) fn recently_authenticated(&self, now_unix_ms: u64) -> bool {
         now_unix_ms.saturating_sub(self.last_authenticated_at_unix_ms) <= 5 * 60 * 1000
@@ -75,10 +79,39 @@ pub(crate) struct OwnerStore {
     pub(crate) schema_version: u32,
     pub(crate) owner: NodeOwner,
     pub(crate) passkeys: Vec<StoredPasskey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) password_hash: Option<String>,
     pub(crate) sessions: Vec<StoredSession>,
 }
 
 impl OwnerStore {
+    pub(crate) fn without_password(
+        node_id: NodeId,
+        display_name: String,
+        created_at_unix_ms: u64,
+    ) -> Result<Self> {
+        let store = Self {
+            schema_version: OWNER_SCHEMA_VERSION,
+            owner: NodeOwner {
+                node_id,
+                display_name,
+                passkeys: Vec::new(),
+                recovery: RecoveryState::Configured {
+                    secret_ref: SecretRef::parse(RECOVERY_SECRET_REF)
+                        .context("恢复凭据引用无效")?,
+                    configured_at_unix_ms: created_at_unix_ms,
+                },
+                sessions: Vec::new(),
+            },
+            passkeys: Vec::new(),
+            password_hash: None,
+            sessions: Vec::new(),
+        };
+        store.validate()?;
+        Ok(store)
+    }
+
+    #[cfg(test)]
     pub(crate) fn new(
         node_id: NodeId,
         display_name: String,
@@ -114,6 +147,7 @@ impl OwnerStore {
                 reference,
                 credential,
             }],
+            password_hash: None,
             sessions: Vec::new(),
         };
         store.validate()?;
@@ -170,15 +204,12 @@ impl OwnerStore {
             {
                 anyhow::bail!("owner session origin binding is invalid");
             }
-            let Some(passkey) = self
-                .passkeys
-                .iter()
-                .find(|passkey| passkey.reference.credential_id == stored.credential_id)
-            else {
-                anyhow::bail!("owner session references an unknown credential");
-            };
-            if !passkey.reference.is_active() {
-                anyhow::bail!("owner session references a revoked credential");
+            if stored
+                .credential_id
+                .as_ref()
+                .is_some_and(|id| self.active_credential(id).is_none())
+            {
+                anyhow::bail!("owner session references an unknown or revoked credential");
             }
         }
 
@@ -190,6 +221,7 @@ impl OwnerStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn active_credentials(&self) -> Vec<Passkey> {
         self.passkeys
             .iter()
@@ -203,6 +235,7 @@ impl OwnerStore {
         Ok(Sha256::digest(bytes).into())
     }
 
+    #[cfg(test)]
     pub(crate) fn all_credentials(&self) -> Vec<Passkey> {
         self.passkeys
             .iter()
@@ -212,13 +245,6 @@ impl OwnerStore {
 
     /// Credential that anchors a session minted without a WebAuthn ceremony
     /// (the local desktop shell). Returns the first active credential.
-    pub(crate) fn active_credential_id(&self) -> Option<PasskeyCredentialId> {
-        self.passkeys
-            .iter()
-            .find(|passkey| passkey.reference.is_active())
-            .map(|passkey| passkey.reference.credential_id.clone())
-    }
-
     pub(crate) fn active_credential(&self, credential_id: &PasskeyCredentialId) -> Option<Passkey> {
         self.passkeys
             .iter()
@@ -228,6 +254,7 @@ impl OwnerStore {
             .map(|passkey| passkey.credential.clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn add_passkey(
         &mut self,
         credential: Passkey,
@@ -267,6 +294,7 @@ impl OwnerStore {
         Ok(reference)
     }
 
+    #[cfg(test)]
     pub(crate) fn record_authentication(
         &mut self,
         result: &AuthenticationResult,
@@ -314,11 +342,11 @@ impl OwnerStore {
         {
             anyhow::bail!("所有者会话标识重复");
         }
-        let credential_active = self.passkeys.iter().any(|passkey| {
-            passkey.reference.credential_id == session.credential_id
-                && passkey.reference.is_active()
-        });
-        if !credential_active {
+        if session
+            .credential_id
+            .as_ref()
+            .is_some_and(|id| self.active_credential(id).is_none())
+        {
             anyhow::bail!("所有者会话凭据已失效");
         }
         self.owner.sessions.push(session.reference.clone());
@@ -340,6 +368,17 @@ impl OwnerStore {
         self.sessions.len() != previous
     }
 
+    pub(crate) fn prune_expired_sessions(&mut self, now: u64) {
+        self.sessions
+            .retain(|session| now < session.expires_at_unix_ms);
+        self.owner.sessions.retain(|reference| {
+            self.sessions
+                .iter()
+                .any(|session| &session.reference == reference)
+        });
+    }
+
+    #[cfg(test)]
     pub(crate) fn revoke_passkey(
         &mut self,
         credential_id: &PasskeyCredentialId,
@@ -374,7 +413,7 @@ impl OwnerStore {
         stored.reference = revoked.clone();
 
         self.sessions
-            .retain(|session| &session.credential_id != credential_id);
+            .retain(|session| session.credential_id.as_ref() != Some(credential_id));
         self.owner.sessions.clear();
         self.owner.sessions.extend(
             self.sessions
@@ -1005,7 +1044,7 @@ mod tests {
         let session_reference = SessionRef::new([9u8; 32]);
         store.insert_session(StoredSession {
             reference: session_reference.clone(),
-            credential_id: second.credential_id.clone(),
+            credential_id: Some(second.credential_id.clone()),
             channel: SessionChannel::Local,
             rp_id: "localhost".to_string(),
             origin: "http://localhost:8080".to_string(),
@@ -1080,7 +1119,7 @@ mod tests {
         let credential_id = store.owner.passkeys[0].credential_id.clone();
         store.insert_session(StoredSession {
             reference: SessionRef::new([4u8; 32]),
-            credential_id: credential_id.clone(),
+            credential_id: Some(credential_id.clone()),
             channel: SessionChannel::Local,
             rp_id: "localhost".to_string(),
             origin: "http://localhost:8080".to_string(),

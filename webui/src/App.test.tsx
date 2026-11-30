@@ -45,7 +45,7 @@ import {
 import {
   loadLanguagePreference,
   loadOwnerSession,
-  reauthenticateWithPasskey,
+  reauthenticateWithPassword,
 } from "./api/session";
 import {
   downloadOwnerAuditExport,
@@ -125,7 +125,7 @@ vi.mock("./api/session", async (importOriginal) => {
     loadLanguagePreference: vi.fn(),
     saveLanguagePreference: vi.fn(),
     logoutOwnerSession: vi.fn(),
-    reauthenticateWithPasskey: vi.fn(),
+    reauthenticateWithPassword: vi.fn(),
   };
 });
 
@@ -358,7 +358,7 @@ function renderApp() {
 }
 
 function authenticate(snapshotValue: NodeSnapshot = snapshot): void {
-  vi.mocked(loadOwnerSession).mockResolvedValue({ authenticated: true });
+  vi.mocked(loadOwnerSession).mockResolvedValue({ authenticated: true, password_configured: false });
   vi.mocked(loadLanguagePreference).mockResolvedValue("zh-CN");
   vi.mocked(loadManifest).mockResolvedValue(manifest);
   vi.mocked(loadSnapshot).mockResolvedValue(snapshotValue);
@@ -795,7 +795,7 @@ afterEach(() => {
 });
 
 describe("React WebUI shell", () => {
-  it("shows the owner Passkey login surface before authentication", async () => {
+  it("shows the owner password login surface before authentication", async () => {
     vi.mocked(loadOwnerSession).mockResolvedValue({ authenticated: false });
     renderApp();
 
@@ -806,7 +806,7 @@ describe("React WebUI shell", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
-        name: "translated:owner_auth.passkey.login_button",
+        name: "translated:owner_auth.password.login",
       }),
     ).toBeDisabled();
     expect(loadManifest).not.toHaveBeenCalled();
@@ -1889,7 +1889,8 @@ describe("React WebUI shell", () => {
     );
     expect(groups[5]).toHaveTextContent("translated:settings.value.read_only");
     expect(groups[5]).toHaveTextContent("translated:settings.read_only.detail");
-    expect(grid?.querySelector("button, input, select, textarea")).toBeNull();
+    expect(grid?.querySelector(".owner-password-form input[type=password]")).not.toBeNull();
+    expect(grid?.querySelector(":is(button, input, select, textarea):not(.owner-password-form *)")).toBeNull();
 
     const advanced = container.querySelector<HTMLElement>(".advanced-settings");
     expect(advanced).toBeInTheDocument();
@@ -2401,7 +2402,7 @@ describe("React WebUI shell", () => {
           },
         },
       }));
-    vi.mocked(reauthenticateWithPasskey).mockResolvedValue({
+    vi.mocked(reauthenticateWithPassword).mockResolvedValue({
       authenticated: true,
     });
     const user = userEvent.setup();
@@ -2438,12 +2439,12 @@ describe("React WebUI shell", () => {
     expect(reauthDialog).not.toBeNull();
     await user.click(
       within(reauthDialog!).getByRole("button", {
-        name: "translated:owner_auth.passkey.reauth_button",
+        name: "translated:owner_auth.password.confirm",
       }),
     );
 
     await waitFor(() => expect(sendCommand).toHaveBeenCalledTimes(2));
-    expect(reauthenticateWithPasskey).toHaveBeenCalledTimes(1);
+    expect(reauthenticateWithPassword).toHaveBeenCalledTimes(1);
     const first = vi.mocked(sendCommand).mock.calls[0][0];
     const second = vi.mocked(sendCommand).mock.calls[1][0];
     expect(second).toEqual(first);
@@ -2452,12 +2453,12 @@ describe("React WebUI shell", () => {
     );
   });
 
-  it("retries Relay durable audit export after Passkey reauthentication and downloads once", async () => {
+  it("retries Relay durable audit export after password confirmation and downloads once", async () => {
     authenticate(relayExportSnapshot());
     vi.mocked(requestOwnerAuditExport)
       .mockRejectedValueOnce(new ReauthenticationRequiredError())
       .mockResolvedValueOnce(ownerAuditExportFixture());
-    vi.mocked(reauthenticateWithPasskey).mockResolvedValue({
+    vi.mocked(reauthenticateWithPassword).mockResolvedValue({
       authenticated: true,
     });
     const user = userEvent.setup();
@@ -2480,14 +2481,14 @@ describe("React WebUI shell", () => {
     ).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole("button", {
-        name: "translated:owner_auth.passkey.reauth_button",
+        name: "translated:owner_auth.password.confirm",
       }),
     );
 
     await waitFor(() =>
       expect(requestOwnerAuditExport).toHaveBeenCalledTimes(2),
     );
-    expect(reauthenticateWithPasskey).toHaveBeenCalledTimes(1);
+    expect(reauthenticateWithPassword).toHaveBeenCalledTimes(1);
     const first = vi.mocked(requestOwnerAuditExport).mock.calls[0][0];
     const second = vi.mocked(requestOwnerAuditExport).mock.calls[1][0];
     expect(first).toEqual({
@@ -2537,7 +2538,7 @@ describe("React WebUI shell", () => {
       await screen.findByTestId("relay-durable-audit-error"),
     ).toHaveTextContent("translated:relay.durable_audit.failed");
     expect(requestOwnerAuditExport).toHaveBeenCalledOnce();
-    expect(reauthenticateWithPasskey).not.toHaveBeenCalled();
+    expect(reauthenticateWithPassword).not.toHaveBeenCalled();
     expect(downloadOwnerAuditExport).not.toHaveBeenCalled();
   });
 
@@ -2597,7 +2598,7 @@ describe("React WebUI shell", () => {
       ),
     );
     expect(sendCommand).toHaveBeenCalledTimes(1);
-    expect(reauthenticateWithPasskey).not.toHaveBeenCalled();
+    expect(reauthenticateWithPassword).not.toHaveBeenCalled();
     expect(screen.queryByTestId("operation-status")).not.toBeInTheDocument();
   });
 

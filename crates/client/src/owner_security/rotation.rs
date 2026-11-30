@@ -340,7 +340,7 @@ mod tests {
         )?;
         store.insert_session(StoredSession {
             reference: SessionRef::new([5u8; 32]),
-            credential_id,
+            credential_id: Some(credential_id),
             channel: SessionChannel::Local,
             rp_id: "localhost".to_string(),
             origin: "http://localhost:8080".to_string(),

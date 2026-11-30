@@ -166,10 +166,37 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   return payload;
 }
 
+let ownerSessionVersion = 0;
+let pendingOwnerSessionRotation: Promise<unknown> | undefined;
+
+export async function rotateOwnerSession<T>(request: Promise<T>): Promise<T> {
+  pendingOwnerSessionRotation = request;
+  try {
+    const result = await request;
+    ownerSessionVersion += 1;
+    return result;
+  } finally {
+    if (pendingOwnerSessionRotation === request) pendingOwnerSessionRotation = undefined;
+  }
+}
+
+async function readWithOwnerSession<T>(read: () => Promise<T>): Promise<T> {
+  const version = ownerSessionVersion;
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof AuthenticationError)) throw error;
+    // A read already on the wire may arrive with the just-revoked cookie.
+    await pendingOwnerSessionRotation?.catch(() => undefined);
+    if (version === ownerSessionVersion) throw error;
+    return read();
+  }
+}
+
 export async function loadManifest(): Promise<NodeUiManifest> {
-  const payload = await apiRequest<NodeApiManifestResponse>(
+  const payload = await readWithOwnerSession(() => apiRequest<NodeApiManifestResponse>(
     `/api/v1/manifest?schema_version=${NODE_CONTRACT_SCHEMA_VERSION}`,
-  );
+  ));
   return validateManifestResponse(payload);
 }
 
@@ -294,8 +321,9 @@ function loadSnapshotInWorker(previous?: NodeSnapshot): Promise<NodeSnapshot> {
 }
 
 export async function loadSnapshot(previous?: NodeSnapshot): Promise<NodeSnapshot> {
-  if (typeof Worker === "undefined") return loadSnapshotInline();
-  return loadSnapshotInWorker(previous);
+  return readWithOwnerSession(() => typeof Worker === "undefined"
+    ? loadSnapshotInline()
+    : loadSnapshotInWorker(previous));
 }
 
 export async function sendCommand(envelope: NodeCommandHttpRequest): Promise<NodeApiCommandResponse> {

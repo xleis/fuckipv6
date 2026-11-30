@@ -8,6 +8,8 @@ Onion circuits, Kademlia DHT, and chunk transfer are integrated P2P infrastructu
 
 Status: accepted architecture baseline; implementation tracked by `UNIFIED_NODE_TODO.md`.
 
+The WebUI owner service stores a salted Argon2id password hash in the existing private owner record. Setup and the trusted desktop shell may issue sessions without a Passkey. Public password login still requires the configured HTTPS origin; loopback passwordless login remains isolated from public sessions.
+
 ### Product model
 
 | Term | Meaning |

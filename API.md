@@ -364,11 +364,25 @@ Configuration is process-environment based so the protected CLI startup paths do
 |----------|---------|
 | `FUCKIPV6_WEBUI_BIND` | Listener IP; default `127.0.0.1`, IPv6 loopback is `::1` |
 | `FUCKIPV6_WEBUI_ALLOW_REMOTE` | Explicit danger switch required for any non-loopback IP |
-| `FUCKIPV6_WEBUI_USERNAME` | Administrator name; default `admin` |
-| `FUCKIPV6_WEBUI_PASSWORD` | Enables JWT authentication and is mandatory for non-loopback binding |
-| `FUCKIPV6_WEBUI_JWT_SECRET` | HS256 signing secret; random per process when omitted |
+| `FUCKIPV6_WEBUI_PUBLIC_ORIGIN` | Explicit HTTPS origin for public WebUI access |
+| `FUCKIPV6_WEBUI_TLS_CERT`, `FUCKIPV6_WEBUI_TLS_KEY` | Certificate and key for direct HTTPS |
 
-> **Security boundary:** loopback mode may run without authentication. Any non-loopback bind requires both `FUCKIPV6_WEBUI_ALLOW_REMOTE=1` and a non-empty password, otherwise the node refuses to start. This server has no built-in TLS; remote exposure must be behind a TLS reverse proxy or restricted management network. Static UI assets and `/api/auth/login` are public; all other REST APIs require `Authorization: Bearer <token>`, and browser WebSocket upgrades require `/ws?token=<token>`. Authentication failures return HTTP 401 with `WWW-Authenticate: Bearer realm="fuckipv6-webui"` and a JSON error. Do not send HTTP API tokens in query strings.
+> **Security boundary:** protected REST APIs and WebSocket upgrades require the same-origin HttpOnly owner session, including on loopback. A node initially has no owner password; passwordless sign-in is restricted to loopback. Public sign-in requires HTTPS and a password set in Settings. A successful public setup-code claimant receives a session to set the first password. Never send credentials in URL query strings.
+
+### Owner authentication
+
+| Method | Path | Request / behavior |
+|--------|------|--------------------|
+| `GET` | `/api/v1/auth/bootstrap` | Setup state and expected origin |
+| `POST` | `/api/v1/auth/bootstrap/initialize` | `{"code":"…"}`; returns the new recovery code without committing setup |
+| `POST` | `/api/v1/auth/bootstrap/recovery-confirm` | `{"confirmed":true,"recovery_code":"…"}`; commits setup without a password |
+| `GET` | `/api/v1/auth/session` | Session state, `password_configured`, and `passwordless_login` |
+| `POST` | `/api/v1/auth/password/login` | `{"password":"…"}`; omit the password for local passwordless login |
+| `POST` | `/api/v1/auth/password/reauth` | Same body, with an existing session; rotates the cookie without extending expiry |
+| `PUT` | `/api/v1/auth/password` | Authenticated; `{"current_password":"…","new_password":"…"}`. Use an empty `new_password` to clear; omit `current_password` if unset. Invalidates other owner sessions. |
+| `POST` | `/api/v1/auth/logout` | Revokes the current owner session and clears its cookie |
+
+The Passkey authentication and registration endpoints are retired. Existing Passkey records remain readable.
 
 ### Endpoint summary
 
@@ -384,7 +398,7 @@ Configuration is process-environment based so the protected CLI startup paths do
 | `GET` | `/api/blacklist` | Embedded-coordinator blacklist |
 | `POST` | `/api/blacklist/ban` | Ban a client and return the updated blacklist |
 | `POST` | `/api/blacklist/unban` | Unban a client and return the updated blacklist |
-| `POST` | `/api/auth/login` | Public login endpoint returning a JWT when authentication is configured |
+| `POST` | `/api/auth/login` | Legacy JWT API; does not grant access to the owner control plane |
 | `GET` | `/api/logs` | Read runtime or system logs |
 | `GET` | `/ws` | WebSocket snapshot stream |
 | `POST` | `/api/connect` | Connect the client to a network |

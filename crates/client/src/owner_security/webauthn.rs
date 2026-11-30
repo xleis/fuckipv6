@@ -1,15 +1,22 @@
-use anyhow::{Context, Result};
+#[cfg(test)]
+use anyhow::Context;
+use anyhow::Result;
+#[cfg(test)]
 use fuckipv6_common::domain::NodeId;
+#[cfg(test)]
 use sha2::{Digest, Sha256};
+use webauthn_rs::prelude::Url;
+#[cfg(test)]
 use webauthn_rs::prelude::{
     CreationChallengeResponse, Passkey, PasskeyAuthentication, PasskeyRegistration,
-    PublicKeyCredential, RegisterPublicKeyCredential, RequestChallengeResponse, Url, Uuid,
-    Webauthn, WebauthnBuilder,
+    PublicKeyCredential, RegisterPublicKeyCredential, RequestChallengeResponse, Uuid, Webauthn,
+    WebauthnBuilder,
 };
 
 const LOCAL_RP_ID: &str = "localhost";
 
 pub(crate) struct OwnerWebauthn {
+    #[cfg(test)]
     webauthn: Webauthn,
     rp_id: String,
     origin: String,
@@ -21,12 +28,15 @@ impl OwnerWebauthn {
             anyhow::bail!("WebAuthn 需要已绑定的本地 WebUI 端口");
         }
         let origin = format!("http://{LOCAL_RP_ID}:{port}");
+        #[cfg(test)]
         let origin_url = Url::parse(&origin).context("本地 WebAuthn origin 无效")?;
+        #[cfg(test)]
         let webauthn = WebauthnBuilder::new(LOCAL_RP_ID, &origin_url)
             .context("无法构造本地 WebAuthn 配置")?
             .build()
             .context("无法初始化本地 WebAuthn")?;
         Ok(Self {
+            #[cfg(test)]
             webauthn,
             rp_id: LOCAL_RP_ID.to_string(),
             origin,
@@ -44,12 +54,15 @@ impl OwnerWebauthn {
             anyhow::bail!("公网 WebAuthn 不能使用 localhost 作为 RP ID");
         }
         let origin = origin.origin().ascii_serialization();
+        #[cfg(test)]
         let origin_url = Url::parse(&origin).context("公网 WebAuthn origin 无效")?;
+        #[cfg(test)]
         let webauthn = WebauthnBuilder::new(host, &origin_url)
             .context("无法构造公网 WebAuthn 配置")?
             .build()
             .context("无法初始化公网 WebAuthn")?;
         Ok(Self {
+            #[cfg(test)]
             webauthn,
             rp_id: host.to_string(),
             origin,
@@ -64,6 +77,7 @@ impl OwnerWebauthn {
         &self.rp_id
     }
 
+    #[cfg(test)]
     pub(crate) fn start_registration(
         &self,
         node_id: &NodeId,
@@ -89,6 +103,7 @@ impl OwnerWebauthn {
             .context("无法开始 Passkey 注册")
     }
 
+    #[cfg(test)]
     pub(crate) fn finish_registration(
         &self,
         response: &RegisterPublicKeyCredential,
@@ -99,6 +114,7 @@ impl OwnerWebauthn {
             .context("Passkey 注册验证失败")
     }
 
+    #[cfg(test)]
     pub(crate) fn start_authentication(
         &self,
         credentials: &[Passkey],
@@ -111,6 +127,7 @@ impl OwnerWebauthn {
             .context("无法开始 Passkey 认证")
     }
 
+    #[cfg(test)]
     pub(crate) fn finish_authentication(
         &self,
         response: &PublicKeyCredential,

@@ -902,7 +902,7 @@ mod tests {
         )?;
         store.insert_session(StoredSession {
             reference: SessionRef::new([9u8; 32]),
-            credential_id: store.owner.passkeys[0].credential_id.clone(),
+            credential_id: Some(store.owner.passkeys[0].credential_id.clone()),
             channel: super::super::store::SessionChannel::Local,
             rp_id: "localhost".to_string(),
             origin: "http://localhost:8080".to_string(),

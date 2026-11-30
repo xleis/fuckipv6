@@ -16,6 +16,7 @@ name = "fuckipv6"
 path = "src/main.rs"
 
 [dependencies]
+argon2 = { workspace = true }
 fuckipv6-common = { version = "0.3.0", path = "../common" }
 fuckipv6-coordinator = { version = "0.3.0", path = "../coordinator" }
 fuckipv6-secure-session = { version = "0.3.0", path = "../secure-session" }

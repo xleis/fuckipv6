@@ -16,10 +16,12 @@ use crate::owner_security::service::{
 };
 use crate::ui::{resolve_ui_mode, SurfaceLease, UiCapabilities, UiMode, UiModeRequest};
 use anyhow::{Context, Result};
+#[cfg(test)]
+use axum::extract::Path as AxumPath;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        ConnectInfo, Extension, Path as AxumPath, Query, State,
+        ConnectInfo, Extension, Query, State,
     },
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
@@ -34,7 +36,9 @@ pub use controller::{
     RuntimeTrafficDto, UnifiedSnapshotResponse, UpdateRoutingRequest,
 };
 use file_api::FileWebState;
-use fuckipv6_common::domain::{AuditExportFilter, PasskeyCredentialId};
+use fuckipv6_common::domain::AuditExportFilter;
+#[cfg(test)]
+use fuckipv6_common::domain::PasskeyCredentialId;
 use fuckipv6_common::i18n::{LanguagePreference, Locale};
 use fuckipv6_coordinator::dto::{
     BlacklistActionRequest, BlacklistActionResponse, NetworkConfigApiResponse, NetworkConfigDto,
@@ -49,7 +53,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tls::WebUiTlsConfig;
-use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url};
+use webauthn_rs::prelude::Url;
+#[cfg(test)]
+use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 pub use security::{
     DEFAULT_WEBUI_BIND, DEFAULT_WEBUI_PORT, ENV_WEBUI_ALLOW_REMOTE, ENV_WEBUI_BIND,
@@ -466,8 +472,7 @@ pub(crate) async fn start_app_webui_with_node(
         Some(owner_config),
     );
 
-    // The desktop shell cannot run a WebAuthn ceremony inside WebKitGTK, so an
-    // explicitly requested `--webview-shell` backend mints a single-use token
+    // An explicitly requested `--webview-shell` backend mints a single-use token
     // in the node runtime directory. Only a loopback request that presents that
     // token may claim the local owner session; the plain browser surface never
     // gets this route.
@@ -698,14 +703,14 @@ async fn require_api_auth(
             Err(_) => return unauthorized_response("公网管理 API 来源校验失败"),
         };
         let Some(owner) = &state.owner else {
-            return unauthorized_response("公网管理 API 需要节点所有者 Passkey 会话");
+            return unauthorized_response("公网管理 API 需要节点所有者会话");
         };
         let Some(token) = owner_session_cookie(request.headers()) else {
-            return unauthorized_response("公网管理 API 需要节点所有者 Passkey 会话");
+            return unauthorized_response("公网管理 API 需要节点所有者会话");
         };
         let session = match owner.authenticate_session(OwnerBootstrapChannel::Public, token) {
             Ok(session) => session,
-            Err(_) => return unauthorized_response("节点所有者 Passkey 会话无效或已过期"),
+            Err(_) => return unauthorized_response("节点所有者会话无效或已过期"),
         };
         if is_mutation {
             if let Err(retry_after) = state.mutation_limiter.check(client_ip) {
@@ -723,7 +728,7 @@ async fn require_api_auth(
     // anonymous loopback, legacy bearer, or trusted-network shortcut.
     if let Some(owner) = &state.owner {
         let Some(token) = owner_session_cookie(request.headers()) else {
-            return unauthorized_response("控制面认证失败：请使用节点所有者 Passkey 登录");
+            return unauthorized_response("控制面认证失败：请登录节点所有者会话");
         };
         let session = match owner.authenticate_session(OwnerBootstrapChannel::Local, token) {
             Ok(session) => session,
@@ -813,10 +818,7 @@ fn local_mutation_has_same_origin(state: &ApiAuthState, request: &axum::extract:
         };
         public_claim.origin().origin().ascii_serialization()
     } else if let Some(owner) = &state.owner {
-        match owner.origin_for(OwnerBootstrapChannel::Local) {
-            Ok(origin) => origin.to_string(),
-            Err(_) => return false,
-        }
+        return local_password_request_allowed(owner, request);
     } else {
         let Some(host) = single_header_value(headers, header::HOST.as_str()) else {
             return false;
@@ -1234,8 +1236,32 @@ fn owner_security_router(
         owner: owner.clone(),
         public_claim,
     };
-    Router::new()
+    let routes = Router::new()
         .route("/api/v1/auth/bootstrap", get(handle_bootstrap_status))
+        .route(
+            "/api/v1/auth/bootstrap/initialize",
+            post(handle_passwordless_setup),
+        )
+        .route(
+            "/api/v1/auth/bootstrap/recovery-confirm",
+            post(handle_bootstrap_recovery_confirm),
+        )
+        .route("/api/v1/auth/session", get(handle_owner_session_status))
+        .route(
+            "/api/v1/auth/password/login",
+            post(handle_owner_password_login),
+        )
+        .route(
+            "/api/v1/auth/password/reauth",
+            post(handle_owner_password_reauth),
+        )
+        .route(
+            "/api/v1/auth/password",
+            axum::routing::put(handle_owner_password_change),
+        )
+        .route("/api/v1/auth/logout", post(handle_owner_logout));
+    #[cfg(test)]
+    let routes = routes
         .route(
             "/api/v1/auth/bootstrap/verify",
             post(handle_bootstrap_verify),
@@ -1247,10 +1273,6 @@ fn owner_security_router(
         .route(
             "/api/v1/auth/webauthn/registration/finish",
             post(handle_webauthn_registration_finish),
-        )
-        .route(
-            "/api/v1/auth/bootstrap/recovery-confirm",
-            post(handle_bootstrap_recovery_confirm),
         )
         .route(
             "/api/v1/auth/passkey/authentication/start",
@@ -1268,7 +1290,6 @@ fn owner_security_router(
             "/api/v1/auth/passkey/reauth/finish",
             post(handle_owner_reauthentication_finish),
         )
-        .route("/api/v1/auth/session", get(handle_owner_session_status))
         .route("/api/v1/auth/passkey/logout", post(handle_owner_logout))
         .route("/api/v1/auth/passkeys", get(handle_owner_passkeys))
         .route(
@@ -1282,7 +1303,8 @@ fn owner_security_router(
         .route(
             "/api/v1/auth/passkeys/{credential_id}",
             delete(handle_owner_passkey_revoke),
-        )
+        );
+    routes
         .route(
             "/api/v1/owner/security/audit/health",
             get(handle_owner_audit_health),
@@ -1311,8 +1333,14 @@ async fn authorize_owner_access(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(remote_addr)| remote_addr.ip());
     let has_forwarding = request_has_forwarding_headers(&request);
+    let direct_public_host = access.public_claim.as_ref().is_some_and(|claim| {
+        claim.direct_tls()
+            && single_header_value(request.headers(), header::HOST.as_str())
+                .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
+                .is_some_and(|host| host.host().eq_ignore_ascii_case(claim.host()))
+    });
     let channel_hint = connect_ip.map(|ip| {
-        if ip.is_loopback() && !has_forwarding {
+        if ip.is_loopback() && !has_forwarding && !direct_public_host {
             OwnerBootstrapChannel::Local
         } else {
             OwnerBootstrapChannel::Public
@@ -1343,7 +1371,21 @@ async fn authorize_owner_access(
             owner_api_error(StatusCode::FORBIDDEN, "所有者初始化请求缺少可信来源"),
         );
     };
-    let (channel, source_ip) = if remote_ip.is_loopback() && !has_forwarding {
+    let (channel, source_ip) = if channel_hint == Some(OwnerBootstrapChannel::Local) {
+        if (path.starts_with("/api/v1/auth/password")
+            || path == "/api/v1/auth/bootstrap/initialize"
+            || path == "/api/v1/auth/logout")
+            && !local_password_request_allowed(&access.owner, &request)
+        {
+            return finish_owner_response(
+                &access,
+                Some(remote_ip),
+                channel_hint,
+                &method,
+                &path,
+                owner_api_error(StatusCode::FORBIDDEN, "所有者请求来源无效"),
+            );
+        }
         (OwnerBootstrapChannel::Local, remote_ip)
     } else {
         let Some(public_claim) = &access.public_claim else {
@@ -1406,6 +1448,36 @@ async fn authorize_owner_access(
         &path,
         response,
     )
+}
+
+fn local_password_request_allowed(
+    owner: &OwnerSecurityService,
+    request: &axum::extract::Request,
+) -> bool {
+    let Ok(expected) = owner.origin_for(OwnerBootstrapChannel::Local) else {
+        return false;
+    };
+    let Ok(expected) = Url::parse(expected) else {
+        return false;
+    };
+    let headers = request.headers();
+    let Some(host) = single_header_value(headers, header::HOST.as_str()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    let allowed_host = matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]");
+    allowed_host
+        && authority.port_u16().unwrap_or(80) == expected.port_or_known_default().unwrap_or(80)
+        && (!headers.contains_key("sec-fetch-site")
+            || single_header_value(headers, "sec-fetch-site")
+                .is_some_and(|value| value.eq_ignore_ascii_case("same-origin")))
+        && (!headers.contains_key(header::ORIGIN)
+            || single_header_value(headers, header::ORIGIN.as_str()).is_some_and(|origin| {
+                Url::parse(&format!("http://{host}"))
+                    .is_ok_and(|url| origin == url.origin().ascii_serialization())
+            }))
 }
 
 fn finish_owner_response(
@@ -1510,6 +1582,10 @@ fn owner_service_error(error: OwnerSecurityError) -> Response {
         | OwnerSecurityError::AuthenticationCeremonyMissing
         | OwnerSecurityError::PasskeyNotFound => StatusCode::NOT_FOUND,
         OwnerSecurityError::InvalidSession => StatusCode::UNAUTHORIZED,
+        OwnerSecurityError::IncorrectPassword | OwnerSecurityError::PublicPasswordRequired => {
+            StatusCode::FORBIDDEN
+        }
+        OwnerSecurityError::InvalidPassword => StatusCode::BAD_REQUEST,
         OwnerSecurityError::RecentAuthenticationRequired
         | OwnerSecurityError::AuditExportConfirmationRequired => StatusCode::FORBIDDEN,
         OwnerSecurityError::PasskeyAlreadyExists
@@ -1534,6 +1610,9 @@ fn owner_service_error(error: OwnerSecurityError) -> Response {
         OwnerSecurityError::AuthenticationCeremonyMissing => "authentication_ceremony_missing",
         OwnerSecurityError::NotInitialized => "owner_not_initialized",
         OwnerSecurityError::InvalidSession => "invalid_session",
+        OwnerSecurityError::IncorrectPassword => "incorrect_password",
+        OwnerSecurityError::InvalidPassword => "invalid_password",
+        OwnerSecurityError::PublicPasswordRequired => "public_password_required",
         OwnerSecurityError::RecentAuthenticationRequired => "recent_authentication_required",
         OwnerSecurityError::AuditExportConfirmationRequired => "audit_export_confirmation_required",
         OwnerSecurityError::PasskeyNotFound => "passkey_not_found",
@@ -1565,24 +1644,26 @@ impl fmt::Debug for BootstrapCodeRequest {
 }
 
 #[derive(Serialize)]
+#[cfg(test)]
 struct BootstrapVerifyResponse {
     verified: bool,
 }
 
 #[derive(Deserialize)]
+#[cfg(test)]
 struct WebauthnRegistrationFinishRequest {
     credential: RegisterPublicKeyCredential,
 }
 
 #[derive(Serialize)]
-struct WebauthnRegistrationFinishResponse {
+struct OwnerRecoveryCodeResponse {
     recovery_code: String,
 }
 
-impl fmt::Debug for WebauthnRegistrationFinishResponse {
+impl fmt::Debug for OwnerRecoveryCodeResponse {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("WebauthnRegistrationFinishResponse")
+            .debug_struct("OwnerRecoveryCodeResponse")
             .field("recovery_code", &"[REDACTED]")
             .finish()
     }
@@ -1591,6 +1672,7 @@ impl fmt::Debug for WebauthnRegistrationFinishResponse {
 #[derive(Deserialize)]
 struct RecoveryConfirmationRequest {
     confirmed: bool,
+    recovery_code: Option<String>,
 }
 
 async fn handle_bootstrap_status(
@@ -1603,6 +1685,18 @@ async fn handle_bootstrap_status(
     }
 }
 
+async fn handle_passwordless_setup(
+    State(owner): State<Arc<OwnerSecurityService>>,
+    Extension(channel): Extension<OwnerBootstrapChannel>,
+    Json(request): Json<BootstrapCodeRequest>,
+) -> Response {
+    match owner.begin_passwordless_setup(channel, &request.code) {
+        Ok(recovery_code) => Json(OwnerRecoveryCodeResponse { recovery_code }).into_response(),
+        Err(error) => owner_service_error(error),
+    }
+}
+
+#[cfg(test)]
 async fn handle_bootstrap_verify(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1618,6 +1712,7 @@ async fn handle_bootstrap_verify(
     }
 }
 
+#[cfg(test)]
 async fn handle_webauthn_registration_start(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1629,6 +1724,7 @@ async fn handle_webauthn_registration_start(
     }
 }
 
+#[cfg(test)]
 async fn handle_webauthn_registration_finish(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1637,7 +1733,7 @@ async fn handle_webauthn_registration_finish(
     match owner.finish_registration_for(channel, &request.credential) {
         Ok(recovery_code) => (
             StatusCode::OK,
-            Json(WebauthnRegistrationFinishResponse { recovery_code }),
+            Json(OwnerRecoveryCodeResponse { recovery_code }),
         )
             .into_response(),
         Err(error) => owner_service_error(error),
@@ -1649,18 +1745,24 @@ async fn handle_bootstrap_recovery_confirm(
     Extension(channel): Extension<OwnerBootstrapChannel>,
     Json(request): Json<RecoveryConfirmationRequest>,
 ) -> Response {
-    match owner.confirm_recovery_for(channel, request.confirmed) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    match owner.confirm_recovery_for(channel, request.confirmed, request.recovery_code.as_deref()) {
+        Ok(Some(issued)) => match owner.origin_for(channel) {
+            Ok(origin) => issued_owner_session_response(channel, issued, origin, false),
+            Err(error) => owner_service_error(error),
+        },
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => owner_service_error(error),
     }
 }
 
 #[derive(Deserialize)]
+#[cfg(test)]
 struct WebauthnAuthenticationFinishRequest {
     credential: PublicKeyCredential,
 }
 
 #[derive(Deserialize)]
+#[cfg(test)]
 struct PasskeyRegistrationStartRequest {
     label: String,
 }
@@ -1675,6 +1777,8 @@ struct AuditExportRequest {
 #[derive(Serialize)]
 struct OwnerSessionStatusResponse {
     authenticated: bool,
+    password_configured: bool,
+    passwordless_login: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     expected_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1688,16 +1792,19 @@ struct OwnerSessionStatusResponse {
 }
 
 #[derive(Serialize)]
+#[cfg(test)]
 struct PasskeyListResponse {
     passkeys: Vec<fuckipv6_common::domain::PasskeyCredentialRef>,
 }
 
 #[derive(Serialize)]
+#[cfg(test)]
 struct NewPasskeyResponse {
     passkey: fuckipv6_common::domain::PasskeyCredentialRef,
 }
 
 #[derive(Serialize)]
+#[cfg(test)]
 struct RevokedPasskeyResponse {
     passkey: fuckipv6_common::domain::PasskeyCredentialRef,
     current_session_revoked: bool,
@@ -1706,18 +1813,27 @@ struct RevokedPasskeyResponse {
 fn owner_session_status(
     session: Option<&AuthenticatedOwnerSession>,
     expected_origin: Option<&str>,
+    channel: OwnerBootstrapChannel,
+    password_configured: bool,
 ) -> OwnerSessionStatusResponse {
     match session {
         Some(session) => OwnerSessionStatusResponse {
             authenticated: true,
+            password_configured,
+            passwordless_login: channel == OwnerBootstrapChannel::Local && !password_configured,
             expected_origin: expected_origin.map(ToString::to_string),
-            credential_id: Some(session.credential_id.as_str().to_string()),
+            credential_id: session
+                .credential_id
+                .as_ref()
+                .map(|id| id.as_str().to_string()),
             channel: Some(session.channel.as_str().to_string()),
             expires_at_unix_ms: Some(session.expires_at_unix_ms),
             last_authenticated_at_unix_ms: Some(session.last_authenticated_at_unix_ms),
         },
         None => OwnerSessionStatusResponse {
             authenticated: false,
+            password_configured,
+            passwordless_login: channel == OwnerBootstrapChannel::Local && !password_configured,
             expected_origin: expected_origin.map(ToString::to_string),
             credential_id: None,
             channel: None,
@@ -1731,12 +1847,117 @@ fn issued_owner_session_response(
     channel: OwnerBootstrapChannel,
     issued: IssuedOwnerSession,
     expected_origin: &str,
+    password_configured: bool,
 ) -> Response {
     let cookie = owner_session_cookie_header(issued.token.as_str(), channel);
-    let body = owner_session_status(Some(&issued.session), Some(expected_origin));
+    let body = owner_session_status(
+        Some(&issued.session),
+        Some(expected_origin),
+        channel,
+        password_configured,
+    );
     let mut response = (StatusCode::OK, Json(body)).into_response();
     response.headers_mut().insert(header::SET_COOKIE, cookie);
     response
+}
+
+#[derive(Deserialize)]
+struct OwnerPasswordRequest {
+    password: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OwnerPasswordChangeRequest {
+    current_password: Option<String>,
+    // A missing field must not silently clear a password.
+    new_password: Option<String>,
+}
+
+async fn handle_owner_password_login(
+    State(owner): State<Arc<OwnerSecurityService>>,
+    Extension(channel): Extension<OwnerBootstrapChannel>,
+    Json(request): Json<OwnerPasswordRequest>,
+) -> Response {
+    owner_password_authenticate(owner, channel, request, None).await
+}
+
+async fn handle_owner_password_reauth(
+    State(owner): State<Arc<OwnerSecurityService>>,
+    Extension(channel): Extension<OwnerBootstrapChannel>,
+    headers: HeaderMap,
+    Json(request): Json<OwnerPasswordRequest>,
+) -> Response {
+    let Some(token) = owner_session_cookie(&headers) else {
+        return owner_service_error(OwnerSecurityError::InvalidSession);
+    };
+    owner_password_authenticate(owner, channel, request, Some(token.to_owned())).await
+}
+
+async fn owner_password_authenticate(
+    owner: Arc<OwnerSecurityService>,
+    channel: OwnerBootstrapChannel,
+    request: OwnerPasswordRequest,
+    token: Option<String>,
+) -> Response {
+    run_owner_password_operation(move || {
+        let issued = owner.authenticate_with_password(
+            channel,
+            request.password.as_deref(),
+            token.as_deref(),
+        )?;
+        Ok(issued_owner_session_response(
+            channel,
+            issued,
+            owner.origin_for(channel)?,
+            owner.password_configured()?,
+        ))
+    })
+    .await
+}
+
+async fn handle_owner_password_change(
+    State(owner): State<Arc<OwnerSecurityService>>,
+    Extension(channel): Extension<OwnerBootstrapChannel>,
+    headers: HeaderMap,
+    Json(request): Json<OwnerPasswordChangeRequest>,
+) -> Response {
+    let Some(token) = owner_session_cookie(&headers).map(ToOwned::to_owned) else {
+        return owner_service_error(OwnerSecurityError::InvalidSession);
+    };
+    run_owner_password_operation(move || {
+        let Some(new_password) = request.new_password.as_deref() else {
+            return Err(OwnerSecurityError::InvalidPassword);
+        };
+        let configured = !new_password.is_empty();
+        let origin = owner.origin_for(channel)?;
+        let issued = owner.set_password(
+            channel,
+            &token,
+            request.current_password.as_deref(),
+            configured.then_some(new_password),
+        )?;
+        if let Some(issued) = issued {
+            Ok(issued_owner_session_response(
+                channel, issued, origin, configured,
+            ))
+        } else {
+            let mut response =
+                Json(owner_session_status(None, Some(origin), channel, false)).into_response();
+            clear_owner_session_cookie(&mut response, channel);
+            Ok(response)
+        }
+    })
+    .await
+}
+
+async fn run_owner_password_operation(
+    operation: impl FnOnce() -> std::result::Result<Response, OwnerSecurityError> + Send + 'static,
+) -> Response {
+    match tokio::task::spawn_blocking(operation).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => owner_service_error(error),
+        Err(error) => owner_service_error(OwnerSecurityError::Internal(error.into())),
+    }
 }
 
 fn clear_owner_session_cookie(response: &mut Response, channel: OwnerBootstrapChannel) {
@@ -1750,6 +1971,7 @@ fn clear_owner_session_cookie(response: &mut Response, channel: OwnerBootstrapCh
     response.headers_mut().insert(header::SET_COOKIE, cookie);
 }
 
+#[cfg(test)]
 async fn handle_owner_authentication_start(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1760,6 +1982,7 @@ async fn handle_owner_authentication_start(
     }
 }
 
+#[cfg(test)]
 async fn handle_owner_authentication_finish(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1770,11 +1993,12 @@ async fn handle_owner_authentication_finish(
         Err(error) => return owner_service_error(error),
     };
     match owner.finish_authentication(channel, &request.credential) {
-        Ok(issued) => issued_owner_session_response(channel, issued, &expected_origin),
+        Ok(issued) => issued_owner_session_response(channel, issued, &expected_origin, false),
         Err(error) => owner_service_error(error),
     }
 }
 
+#[cfg(test)]
 async fn handle_owner_reauthentication_start(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1789,6 +2013,7 @@ async fn handle_owner_reauthentication_start(
     }
 }
 
+#[cfg(test)]
 async fn handle_owner_reauthentication_finish(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1806,7 +2031,7 @@ async fn handle_owner_reauthentication_finish(
         Err(error) => return owner_service_error(error),
     };
     match owner.finish_authentication(channel, &request.credential) {
-        Ok(issued) => issued_owner_session_response(channel, issued, &expected_origin),
+        Ok(issued) => issued_owner_session_response(channel, issued, &expected_origin, false),
         Err(error) => owner_service_error(error),
     }
 }
@@ -1860,9 +2085,19 @@ async fn handle_owner_session_status(
         Ok(origin) => Some(origin),
         Err(error) => return owner_service_error(error),
     };
+    let configured = match owner.password_configured() {
+        Ok(configured) => configured,
+        Err(OwnerSecurityError::NotInitialized) => false,
+        Err(error) => return owner_service_error(error),
+    };
     (
         StatusCode::OK,
-        Json(owner_session_status(session.as_ref(), expected_origin)),
+        Json(owner_session_status(
+            session.as_ref(),
+            expected_origin,
+            channel,
+            configured,
+        )),
     )
         .into_response()
 }
@@ -1885,6 +2120,7 @@ async fn handle_owner_logout(
     }
 }
 
+#[cfg(test)]
 async fn handle_owner_passkeys(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1899,6 +2135,7 @@ async fn handle_owner_passkeys(
     }
 }
 
+#[cfg(test)]
 async fn handle_owner_passkey_registration_start(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1914,6 +2151,7 @@ async fn handle_owner_passkey_registration_start(
     }
 }
 
+#[cfg(test)]
 async fn handle_owner_passkey_registration_finish(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -1935,6 +2173,7 @@ async fn handle_owner_passkey_registration_finish(
     }
 }
 
+#[cfg(test)]
 async fn handle_owner_passkey_revoke(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -3544,7 +3783,7 @@ mod tests {
 
         let response_debug = format!(
             "{:?}",
-            WebauthnRegistrationFinishResponse {
+            OwnerRecoveryCodeResponse {
                 recovery_code: "do-not-log-recovery-code".to_string(),
             }
         );
@@ -4254,8 +4493,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "requires Chrome/Chromium and runs the virtual-authenticator browser lifecycle"]
-    async fn passkey_browser_lifecycle_uses_real_webauthn_api() -> anyhow::Result<()> {
+    #[ignore = "requires WebUI dependencies and Playwright Chromium"]
+    async fn owner_password_browser_lifecycle() -> anyhow::Result<()> {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let (adapter, _commands) = node_adapter_fixture(node_ui_manifest());
@@ -4270,7 +4509,7 @@ mod tests {
         });
 
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../scripts/test_webui_webauthn_browser.mjs");
+            .join("../../webui/scripts/test-owner-password.mjs");
         let output = tokio::process::Command::new("node")
             .arg(script)
             .env("FUCKIPV6_E2E_URL", format!("http://localhost:{port}"))
@@ -4281,7 +4520,7 @@ mod tests {
 
         assert!(
             output.status.success(),
-            "WebAuthn browser test failed\nstdout:\n{}\nstderr:\n{}",
+            "Owner password browser test failed\nstdout:\n{}\nstderr:\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );

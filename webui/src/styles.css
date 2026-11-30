@@ -4056,6 +4056,22 @@ button:disabled {
   display: grid;
   gap: var(--space-1);
 }
+
+.owner-password-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  min-width: 0;
+}
+
+.owner-password-form > h4,
+.owner-password-form > p {
+  margin: 0;
+}
+
+.owner-password-form .dialog-actions {
+  flex-wrap: wrap;
+}
 .form-field > span {
   color: var(--text-muted);
   font-size: 10px;

@@ -202,11 +202,6 @@ impl NodeOwner {
         if self.display_name.is_empty() || self.display_name.len() > 80 {
             return Err(DomainError::invalid_value("owner display name is invalid"));
         }
-        if self.active_passkeys().next().is_none() {
-            return Err(DomainError::invariant(
-                "owned node must retain an active passkey",
-            ));
-        }
         let mut credentials = std::collections::HashSet::new();
         for passkey in &self.passkeys {
             passkey.validate()?;
@@ -418,12 +413,12 @@ mod tests {
     }
 
     #[test]
-    fn owned_node_requires_an_active_passkey() {
+    fn owned_node_does_not_require_an_active_passkey() {
         let mut node = node();
         for passkey in &mut node.owner.as_mut().unwrap().passkeys {
             passkey.revoked_at_unix_ms = Some(200);
         }
-        assert!(node.validate().is_err());
+        assert!(node.validate().is_ok());
     }
 
     #[test]

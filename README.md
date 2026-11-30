@@ -10,7 +10,7 @@
 - 🔄 **Multi-Relay 与连接时择优**: 并发探测多个候选中继并按 RTT/握手耗时选择；目前不是持续迁移或动态负载均衡
 - 🛡️ **安全与 ACL 策略**: Secure Session v2 classic 使用临时 X25519 + Ed25519、双向 key confirmation、计数 Nonce 与 4096 包重放窗口保护 UDP/TUN 数据；QUIC 与中继仅承载同一 v2 密文。QUIC 中继当前强制 Ed25519 客户端证书，并将证书 SPKI、Relay Register 应用身份、双 pin 与 TLS exporter 绑定，生产配置禁用 0-RTT；Coordinator 运行期黑名单已在 relay 注册和双向转发路径强制执行，但证书层 CA/allowlist/CRL/OCSP 与网络级授权仍未实现。该 profile 尚未完成独立密码学审计；可选 `pq` feature 已实现 X-Wing draft-11、Ed25519 + ML-DSA-65 复合身份和实验性两消息混合 `HELLO/ACCEPT`，但尚未接入生产控制通道或数据面，且上游后量子 crate 未独立审计，不能据此宣称已具备后量子安全或超越 WireGuard。另有声明式入出站 ACL 与 Coordinator 准入黑名单
 - 🔌 **进阶 NAT 穿透**: RFC 5780 NAT 类型检测 + RFC 6886 NAT-PMP + UPnP IGD 自动端口映射
-- 🔒 **身份与鉴权**: Ed25519 签名验证；GPUI 信任操作系统登录用户，不叠加应用内认证；WebUI 使用节点所有者 Passkey 会话保护所有受控 API（包括回环请求），公网监听必须显式开启危险开关并配置 TLS/可信代理，无认证的远程 IPC 始终拒绝启动
+- 🔒 **身份与鉴权**: Ed25519 签名验证；WebUI 使用所有者会话保护控制面。本机默认无密码，公网登录需在「设置 → 所有者与安全」设置密码。公网监听仍须显式开启并配置 TLS。
 - 🌐 **跨平台 TUN**: Linux TUN、macOS utun、Windows 内嵌 WinTun + 纯 Rust IP Helper API（仍需目标平台实机验证）
 - 📊 **可观测性**: 节点 WebUI、网络服务管理面板、实时拓扑、流量监控、本地 IPC 控制台，以及带 11 个 manifest 页面和类型化动作接线的 GPUI 原生应用（IME、无障碍与完整对等仍在完善）
 
@@ -347,7 +347,7 @@ python3 scripts/release-gate.py run --platform linux --toolchain stable \
 
 ### 本地控制面安全
 
-GPUI 不启动 WebUI，也不做应用内授权验证，而是信任当前操作系统登录用户。WebUI/API 与 IPC 默认监听回环地址；WebUI 回环不是匿名捷径，所有者初始化完成后，受控 API 和 WebSocket 都要求有效的 HttpOnly 同源所有者会话，Passkey 仅属于 WebUI。公网 WebUI 必须同时显式设置危险开关和 TLS/可信代理边界，并通过节点所有者认领与 Passkey 登录：
+WebUI/API 与 IPC 默认监听回环地址。首次启动按终端提示输入初始化码、保存恢复码，完成后默认无密码。本机可以无密码进入；在「设置 → 所有者与安全」可以设置、修改或清除密码。公网日常登录需要密码，忘记密码可在节点本机运行 `fuckipv6 recover-owner`。公网 WebUI 必须显式开启并配置 TLS：
 
 ```bash
 export FUCKIPV6_WEBUI_BIND=0.0.0.0

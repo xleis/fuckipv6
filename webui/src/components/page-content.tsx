@@ -1,5 +1,6 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   flexRender,
@@ -111,6 +112,7 @@ import type {
   RelayAuditExportReceipt,
   RelayAuditExportRequest,
 } from "../api/owner-audit";
+import { ownerPasswordErrorKey, SESSION_QUERY_KEY, updateOwnerPassword } from "../api/session";
 import {
   i18n,
   label,
@@ -145,6 +147,7 @@ const TOPOLOGY_ACTION_IDS = new Set([
 ]);
 
 type PageContentProps = {
+  ownerPasswordConfigured?: boolean;
   page: NodeUiPage;
   snapshot: NodeSnapshot;
   locale: Locale;
@@ -5845,10 +5848,86 @@ function SettingsSection({
   );
 }
 
+function OwnerPasswordSettings({ locale, configured }: { locale: Locale; configured: boolean }) {
+  const queryClient = useQueryClient();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [pending, setPending] = useState(false);
+  const [feedback, setFeedback] = useState<{ key: string; error: boolean } | null>(null);
+
+  async function changePassword(clear: boolean) {
+    if (pending) return;
+    if (!clear && next !== confirmation) {
+      setFeedback({ key: "owner_auth.password.mismatch", error: true });
+      return;
+    }
+    if (configured && !current) {
+      setFeedback({ key: "owner_auth.password.current_required", error: true });
+      return;
+    }
+    setPending(true);
+    setFeedback(null);
+    try {
+      const session = await updateOwnerPassword(current, clear ? "" : next);
+      queryClient.setQueryData(SESSION_QUERY_KEY, session);
+      setFeedback({ key: clear ? "owner_auth.password.cleared" : "owner_auth.password.saved", error: false });
+      setNext("");
+      setConfirmation("");
+    } catch (error) {
+      setFeedback({ key: ownerPasswordErrorKey(error), error: true });
+      void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+    } finally {
+      setCurrent("");
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="owner-password-form" onSubmit={(event) => { event.preventDefault(); void changePassword(false); }}>
+      <h4>{label(locale, "owner_auth.password.label")}</h4>
+      <p>{label(locale, configured ? "owner_auth.password.configured" : "owner_auth.password.unconfigured")}</p>
+      {configured && (
+        <label className="form-field">
+          <span>{label(locale, "owner_auth.password.current")}</span>
+          <input type="password" autoComplete="current-password" value={current} required
+            onChange={(event) => setCurrent(event.target.value)} />
+        </label>
+      )}
+      <label className="form-field">
+        <span>{label(locale, "owner_auth.password.new")}</span>
+        <input type="password" autoComplete="new-password" value={next} required
+          onChange={(event) => setNext(event.target.value)} />
+      </label>
+      <label className="form-field">
+        <span>{label(locale, "owner_auth.password.repeat")}</span>
+        <input type="password" autoComplete="new-password" value={confirmation} required
+          onChange={(event) => setConfirmation(event.target.value)} />
+      </label>
+      {feedback && (
+        <p className={feedback.error ? "form-error" : undefined} role={feedback.error ? "alert" : "status"}>
+          {label(locale, feedback.key)}
+        </p>
+      )}
+      <div className="dialog-actions">
+        {configured && (
+          <button className="secondary-button" type="button" disabled={pending} onClick={() => void changePassword(true)}>
+            <KeyRound size={16} /> {label(locale, "owner_auth.password.clear")}
+          </button>
+        )}
+        <button className="primary-button" type="submit" disabled={pending}>
+          <Check size={16} /> {label(locale, configured ? "owner_auth.password.change" : "owner_auth.password.set")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function Settings({
   snapshot,
   locale,
   selectedNetwork,
+  ownerPasswordConfigured,
   manifestActions = [],
 }: Omit<PageContentProps, "page" | "onSelectNetwork" | "onNavigate">) {
   const security = projectSecurityState(
@@ -5933,6 +6012,9 @@ function Settings({
               </div>
             ))}
           </dl>
+          {ownerPasswordConfigured !== undefined && (
+            <OwnerPasswordSettings locale={locale} configured={ownerPasswordConfigured} />
+          )}
         </SettingsSection>
 
         <SettingsSection

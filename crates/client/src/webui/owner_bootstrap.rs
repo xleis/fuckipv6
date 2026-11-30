@@ -1,4 +1,4 @@
-//! Local-only owner bootstrap page and browser WebAuthn adapter.
+//! Owner bootstrap page and setup script.
 
 pub(super) const OWNER_BOOTSTRAP_HTML: &str = include_str!("owner_bootstrap.html");
 pub(super) const OWNER_BOOTSTRAP_JS: &str = include_str!("owner_bootstrap.js");

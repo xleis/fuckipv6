@@ -8,7 +8,7 @@
   const codeStep = $("step-code");
   const recoveryStep = $("step-recovery");
   const codeInput = $("bootstrap-code");
-  const startButton = $("start-passkey");
+  const startButton = $("start-owner-setup");
   const recoveryCode = $("recovery-code");
   const copyButton = $("copy-recovery");
   const savedCheckbox = $("recovery-saved");
@@ -127,83 +127,6 @@
     }
   }
 
-  function webAuthnIssue(expectedOrigin) {
-    if (!window.isSecureContext) return t("owner_auth.issue.secure_context");
-    if (!window.PublicKeyCredential || !navigator.credentials) {
-      return t("owner_auth.issue.passkey_unsupported");
-    }
-    if (expectedOrigin && window.origin !== expectedOrigin) {
-      return tr("owner_auth.issue.origin_mismatch", {
-        expected: expectedOrigin,
-        actual: window.origin,
-      });
-    }
-    return "";
-  }
-
-  function base64urlToBuffer(value) {
-    if (typeof value !== "string" || value.length === 0) {
-      throw localizedError("owner_auth.request.invalid_challenge");
-    }
-    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-    const padding = "=".repeat((4 - (normalized.length % 4)) % 4);
-    const binary = atob(normalized + padding);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes.buffer;
-  }
-
-  function bufferToBase64url(value) {
-    const bytes = new Uint8Array(value);
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    }
-    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-  }
-
-  function decodeCreationOptions(challenge) {
-    const options = challenge && challenge.publicKey;
-    if (!options || typeof options !== "object") {
-      throw localizedError("owner_auth.request.invalid_creation_options");
-    }
-    const decoded = {
-      ...options,
-      challenge: base64urlToBuffer(options.challenge),
-      user: {
-        ...options.user,
-        id: base64urlToBuffer(options.user && options.user.id),
-      },
-    };
-    if (Array.isArray(options.excludeCredentials)) {
-      decoded.excludeCredentials = options.excludeCredentials.map((credential) => ({
-        ...credential,
-        id: base64urlToBuffer(credential.id),
-      }));
-    }
-    return { publicKey: decoded };
-  }
-
-  function encodeRegistrationCredential(credential) {
-    const response = credential.response;
-    const transports = typeof response.getTransports === "function" ? response.getTransports() : undefined;
-    return {
-      id: credential.id,
-      rawId: bufferToBase64url(credential.rawId),
-      type: credential.type,
-      response: {
-        attestationObject: bufferToBase64url(response.attestationObject),
-        clientDataJSON: bufferToBase64url(response.clientDataJSON),
-        ...(Array.isArray(transports) ? { transports } : {}),
-      },
-      clientExtensionResults: credential.getClientExtensionResults
-        ? credential.getClientExtensionResults()
-        : {},
-    };
-  }
-
   async function requestJson(path, options) {
     const response = await fetch(path, {
       cache: "no-store",
@@ -239,12 +162,6 @@
       }
       currentExpectedOrigin = status.origin || window.origin;
       applySurfaceMode(currentExpectedOrigin);
-      const issue = webAuthnIssue(currentExpectedOrigin);
-      if (issue) {
-        showStatusKey("owner_auth.issue.secure_context", "error");
-        startButton.disabled = true;
-        return false;
-      }
       return true;
     } catch (error) {
       showError(error, "owner_auth.bootstrap.status.read_failed");
@@ -253,16 +170,12 @@
     }
   }
 
-  async function beginRegistration() {
+  async function beginSetup() {
+    if (startButton.disabled) return;
     const code = codeInput.value.trim();
     if (code.length < 20) {
       showStatusKey("owner_auth.bootstrap.status.code_required", "error");
       codeInput.focus();
-      return;
-    }
-    const issue = webAuthnIssue(currentExpectedOrigin);
-    if (issue) {
-      showStatusKey("owner_auth.issue.secure_context", "error");
       return;
     }
 
@@ -270,23 +183,9 @@
     startButton.disabled = true;
     setPrimaryAction("owner_auth.bootstrap.status.verifying");
     try {
-      await requestJson("/api/v1/auth/bootstrap/verify", {
+      const result = await requestJson("/api/v1/auth/bootstrap/initialize", {
         method: "POST",
         body: JSON.stringify({ code }),
-      });
-      setPrimaryAction("owner_auth.bootstrap.status.waiting_passkey");
-      const challenge = await requestJson("/api/v1/auth/webauthn/registration/start", {
-        method: "POST",
-        body: JSON.stringify({ code }),
-      });
-      const credential = await navigator.credentials.create(decodeCreationOptions(challenge));
-      if (!credential) {
-        throw localizedError("owner_auth.request.registration_cancelled");
-      }
-      setPrimaryAction("owner_auth.bootstrap.status.finishing");
-      const result = await requestJson("/api/v1/auth/webauthn/registration/finish", {
-        method: "POST",
-        body: JSON.stringify({ credential: encodeRegistrationCredential(credential) }),
       });
       if (!result || typeof result.recovery_code !== "string" || result.recovery_code.length < 20) {
         throw localizedError("owner_auth.request.missing_recovery_code");
@@ -301,7 +200,7 @@
     } catch (error) {
       showError(error, "owner_auth.bootstrap.status.registration_failed");
     } finally {
-      startButton.disabled = Boolean(webAuthnIssue(currentExpectedOrigin));
+      startButton.disabled = Boolean(currentRecoveryCode);
       setPrimaryAction("owner_auth.bootstrap.verify_button");
     }
   }
@@ -323,7 +222,7 @@
     try {
       await requestJson("/api/v1/auth/bootstrap/recovery-confirm", {
         method: "POST",
-        body: JSON.stringify({ confirmed: true }),
+        body: JSON.stringify({ confirmed: true, recovery_code: currentRecoveryCode }),
       });
       currentRecoveryCode = "";
       recoveryCode.textContent = "";
@@ -341,7 +240,7 @@
     saveLanguagePreference(languagePreference);
     applyLanguage();
   });
-  startButton.addEventListener("click", beginRegistration);
+  startButton.addEventListener("click", beginSetup);
   copyButton.addEventListener("click", copyRecoveryCode);
   savedCheckbox.addEventListener("change", () => {
     confirmButton.disabled = !savedCheckbox.checked;
@@ -350,7 +249,7 @@
   codeInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      beginRegistration();
+      beginSetup();
     }
   });
   verifyBootstrapSurface();

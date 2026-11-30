@@ -2795,6 +2795,7 @@ name = "fuckipv6-client"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "argon2",
  "axum",
  "axum-server",
  "base64 0.22.1",

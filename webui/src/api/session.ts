@@ -1,12 +1,25 @@
-import { apiRequest, requestJson } from "./client";
-import {
-  decodeCreationOptions,
-  decodeRequestOptions,
-  encodeAuthenticationCredential,
-  encodeRegistrationCredential,
-  isCredential,
-  type OwnerSession,
-} from "../auth/webauthn";
+import { apiRequest, AuthenticationError, requestJson, rotateOwnerSession } from "./client";
+
+export type OwnerSession = {
+  authenticated: boolean;
+  password_configured?: boolean;
+  passwordless_login?: boolean;
+};
+
+export const SESSION_QUERY_KEY = ["owner-session"] as const;
+
+export function ownerPasswordErrorKey(error: unknown): string {
+  if (error instanceof AuthenticationError) return "owner_auth.session.expired";
+  if (error instanceof Error) {
+    switch (error.message) {
+      case "incorrect_password": return "owner_auth.password.incorrect";
+      case "invalid_password": return "owner_auth.password.invalid";
+      case "public_password_required": return "owner_auth.password.public_required";
+      case "rate_limited": return "owner_auth.password.rate_limited";
+    }
+  }
+  return "common.operation_failed";
+}
 
 export type LanguagePreference = "system" | "zh-CN" | "en";
 
@@ -21,47 +34,33 @@ export async function loadOwnerSession(): Promise<OwnerSession> {
   return payload;
 }
 
-export async function loginWithPasskey(): Promise<OwnerSession> {
-  const start = await apiRequest<unknown>("/api/v1/auth/passkey/authentication/start", { method: "POST" });
-  const credential = await navigator.credentials.get({ publicKey: decodeRequestOptions(start) });
-  if (!isCredential(credential)) throw new Error("Passkey authentication was cancelled");
-  await apiRequest<unknown>("/api/v1/auth/passkey/authentication/finish", {
-    method: "POST",
-    body: JSON.stringify({ credential: encodeAuthenticationCredential(credential) }),
+async function passwordRequest(path: string, method: string, body: object): Promise<OwnerSession> {
+  const { response, payload } = await requestJson<OwnerSession & { code?: string }>(path, {
+    method,
+    body: JSON.stringify(body),
   });
-  const session = await loadOwnerSession();
-  if (!session.authenticated) throw new Error("The owner session was not established");
-  return session;
+  if (!response.ok || !payload) throw new Error(payload?.code || `HTTP ${response.status}`);
+  return payload;
 }
 
-export async function reauthenticateWithPasskey(): Promise<OwnerSession> {
-  const start = await apiRequest<unknown>("/api/v1/auth/passkey/reauth/start", { method: "POST" });
-  const credential = await navigator.credentials.get({ publicKey: decodeRequestOptions(start) });
-  if (!isCredential(credential)) throw new Error("Passkey reauthentication was cancelled");
-  await apiRequest<unknown>("/api/v1/auth/passkey/reauth/finish", {
-    method: "POST",
-    body: JSON.stringify({ credential: encodeAuthenticationCredential(credential) }),
-  });
-  const session = await loadOwnerSession();
-  if (!session.authenticated) throw new Error("The owner session was not reestablished");
-  return session;
+export function loginWithPassword(password?: string): Promise<OwnerSession> {
+  return passwordRequest("/api/v1/auth/password/login", "POST", { password });
 }
 
-export async function registerPasskey(label: string): Promise<unknown> {
-  const start = await apiRequest<unknown>("/api/v1/auth/passkeys/registration/start", {
-    method: "POST",
-    body: JSON.stringify({ label }),
-  });
-  const credential = await navigator.credentials.create({ publicKey: decodeCreationOptions(start) });
-  if (!isCredential(credential)) throw new Error("Passkey registration was cancelled");
-  return apiRequest("/api/v1/auth/passkeys/registration/finish", {
-    method: "POST",
-    body: JSON.stringify({ credential: encodeRegistrationCredential(credential) }),
-  });
+export function reauthenticateWithPassword(password?: string): Promise<OwnerSession> {
+  return rotateOwnerSession(passwordRequest("/api/v1/auth/password/reauth", "POST", { password }));
+}
+
+export function updateOwnerPassword(current: string, next: string): Promise<OwnerSession> {
+  return rotateOwnerSession(passwordRequest("/api/v1/auth/password", "PUT", {
+    current_password: current,
+    new_password: next,
+  }));
 }
 
 export async function logoutOwnerSession(): Promise<void> {
-  await apiRequest<unknown>("/api/v1/auth/passkey/logout", { method: "POST" });
+  const { response } = await requestJson("/api/v1/auth/logout", { method: "POST" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
 }
 
 export async function loadLanguagePreference(): Promise<LanguagePreference> {

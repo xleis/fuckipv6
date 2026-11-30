@@ -407,7 +407,7 @@ pub enum Commands {
     /// 安装、升级和管理 systemd/launchd/Windows 系统服务
     Service(crate::service::ServiceArgs),
 
-    /// 在本机终端验证恢复码并注册新的所有者 Passkey（不提供公网找回）
+    /// 在本机终端验证恢复码并清除所有者密码（不提供公网找回）
     RecoverOwner,
 
     /// 查看版本信息

@@ -53,6 +53,7 @@ import org.junit.runner.RunWith
  *
  * Skips automatically during offline `:app:connectedDebugAndroidTest` runs when
  * `e2e_coordinator_url` is absent. Use a disposable app install on a device or emulator.
+ * Unlock the device and grant notifications to that install before running the test.
  * `e2e_skip_exit=true` limits a local-fixture run to mesh, File Share and shutdown.
  * When invoked with live server arguments:
  *   - Starts production `FuckIpv6VpnService` + `EmbeddedNodeHost` (`libfuckipv6_android.so`)
@@ -79,7 +80,7 @@ class RealNetworkExitAndFileE2eDeviceTest {
             assertTrue("Test service did not stop in cleanup", waitUntil(15_000) { !EmbeddedNodeHost.isRunning })
         }
         proceedFlag?.delete()
-        storage.deleteRecursively()
+        assertTrue("Test node storage was not removed", storage.deleteRecursively())
     }
 
     @Test
@@ -115,6 +116,11 @@ class RealNetworkExitAndFileE2eDeviceTest {
             "Unlock the device and keep its screen on for the real VPN Activity lifecycle test",
             context.getSystemService(PowerManager::class.java).isInteractive &&
                 !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked,
+        )
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        assertTrue(
+            "Enable notifications for the disposable test install before checking the VPN notification",
+            notifications.areNotificationsEnabled(),
         )
         val storage = File(context.filesDir, "fuckipv6-node")
         assertFalse("Use a disposable test app install; existing node data was not touched", storage.exists())
@@ -245,7 +251,6 @@ class RealNetworkExitAndFileE2eDeviceTest {
         assertTrue("Android node did not come online on $networkName", online)
         Log.i(TAG, "PHASE=MESH_ONLINE v4=$assignedV4 v6=$assignedV6")
 
-        val notifications = context.getSystemService(NotificationManager::class.java)
         fun hasServiceNotification(): Boolean = notifications.activeNotifications.any {
             it.id == FuckIpv6VpnService.NOTIFICATION_ID
         }

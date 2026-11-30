@@ -4416,21 +4416,20 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 
 ### W16-02 前台 VpnService 生命周期 `[~]`
 
-**补测（2026-11-30，Galaxy S24 / Android 16）**：实网回归用例已加入 Activity 销毁后的 TUN 会话、前台通知、回环快照保活检查，以及停止数据面后再全停时的通知移除及回环连接失败检查。首轮到达 `MESH_ONLINE`，但安全锁屏下 `MainActivity` 只进入 `CREATED`，未达到 `RESUMED`，因此失败且未执行新增全停断言。已加亮屏及解锁前置检查；需解锁重跑，并另核对系统接口、路由和 DNS。失败后的夹具清理不算全停验收。
-
-新增断言的隔离版 `:app:assembleDebugAndroidTest` 构建成功，测试 APK 已装入 S24；尚无解锁后的通过记录。
+**补测（2026-11-30，Galaxy S24 / Android 16）**：隔离安装的 `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e`
+在 Linux 夹具上以 `e2e_skip_exit=true` 真机复跑通过。`MainActivity` 从 `RESUMED` 进入 `DESTROYED` 后，真实 TUN、前台通知、回环快照与双向文件传输仍可用，上传校验与 Linux 落盘 SHA-256 一致。暂停数据面后 TUN 会话与文件目标清空、控制 API 仍在线；全停后前台通知移除、控制 API 不可达。Android 系统记录在运行中有 1 条该夹具的 VPN 传输及对应接口和路由，运行前后均为 0；这次 Mesh 未配置 VPN DNS，不能作为 DNS 恢复证据。测试前置校验亮屏解锁及通知授权，结束时检查临时节点目录已删除。复核未残留测试服务、ADB 转发、Linux 夹具进程或接口。
 
 > 当前进展（2026-11-27，commit `4c213bb`/`16b3851`）：已新增原生 `crates/android-bridge`（ARM64 release strip 后 31 MiB `libfuckipv6_android.so`）、全双工 Unix `TunPump`、`EmbeddedNodeHost`、`BootRecoveryReceiver` 与完整 `FuckIpv6VpnService`（`FOREGROUND_SERVICE_TYPE_SPECIAL_USE`、`addDisallowedApplication(packageName)`、`ACTION_START_CONTROL`、`ACTION_STOP_DATA_PLANE`、`ACTION_STOP`）。已在真实 Samsung Galaxy S24（`SM-S9210`，Android 16）验证 ARM64 JNI 加载、回环控制面与 `stop_node` (`202 Accepted`) 不停止控制服务（`NativeEmbeddedNodeDeviceTest`）以及 VPN 授权前用途/影响说明弹窗（`AndroidShellAndAccessibilityTest`）。真机实网 VPN 隧道下关闭 Activity、强杀进程与系统重启恢复留待下次连接真机补测，因此本项保持 `[~]`。
 
 
 - [x] 使用前台服务承载 VpnService 和数据面（`FuckIpv6VpnService` + `crates/android-bridge` `TunPump` + `EmbeddedNodeHost`）；
-- [ ] 关闭 Activity 后隧道继续（运行时所有权已移至 `FuckIpv6VpnService` / `EmbeddedNodeHost`，真机实网隧道演练待补测）；
+- [x] 关闭 Activity 后隧道继续（Galaxy S24：Activity 销毁后 TUN、通知和回环 API 保持，实际文件传输通过）；
 - [x] 通知展示运行状态、主要告警和停止入口（`FuckIpv6VpnService.buildNotification` 展示活跃网络数、RX/TX 流量、告警及暂停/停止入口）；
 - [x] stop node 不停止控制服务或必要 UI 后端（Galaxy S24 `NativeEmbeddedNodeDeviceTest` + `crates/android-bridge` 集成测试实测通过）；
-- [ ] 用户停止后释放 TUN、路由、DNS 和前台通知（`ACTION_STOP` / `onRevoke` 清理路径已实现并通过单测，真机实网 TUN 释放待补测）；
+- [ ] 用户停止后释放 TUN、路由、DNS 和前台通知（Galaxy S24 本地 Mesh 已实测暂停后 TUN、路由移除，全停后通知清除；有 VPN DNS 配置的实网清理待补测）；
 - [ ] 系统重启/进程被杀后的恢复符合配置（`BootRecoveryReceiver` + `START_STICKY` 已落地，真机重启/强杀待补测）；
 - [x] 申请 VpnService 权限前解释用途和影响（Galaxy S24 `AndroidShellAndAccessibilityTest` 实测通过）；
-- [ ] 完成 Activity 关闭、进程被杀、系统重启测试。
+- [ ] 完成 Activity 关闭、进程被杀、系统重启测试（Activity 关闭已实测；进程被杀与系统重启未实测）。
 
 **验收**：所谓“运行中”不依赖 Activity 存活；停止与恢复不会残留 VPN 或通知。
 

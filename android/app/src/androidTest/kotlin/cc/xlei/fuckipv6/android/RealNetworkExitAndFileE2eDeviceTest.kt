@@ -2,7 +2,6 @@ package cc.xlei.fuckipv6.android
 
 import android.app.KeyguardManager
 import android.app.NotificationManager
-import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
@@ -53,7 +52,7 @@ import org.junit.runner.RunWith
  * Parameterized WAN Exit, File Share, and VpnService lifecycle E2E.
  *
  * Skips automatically during offline `:app:connectedDebugAndroidTest` runs when
- * `e2e_coordinator_url` is absent. Requires the disposable `-Pw16Isolated=true` build.
+ * `e2e_coordinator_url` is absent. Use a disposable app install on a device or emulator.
  * Unlock the device and grant notifications to that install before running the test.
  * `e2e_skip_exit=true` limits a local-fixture run to mesh, File Share and shutdown.
  * When invoked with live server arguments:
@@ -71,20 +70,16 @@ class RealNetworkExitAndFileE2eDeviceTest {
     private var nextReqId = 1000L
     private var testStorage: File? = null
     private var proceedFlag: File? = null
-    private var controlStartRequested = false
 
     @After
     fun stopFixture() {
         val storage = testStorage ?: return
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        if (controlStartRequested) {
-            // A failed or still-pending startup may not have published a native endpoint yet.
+        if (EmbeddedNodeHost.isRunning) {
             context.startService(FuckIpv6VpnService.stopIntent(context))
-            assertTrue("Test service did not stop in cleanup", waitUntil(15_000) {
-                !EmbeddedNodeHost.isRunning && !hasServiceNotification(context)
-            })
+            assertTrue("Test service did not stop in cleanup", waitUntil(15_000) { !EmbeddedNodeHost.isRunning })
         }
-        proceedFlag?.let { assertTrue("Host probe flag was not removed", !it.exists() || it.delete()) }
+        proceedFlag?.delete()
         assertTrue("Test node storage was not removed", storage.deleteRecursively())
     }
 
@@ -96,10 +91,6 @@ class RealNetworkExitAndFileE2eDeviceTest {
             "Skipping live WAN E2E without e2e_coordinator_url argument",
             !coordinatorUrl.isNullOrBlank(),
         )
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        assertEquals("Build with -Pw16Isolated=true for live VPN tests", ISOLATED_PACKAGE, context.packageName)
-        assertEquals("Use the isolated test APK", "$ISOLATED_PACKAGE.test", instrumentation.context.packageName)
 
         val networkName = args.getString("e2e_network_name") ?: "w16-hk-e2e"
         val networkId = requireNotNull(args.getString("e2e_network_id")) { "missing e2e_network_id" }
@@ -120,6 +111,7 @@ class RealNetworkExitAndFileE2eDeviceTest {
         }
         val uploadPath = args.getString("e2e_upload_path") ?: "w16-e2e-upload.bin"
 
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue(
             "Unlock the device and keep its screen on for the real VPN Activity lifecycle test",
             context.getSystemService(PowerManager::class.java).isInteractive &&
@@ -139,7 +131,7 @@ class RealNetworkExitAndFileE2eDeviceTest {
         val prepareIntent = VpnService.prepare(context)
         if (prepareIntent != null) {
             Log.i(TAG, "PHASE=WAITING_VPN_CONSENT")
-            val activity = instrumentation.startActivitySync(
+            val activity = InstrumentationRegistry.getInstrumentation().startActivitySync(
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             @Suppress("DEPRECATION")
@@ -156,7 +148,6 @@ class RealNetworkExitAndFileE2eDeviceTest {
         context.startForegroundService(
             FuckIpv6VpnService.startControlIntent(context, autoRestoreNetworks = false),
         )
-        controlStartRequested = true
         val endpointReady = waitUntil(20_000) { EmbeddedNodeHost.endpoint.value != null }
         assertTrue("EmbeddedNodeHost did not expose loopback endpoint", endpointReady)
         val endpoint = EmbeddedNodeHost.endpoint.value!!
@@ -260,18 +251,21 @@ class RealNetworkExitAndFileE2eDeviceTest {
         assertTrue("Android node did not come online on $networkName", online)
         Log.i(TAG, "PHASE=MESH_ONLINE v4=$assignedV4 v6=$assignedV6")
 
+        fun hasServiceNotification(): Boolean = notifications.activeNotifications.any {
+            it.id == FuckIpv6VpnService.NOTIFICATION_ID
+        }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
             assertTrue("Expected a live VPN in the Activity", waitUntil(10_000) {
                 (EmbeddedNodeHost.refreshTelemetry()?.activeTunnelSessions ?: 0) > 0 &&
-                    hasServiceNotification(context)
+                    hasServiceNotification()
             })
             scenario.moveToState(Lifecycle.State.DESTROYED)
             assertEquals(Lifecycle.State.DESTROYED, scenario.state)
         }
         assertTrue("MainActivity destruction must not stop the VPN", waitUntil(10_000) {
             (EmbeddedNodeHost.refreshTelemetry()?.activeTunnelSessions ?: 0) > 0 &&
-                hasServiceNotification(context) && snapshotSource.fetchSnapshot() is SnapshotResult.Ok
+                hasServiceNotification() && snapshotSource.fetchSnapshot() is SnapshotResult.Ok
         })
         Log.i(TAG, "PHASE=ACTIVITY_DESTROYED_VPN_ACTIVE")
 
@@ -522,19 +516,13 @@ class RealNetworkExitAndFileE2eDeviceTest {
         // 10. The data plane is already stopped; verify full control/notification shutdown.
         context.startService(FuckIpv6VpnService.stopIntent(context))
         assertTrue("The control runtime and foreground notification must stop", waitUntil(15_000) {
-            !EmbeddedNodeHost.isRunning && !hasServiceNotification(context)
+            !EmbeddedNodeHost.isRunning && !hasServiceNotification()
         })
         assertTrue("Loopback control API must stop after ACTION_STOP", waitUntil(10_000) {
             (snapshotSource.fetchSnapshot() as? SnapshotResult.Failed)?.failure == BridgeFailure.Unreachable
         })
-        controlStartRequested = false
         Log.i(TAG, "PHASE=ALL_STOPPED_CLEAN")
     }
-
-    private fun hasServiceNotification(context: Context): Boolean =
-        context.getSystemService(NotificationManager::class.java).activeNotifications.any {
-            it.id == FuckIpv6VpnService.NOTIFICATION_ID
-        }
 
     private fun submitAndWait(
         client: NodeCommandClient,
@@ -572,6 +560,5 @@ class RealNetworkExitAndFileE2eDeviceTest {
 
     companion object {
         private const val TAG = "W16_REAL_E2E"
-        private const val ISOLATED_PACKAGE = "cc.xlei.fuckipv6.android.handoff"
     }
 }

@@ -6,8 +6,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val w16Isolated = providers.gradleProperty("w16Isolated").map { it.toBooleanStrict() }.orElse(false)
-
 android {
     namespace = "cc.xlei.fuckipv6.android"
     compileSdk = 36
@@ -19,12 +17,6 @@ android {
         versionCode = 1
         versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    buildTypes {
-        debug {
-            if (w16Isolated.get()) applicationIdSuffix = ".handoff"
-        }
     }
 
     buildFeatures {

@@ -489,7 +489,8 @@ class MainActivity : ComponentActivity() {
             val savePicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.CreateDocument("application/octet-stream"),
             ) { uri ->
-                val pending = transferController?.state()?.value?.pendingDownload
+                val pending = transferController?.takePendingDownload()
+                pendingDownloadName = null
                 if (uri != null && pending != null) {
                     downloadSaver?.save(pending.token, SafDownloadSink(contentResolver, uri))
                 }

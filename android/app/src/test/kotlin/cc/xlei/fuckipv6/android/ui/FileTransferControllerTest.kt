@@ -137,6 +137,24 @@ class FileTransferControllerTest {
     }
 
     @Test
+    fun dismissingSavePickerConsumesOnlyTheCurrentDownload() {
+        val source = FakeTransfers()
+        val controller = controller(source)
+        val request = TransferRequest("p", "s", "docs/a.bin")
+        controller.download(request)
+        await(controller) { it.pendingDownload != null }
+        assertEquals("tok", controller.takePendingDownload()?.token)
+        assertNull(controller.state().value.pendingDownload)
+        assertNull(controller.takePendingDownload())
+
+        source.downloadResult = TransferOutcome.Ok(PendingDownload("tok-next", "t-3", "op-3", 9))
+        controller.download(request)
+        await(controller) { it.pendingDownload != null }
+        assertEquals("tok-next", controller.takePendingDownload()?.token)
+        assertNull(controller.state().value.pendingDownload)
+    }
+
+    @Test
     fun pauseAndResumeUseTheReportedTransferIdentity() {
         val source = FakeTransfers()
         source.listResult = TransferOutcome.Ok(listOf(running))

@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -47,16 +49,18 @@ class FileTransferController(
     fun refresh() {
         scope.launch {
             val result = withContext(Dispatchers.IO) { source.listTransfers() }
-            state.value = when (result) {
-                is TransferOutcome.Ok -> state.value.copy(
-                    transfers = result.value,
-                    busy = false,
-                    errorKey = null,
-                )
-                is TransferOutcome.Failed -> state.value.copy(
-                    busy = false,
-                    errorKey = result.failure.transferErrorKey(),
-                )
+            state.update { current ->
+                when (result) {
+                    is TransferOutcome.Ok -> current.copy(
+                        transfers = result.value,
+                        busy = false,
+                        errorKey = null,
+                    )
+                    is TransferOutcome.Failed -> current.copy(
+                        busy = false,
+                        errorKey = result.failure.transferErrorKey(),
+                    )
+                }
             }
         }
     }
@@ -115,6 +119,10 @@ class FileTransferController(
             refresh()
         }
     }
+
+    /** A system picker result, including cancellation, ends this pending selection. */
+    fun takePendingDownload(): PendingDownload? =
+        state.getAndUpdate { it.copy(pendingDownload = null) }.pendingDownload
 
     fun pause(status: TransferStatus) {
         control(status, source::pause)

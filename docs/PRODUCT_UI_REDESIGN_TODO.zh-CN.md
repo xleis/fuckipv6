@@ -4419,6 +4419,11 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 **补测（2026-11-30，Galaxy S24 / Android 16）**：隔离安装的 `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e`
 在 Linux 夹具上以 `e2e_skip_exit=true` 真机复跑通过。`MainActivity` 从 `RESUMED` 进入 `DESTROYED` 后，真实 TUN、前台通知、回环快照与双向文件传输仍可用，上传校验与 Linux 落盘 SHA-256 一致。暂停数据面后 TUN 会话与文件目标清空、控制 API 仍在线；全停后前台通知移除、控制 API 不可达。Android 系统记录在运行中有 1 条该夹具的 VPN 传输及对应接口和路由，运行前后均为 0；这次 Mesh 未配置 VPN DNS，不能作为 DNS 恢复证据。测试前置校验亮屏解锁及通知授权，结束时检查临时节点目录已删除。复核未残留测试服务、ADB 转发、Linux 夹具进程或接口。
 
+**VPN DNS 停机补测（2026-11-30，Galaxy S24 / Android 16，`122de7b` 产品代码）**：Linux LAN 夹具从 Mesh 切换到 `global_proxy`，
+`dumpsys connectivity` 观察到同一测试包的 VPN 从无到有，`tun0`、IPv4/IPv6 默认路由及两条 VPN DNS 均存在。
+临时仪表用例仅跳过公网 `protected` 判定，执行真实 `ACTION_STOP_DATA_PLANE` 和 `ACTION_STOP`，**1/1 通过**；暂停后控制 API 保持，
+全停后通知与 API 已退出，系统 VPN、接口、路由及 DNS 均回到零。未改仓库测试入口。原始公网用例返回 `fail_closed`，此结果不覆盖公网 Exit 或 DNS/IPv6 泄漏检查。
+
 > 当前进展（2026-11-27，commit `4c213bb`/`16b3851`）：已新增原生 `crates/android-bridge`（ARM64 release strip 后 31 MiB `libfuckipv6_android.so`）、全双工 Unix `TunPump`、`EmbeddedNodeHost`、`BootRecoveryReceiver` 与完整 `FuckIpv6VpnService`（`FOREGROUND_SERVICE_TYPE_SPECIAL_USE`、`addDisallowedApplication(packageName)`、`ACTION_START_CONTROL`、`ACTION_STOP_DATA_PLANE`、`ACTION_STOP`）。已在真实 Samsung Galaxy S24（`SM-S9210`，Android 16）验证 ARM64 JNI 加载、回环控制面与 `stop_node` (`202 Accepted`) 不停止控制服务（`NativeEmbeddedNodeDeviceTest`）以及 VPN 授权前用途/影响说明弹窗（`AndroidShellAndAccessibilityTest`）。真机实网 VPN 隧道下关闭 Activity、强杀进程与系统重启恢复留待下次连接真机补测，因此本项保持 `[~]`。
 
 
@@ -4426,7 +4431,7 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - [x] 关闭 Activity 后隧道继续（Galaxy S24：Activity 销毁后 TUN、通知和回环 API 保持，实际文件传输通过）；
 - [x] 通知展示运行状态、主要告警和停止入口（`FuckIpv6VpnService.buildNotification` 展示活跃网络数、RX/TX 流量、告警及暂停/停止入口）；
 - [x] stop node 不停止控制服务或必要 UI 后端（Galaxy S24 `NativeEmbeddedNodeDeviceTest` + `crates/android-bridge` 集成测试实测通过）；
-- [ ] 用户停止后释放 TUN、路由、DNS 和前台通知（Galaxy S24 本地 Mesh 已实测暂停后 TUN、路由移除，全停后通知清除；有 VPN DNS 配置的实网清理待补测）；
+- [x] 用户停止后释放 TUN、路由、DNS 和前台通知（Galaxy S24 本地 Mesh 与带 DNS 的 Exit 模式均已实测，见停机补测）；
 - [ ] 系统重启/进程被杀后的恢复符合配置（`BootRecoveryReceiver` + `START_STICKY` 已落地，真机重启/强杀待补测）；
 - [x] 申请 VpnService 权限前解释用途和影响（Galaxy S24 `AndroidShellAndAccessibilityTest` 实测通过）；
 - [ ] 完成 Activity 关闭、进程被杀、系统重启测试（Activity 关闭已实测；进程被杀与系统重启未实测）。
@@ -4447,6 +4452,9 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 **验收**：Android 认证不引入密码/弱口令分支，并与所有者单账户模型一致。
 
 ### W16-04 SAF 与 File 边界 `[~]`
+
+**补充（2026-11-30）**：系统保存选择器返回时一次性取走待存的下载凭证，取消不会复用旧凭证；重新下载可发起新的选择。
+`FileTransferControllerTest` 覆盖取消、重复处理和重试，Android 单测 257 项、lint 和 debug 构建通过；原生选择器和重连仍待实机验收。
 
 - [x] 使用 Storage Access Framework 选择共享目录（`SafShareManager.kt` `OpenDocumentTree` + `FilePage.kt` 卡片，Galaxy S24 `AndroidShellAndAccessibilityTest` 通过）；
 - [x] 持久化 URI 权限并处理权限撤销（`takePersistableUriPermission` + `verifyGrants()`）；
@@ -4508,7 +4516,7 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 **本地跨端文件回归（2026-11-30，Galaxy S24 `SM-S9210` / Android 16 / SDK 36，隔离安装 + Linux 节点）**：
 - `RealNetworkExitAndFileE2eDeviceTest#vpnExitFileAndLifecycleE2e`（`e2e_skip_exit=true`）：**PASS**。验证 VPN 授权、创建、邀请兑换、Mesh 入网和真实 TUN 建立。通过 ADB 反向转发访问隔离的回环发现索引，验签并找到预期网络。HTTP 快照显示在线对端，从 `/file/targets` 返回的目标列目录并传输：128 KiB 下载与样本 SHA-256 一致，64 KiB 上传与 Linux 落盘文件 SHA-256 一致。
 - `ACTION_STOP_DATA_PLANE` 从活跃 TUN 降到零，文件目标列表清空，控制 HTTP API 仍可用；`ACTION_STOP` 后测试服务退出。`NativeEmbeddedNodeDeviceTest` 同版 JNI 复测通过。
-- 未完成：审批入网、真机 SAF 选择器、交互式 Passkey、Relay/Coordinator 能力专项、香港 Exit、Google/YouTube 公网探测、DNS/IPv6 泄漏、Activity 关闭/后台/Doze/切网/强杀恢复及资源使用记录。
+- Activity 关闭与带 VPN DNS 的停机清理已补测，见 W16-02。未完成：审批入网、真机 SAF 选择器、交互式 Passkey、Relay/Coordinator 能力专项、香港 Exit、Google/YouTube 公网探测、DNS/IPv6 泄漏、长时间后台/Doze/切网/强杀恢复及资源使用记录。
 
 - [ ] 真机完成首次启动、Passkey、节点启停；
 - [ ] 完成创建/发现/加入/审批；

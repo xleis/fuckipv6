@@ -1,21 +1,16 @@
 package cc.xlei.fuckipv6.android.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
-/**
- * The shipped product look is a flat paper surface, not a dark aurora: cream
- * ground, ink type, ink accent, no depth effects.
- *
- * Every value here mirrors `crates/common/src/design_tokens.rs`, which is the
- * single palette GPUI, WebUI and this surface must share — so the Android app
- * stops being the one screen with a navy background and a sky-blue accent.
- * Both `DARK_THEME` and `LIGHT_THEME` slots in the token file carry the same
- * paper palette, so the Android theme intentionally ignores the system
- * light/dark setting instead of inventing a second look.
- */
+// Preserve the desktop paper palette in light mode.
 private val PaperScheme = lightColorScheme(
     primary = Color(0xFF1F1C17),
     onPrimary = Color(0xFFF7F3EA),
@@ -55,7 +50,50 @@ private val PaperScheme = lightColorScheme(
     scrim = Color(0x661F1C17),
 )
 
+// Android adapter for the dark roles in PRODUCT_UI_REDESIGN.zh-CN.md §39.2.
+private val NightScheme = darkColorScheme(
+    primary = Color(0xFF5D91FF),
+    onPrimary = Color(0xFF081425),
+    primaryContainer = Color(0xFF243D63),
+    onPrimaryContainer = Color(0xFFDBE7FF),
+    secondary = Color(0xFFA6B2C0),
+    onSecondary = Color(0xFF1B232C),
+    secondaryContainer = Color(0xFF314050),
+    onSecondaryContainer = Color(0xFFE2E8EF),
+    tertiary = Color(0xFFE0A134),
+    onTertiary = Color(0xFF1F1605),
+    tertiaryContainer = Color(0xFF4B3510),
+    onTertiaryContainer = Color(0xFFF5DEB3),
+    background = Color(0xFF11161D),
+    onBackground = Color(0xFFF3F6FA),
+    surface = Color(0xFF171E27),
+    onSurface = Color(0xFFF3F6FA),
+    surfaceDim = Color(0xFF0D1218),
+    surfaceBright = Color(0xFF303B47),
+    surfaceContainerLowest = Color(0xFF10151B),
+    surfaceContainerLow = Color(0xFF141A22),
+    surfaceContainer = Color(0xFF171E27),
+    surfaceContainerHigh = Color(0xFF1C242E),
+    surfaceContainerHighest = Color(0xFF202A35),
+    inverseSurface = Color(0xFFE2E8EF),
+    inverseOnSurface = Color(0xFF202A35),
+    inversePrimary = Color(0xFF214DA0),
+    surfaceVariant = Color(0xFF202A35),
+    onSurfaceVariant = Color(0xFFA6B2C0),
+    surfaceTint = Color(0xFF5D91FF),
+    outline = Color(0xFF8794A3),
+    outlineVariant = Color(0xFF425160),
+    error = Color(0xFFF06262),
+    onError = Color(0xFF2E0E0E),
+    errorContainer = Color(0xFF5E2529),
+    onErrorContainer = Color(0xFFFFDAD6),
+    scrim = Color.Black,
+)
+
 @Composable
 fun FuckIpv6Theme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = PaperScheme, content = content)
+    val scheme = if (isSystemInDarkTheme()) NightScheme else PaperScheme
+    MaterialTheme(colorScheme = scheme) {
+        Surface(modifier = Modifier.fillMaxSize(), color = scheme.background, content = content)
+    }
 }

@@ -6,11 +6,11 @@
     <style name="Theme.FuckIpv6" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowBackground">@color/paper_background</item>
+        <item name="android:windowBackground">@color/app_window_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:colorBackground">@color/paper_background</item>
+        <item name="android:colorBackground">@color/app_window_background</item>
     </style>
 </resources>

@@ -17,6 +17,9 @@
 
 不得仅因页面能打开、命令能编译、单次请求返回成功或截图看起来正确而勾选完成。
 
+本轮执行范围：继续 Android、Linux 和可在本机验证的通用门禁。macOS/Windows 实机验收由各平台负责人完成；
+相关条目保留在发布清单中，交叉编译、Wine 或其他平台的结果不替代实机证据。
+
 ### 0.2 任务完成定义
 
 每项功能任务只有同时满足以下条件才能标记完成：
@@ -62,7 +65,7 @@
 | W13 Relay | `[x]` | P1 | W10 | W13-01 至 W13-07 已完成：独立热启停、intent 持久化、稳定失败原因码、双侧签名授权、拒绝优先、实时撤权、既有会话策略、owner-only 治理审计和 durable audit 导出均有自动化证据；真实 Relay 子进程运营者导出只含最小 usage/health/governance 字段，不包含载荷、虚拟地址、密钥或显示名；生产数据面故障转移写入同一 owner audit 链并合并到活动快照，临时 Coordinator Relay 冻结检查已覆盖。Linux 单 Relay 进程 SIGKILL/重启后的端口复用、旧会话不可接管和新证书恢复、真实子进程连接风暴/慢连接/资源上限/吞吐/延迟/CPU/RSS、满载期间 Snapshot/Manifest 可用性及 Relay/Coordinator/Exit 同时故障恢复均有进程或 netns 证据。GPUI、WebUI 与 Android Compose Relay 页面现统一消费共享 Manifest、`NodeSnapshot`、健康/治理投影和 `SetNetworkRole` 命令；Android 在快照或真实命令回调缺失时失败关闭，不注入示例状态。Android 的 VpnService、节点 IPC 和真机 E2E 仍归 W16，不在本项冒充平台数据面完成 |
 | W14 Coordinator 接管 | `[x]` | P1 | W10,W12,W13 | W14-01 至 W14-10 全部完成：候选组与签名声明、任期/租约/fencing、严格多数接管、分区无多数保护、旧 Leader 只读恢复、紧急临时 Leader、临时权限冻结、管理员阈值恢复、数据面连续性以及脑裂/断电/netns 故障演练均有自动化与真实进程证据；有界穷举交错扫描、真实多进程 SIGKILL/SIGSTOP 矩阵、QEMU 断电与多节点离线 Trustee 恢复演练补齐了残余路径 |
 | W15 File | `[~]` | P2 | W10 | W15-02/03/05/07 已完成（ACL 与字段隐私、上传下载与续传、符号链接与竞态、撤权与中断）；本地 domain/ACL/路径/临时文件/续传适配器、GPUI owner 设置与 IPC、GPUI/WebUI File 目录浏览/目标选择/上传下载/分页/暂停恢复/取消、并发/速率/磁盘/扫描/审计上界已落地；Linux 独立三节点真实网络传输、恢复与四槽满载控制面隔离验收已完成，Android File 表面/SAF、Windows/macOS 实机路径安全与传输竞态、跨平台验收及 OS/性能资源基线仍未完成 |
-| W16 Android | `[~]` | P2 | W2,W4,W5,W7-W15 | `crates/android-bridge`（ARM64 release `libfuckipv6_android.so`）、39/77 能力挂载、前台 `VpnService`/Passkey/SAF/流量策略编辑器/电池与恢复协调器/1k 节点 Compose 拓扑已落地；Samsung Galaxy S24（`SM-S9210`，Android 16）已通过 3/3 真机测试（5 模块无障碍、JNI 回环 API 与 `stop_node`、1k/5k 拓扑）；真机实网 VPN Exit/Doze/长时间移动网与深色模式待做 |
+| W16 Android | `[~]` | P2 | W2,W4,W5,W7-W15 | `crates/android-bridge`（ARM64 release `libfuckipv6_android.so`）、39/77 能力挂载、前台 `VpnService`/Passkey/SAF/流量策略编辑器/电池与恢复协调器/1k 节点 Compose 拓扑已落地；Samsung Galaxy S24（`SM-S9210`，Android 16）已验证系统明暗配置、五模块触控与语义、JNI 回环 API 与 `stop_node`、1k/5k 拓扑；人工 TalkBack、真机实网 VPN Exit/Doze/长时间移动网仍待验收 |
 | W17 跨平台硬化 | `[~]` | P2 | W6-W16 | W17-01 Linux（CentOS Stream 9 / RHEL 9 实机 Exit + systemd 安装/崩溃恢复/升级/回滚/卸载）与 W17-04 平台 TUN 矩阵（`docs/PLATFORM_TUN_MATRIX.zh-CN.md`）已完成；W17-05/06/08 Linux 侧已取证，macOS/Windows 实机（W17-02/03）待验证 |
 | W18 发布门禁 | `[~]` | P0 | 全部 | 自动化、实测、安全和发布证据；W18-02（Linux 门禁冻结副本整绿）、W18-04、W18-06、W18-07、W18-10（含真实发布说明）已取证，其余子项与平台门禁待 CI 转绿 |
 
@@ -4234,12 +4237,15 @@ debug 测试构建；命令为
       `SurfaceCatalogTest` 解析全部运行时组合键）；
 - [x] 窄屏使用底部导航、全屏确认和可滚动详情（`NavigationBar` + 确认 `AlertDialog`，成员/加入/邀请/黑名单/路由/Exit 危险动作都走确认）；
 - [x] 页面具备加载、空、错误、无权限、不支持、降级和陈旧状态（`SurfaceStatus` 14 个状态与目录逐一对应，缺数据一律「未观察」）；
-- [ ] 支持中英文和系统深色模式（中英文已覆盖；**深色模式未做**：设计令牌在两种系统模式下都是纸面色，Android 刻意不发明第二套外观，
-      这是产品设计决定而非实现缺口，需要先定深色调色板）；
+- [x] 支持中英文和系统深色模式（Compose 随系统配置选色；浅色保留纸面外观，深色采用产品规范 §39.2，启动窗口与系统栏同步）；
 - [~] 无障碍标签、焦点和触控目标达到规范（主要卡片有 heading 语义与 testTag；整屏 TalkBack 巡检需真机，`lintDebug` 无无障碍告警）；
 - [x] 不展示桌面专用但 Android 不支持的操作（未挂载的编辑能力不渲染按钮，路由/Exit/拓扑只读并由 `translateOr` 兜底文案）。
 
 **验收**：Android 是同一产品的平台实现，不是独立概念或静态展示应用。
+
+**补充（2026-11-30，系统明暗主题）**：Galaxy S24 / Android 16 隔离安装通过 `AndroidThemeTest` 的浅色和深色配置测试，
+分别核对 Compose 背景、启动窗口背景、状态栏/导航栏图标模式，以及正文、卡片、按钮、错误态等颜色对的对比度；
+`AndroidShellAndAccessibilityTest` 五模块回归通过。未修改桌面主题；自动化语义测试不能替代人工 TalkBack 走查。
 
 **补充（2026-11-20，只读节点桥接）**：Android 现在有最小节点桥接层，可直接消费 `GET /api/v1/snapshot`：`NodeApiConfig`
 要求显式 `http(s)` 地址（模拟器可用 `10.0.2.2`，没有默认值），`HttpSnapshotSource` 使用可选 Bearer token、禁止跟随重定向，
@@ -4523,7 +4529,7 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - [x] 平台差异以能力说明表达，不创造新业务概念（`docs/ANDROID_CAPABILITY_MATRIX.zh-CN.md` + `SurfaceStatus.NOT_AVAILABLE_ON_DEVICE`）；
 - [x] 网络/Exit/Relay/File 状态一致（`crates/android-bridge` 复用同一 `EmbeddedNodeRuntime` 与 `/api/v1/*` 投影）；
 - [x] 活动术语和脱敏规则一致（共享 `i18n.json` + `check-android-i18n.py` 202 keys 0 问题）；
-- [x] 视觉差异只包含平台导航、控件和窗口习惯（共享纸面设计令牌，无自定义第二套语义）；
+- [x] 视觉差异只包含平台导航、控件和窗口习惯（浅色与桌面共享纸面外观；Android 随系统采用产品规范的深色令牌，状态和能力语义不变）；
 - [x] 建立跨平台契约快照（`contracts/` + `scripts/check-contracts.sh` + `android-bridge` 集成测试）；
 - [ ] 完成桌面—Android 互动 E2E（2026-11-30 Linux 节点与 Galaxy S24 已通过本地签名索引刷新、LAN 邀请入网、文件目标发现、目录浏览和双向文件完整性校验；真机 SAF 交互仍待验证）。
 

@@ -569,12 +569,12 @@ impl OperationService {
                         partial_changes: batch
                             .items
                             .iter()
-                            .filter_map(|item| {
+                            .filter(|item| {
                                 matches!(item.outcome, NodeMemberLifecycleBatchOutcome::Changed(_))
-                                    .then(|| DomainObjectRef {
-                                        kind: ObjectKind::Node,
-                                        id: item.target_node_id.to_string(),
-                                    })
+                            })
+                            .map(|item| DomainObjectRef {
+                                kind: ObjectKind::Node,
+                                id: item.target_node_id.to_string(),
                             })
                             .collect(),
                     };

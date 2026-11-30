@@ -4424,6 +4424,10 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 临时仪表用例仅跳过公网 `protected` 判定，执行真实 `ACTION_STOP_DATA_PLANE` 和 `ACTION_STOP`，**1/1 通过**；暂停后控制 API 保持，
 全停后通知与 API 已退出，系统 VPN、接口、路由及 DNS 均回到零。未改仓库测试入口。原始公网用例返回 `fail_closed`，此结果不覆盖公网 Exit 或 DNS/IPv6 泄漏检查。
 
+**进程恢复补测（2026-11-30，Galaxy S24 / Android 16）**：临时包在后台仅运行控制面时，使用 `run-as` 向该包的进程发送 `SIGKILL`，
+无需重新打开界面，系统以新 PID 拉起前台服务；系统 VPN 网络仍为零。测试后卸载临时包并核对无 ADB 转发残留，未改正式包。
+本次证明控制面服务可被系统重新拉起，不覆盖活跃隧道、暂停状态或系统重启后的按配置恢复。
+
 > 当前进展（2026-11-27，commit `4c213bb`/`16b3851`）：已新增原生 `crates/android-bridge`（ARM64 release strip 后 31 MiB `libfuckipv6_android.so`）、全双工 Unix `TunPump`、`EmbeddedNodeHost`、`BootRecoveryReceiver` 与完整 `FuckIpv6VpnService`（`FOREGROUND_SERVICE_TYPE_SPECIAL_USE`、`addDisallowedApplication(packageName)`、`ACTION_START_CONTROL`、`ACTION_STOP_DATA_PLANE`、`ACTION_STOP`）。已在真实 Samsung Galaxy S24（`SM-S9210`，Android 16）验证 ARM64 JNI 加载、回环控制面与 `stop_node` (`202 Accepted`) 不停止控制服务（`NativeEmbeddedNodeDeviceTest`）以及 VPN 授权前用途/影响说明弹窗（`AndroidShellAndAccessibilityTest`）。真机实网 VPN 隧道下关闭 Activity、强杀进程与系统重启恢复留待下次连接真机补测，因此本项保持 `[~]`。
 
 
@@ -4432,13 +4436,16 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - [x] 通知展示运行状态、主要告警和停止入口（`FuckIpv6VpnService.buildNotification` 展示活跃网络数、RX/TX 流量、告警及暂停/停止入口）；
 - [x] stop node 不停止控制服务或必要 UI 后端（Galaxy S24 `NativeEmbeddedNodeDeviceTest` + `crates/android-bridge` 集成测试实测通过）；
 - [x] 用户停止后释放 TUN、路由、DNS 和前台通知（Galaxy S24 本地 Mesh 与带 DNS 的 Exit 模式均已实测，见停机补测）；
-- [ ] 系统重启/进程被杀后的恢复符合配置（`BootRecoveryReceiver` + `START_STICKY` 已落地，真机重启/强杀待补测）；
+- [ ] 系统重启/进程被杀后的恢复符合配置（控制面 `SIGKILL` 自动拉起已实测；活跃隧道、暂停状态和系统重启仍待验证）；
 - [x] 申请 VpnService 权限前解释用途和影响（Galaxy S24 `AndroidShellAndAccessibilityTest` 实测通过）；
-- [ ] 完成 Activity 关闭、进程被杀、系统重启测试（Activity 关闭已实测；进程被杀与系统重启未实测）。
+- [ ] 完成 Activity 关闭、进程被杀、系统重启测试（Activity 关闭、控制面被杀已实测；带 TUN 的进程恢复及系统重启未实测）。
 
 **验收**：所谓“运行中”不依赖 Activity 存活；停止与恢复不会残留 VPN 或通知。
 
 ### W16-03 Passkey 与 Credential Manager `[~]`
+
+**验收缺口（2026-11-30）**：`MainActivity` 仍自行生成 challenge 并使用 `localhost` RP，Credential Manager 返回的凭据未提交到权威所有者服务完成校验。
+桌面浏览器的 Passkey 生命周期通过不代表 W16-03 已通过；须先接通权威服务的注册和认证流程，再做 Android 真机验收。
 
 - [ ] 使用 Credential Manager 完成 Passkey 注册/登录（`AndroidPasskeySessionStore` 已接入 `androidx.credentials:credentials:1.5.0`，并在 Galaxy S24 `AndroidShellAndAccessibilityTest` 校验 Credential Manager 能力与缓存清理；真机交互式 Passkey 注册/登录仪式待补测）；
 - [x] 覆盖无生物识别、无锁屏、密钥不可用和设备迁移（`PasskeyController.kt` + `PasskeyControllerTest` 覆盖全部失败分类）；
@@ -4501,7 +4508,7 @@ Android 单测共 146 项通过。W16-01 仍缺真机验收，保持 `[ ]`。
 - [x] 失败时进入可见降级或停止状态（`BoundedRecoveryStateMachine` + `FuckIpv6VpnService` 告警通知）；
 - [x] 不无限重连或保持失效通知（最多 3 次重试，耗尽自动清理）；
 - [x] 恢复过程有硬超时与自动清理（10 秒硬截止期限，由 `NetworkRecoveryCoordinatorTest` 验证）；
-- [ ] 覆盖 Android 进程被系统杀死后重启（`BootRecoveryReceiver` + `START_STICKY` 已落地，真机进程被杀恢复待补测）；
+- [ ] 覆盖 Android 进程被系统杀死后重启（W16-02 的 `SIGKILL` 验证了控制面服务重新拉起，活跃隧道的恢复仍待补测）；
 - [x] 报告真机型号、系统版本和厂商策略（2026-11-27 真机：Samsung Galaxy S24 `SM-S9210`，Android 16 / SDK 36，`arm64-v8a`，1080×2340 @ 480dpi，Samsung One UI 后台电池优化策略）。
 
 **验收**：常见移动网络生命周期可恢复，不需要用户手工强停应用或重启设备。
@@ -4779,6 +4786,11 @@ W18-01 剩余两条（遍历全部控件、Coordinator/Relay/Exit/File 全能力
 
 ### W18-02 Rust 质量门禁 `[x]`
 
+**本机复测（2026-11-30）**：统一桌面和嵌入式命令总线的构建路径，仍仅在嵌入模式绑定 File owner；批量操作的部分变更记录仍只包含实际变更节点。
+`cargo fmt --all -- --check`、客户端与 Android 原生桥的全目标全特性 Clippy（`-D warnings`）通过。两包库测试分别 1570/1573 和 6/6；
+客户端默认忽略的 3 项已单独执行并全部通过（Linux 隔离 netns 的转发/NAT/撤权和故障回滚 2 项，Chrome 虚拟认证器 1 项）。
+这是本机专项复测，不替代整个发布门禁或其他平台实机验证。
+
 **结论（2026-11-26，冻结工作区实跑）：Linux 门禁整绿**。`git worktree add --detach /tmp/gate-frozen e1e1777` 后在**冻结副本**里跑
 `python3 scripts/release-gate.py run --platform linux --toolchain stable --require-clean --benchmark none`，结果 `status: passed`、
 `release_ready: true`，**18 项检查全部 passed**（`format`、`helper-tests`、`single-binary`、`ignored-tests`、`docs`、`check`、`test`、
@@ -4893,6 +4905,10 @@ node 进程**，那个孙进程仍持有管道写端，EOF 永不到来。现在
 教训记录在此：测试基建里的阻塞读比断言失败更难发现，因为它表现为"卡住"而不是"红"。
 
 ### W18-03 前端质量门禁 `[x]`
+
+**浏览器 Passkey 复测（2026-11-30）**：现有 `scripts/test_webui_webauthn_browser.mjs` 不再依赖已移除的 `FuckIPV6NodeUi`。
+通过真实 React 登录按钮与 Chrome 虚拟认证器验证首次注册、恢复码确认和登录，继续验证新增凭据、登出、重认证、重放拒绝和凭据撤销（1/1）。
+不计作 Android Passkey 实机证据。
 
 **补测（2026-11-30，Linux / Chrome 158.0.8127.88 / Playwright 1.65.1）**：`npm run e2e --prefix webui` **23/23、零 console error**。
 用真实构建产物和契约夹具验证五模块按可访问名称导航、一级标题及其命名区域、选中态、Tab 焦点、语言、拓扑空态和设置页文档版本。
@@ -5038,6 +5054,10 @@ traffic failure kind、traffic protection state）。至此 **38/43** 个集合�
 - [x] 视觉证据与 commit 绑定。
 
 **验收**：UI 像素级目标通过可复核基线验证，不存在功能分叉。
+
+**原生键盘补测（2026-11-30，Linux Xvfb / AT-SPI 2.62.2 / Orca 51.2）**：GPUI 外壳接入 Tab / Shift+Tab，
+侧栏键盘焦点可见，搜索框退出后可继续遍历。GPUI 测试 187/187，新增用例覆盖双向遍历、Enter / Space 激活和搜索退出后继续导航。
+Orca 收到 GPUI 的焦点事件并播报概览、节点、网络、活动、设置五个按钮的名称和角色；不替代全页面无障碍或 Android TalkBack 验收。
 
 **补测（2026-11-30，Linux / 1440×900 / DPR 2 / Inter / 英文）**：`target/w18-visual.vwpH2D` 初次复现概览快捷区宽度相差 665 px、RMSE 25.715。
 两端对齐节点身份、快照指标、网络摘要下的快捷入口、环境区和紧凑活动空态；旧快照未报告 TUN 能力时显示未知，空网络只显示一套入口。
@@ -5458,7 +5478,7 @@ runtime dir），不是环境变量，因此 unset 变量并不能伪造无头�
 - [ ] Android 真机报告（2026-11-27 Samsung Galaxy S24 `SM-S9210` Android 16 已通过 3/3 真机测试：5 模块无障碍、JNI 回环控制面与 `stop_node`、1,000 节点拓扑；真机实网 VPN Exit/Doze/长时间移动网仍待补测）；
 - [ ] 安装/升级/回滚/卸载（CentOS Stream 9 干净环境已实机通过，macOS/Windows 待实机）；
 - [ ] 服务托管和休眠/切网（CentOS Stream 9 systemd 与网卡闪断恢复 + Linux netns 休眠/切网已通过，macOS/Windows/Android 实网 Doze 待实机）；
-- [ ] GPUI/WebUI/Compose 可访问性（三端自动化无障碍断言均已通过，含 Galaxy S24 Compose 48dp/标题真机断言；人工屏幕阅读器/TalkBack 走查仍待补测）；
+- [ ] GPUI/WebUI/Compose 可访问性（Linux Orca 已覆盖 GPUI/WebUI 五模块导航，见 W18-03/05；Galaxy S24 Compose 标题及 48dp 真机断言复跑通过，TalkBack 和全页面走查仍待补测）；
 - [x] 不支持平台/架构明确排除（平台支持表 `docs/PLATFORM_SUPPORT.zh-CN.md` 与 `docs/PLATFORM_TUN_MATRIX.zh-CN.md` 由 `scripts/check-platform-matrix.py` 校验）。
 
 **验收**：平台支持表每项都有证据链接或明确“不支持”，不允许空白承诺。

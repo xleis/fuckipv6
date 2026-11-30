@@ -278,7 +278,8 @@ impl EmbeddedNodeRuntime {
         self.ensure_running()?;
         let mut targets = Vec::new();
         for session in self.supervisor.registry().get_all().await {
-            let Some(network_id) = session.network_id.and_then(|id| NetworkId::parse(id).ok()) else {
+            let Some(network_id) = session.network_id.and_then(|id| NetworkId::parse(id).ok())
+            else {
                 continue;
             };
             for peer in session.p2p.get_peers().await {

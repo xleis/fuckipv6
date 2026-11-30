@@ -110,7 +110,7 @@ impl NodeRuntimeHandler {
         }
     }
 
-    fn with_runtime(
+    pub(crate) fn with_runtime(
         state: NodeStateStore,
         registry: MultiNetworkRegistry,
         services: EmbeddedServiceManager,
@@ -136,6 +136,11 @@ impl NodeRuntimeHandler {
             traffic_policy_recovered: Arc::new(AtomicBool::new(false)),
             embedded_file_owner: None,
         }
+    }
+
+    pub(crate) fn with_embedded_file_owner(mut self, file_owner: FileOwnerService) -> Self {
+        self.embedded_file_owner = Some(file_owner);
+        self
     }
 
     fn execute(
@@ -5463,48 +5468,6 @@ pub(crate) fn spawn_command_bus_with_runtime(
     let handler =
         NodeRuntimeHandler::with_runtime(state.clone(), registry, services, runtime, configs);
     super::NodeCommandBus::spawn_with_state(Arc::new(handler), events, 32, state)
-}
-
-pub(crate) fn spawn_command_bus_with_runtime_and_audit(
-    state: NodeStateStore,
-    registry: MultiNetworkRegistry,
-    events: super::NodeEventBus,
-    services: EmbeddedServiceManager,
-    runtime: NetworkRuntimeManager,
-    configs: ConfigManager,
-    audit: Arc<crate::owner_security::audit::OwnerSecurityAudit>,
-) -> super::NodeCommandBus {
-    let handler =
-        NodeRuntimeHandler::with_runtime(state.clone(), registry, services, runtime, configs);
-    super::NodeCommandBus::spawn_with_state_and_durable_audit(
-        Arc::new(handler),
-        events,
-        32,
-        state,
-        audit,
-    )
-}
-
-pub(crate) fn spawn_embedded_command_bus(
-    state: NodeStateStore,
-    registry: MultiNetworkRegistry,
-    events: super::NodeEventBus,
-    services: EmbeddedServiceManager,
-    runtime: NetworkRuntimeManager,
-    configs: ConfigManager,
-    audit: Arc<crate::owner_security::audit::OwnerSecurityAudit>,
-    file_owner: FileOwnerService,
-) -> super::NodeCommandBus {
-    let mut handler =
-        NodeRuntimeHandler::with_runtime(state.clone(), registry, services, runtime, configs);
-    handler.embedded_file_owner = Some(file_owner);
-    super::NodeCommandBus::spawn_with_state_and_durable_audit(
-        Arc::new(handler),
-        events,
-        32,
-        state,
-        audit,
-    )
 }
 
 #[cfg(test)]

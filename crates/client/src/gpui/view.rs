@@ -221,7 +221,10 @@ fn page_icon_data(id: &str) -> &'static [u8] {
     }
 }
 
-actions!(fuckipv6_shell, [RefreshSnapshot, FocusSearch, Quit]);
+actions!(
+    fuckipv6_shell,
+    [RefreshSnapshot, FocusSearch, FocusNext, FocusPrevious, Quit]
+);
 
 const A11Y_ROOT_ROLE: Role = Role::Application;
 const A11Y_NAVIGATION_ROLE: Role = Role::Navigation;
@@ -4722,6 +4725,9 @@ impl GpuiShell {
                             .items_center()
                             .justify_center()
                             .rounded(px(13.0))
+                            .focus_visible(|style| {
+                                style.border_2().border_color(rgba(COLOR_ACCENT))
+                            })
                             .when(selected, |item| {
                                 item.bg(rgba(DARK_THEME.colors.surface_hover.rgba_hex()))
                             })
@@ -19533,6 +19539,9 @@ impl GpuiShell {
 impl Render for GpuiShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         debug_assert_eq!(APP_REGION_ORDER, AppRegion::ALL);
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus_handle, cx);
+        }
         let layout = layout_for_window_width(f32::from(window.viewport_size().width));
         let navigation_mode = NavigationMode::for_layout(layout);
         self.clamp_selected_page_to_manifest();
@@ -19595,6 +19604,8 @@ impl Render for GpuiShell {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::refresh_snapshot))
             .on_action(cx.listener(Self::focus_search))
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
             .capture_key_down(cx.listener(|shell, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     shell.dismiss_transient_surfaces(cx);
@@ -21158,6 +21169,8 @@ fn bind_shell_keys(cx: &mut App) {
         KeyBinding::new("cmd-r", RefreshSnapshot, None),
         KeyBinding::new("ctrl-k", FocusSearch, None),
         KeyBinding::new("cmd-k", FocusSearch, None),
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("cmd-q", Quit, None),
     ]);
@@ -25822,6 +25835,53 @@ mod tests {
                 (false, true, "q".to_string())
             ]
         );
+    }
+
+    #[gpui::test]
+    fn shell_tab_navigation_starts_at_the_sidebar_and_activates_modules(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            super::super::text_input::bind_keys(cx);
+            bind_shell_keys(cx);
+        });
+        let window = open_shell_window(cx, 1280.0, WINDOW_HEIGHT);
+        window
+            .update(cx, |shell, _, cx| {
+                shell.manifest = Some(crate::node::node_ui_manifest());
+                shell.selected_page = "overview".into();
+                cx.notify();
+            })
+            .expect("install navigation manifest");
+        let mut visible = VisualTestContext::from_window(window.into(), cx);
+        visible.run_until_parked();
+        visible.simulate_keystrokes("tab tab enter");
+        visible.run_until_parked();
+        window
+            .update(cx, |shell, _, _| {
+                assert_eq!(
+                    navigation_module_for_page(&shell.selected_page).unwrap().id,
+                    "nodes"
+                );
+            })
+            .expect("verify forward traversal");
+
+        visible.simulate_keystrokes("shift-tab space");
+        visible.run_until_parked();
+        window
+            .update(cx, |shell, _, _| {
+                assert_eq!(shell.selected_page, "overview");
+            })
+            .expect("verify reverse traversal");
+
+        visible.simulate_keystrokes("ctrl-k escape tab tab enter");
+        visible.run_until_parked();
+        window
+            .update(cx, |shell, _, _| {
+                assert_eq!(
+                    navigation_module_for_page(&shell.selected_page).unwrap().id,
+                    "nodes"
+                );
+            })
+            .expect("verify focus returns to the shell after dismissing search");
     }
 
     #[gpui::test]

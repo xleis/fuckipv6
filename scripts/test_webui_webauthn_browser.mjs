@@ -181,6 +181,9 @@ async function main() {
     );
 
     await evaluate(`(() => {
+      const language = document.querySelector('#language-preference');
+      language.value = 'en';
+      language.dispatchEvent(new Event('change', { bubbles: true }));
       const input = document.querySelector('#bootstrap-code');
       input.value = ${JSON.stringify(bootstrapCode)};
       document.querySelector('#start-passkey').click();
@@ -217,10 +220,9 @@ async function main() {
       return true;
     })()`);
     await waitFor(
-      "document.readyState === 'complete' && !!globalThis.FuckIPV6NodeUi && !document.querySelector('#bootstrap-code')",
-      "authenticated product page shell",
+      "!!document.querySelector('.auth-shell .auth-submit:not(:disabled)')",
+      "product Passkey login after bootstrap",
     );
-    assert.equal(await evaluate("document.documentElement.lang"), "zh-CN");
 
     async function loginWithCurrentAuthenticator() {
       return evaluate(`(async () => {
@@ -238,12 +240,12 @@ async function main() {
         };
         const start = await api('/api/v1/auth/passkey/authentication/start', { method: 'POST' });
         if (start.status !== 200) throw new Error('authentication start failed: ' + JSON.stringify(start));
-        const credential = await navigator.credentials.get(
-          globalThis.FuckIPV6NodeUi.decodeRequestOptions(start.payload),
-        );
+        const credential = await navigator.credentials.get({
+          publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(start.payload.publicKey),
+        });
         if (!credential) throw new Error('authentication credential missing');
         const body = JSON.stringify({
-          credential: globalThis.FuckIPV6NodeUi.encodeAuthenticationCredential(credential),
+          credential: credential.toJSON(),
         });
         const finish = await api('/api/v1/auth/passkey/authentication/finish', {
           method: 'POST',
@@ -254,7 +256,14 @@ async function main() {
       })()`);
     }
 
-    const initialSession = await loginWithCurrentAuthenticator();
+    await evaluate("document.querySelector('.auth-shell .auth-submit').click()");
+    await waitFor(
+      "!!document.querySelector('.app-shell:not([aria-busy=true]) #page-content')",
+      "authenticated product page shell",
+    );
+    const initialSession = await evaluate(`fetch('/api/v1/auth/session', {
+      cache: 'no-store', credentials: 'same-origin',
+    }).then((response) => response.json())`);
     assert.equal(initialSession.authenticated, true);
     const firstPasskeyId = initialSession.credential_id;
     const firstSessionCookie = await ownerCookie();
@@ -280,14 +289,14 @@ async function main() {
           body: JSON.stringify({ label: ${JSON.stringify(label)} }),
         });
         if (start.status !== 200) throw new Error('registration start failed: ' + JSON.stringify(start));
-        const credential = await navigator.credentials.create(
-          globalThis.FuckIPV6NodeUi.decodeCreationOptions(start.payload),
-        );
+        const credential = await navigator.credentials.create({
+          publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(start.payload.publicKey),
+        });
         if (!credential) throw new Error('registration credential missing');
         const finish = await api('/api/v1/auth/passkeys/registration/finish', {
           method: 'POST',
           body: JSON.stringify({
-            credential: globalThis.FuckIPV6NodeUi.encodeRegistrationCredential(credential),
+            credential: credential.toJSON(),
           }),
         });
         if (finish.status !== 201) throw new Error('registration finish failed: ' + JSON.stringify(finish));
@@ -321,9 +330,10 @@ async function main() {
         body: JSON.stringify({ label: '重复凭据' }),
       });
       if (response.status !== 200) return { rejected: true, status: response.status };
-      const options = globalThis.FuckIPV6NodeUi.decodeCreationOptions(await response.json());
+      const { publicKey } = await response.json();
+      const options = PublicKeyCredential.parseCreationOptionsFromJSON(publicKey);
       try {
-        await navigator.credentials.create(options);
+        await navigator.credentials.create({ publicKey: options });
         return { rejected: false };
       } catch (error) {
         return { rejected: true, name: error.name };
@@ -363,12 +373,12 @@ async function main() {
       };
       const start = await api('/api/v1/auth/passkey/reauth/start', { method: 'POST' });
       if (start.status !== 200) throw new Error('reauthentication start failed: ' + JSON.stringify(start));
-      const credential = await navigator.credentials.get(
-        globalThis.FuckIPV6NodeUi.decodeRequestOptions(start.payload),
-      );
+      const credential = await navigator.credentials.get({
+        publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(start.payload.publicKey),
+      });
       if (!credential) throw new Error('reauthentication credential missing');
       const finishBody = JSON.stringify({
-        credential: globalThis.FuckIPV6NodeUi.encodeAuthenticationCredential(credential),
+        credential: credential.toJSON(),
       });
       const finish = await api('/api/v1/auth/passkey/reauth/finish', {
         method: 'POST',

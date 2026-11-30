@@ -10,9 +10,9 @@ use crate::file_share::FileOwnerService;
 use crate::ipc::{self, MultiNetworkRegistry};
 use crate::node::runtime_metadata;
 use crate::node::{
-    spawn_command_bus_with_runtime_and_audit, NetworkRuntimeManager, NodeCommandBus, NodeEventBus,
-    NodeEventKind, NodeLifecycle, NodeLifecycleSnapshot, NodeNetworkSnapshot, NodeNetworkStatus,
-    NodePeerSnapshot, NodeRuntimePlan, NodeStateStore, NodeTrafficSnapshot,
+    NetworkRuntimeManager, NodeCommandBus, NodeEventBus, NodeEventKind, NodeLifecycle,
+    NodeLifecycleSnapshot, NodeNetworkSnapshot, NodeNetworkStatus, NodePeerSnapshot,
+    NodeRuntimeHandler, NodeRuntimePlan, NodeStateStore, NodeTrafficSnapshot,
 };
 use crate::owner_security::audit::OwnerSecurityAudit;
 use crate::symmetric::EmbeddedServiceManager;
@@ -134,28 +134,23 @@ impl MultiNetworkSupervisor {
             Some(owner_audit.clone()),
             embedded.clone(),
         );
-        let commands = if embedded.is_some() {
-            crate::node::spawn_embedded_command_bus(
-                state.clone(),
-                registry.clone(),
-                events.clone(),
-                services.clone(),
-                runtimes.clone(),
-                configs,
-                owner_audit,
-                file_owner.clone(),
-            )
-        } else {
-            spawn_command_bus_with_runtime_and_audit(
-                state.clone(),
-                registry.clone(),
-                events.clone(),
-                services.clone(),
-                runtimes.clone(),
-                configs,
-                owner_audit,
-            )
-        };
+        let mut handler = NodeRuntimeHandler::with_runtime(
+            state.clone(),
+            registry.clone(),
+            services.clone(),
+            runtimes.clone(),
+            configs,
+        );
+        if embedded.is_some() {
+            handler = handler.with_embedded_file_owner(file_owner.clone());
+        }
+        let commands = NodeCommandBus::spawn_with_state_and_durable_audit(
+            Arc::new(handler),
+            events.clone(),
+            32,
+            state.clone(),
+            owner_audit,
+        );
         Ok(Self {
             registry,
             lifecycle,

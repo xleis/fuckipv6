@@ -1190,10 +1190,16 @@ function InvitationMetadata({
       </div>
       <div>
         <dt>{label(locale, "invitations.expires_at")}</dt>
-        <dd>{i18n().formatTimestamp(locale, invitation.expires_at_unix_ms)}</dd>
+        <dd>{invitationExpiry(locale, invitation.expires_at_unix_ms)}</dd>
       </div>
     </dl>
   );
+}
+
+function invitationExpiry(locale: Locale, expiry: number): string {
+  return expiry === 0
+    ? label(locale, "invitations.no_expiry")
+    : i18n().formatTimestamp(locale, expiry);
 }
 
 function InvitationStatusCard({
@@ -1886,7 +1892,8 @@ function InvitationPreviewCard({
   const previewAcceptable =
     preview.can_accept &&
     preview.remaining_uses > 0 &&
-    preview.expires_at_unix_ms > previewLoadedAtUnixMs &&
+    (preview.expires_at_unix_ms === 0 ||
+      preview.expires_at_unix_ms > previewLoadedAtUnixMs) &&
     !preview.creates_permanent_membership &&
     (!exitRequired || localExitAvailable);
   const canConfirm =
@@ -1963,7 +1970,7 @@ function InvitationPreviewCard({
         ) : null}
         <div>
           <dt>{label(locale, "invitations.expires_at")}</dt>
-          <dd>{i18n().formatTimestamp(locale, preview.expires_at_unix_ms)}</dd>
+          <dd>{invitationExpiry(locale, preview.expires_at_unix_ms)}</dd>
         </div>
       </dl>
       {exitRequired ? (
@@ -3104,6 +3111,7 @@ function ActionCard({
   } | null>(null);
   const [invitationPreview, setInvitationPreview] =
     useState<InvitationPreview | null>(null);
+  const [invitationAccepted, setInvitationAccepted] = useState(false);
   const [invitationPreviewLoadedAtUnixMs, setInvitationPreviewLoadedAtUnixMs] =
     useState(0);
   const [invitationConfirmed, setInvitationConfirmed] = useState(false);
@@ -3605,6 +3613,15 @@ function ActionCard({
       );
       if (submission.outcome?.status === "rejected") {
         setFailure(outcomeSummary(submission.outcome, locale));
+        if (
+          submission.outcome.data.message_key === "invitation.error.connection_failed" ||
+          submission.outcome.data.message_key === "invitation.error.join_config"
+        ) {
+          setInvitationPreview(null);
+          setInvitationConfirmed(false);
+          setInvitationExitConfirmed(false);
+          setInvitationAccepted(true);
+        }
       } else if (submission.outcome) {
         setResult(
           invitationOutcomeSummary(submission.outcome, locale) ??
@@ -3897,10 +3914,10 @@ function ActionCard({
           onConfirm={(confirmValues) => void confirmInvitation(confirmValues)}
         />
       ) : null}
-      {invitationPreview && failure ? (
+      {(invitationPreview || invitationAccepted) && failure ? (
         <p className="form-error" role="alert">{failure}</p>
       ) : null}
-      {open && !invitationPreview ? (
+      {open && !invitationPreview && !invitationAccepted ? (
         <form className="action-form" onSubmit={handleSubmit}>
           {pageBlocked || executionBlocked || governanceBlocked ? (
             <div className="inline-notice warning">

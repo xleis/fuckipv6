@@ -1782,7 +1782,7 @@ export type NodeCoordinatorCandidateStatusCommand = {
 
 export type NodeCreateInvitationCommand = {
   "capabilities"?: Array<CapabilityKind>;
-  "expires_in_ms": number;
+  "expires_in_ms"?: number;
   "max_uses": number;
   "network_id": NetworkId;
   "role": MembershipRole;

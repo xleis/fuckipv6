@@ -2795,6 +2795,7 @@ pub fn build_command(
             },
         )),
         Ok(ActionBinding::CreateInvitation) => {
+            let expiry = field("expires_in_ms");
             Ok(NodeCommand::CreateInvitation(NodeCreateInvitationCommand {
                 network_id: parse_network_id(action, "network_id", &field("network_id"))?,
                 role: parse_invitation_role(&action.id, &required("role")?)?,
@@ -2804,7 +2805,11 @@ pub fn build_command(
                     &field("capabilities"),
                 )?,
                 max_uses: parse_number(action, "max_uses", &required("max_uses")?)?,
-                expires_in_ms: parse_number(action, "expires_in_ms", &required("expires_in_ms")?)?,
+                expires_in_ms: if expiry.is_empty() {
+                    0
+                } else {
+                    parse_number(action, "expires_in_ms", &expiry)?
+                },
             }))
         }
         Ok(ActionBinding::ListInvitations) => {

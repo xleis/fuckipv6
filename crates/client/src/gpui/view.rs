@@ -3730,7 +3730,7 @@ impl GpuiShell {
         if !preview.can_accept
             || preview.state != InvitationState::Active
             || preview.remaining_uses == 0
-            || preview.expires_at_unix_ms <= unix_time_ms()
+            || preview.is_expired_at(unix_time_ms())
             || !self.invitation_terms_confirmed
         {
             self.error = Some(t(self.locale, "invitations.denied").to_string());
@@ -15838,7 +15838,7 @@ impl GpuiShell {
                 .collect::<Vec<_>>()
                 .join(" · ")
         };
-        let expires = format_diagnostic_timestamp(self.locale, invitation.expires_at_unix_ms);
+        let expires = format_invitation_expiry(self.locale, invitation.expires_at_unix_ms);
         let remaining = tr(
             self.locale,
             "invitations.remaining_uses",
@@ -15981,8 +15981,7 @@ impl GpuiShell {
                 .collect::<Vec<_>>()
                 .join(" · ")
         };
-        let expires =
-            format_diagnostic_timestamp(self.locale, status.invitation.expires_at_unix_ms);
+        let expires = format_invitation_expiry(self.locale, status.invitation.expires_at_unix_ms);
         let code = issued.code.as_str().to_string();
         let copy_code = code.clone();
         let pending = self.pending_commands > 0;
@@ -16189,7 +16188,7 @@ impl GpuiShell {
         } else {
             preview.permission_changes.join(" · ")
         };
-        let expires = format_diagnostic_timestamp(self.locale, preview.expires_at_unix_ms);
+        let expires = format_invitation_expiry(self.locale, preview.expires_at_unix_ms);
         let terms_exit = t(
             self.locale,
             match preview.terms.exit_contribution_mode {
@@ -16243,7 +16242,7 @@ impl GpuiShell {
         let can_accept = preview.can_accept
             && preview.state == InvitationState::Active
             && preview.remaining_uses > 0
-            && preview.expires_at_unix_ms > unix_time_ms()
+            && !preview.is_expired_at(unix_time_ms())
             && !preview.creates_permanent_membership
             && (!exit_required || local_exit_available);
         let checked = self.invitation_terms_confirmed;
@@ -20224,6 +20223,14 @@ fn format_diagnostic_duration(locale: Locale, duration_ms: u64) -> String {
         "diagnostic.duration_value",
         &[("duration", &duration)],
     )
+}
+
+fn format_invitation_expiry(locale: Locale, unix_ms: u64) -> String {
+    if unix_ms == 0 {
+        t(locale, "invitations.no_expiry").to_string()
+    } else {
+        format_diagnostic_timestamp(locale, unix_ms)
+    }
 }
 
 fn format_diagnostic_timestamp(locale: Locale, unix_ms: u64) -> String {

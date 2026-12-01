@@ -31,10 +31,10 @@ data class CreateInvitationRequest(
     val expiresInMs: Long = DEFAULT_EXPIRY_MS,
 ) {
     companion object {
-        /** Domain bound: one minute through thirty days. */
+        /** Zero for no expiry; otherwise one minute through thirty days. */
         const val MIN_EXPIRY_MS = 60_000L
         const val MAX_EXPIRY_MS = 30L * 24 * 60 * 60 * 1000
-        const val DEFAULT_EXPIRY_MS = 24L * 60 * 60 * 1000
+        const val DEFAULT_EXPIRY_MS = 0L
     }
 }
 
@@ -57,7 +57,7 @@ object InvitationSurface {
         if (request.networkId.isBlank()) return null
         if (request.role !in ROLES) return null
         if (request.maxUses <= 0) return null
-        if (request.expiresInMs !in CreateInvitationRequest.MIN_EXPIRY_MS..CreateInvitationRequest.MAX_EXPIRY_MS) {
+        if (request.expiresInMs != 0L && request.expiresInMs !in CreateInvitationRequest.MIN_EXPIRY_MS..CreateInvitationRequest.MAX_EXPIRY_MS) {
             return null
         }
         val capabilities = JSONArray()
@@ -118,7 +118,7 @@ object InvitationSurface {
             remainingUses = json.longOrNull("remaining_uses"),
             revision = record.longOrNull("revision"),
             createdAtUnixMs = record.longOrNull("created_at_unix_ms"),
-            expiresAtUnixMs = record.longOrNull("expires_at_unix_ms"),
+            expiresAtUnixMs = record.longOrNull("expires_at_unix_ms")?.takeIf { it != 0L },
             revokedAtUnixMs = record.longOrNull("revoked_at_unix_ms"),
         )
     }

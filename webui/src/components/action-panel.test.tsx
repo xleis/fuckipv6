@@ -2053,7 +2053,7 @@ describe("action panel private invitation workflows", () => {
     );
   });
 
-  it("shows permission changes and submits the exact pinned preview for redemption", async () => {
+  it.each([false, true])("redeems a non-expiring invitation (connection fails: %s)", async (connectionFails) => {
     const user = userEvent.setup();
     const now = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_123);
     const onSubmit = vi
@@ -2067,11 +2067,21 @@ describe("action panel private invitation workflows", () => {
       .mockResolvedValueOnce({
         outcome: {
           status: "invitation_preview",
-          data: invitationPreview,
+          data: { ...invitationPreview, expires_at_unix_ms: 0 },
         } as NodeCommandOutcome,
       })
       .mockResolvedValueOnce({
-        outcome: {
+        outcome: (connectionFails ? {
+          status: "rejected",
+          data: {
+            code: "unavailable",
+            category: "dependency",
+            message: "Internal startup detail",
+            message_key: "invitation.error.connection_failed",
+            retryable: false,
+            network_name: "home",
+          },
+        } : {
           status: "invitation_redeemed",
           data: {
             invitation_id: invitationId,
@@ -2085,7 +2095,7 @@ describe("action panel private invitation workflows", () => {
             already_redeemed: false,
             grants_permanent_membership: false,
           },
-        } as NodeCommandOutcome,
+        }) as NodeCommandOutcome,
       });
     render(
       <ActionPanel
@@ -2120,6 +2130,7 @@ describe("action panel private invitation workflows", () => {
     );
     const preview = await screen.findByTestId("invitation-preview");
     expect(preview).toHaveTextContent("translated:invitations.can_accept");
+    expect(preview).toHaveTextContent("translated:invitations.no_expiry");
     expect(preview).not.toHaveTextContent("translated:invitations.denied");
     expect(preview).toHaveTextContent("home");
     expect(preview).toHaveTextContent("translated:join_request.role.member");
@@ -2153,9 +2164,13 @@ describe("action panel private invitation workflows", () => {
       terms_hash: invitationPreview.terms_hash,
       acknowledged_at_unix_ms: "1700000000123",
     });
-    expect(
-      await screen.findByText("translated:invitations.redeemed_notice"),
-    ).toBeInTheDocument();
+    if (connectionFails) {
+      expect(await screen.findByText("translated:invitation.error.connection_failed")).toBeInTheDocument();
+      expect(screen.queryByText("translated:invitations.redeemed_notice")).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent("Internal startup detail");
+    } else {
+      expect(await screen.findByText("translated:invitations.redeemed_notice")).toBeInTheDocument();
+    }
     expect(screen.queryByTestId("invitation-preview")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(invitationCode);
     now.mockRestore();

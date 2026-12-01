@@ -3622,7 +3622,7 @@ fn validate_invitation_preview(
         > request
             .acknowledged_at_unix_ms
             .saturating_add(5 * 60 * 1000)
-        || request.acknowledged_at_unix_ms >= preview.expires_at_unix_ms
+        || preview.is_expired_at(request.acknowledged_at_unix_ms)
     {
         return Err(invitation_conflict(
             "接受确认已过期，请重新预览并确认",
@@ -3793,7 +3793,7 @@ async fn redeem_invitation(
     let join_command = super::NodeJoinNetworkCommand {
         target: command.coordinator_url,
         network_name: Some(preview.network_name.clone()),
-        start: true,
+        start: false,
         discovery_record: None,
         network_id: Some(preview.network_id.to_string()),
         preview_digest: Some(command.request.preview_digest.as_str().to_owned()),
@@ -3804,28 +3804,54 @@ async fn redeem_invitation(
         exit_contribution_acknowledged: command.request.exit_contribution_acknowledged,
         signed_join_preview: None,
     };
-    if let Err(error) = runtime.join(join_command).await {
-        tracing::warn!(
-            %error,
-            network = %preview.network_name,
-            "邀请已兑换并保存成员关系，但本地网络配置或启动失败"
-        );
-        let problem = NodeProblem::new(
-            error.problem_code(),
-            format!("邀请已接受并保存普通成员关系，但本地网络配置或启动失败: {error}"),
-        )
-        .with_message_key(error.message_key())
-        .retryable(true)
-        .for_network(preview.network_name.clone());
-        state
-            .update(|snapshot| snapshot.last_error = Some(problem))
-            .await;
+    if let Err(problem) = activate_invited_network(runtime, join_command).await {
+        return NodeCommandResult::rejected(request_id, *problem);
     }
 
     NodeCommandResult::completed(
         request_id,
         NodeCommandOutcome::InvitationRedeemed(Box::new(redemption)),
     )
+}
+
+pub(super) async fn activate_invited_network(
+    runtime: &NetworkRuntimeManager,
+    mut join_command: super::NodeJoinNetworkCommand,
+) -> Result<(), Box<NodeProblem>> {
+    // Admission has already been accepted. Keep the saved configuration even
+    // if the local data plane fails to start.
+    join_command.start = false;
+    let joined = runtime.join(join_command).await.map_err(|error| {
+        tracing::warn!(%error, "邀请已兑换，但保存网络配置失败");
+        Box::new(
+            NodeProblem::new(
+                error.problem_code(),
+                format!("邀请已接受，但保存网络配置失败: {error}"),
+            )
+            .with_message_key("invitation.error.join_config")
+            .retryable(false),
+        )
+    })?;
+    let network_name = &joined.network_name;
+    let result = runtime
+        .start_selection(super::NodeNetworkSelection::Named(vec![
+            network_name.clone()
+        ]))
+        .await;
+    let (code, detail) = match result {
+        Ok(summary) if !summary.started.is_empty() || !summary.already_running.is_empty() => {
+            return Ok(());
+        }
+        Ok(summary) => (NodeProblemCode::Unavailable, summary.message("连接网络")),
+        Err(error) => (error.problem_code(), error.to_string()),
+    };
+    tracing::warn!(%detail, network = network_name, "邀请已兑换，但连接失败");
+    Err(Box::new(
+        NodeProblem::new(code, format!("已加入 {network_name}，但连接失败: {detail}"))
+            .with_message_key("invitation.error.connection_failed")
+            .retryable(false)
+            .for_network(network_name),
+    ))
 }
 
 async fn acknowledge_membership_policy(

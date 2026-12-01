@@ -231,9 +231,12 @@ impl InvitationStore {
 
         let code = InvitationCode::generate()?;
         let invitation_id = new_invitation_id()?;
-        let expires_at_unix_ms = now_unix_ms
-            .checked_add(request.expires_in_ms())
-            .context("invitation expiry overflow")?;
+        let expires_at_unix_ms = match request.expires_in_ms() {
+            0 => 0,
+            ttl => now_unix_ms
+                .checked_add(ttl)
+                .context("invitation expiry overflow")?,
+        };
         let record = InvitationRecord::new(
             invitation_id,
             network_id.clone(),
@@ -1057,6 +1060,37 @@ mod tests {
             listed[0].invitation.capabilities,
             vec![CapabilityKind::File]
         );
+    }
+
+    #[test]
+    fn untimed_invitation_survives_reload_and_can_be_redeemed_after_thirty_days() {
+        let dir = test_dir("no-expiry");
+        write_network_record(&dir, &network_record(vec![admin()]));
+        let issued = open_store(&dir)
+            .create(
+                &network_id(),
+                &owner(),
+                InvitationCreateRequest::new(network_id(), MembershipRole::Member, vec![], 1, 0),
+                NOW,
+            )
+            .unwrap();
+        let store = open_store(&dir);
+        let later = NOW + 45 * 24 * 60 * 60 * 1_000;
+        let invitee = invitee("invitee");
+        let preview = store
+            .preview(&network_id(), &invitee, &issued.code, later)
+            .unwrap();
+        assert_eq!(preview.expires_at_unix_ms, 0);
+        assert!(preview.can_accept);
+        store
+            .redeem(
+                redemption_request(&issued, &preview, later),
+                &invitee,
+                later,
+            )
+            .unwrap();
+        let listed = store.list(&network_id(), &owner(), later).unwrap();
+        assert_eq!(listed[0].state, InvitationState::Exhausted);
     }
 
     #[test]

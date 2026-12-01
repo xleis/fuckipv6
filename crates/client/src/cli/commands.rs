@@ -9404,10 +9404,7 @@ pub async fn create_invitation(
                 println!("邀请 ID:    {}", issued.status.invitation.invitation_id);
                 println!("角色:       {:?}", issued.status.invitation.role);
                 println!("剩余次数:   {}", issued.status.remaining_uses);
-                println!(
-                    "过期时间:   {} ms",
-                    issued.status.invitation.expires_at_unix_ms
-                );
+                print_invitation_expiry(issued.status.invitation.expires_at_unix_ms);
                 println!("邀请码:     {}", issued.code.as_str());
             }
         }
@@ -9477,7 +9474,7 @@ pub async fn redeem_invitation(
         || preview.denial_key.is_some()
         || !preview.state.is_active()
         || preview.remaining_uses == 0
-        || preview.expires_at_unix_ms <= unix_time_ms()
+        || preview.is_expired_at(unix_time_ms())
     {
         anyhow::bail!(
             "邀请当前不可接受: {}",
@@ -9537,6 +9534,14 @@ pub async fn redeem_invitation(
     Ok(())
 }
 
+fn print_invitation_expiry(expires_at_unix_ms: u64) {
+    if expires_at_unix_ms == 0 {
+        println!("过期时间:   不过期");
+    } else {
+        println!("过期时间:   {expires_at_unix_ms} ms");
+    }
+}
+
 fn print_invitation_preview(preview: &fuckipv6_common::domain::InvitationPreview) {
     println!("邀请条款预览");
     println!(
@@ -9547,7 +9552,7 @@ fn print_invitation_preview(preview: &fuckipv6_common::domain::InvitationPreview
     println!("角色:       {:?}", preview.role);
     println!("能力:       {:?}", preview.capabilities);
     println!("剩余次数:   {}", preview.remaining_uses);
-    println!("过期时间:   {} ms", preview.expires_at_unix_ms);
+    print_invitation_expiry(preview.expires_at_unix_ms);
     println!("状态:       {:?}", preview.state);
     println!(
         "网络条款:   revision={} privacy={}",

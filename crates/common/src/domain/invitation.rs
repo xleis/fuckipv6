@@ -16,7 +16,12 @@ pub const INVITATION_CODE_BYTES: usize = 32;
 pub const INVITATION_MAX_USES: u32 = 100;
 pub const INVITATION_MIN_TTL_MS: u64 = 60_000;
 pub const INVITATION_MAX_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
-pub const INVITATION_DEFAULT_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// A zero lifetime or expiry timestamp means the invitation has no expiry.
+pub const INVITATION_NO_EXPIRY: u64 = 0;
+
+fn invitation_has_expired(expires_at_unix_ms: u64, now_unix_ms: u64) -> bool {
+    expires_at_unix_ms != INVITATION_NO_EXPIRY && now_unix_ms >= expires_at_unix_ms
+}
 
 /// A high-entropy invitation secret. It is intentionally not a URL and its
 /// `Debug` representation is redacted so generic tracing cannot disclose it.
@@ -119,7 +124,7 @@ pub struct InvitationCreateRequest {
     pub capabilities: Vec<CapabilityKind>,
     #[serde(default = "default_invitation_max_uses")]
     pub max_uses: u32,
-    #[serde(default = "default_invitation_ttl_ms")]
+    #[serde(default)]
     expires_in_ms: u64,
 }
 
@@ -154,7 +159,9 @@ impl InvitationCreateRequest {
                 "invitation use count must be between 1 and 100",
             ));
         }
-        if !(INVITATION_MIN_TTL_MS..=INVITATION_MAX_TTL_MS).contains(&self.expires_in_ms) {
+        if self.expires_in_ms != INVITATION_NO_EXPIRY
+            && !(INVITATION_MIN_TTL_MS..=INVITATION_MAX_TTL_MS).contains(&self.expires_in_ms)
+        {
             return Err(DomainError::invalid_value(
                 "invitation expiry must be between one minute and thirty days",
             ));
@@ -181,10 +188,6 @@ fn default_invitation_max_uses() -> u32 {
     1
 }
 
-fn default_invitation_ttl_ms() -> u64 {
-    INVITATION_DEFAULT_TTL_MS
-}
-
 /// Durable invitation metadata. It never contains plaintext invitation code
 /// material; the Coordinator stores only `InvitationCode::digest()` in its
 /// private ledger.
@@ -199,6 +202,7 @@ pub struct InvitationRecord {
     pub max_uses: u32,
     pub used_count: u32,
     pub created_at_unix_ms: u64,
+    /// Zero for an invitation without a time limit.
     pub expires_at_unix_ms: u64,
     pub revision: u64,
     #[serde(default)]
@@ -254,7 +258,7 @@ impl InvitationRecord {
         if self.used_count > self.max_uses {
             return Err(DomainError::invariant("invitation usage exceeds its bound"));
         }
-        if self.expires_at_unix_ms <= self.created_at_unix_ms {
+        if invitation_has_expired(self.expires_at_unix_ms, self.created_at_unix_ms) {
             return Err(DomainError::invariant(
                 "invitation expiry must follow creation",
             ));
@@ -289,7 +293,7 @@ impl InvitationRecord {
     pub fn state_at(&self, now_unix_ms: u64) -> InvitationState {
         if self.revoked_at_unix_ms.is_some() {
             InvitationState::Revoked
-        } else if now_unix_ms >= self.expires_at_unix_ms {
+        } else if invitation_has_expired(self.expires_at_unix_ms, now_unix_ms) {
             InvitationState::Expired
         } else if self.used_count >= self.max_uses {
             InvitationState::Exhausted
@@ -443,6 +447,10 @@ pub struct InvitationPreview {
 }
 
 impl InvitationPreview {
+    pub fn is_expired_at(&self, now_unix_ms: u64) -> bool {
+        invitation_has_expired(self.expires_at_unix_ms, now_unix_ms)
+    }
+
     pub fn compute_digest(&self) -> DomainResult<ContentHash> {
         let mut canonical = self.clone();
         canonical.preview_digest =
@@ -533,6 +541,27 @@ mod tests {
             .unwrap();
         assert_eq!(invitation.state_at(600), InvitationState::Revoked);
         assert_eq!(invitation.revision, 3);
+    }
+
+    #[test]
+    fn no_expiry_is_the_default_and_still_enforces_uses_and_revocation() {
+        let mut invitation = record();
+        let request: InvitationCreateRequest = serde_json::from_value(serde_json::json!({
+            "network_id": invitation.network_id,
+            "role": "member"
+        }))
+        .unwrap();
+        assert_eq!(request.expires_in_ms(), INVITATION_NO_EXPIRY);
+        request.validate().unwrap();
+
+        invitation.expires_at_unix_ms = INVITATION_NO_EXPIRY;
+        assert_eq!(invitation.state_at(u64::MAX), InvitationState::Active);
+        invitation.consume_one(u64::MAX).unwrap();
+        assert_eq!(invitation.state_at(u64::MAX), InvitationState::Exhausted);
+        invitation
+            .revoke(NodeId::from_public_key(b"admin"), u64::MAX)
+            .unwrap();
+        assert_eq!(invitation.state_at(u64::MAX), InvitationState::Revoked);
     }
 
     #[test]

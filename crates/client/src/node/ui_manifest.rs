@@ -1584,7 +1584,7 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                                 "expires_in_ms",
                                 "field.invitation_expires_in_ms",
                                 NodeUiInputKind::TimeoutMs,
-                                true,
+                                false,
                                 NodeUiValidation::PositiveTimeout,
                             ),
                         ],

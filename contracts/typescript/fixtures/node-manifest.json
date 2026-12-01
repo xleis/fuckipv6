@@ -1035,7 +1035,7 @@
               "id": "expires_in_ms",
               "label_key": "field.invitation_expires_in_ms",
               "input": "timeout_ms",
-              "required": true,
+              "required": false,
               "validation": "positive_timeout"
             }
           ],

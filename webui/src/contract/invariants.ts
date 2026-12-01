@@ -3334,7 +3334,7 @@ export function buildCommand(
             label(locale, "field.invitation_max_uses"),
             locale,
           ),
-          expires_in_ms: Number(requireValue("expires_in_ms")),
+          expires_in_ms: Number(values.expires_in_ms || 0),
         },
       };
     case "list_invitations":

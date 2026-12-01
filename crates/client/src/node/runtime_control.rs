@@ -14983,6 +14983,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invited_network_keeps_config_when_first_connection_fails() {
+        let harness = TestHarness::new("invited-retry").await;
+        let network_id = NetworkId::from_public_key(b"invited-retry");
+        harness.fake.fail("invited");
+        let problem = crate::node::runtime_handler::activate_invited_network(
+            &harness.runtime,
+            NodeJoinNetworkCommand {
+                target: "ws://127.0.0.1:6666".into(),
+                network_name: Some("invited".into()),
+                start: true,
+                discovery_record: None,
+                network_id: Some(network_id.to_string()),
+                preview_digest: None,
+                network_policy_revision: None,
+                privacy_policy_revision: None,
+                terms_hash: None,
+                acknowledged_at_unix_ms: None,
+                exit_contribution_acknowledged: None,
+                signed_join_preview: None,
+            },
+        )
+        .await
+        .expect_err("failed launch must not report a successful connection");
+        assert_eq!(problem.message_key, "invitation.error.connection_failed");
+        assert!(!problem.retryable);
+        let networks = harness
+            .configs
+            .list_networks()
+            .expect("saved configuration");
+        assert_eq!(networks.len(), 1);
+        assert_eq!(networks[0].network_id.as_deref(), Some(network_id.as_str()));
+        let snapshot = harness.state.snapshot().await;
+        assert_eq!(snapshot.lifecycle.configured_networks, 1);
+        assert_eq!(snapshot.lifecycle.active_networks, 0);
+
+        harness.fake.recover("invited");
+        let retry = harness
+            .runtime
+            .start_selection(NodeNetworkSelection::Named(vec!["invited".into()]))
+            .await
+            .expect("retry using persisted configuration without the invitation");
+        assert_eq!(retry.started, vec!["invited"]);
+        harness.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn repeated_invitation_join_binds_network_id_without_public_key() {
         let harness = TestHarness::new("repeat-invitation-join").await;
         let network_id = NetworkId::from_public_key(b"invitation-only-network");

@@ -2004,8 +2004,8 @@ pub struct NodeCreateInvitationCommand {
     #[serde(default)]
     pub capabilities: Vec<CapabilityKind>,
     pub max_uses: u32,
-    /// Requested lifetime in milliseconds. The domain bounds this to one minute
-    /// through thirty days.
+    /// Lifetime in milliseconds (one minute to thirty days), or zero for no expiry.
+    #[serde(default)]
     pub expires_in_ms: u64,
 }
 

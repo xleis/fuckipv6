@@ -2958,6 +2958,7 @@
           "$ref": "#/$defs/NodeId"
         },
         "expires_at_unix_ms": {
+          "description": "Zero for an invitation without a time limit.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

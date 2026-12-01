@@ -462,8 +462,8 @@ pub enum InviteCommands {
         #[arg(long, default_value_t = 1)]
         max_uses: u32,
 
-        /// 邀请有效期（毫秒，范围 1 分钟到 30 天）
-        #[arg(long, default_value_t = 3_600_000)]
+        /// 邀请有效期（毫秒，范围 1 分钟到 30 天；默认不过期）
+        #[arg(long, default_value_t = 0)]
         expires_in_ms: u64,
 
         /// 输出机器可读的 JSON

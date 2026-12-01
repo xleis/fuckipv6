@@ -3095,6 +3095,7 @@
           "$ref": "#/$defs/NodeId"
         },
         "expires_at_unix_ms": {
+          "description": "Zero for an invitation without a time limit.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -7666,7 +7667,8 @@
           "type": "array"
         },
         "expires_in_ms": {
-          "description": "Requested lifetime in milliseconds. The domain bounds this to one minute\nthrough thirty days.",
+          "default": 0,
+          "description": "Lifetime in milliseconds (one minute to thirty days), or zero for no expiry.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -7686,8 +7688,7 @@
       "required": [
         "network_id",
         "role",
-        "max_uses",
-        "expires_in_ms"
+        "max_uses"
       ],
       "type": "object"
     },

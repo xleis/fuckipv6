@@ -316,7 +316,7 @@ const invitationPreview: InvitationPreview = {
   },
   terms_hash: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
   preview_digest: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
-  permission_changes: ["File access is limited to shared folders"],
+  permission_changes: ["role.member", "capability.file", "File access is limited to shared folders"],
   creates_permanent_membership: false,
   requires_recent_reauthentication: true,
   can_accept: true,
@@ -2125,13 +2125,8 @@ describe("action panel private invitation workflows", () => {
     expect(preview).toHaveTextContent(
       "File access is limited to shared folders",
     );
-    expect(preview).toHaveTextContent(
-      "translated:invitations.reauthentication_required",
-    );
-    expect(preview).toHaveTextContent(
-      "translated:invitations.ordinary_membership",
-    );
-    expect(preview).toHaveTextContent("translated:invitations.not_permanent");
+    expect(within(preview).getByText("File access is limited to shared folders")).toBeInTheDocument();
+    expect(preview).toHaveTextContent("translated:invitations.terms.exit_not_required");
     expect(document.body).not.toHaveTextContent(invitationCode);
 
     const checkbox = within(preview).getByRole("checkbox", {

@@ -1873,16 +1873,9 @@ function InvitationPreviewCard({
     (!exitRequired || exitContributionChecked) &&
     !pending &&
     !blockedReason;
-  const terms = [
-    label(locale, "invitations.terms.network_policy"),
-    label(locale, "invitations.terms.privacy_policy"),
-    label(locale, invitationExitLabelKey(exitMode)),
-    preview.terms.member_limit == null
-      ? label(locale, "common.unlimited")
-      : tr(locale, "invitations.terms.member_limit", {
-          limit: i18n().formatInteger(locale, preview.terms.member_limit),
-        }),
-  ];
+  const permissionDetails = preview.permission_changes.filter(
+    (entry) => !/^(role|capability)\./.test(entry),
+  );
   return (
     <section
       className="network-profile-result join-preview-result"
@@ -1928,47 +1921,39 @@ function InvitationPreviewCard({
           <dt>{label(locale, "invitations.role")}</dt>
           <dd>{invitationRoleLabel(preview.role, locale)}</dd>
         </div>
-        <div>
-          <dt>{label(locale, "invitations.capabilities")}</dt>
-          <dd>{capabilityList(preview.capabilities, locale)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "invitations.permission_changes")}</dt>
-          <dd>{joinList(preview.permission_changes, locale)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "invitations.terms")}</dt>
-          <dd>{joinList(terms, locale)}</dd>
-        </div>
+        {preview.capabilities.length > 0 ? (
+          <div>
+            <dt>{label(locale, "invitations.capabilities")}</dt>
+            <dd>{capabilityList(preview.capabilities, locale)}</dd>
+          </div>
+        ) : null}
+        {permissionDetails.length > 0 ? (
+          <div>
+            <dt>{label(locale, "invitations.permission_changes")}</dt>
+            <dd>{joinList(permissionDetails, locale)}</dd>
+          </div>
+        ) : null}
+        {!exitRequired ? (
+          <div>
+            <dt>{label(locale, "join.exit_contribution")}</dt>
+            <dd>{label(locale, invitationExitLabelKey(exitMode))}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>{label(locale, "invitations.expires_at")}</dt>
           <dd>{i18n().formatTimestamp(locale, preview.expires_at_unix_ms)}</dd>
         </div>
-        <div>
-          <dt>{label(locale, "invitations.remaining_uses")}</dt>
-          <dd>{i18n().formatInteger(locale, preview.remaining_uses)}</dd>
-        </div>
       </dl>
-      {preview.requires_recent_reauthentication ? (
-        <div className="inline-notice warning">
-          <ShieldAlert size={15} />
-          <span>{label(locale, "invitations.reauthentication_required")}</span>
-        </div>
+      {exitRequired ? (
+        <ExitContributionDisclosure
+          locale={locale}
+          mode={exitMode}
+          scope={preview.terms.exit_contribution_scope ?? "not_applicable"}
+          localSupported={localExitAvailable}
+          localEnabled={localExitEnabled}
+          canJoinWithoutLocalExit={false}
+        />
       ) : null}
-      <ExitContributionDisclosure
-        locale={locale}
-        mode={exitMode}
-        scope={preview.terms.exit_contribution_scope ?? "not_applicable"}
-        localSupported={localExitAvailable}
-        localEnabled={localExitEnabled}
-        canJoinWithoutLocalExit={!exitRequired}
-      />
-      <p className="profile-muted">
-        {label(locale, "invitations.ordinary_membership")}
-      </p>
-      <p className="profile-muted">
-        {label(locale, "invitations.not_permanent")}
-      </p>
       <label className="check-field join-terms-check">
         <input
           type="checkbox"

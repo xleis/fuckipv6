@@ -1028,6 +1028,7 @@ pub(crate) enum InvitationControlError {
     Disconnected,
     TimedOut,
     Rejected(u16),
+    NetworkUnavailable,
     InvalidResponse,
     Unavailable,
 }
@@ -1046,6 +1047,7 @@ impl std::fmt::Display for InvitationControlError {
             Self::Rejected(_) => "邀请控制请求被拒绝",
             Self::InvalidResponse => "邀请控制响应无效",
             Self::Unavailable => "邀请控制连接尚未就绪",
+            Self::NetworkUnavailable => "网络暂时无法接受邀请",
         })
     }
 }
@@ -1057,6 +1059,7 @@ impl InvitationControlError {
         match self {
             Self::Disconnected | Self::Unavailable => "invitation.error.unavailable",
             Self::TimedOut => "invitation.error.timeout",
+            Self::NetworkUnavailable => "invitation.error.network_unavailable",
             Self::Rejected(401) => "invitation.error.reauthentication_required",
             Self::Rejected(403) => "invitation.error.forbidden",
             Self::Rejected(404) => "invitation.error.not_found",
@@ -1214,8 +1217,16 @@ impl InvitationResponseHub {
             SignalingMessage::InvitationRedeemAck { redemption } => {
                 InvitationResponse::Redemption(Box::new(redemption.clone()))
             }
-            SignalingMessage::Error { code, .. } => {
-                return self.finish(Err(InvitationControlError::Rejected(*code)));
+            SignalingMessage::Error { code, message } => {
+                let error = match (*code, message.as_str()) {
+                    (403, "coordinator_candidate.error.governance_frozen")
+                    | (
+                        403,
+                        "Governance is frozen during emergency Coordinator runtime authority",
+                    ) => InvitationControlError::NetworkUnavailable,
+                    _ => InvitationControlError::Rejected(*code),
+                };
+                return self.finish(Err(error));
             }
             _ => unreachable!("invitation response match was checked above"),
         };

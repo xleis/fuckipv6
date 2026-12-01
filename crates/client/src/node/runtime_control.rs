@@ -515,6 +515,7 @@ fn map_invitation_error(error: InvitationControlError) -> RuntimeControlError {
     let code = match error {
         InvitationControlError::Disconnected
         | InvitationControlError::Unavailable
+        | InvitationControlError::NetworkUnavailable
         | InvitationControlError::Rejected(429 | 503) => NodeProblemCode::Unavailable,
         InvitationControlError::TimedOut => NodeProblemCode::TimedOut,
         InvitationControlError::Rejected(401) => NodeProblemCode::AuthenticationRequired,

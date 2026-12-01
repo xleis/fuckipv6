@@ -1914,12 +1914,14 @@ describe("action panel private invitation workflows", () => {
 
     await openAction(user, joinNetwork);
     const target = screen.getByRole("textbox", {
-      name: "translated:field.ticket_or_url",
+      name: "translated:join.link",
     });
     expect(target).toHaveAttribute("type", "text");
     await user.click(target);
     await user.paste(String(invitationLink));
-    await user.click(actionSubmitButton(joinNetwork));
+    expect(screen.queryByLabelText("translated:field.network_name")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "translated:action.preview_invitation" }));
 
     expect(await screen.findByTestId("invitation-preview")).toBeInTheDocument();
     expect(onSubmit).toHaveBeenCalledOnce();

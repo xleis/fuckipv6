@@ -328,7 +328,7 @@ impl NodeCommandKind {
     ];
 
     /// Commands whose blast radius or trust-boundary changes require a recent
-    /// WebUI Passkey ceremony. Authorization and the UI manifest both consume
+    /// WebUI owner reauthentication. Authorization and the UI manifest both consume
     /// this policy so server enforcement cannot drift from the warning shown to
     /// the owner.
     pub const fn requires_recent_reauthentication(self) -> bool {
@@ -4314,15 +4314,18 @@ fn activity_reason_code(
 }
 
 pub(crate) fn denied(request_id: u64, denial: &CommandDenial) -> NodeCommandResult {
-    let code = if denial.code == PermissionDenialCode::RecentAuthenticationRequired.as_str() {
-        NodeProblemCode::AuthenticationRequired
+    let problem = if denial.code == PermissionDenialCode::RecentAuthenticationRequired.as_str() {
+        NodeProblem::new(
+            NodeProblemCode::AuthenticationRequired,
+            "执行此节点命令需要重新认证",
+        )
+        .with_message_key("permission.recent_authentication_required")
     } else {
-        NodeProblemCode::PermissionDenied
+        NodeProblem::new(NodeProblemCode::PermissionDenied, "执行此节点命令需要更高权限")
     };
     NodeCommandResult::rejected(
         request_id,
-        NodeProblem::new(code, "执行此节点命令需要重新认证或更高权限")
-            .with_param("authorization_code", denial.code.clone()),
+        problem.with_param("authorization_code", denial.code.clone()),
     )
 }
 

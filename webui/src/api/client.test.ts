@@ -22,7 +22,10 @@ describe("request identities", () => {
     expect(second).toBe(first + 1);
   });
 
-  it("recognizes a recent-authentication command rejection", async () => {
+  it.each([
+    { message_key: "permission.recent_authentication_required", params: {} },
+    { params: { authorization_code: "permission.recent_authentication_required" } },
+  ])("recognizes a recent-authentication command rejection: %j", async (problem) => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -37,10 +40,7 @@ describe("request identities", () => {
                 status: "rejected",
                 data: {
                   code: "authentication_required",
-                  params: {
-                    authorization_code:
-                      "permission.recent_authentication_required",
-                  },
+                  ...problem,
                 },
               },
             },
@@ -55,7 +55,14 @@ describe("request identities", () => {
       idempotency_key: "reauth-test",
       request: {
         request_id: 31,
-        command: { command: "shutdown" },
+        command: {
+          command: "preview_invitation",
+          payload: {
+            network_id: "net_test",
+            coordinator_url: "wss://coordinator.example.test",
+            code: `fkinv_${"A".repeat(43)}`,
+          },
+        },
       },
     };
 

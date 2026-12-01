@@ -73,31 +73,19 @@ function recentAuthenticationRequired(payload: unknown): boolean {
     return true;
   }
 
-  const result = payload.result;
-  if (record(result) && record(result.outcome)) {
-    const outcome = result.outcome;
-    if (
-      outcome.status === "rejected" &&
-      record(outcome.data) &&
-      outcome.data.code === "authentication_required" &&
-      record(outcome.data.params) &&
-      outcome.data.params.authorization_code ===
-        "permission.recent_authentication_required"
-    ) {
-      return true;
-    }
+  function isRecentAuthenticationProblem(problem: unknown): boolean {
+    return record(problem) &&
+      problem.code === "authentication_required" &&
+      (problem.message_key === "permission.recent_authentication_required" ||
+        (record(problem.params) && problem.params.authorization_code ===
+          "permission.recent_authentication_required"));
   }
 
-  if (record(payload.problem)) {
-    const problem = payload.problem;
-    return (
-      problem.code === "authentication_required" &&
-      record(problem.params) &&
-      problem.params.authorization_code ===
-        "permission.recent_authentication_required"
-    );
-  }
-  return false;
+  const result = payload.result;
+  return isRecentAuthenticationProblem(payload.problem) ||
+    (record(result) && record(result.outcome) &&
+      result.outcome.status === "rejected" &&
+      isRecentAuthenticationProblem(result.outcome.data));
 }
 
 export function nextRequestId(): number {

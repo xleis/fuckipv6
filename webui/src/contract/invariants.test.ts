@@ -525,8 +525,10 @@ describe("node UI contract invariants", () => {
       validateActionValues(join, { target: link.toString(), start: true }, "en"),
     ).toEqual([]);
     expect(
-      buildCommand(join, { target: link.toString(), start: true }, "en"),
+      buildCommand(join, { target: link.toString(), network_id: "old-network", start: true }, "en"),
     ).toEqual({ command: "preview_invitation", payload });
+    expect(validateActionValues(join, { target: "FK://invite?code=bad" }, "en"))
+      .toEqual(["translated:validation.invitation_link_invalid"]);
     expect(
       buildCommand(preview, { invitation_link: link.toString() }, "en"),
     ).toEqual({ command: "preview_invitation", payload });

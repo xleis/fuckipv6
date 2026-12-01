@@ -4351,6 +4351,7 @@ mod tests {
             panic!("expected sensitive command rejection");
         };
         assert_eq!(problem.code, NodeProblemCode::AuthenticationRequired);
+        assert_eq!(problem.message_key, "permission.recent_authentication_required");
         assert!(problem.params.is_empty());
         assert!(problem.network_name.is_none());
         assert!(problem.details.is_none());

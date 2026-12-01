@@ -1085,6 +1085,10 @@ function blank(value: string | boolean | undefined): boolean {
   );
 }
 
+export function isInvitationLinkInput(value: string): boolean {
+  return /^fk:\/\/invite(?:[/?#]|$)/i.test(value.trim());
+}
+
 export function parseInvitationLink(value: string): InvitationLinkPayload | null {
   try {
     const url = new URL(value.trim());
@@ -2475,6 +2479,9 @@ export function validateActionValues(
         ? String(values.target ?? "").trim()
         : "";
   const invitationLink = parseInvitationLink(invitationInput);
+  if (action.id === "join_network" && (invitationLink || isInvitationLinkInput(invitationInput))) {
+    return invitationLink ? [] : [label(locale, "validation.invitation_link_invalid")];
+  }
   const legacyInvitationValuesPresent =
     action.id === "preview_invitation" &&
     ["network_id", "coordinator_url", "code"].every(
@@ -2489,10 +2496,7 @@ export function validateActionValues(
         field: label(locale, "invitations.link"),
       }),
     );
-  } else if (
-    (invitationPreviewLink || invitationInput.startsWith("fk://invite")) &&
-    !invitationLink
-  ) {
+  } else if (invitationPreviewLink && !invitationLink) {
     errors.push(label(locale, "validation.invitation_link_invalid"));
   }
   const previewJoin = action.id === "join_network" && !blank(values.network_id);

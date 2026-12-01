@@ -69,6 +69,7 @@ import {
   executionBlockReason,
   i18n,
   initialActionValues,
+  isInvitationLinkInput,
   label,
   operationStateIsTerminal,
   outcomeSummary,
@@ -3176,6 +3177,9 @@ function ActionCard({
   );
   const previousSelectedNetwork = useRef(selectedNetwork);
   const actionLabel = label(locale, action.label_key);
+  const joinTarget = String(values.target ?? "").trim();
+  const joiningByInvitation = action.id === "join_network" && isInvitationLinkInput(joinTarget);
+  const linkOnlyJoin = action.id === "join_network" && (!joinTarget || joiningByInvitation);
 
   useEffect(() => {
     if (previousSelectedNetwork.current === selectedNetwork) return;
@@ -3738,7 +3742,7 @@ function ActionCard({
           />
         </button>
       ) : null}
-      {result ? (
+      {result && !invitationPreview ? (
         <p className="form-success" role="status">
           {result}
         </p>
@@ -3886,6 +3890,9 @@ function ActionCard({
           onConfirm={(confirmValues) => void confirmInvitation(confirmValues)}
         />
       ) : null}
+      {invitationPreview && failure ? (
+        <p className="form-error" role="alert">{failure}</p>
+      ) : null}
       {open && !invitationPreview ? (
         <form className="action-form" onSubmit={handleSubmit}>
           {pageBlocked || executionBlocked || governanceBlocked ? (
@@ -3923,21 +3930,26 @@ function ActionCard({
             {action.fields
               .filter(
                 (field) =>
-                  action.id !== "preview_invitation" ||
-                  !["network_id", "coordinator_url", "code"].includes(
-                    field.id,
-                  ),
+                  (!linkOnlyJoin || field.id === "target") &&
+                  (action.id !== "preview_invitation" ||
+                    !["network_id", "coordinator_url", "code"].includes(field.id)),
               )
               .map((field) => (
                 <FieldControl
                   key={field.id}
-                  field={field}
+                  field={action.id === "join_network" && field.id === "target"
+                    ? { ...field, label_key: "join.link" }
+                    : field}
                   locale={locale}
                   snapshot={snapshot}
                   value={values[field.id] ?? ""}
                   onChange={(value) => {
                     editedFields.current.add(field.id);
                     setValues((current) => ({ ...current, [field.id]: value }));
+                    if (action.id === "join_network" && field.id === "target") {
+                      setErrors([]);
+                      setFailure("");
+                    }
                   }}
                 />
               ))}
@@ -3966,7 +3978,9 @@ function ActionCard({
           >
             {pending
               ? label(locale, "common.operation_in_progress")
-              : actionLabel}
+              : joiningByInvitation
+                ? label(locale, "action.preview_invitation")
+                : actionLabel}
           </button>
         </form>
       ) : null}

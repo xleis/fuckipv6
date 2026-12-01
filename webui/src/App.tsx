@@ -1171,6 +1171,11 @@ function AppShell({
       return await operation();
     } catch (error) {
       if (!(error instanceof ReauthenticationRequiredError)) throw error;
+      if (queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY)?.passwordless_login) {
+        const session = await reauthenticateWithPassword();
+        queryClient.setQueryData(SESSION_QUERY_KEY, session);
+        return operation();
+      }
       return new Promise<T>((resolve, reject) => {
         reauthenticationAttempt.current = {
           retry: operation,
@@ -1778,8 +1783,8 @@ function AppShell({
           }}
         >
           <Dialog.Portal>
-            <Dialog.Overlay className="dialog-overlay" />
-            <Dialog.Content className="dialog-content confirm-dialog">
+            <Dialog.Overlay className="dialog-overlay owner-reauth-overlay" />
+            <Dialog.Content className="dialog-content confirm-dialog owner-reauth-dialog">
               <div className="dialog-heading">
                 <div className="dialog-icon">
                   <KeyRound size={20} />

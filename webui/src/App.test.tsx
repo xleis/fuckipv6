@@ -2869,6 +2869,45 @@ describe("React WebUI shell", () => {
     },
   );
 
+  it.each([true, false])(
+    "retries invitation preview after a stale session (passwordless: %s)",
+    async (passwordless) => {
+      authenticate({ ...snapshot, lifecycle: { ...snapshot.lifecycle, phase: "running" } });
+      const session = {
+        authenticated: true,
+        password_configured: !passwordless,
+        passwordless_login: passwordless,
+      };
+      vi.mocked(loadOwnerSession).mockResolvedValue(session);
+      vi.mocked(reauthenticateWithPassword).mockResolvedValue(session);
+      vi.mocked(sendCommand)
+        .mockRejectedValueOnce(new ReauthenticationRequiredError())
+        .mockRejectedValueOnce(new Error("coordinator unavailable"));
+
+      const user = userEvent.setup();
+      renderApp();
+      await user.click(await screen.findByRole("button", { name: "translated:action.join_network" }));
+      const card = await screen.findByTestId("action-card-join_network");
+      const link = `fk://invite?network_id=net_stable_home&coordinator_url=wss%3A%2F%2Fcoordinator.example.test&code=fkinv_${"A".repeat(43)}`;
+      await user.click(within(card).getByRole("textbox", { name: "translated:join.link" }));
+      await user.paste(link);
+      await user.click(actionSubmitButton(card, "preview_invitation"));
+
+      if (!passwordless) {
+        const dialog = await screen.findByRole("dialog", { name: "translated:owner_auth.reauth.title" });
+        expect(sendCommand).toHaveBeenCalledTimes(1);
+        await user.type(within(dialog).getByLabelText("translated:owner_auth.password.label"), "owner password");
+        await user.click(within(dialog).getByRole("button", { name: "translated:owner_auth.password.confirm" }));
+      }
+
+      expect(await within(card).findByRole("alert")).toHaveTextContent("translated:common.operation_failed_generic");
+      expect(reauthenticateWithPassword).toHaveBeenCalledExactlyOnceWith(...(passwordless ? [] : ["owner password"]));
+      expect(sendCommand).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(sendCommand).mock.calls[1]).toEqual(vi.mocked(sendCommand).mock.calls[0]);
+      expect(actionSubmitButton(card, "preview_invitation")).toBeEnabled();
+    },
+  );
+
   it("searches discovery locally and separates joined networks from results", async () => {
     authenticate(
       discoverySnapshot([

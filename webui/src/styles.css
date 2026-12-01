@@ -5306,6 +5306,12 @@ button:disabled {
   box-shadow: var(--shadow-lg);
   transform: translate(-50%, -50%);
 }
+.owner-reauth-overlay {
+  z-index: 210;
+}
+.owner-reauth-dialog {
+  z-index: 211;
+}
 .dialog-heading {
   display: flex;
   gap: var(--space-3);

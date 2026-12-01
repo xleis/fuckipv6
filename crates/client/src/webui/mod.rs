@@ -1,7 +1,6 @@
 pub mod controller;
 mod file_api;
 mod node_surface;
-mod owner_bootstrap;
 mod public_claim;
 pub mod security;
 mod tls;
@@ -25,11 +24,10 @@ use axum::{
     },
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Json, Redirect, Response},
+    response::{Html, IntoResponse, Json, Response},
     routing::{delete, get, post},
     Router,
 };
-use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 pub use controller::{
     AppController, AppControllerError, AppUiState, BanRequest, ConnectRequest, CoordinatorPeerDto,
     CoordinatorTrafficDto, FilePeerTarget, HostRequest, LogsResponse, PeerUiInfo,
@@ -222,12 +220,14 @@ fn create_app_web_router_with_mutation_limiter(
         .map(|owner| owner_security_router(owner.clone(), public_claim.clone()));
 
     let mut app = Router::new()
-        .route("/", get(handle_index))
+        .route(
+            "/",
+            get(|| async { render_product_html(node_surface::NODE_APP_HTML) }),
+        )
         .route("/assets/webui.css", get(handle_webui_css))
         .route("/assets/i18n.js", get(handle_i18n_js))
         .route("/assets/app.js", get(handle_node_app_js))
         .route("/assets/app.css", get(handle_node_app_css))
-        .route("/assets/owner_bootstrap.js", get(handle_owner_bootstrap_js))
         .route("/api/auth/login", post(handle_login))
         .merge(protected);
     if let Some(owner_routes) = owner_routes {
@@ -238,140 +238,10 @@ fn create_app_web_router_with_mutation_limiter(
         public_claim,
     };
     app.layer(Extension(auth))
-        .layer(Extension(WebUiSurface {
-            owner_security,
-            direct_tls,
-        }))
         .layer(middleware::from_fn_with_state(
             security_headers,
             apply_security_headers,
         ))
-}
-
-/// One-time bootstrap token that lets the explicitly requested desktop shell
-/// (`--webview-shell`) claim the local owner session without a passkey
-/// ceremony. It lives in the node runtime directory, is single use, and only
-/// loopback requests may redeem it.
-#[derive(Clone)]
-struct LocalShellBootstrap {
-    token: Arc<std::sync::Mutex<Option<String>>>,
-}
-
-const LOCAL_SHELL_TOKEN_ENV_DIR: &str = "FUCKIPV6_RUNTIME_DIR";
-/// Lifetime of a shell-issued session; it mirrors the browser cookie's Max-Age.
-const LOCAL_SHELL_SESSION_MAX_AGE_SECS: u64 = 43_200;
-const LOCAL_SHELL_TOKEN_FILE: &str = "webview-shell.token";
-
-fn issue_local_shell_token() -> Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).context("无法生成桌面外壳引导令牌")?;
-    Ok(BASE64_STANDARD.encode(bytes))
-}
-
-/// Writes the bootstrap token so the desktop shell (a same-user process) can
-/// read it while no other user can. When the backend runs under `sudo`, the
-/// token lands in the invoking user's runtime directory with that user's
-/// ownership; otherwise it stays in the node runtime directory.
-fn write_local_shell_token(token: &str) -> Result<()> {
-    let invoked_user = std::env::var("SUDO_UID")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
-    let mut directory = std::env::var(LOCAL_SHELL_TOKEN_ENV_DIR)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/run/fuckipv6"));
-    if let Some(uid) = invoked_user.as_deref() {
-        directory = std::path::PathBuf::from(format!("/run/user/{uid}"));
-    }
-    std::fs::create_dir_all(&directory).context("无法创建桌面外壳令牌目录")?;
-    let path = directory.join(LOCAL_SHELL_TOKEN_FILE);
-    std::fs::write(&path, token.as_bytes()).context("无法写入桌面外壳引导令牌")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .context("无法收紧桌面外壳引导令牌权限")?;
-        if let Some(uid) = invoked_user
-            .as_deref()
-            .and_then(|value| value.parse::<u32>().ok())
-        {
-            let gid = std::env::var("SUDO_GID")
-                .ok()
-                .and_then(|value| value.parse::<u32>().ok())
-                .unwrap_or(uid);
-            let _ = std::os::unix::fs::chown(&path, Some(uid), Some(gid));
-        }
-    }
-    Ok(())
-}
-
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0u8;
-    for (a, b) in left.iter().zip(right.iter()) {
-        difference |= a ^ b;
-    }
-    difference == 0
-}
-
-#[derive(Debug, Deserialize)]
-struct LocalShellSessionBody {
-    token: String,
-}
-
-#[derive(Debug, Serialize)]
-struct LocalShellSessionResponse {
-    authenticated: bool,
-    expires_in: u64,
-}
-
-async fn handle_local_shell_session(
-    State(owner): State<Arc<OwnerSecurityService>>,
-    Extension(bootstrap): Extension<LocalShellBootstrap>,
-    ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Json(body): Json<LocalShellSessionBody>,
-) -> Response {
-    if !remote_addr.ip().is_loopback() || headers_have_forwarding(&headers) {
-        return owner_api_error(StatusCode::FORBIDDEN, "桌面外壳会话只允许本机回环请求");
-    }
-    // The token is scoped to this backend process and readable only by the
-    // invoking user, so every shell restart may present it again; a wrong
-    // token is still rejected in constant time.
-    let expected = bootstrap.token.lock().ok().and_then(|slot| slot.clone());
-    let Some(expected) = expected else {
-        return owner_api_error(StatusCode::UNAUTHORIZED, "桌面外壳引导令牌不可用");
-    };
-    if !constant_time_eq(&expected, body.token.trim()) {
-        return owner_api_error(StatusCode::UNAUTHORIZED, "桌面外壳引导令牌无效");
-    }
-    match owner.issue_local_shell_session() {
-        Ok(issued) => {
-            let mut response = (
-                StatusCode::OK,
-                Json(LocalShellSessionResponse {
-                    authenticated: true,
-                    expires_in: LOCAL_SHELL_SESSION_MAX_AGE_SECS,
-                }),
-            )
-                .into_response();
-            response.headers_mut().insert(
-                header::SET_COOKIE,
-                owner_session_cookie_header(issued.token.as_str(), OwnerBootstrapChannel::Local),
-            );
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            tracing::info!("桌面外壳已通过本地引导令牌建立所有者会话");
-            response
-        }
-        Err(error) => owner_service_error(error),
-    }
 }
 
 fn ensure_webui_start_allowed(request: UiModeRequest, capabilities: UiCapabilities) -> Result<()> {
@@ -446,51 +316,22 @@ pub(crate) async fn start_app_webui_with_node(
         None => (Some(listener), None),
     };
     let owner_config = ConfigManager::new().context("无法读取节点所有者配置目录")?;
-    let (owner_security, bootstrap_code) =
-        OwnerSecurityService::from_config_with_public_origin_and_audit(
-            &owner_config,
-            local_addr.port(),
-            public_claim.as_ref().map(|claim| claim.origin()),
-            node_adapter.durable_audit(),
-        )
-        .context("无法初始化节点所有者安全边界")?;
-    if let Some(bootstrap_code) = bootstrap_code {
-        write_bootstrap_code_to_terminal(
-            bootstrap_code.as_str(),
-            local_addr.port(),
-            public_claim.as_deref(),
-        )?;
-    }
-    let owner_service = Arc::new(owner_security);
+    let owner_security = OwnerSecurityService::open(
+        &owner_config,
+        local_addr.port(),
+        public_claim.as_ref().map(|claim| claim.origin()),
+        node_adapter.durable_audit(),
+    )
+    .context("无法读取节点所有者配置")?;
     let app = create_app_web_router_with_mutation_limiter(
         controller.clone(),
         config.auth().clone(),
         Some(node_adapter),
-        Some(owner_service.clone()),
+        Some(Arc::new(owner_security)),
         public_claim.clone(),
         Arc::new(MutationRateLimiter::default()),
         Some(owner_config),
     );
-
-    // An explicitly requested `--webview-shell` backend mints a single-use token
-    // in the node runtime directory. Only a loopback request that presents that
-    // token may claim the local owner session; the plain browser surface never
-    // gets this route.
-    let app = if matches!(request, UiModeRequest::WebViewShell) {
-        let token = issue_local_shell_token()?;
-        write_local_shell_token(&token)?;
-        tracing::info!("桌面外壳引导令牌已就绪（仅本机回环可使用一次）");
-        app.merge(
-            Router::new()
-                .route("/api/auth/local-session", post(handle_local_shell_session))
-                .with_state(owner_service.clone())
-                .layer(Extension(LocalShellBootstrap {
-                    token: Arc::new(std::sync::Mutex::new(Some(token))),
-                })),
-        )
-    } else {
-        app
-    };
 
     let displayed_url = public_claim
         .as_ref()
@@ -539,109 +380,6 @@ pub(crate) async fn start_app_webui_with_node(
     });
 
     Ok(handle)
-}
-
-#[cfg(unix)]
-fn write_bootstrap_code_to_terminal(
-    code: &str,
-    port: u16,
-    public_claim: Option<&PublicClaimConfig>,
-) -> Result<()> {
-    use std::io::Write;
-
-    // `/dev/tty` bypasses redirected stdout/stderr and therefore service
-    // journals, pipe collectors, and persistent process logs. If there is no
-    // controlling terminal, keep the WebUI and node control plane running but
-    // leave owner initialization locked. Never fall back to a log sink. The
-    // owner can restart interactively to display a fresh one-time code.
-    let mut terminal = match std::fs::OpenOptions::new().write(true).open("/dev/tty") {
-        Ok(terminal) => terminal,
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                "当前进程没有控制终端；所有者初始化保持锁定，请从本机终端重新启动以显示一次性初始化码"
-            );
-            return Ok(());
-        }
-    };
-    writeln!(
-        terminal,
-        "------------------------------------------------------------------------"
-    )
-    .context("无法向本机控制终端显示初始化说明")?;
-    writeln!(terminal, "🔐 本机所有者初始化码（仅显示一次）: {code}")
-        .context("无法向本机控制终端显示初始化码")?;
-    if public_claim.is_some_and(PublicClaimConfig::direct_tls) {
-        writeln!(terminal, "所有者初始化: 使用公网 HTTPS 地址")
-            .context("无法向本机控制终端显示初始化地址")?;
-    } else {
-        writeln!(terminal, "本机初始化: http://localhost:{port}/")
-            .context("无法向本机控制终端显示初始化地址")?;
-    }
-    if let Some(public_claim) = public_claim {
-        let transport = if public_claim.direct_tls() {
-            "节点直接提供 HTTPS"
-        } else {
-            "仅通过受信 HTTPS 反向代理"
-        };
-        writeln!(
-            terminal,
-            "公网认领: {}/（{transport}）",
-            public_claim.origin_string()
-        )
-        .context("无法向本机控制终端显示公网初始化地址")?;
-    }
-    writeln!(
-        terminal,
-        "------------------------------------------------------------------------"
-    )
-    .context("无法向本机控制终端显示初始化说明")?;
-    terminal.flush().context("无法刷新本机控制终端输出")
-}
-
-#[cfg(not(unix))]
-fn write_bootstrap_code_to_terminal(
-    code: &str,
-    port: u16,
-    public_claim: Option<&PublicClaimConfig>,
-) -> Result<()> {
-    use std::io::{IsTerminal, Write};
-
-    let mut terminal = std::io::stderr();
-    if !terminal.is_terminal() {
-        tracing::warn!(
-            "当前进程没有控制终端；所有者初始化保持锁定，请从本机终端重新启动以显示一次性初始化码"
-        );
-        return Ok(());
-    }
-    writeln!(
-        terminal,
-        "------------------------------------------------------------------------"
-    )?;
-    writeln!(terminal, "🔐 本机所有者初始化码（仅显示一次）: {code}")?;
-    if public_claim.is_some_and(PublicClaimConfig::direct_tls) {
-        writeln!(terminal, "所有者初始化: 使用上方公网 HTTPS 地址")?;
-    } else {
-        writeln!(terminal, "本机初始化: http://localhost:{port}/")?;
-    }
-    if let Some(public_claim) = public_claim {
-        let transport = if public_claim.direct_tls() {
-            "节点直接提供 HTTPS"
-        } else {
-            "仅通过受信 HTTPS 反向代理"
-        };
-        writeln!(
-            terminal,
-            "公网认领: {}/（{transport}）",
-            public_claim.origin_string()
-        )?;
-    }
-    writeln!(
-        terminal,
-        "------------------------------------------------------------------------"
-    )?;
-    terminal.flush()?;
-    Ok(())
 }
 
 #[derive(Clone)]
@@ -859,11 +597,12 @@ fn owner_session_cookie(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn owner_session_cookie_header(token: &str, channel: OwnerBootstrapChannel) -> HeaderValue {
-    let secure = matches!(channel, OwnerBootstrapChannel::Public)
-        .then_some("; Secure")
-        .unwrap_or_default();
+    let attributes = match channel {
+        OwnerBootstrapChannel::Local => "",
+        OwnerBootstrapChannel::Public => "; Max-Age=43200; Secure",
+    };
     HeaderValue::from_str(&format!(
-        "{OWNER_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200{secure}"
+        "{OWNER_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/{attributes}"
     ))
     .expect("owner session token is cookie-safe")
 }
@@ -955,18 +694,11 @@ fn mutation_rate_limited_response(retry_after: Duration) -> Response {
 }
 
 #[derive(Clone)]
-struct WebUiSurface {
-    owner_security: Option<Arc<OwnerSecurityService>>,
-    direct_tls: bool,
-}
-
-#[derive(Clone)]
 struct SecurityHeadersState {
     direct_tls: bool,
     public_claim: Option<Arc<PublicClaimConfig>>,
 }
 
-const CSP_NONCE_PLACEHOLDER: &str = "__CSP_NONCE__";
 const HSTS_VALUE: &str = "max-age=31536000; includeSubDomains";
 const PRODUCT_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
@@ -1030,83 +762,6 @@ fn render_product_html(template: &'static str) -> Response {
         HeaderValue::from_static(PRODUCT_CONTENT_SECURITY_POLICY),
     );
     with_no_store(response)
-}
-
-fn render_html_surface(template: &'static str) -> Response {
-    if !template.contains(CSP_NONCE_PLACEHOLDER) {
-        let mut response = Html(template).into_response();
-        response.headers_mut().insert(
-            "content-security-policy",
-            HeaderValue::from_static(PRODUCT_CONTENT_SECURITY_POLICY),
-        );
-        return with_no_store(response);
-    }
-
-    let Some(nonce) = content_security_nonce() else {
-        tracing::error!("无法生成 WebUI CSP nonce，页面失败关闭");
-        let mut response = (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Html("<!doctype html><title>安全错误</title><p>无法生成安全页面。</p>"),
-        )
-            .into_response();
-        response.headers_mut().insert(
-            "content-security-policy",
-            HeaderValue::from_static(
-                "default-src 'none'; style-src 'none'; script-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-            ),
-        );
-        return with_no_store(response);
-    };
-    let html = template.replace(CSP_NONCE_PLACEHOLDER, &nonce);
-    let policy = format!(
-        "default-src 'none'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'none'; style-src 'self' 'nonce-{nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-    );
-    let policy =
-        HeaderValue::from_str(&policy).expect("generated WebUI CSP is an ASCII header value");
-    let mut response = Html(html).into_response();
-    response
-        .headers_mut()
-        .insert("content-security-policy", policy);
-    with_no_store(response)
-}
-
-fn content_security_nonce() -> Option<String> {
-    let mut bytes = [0_u8; 18];
-    getrandom::fill(&mut bytes).ok()?;
-    Some(BASE64_STANDARD.encode(bytes))
-}
-
-async fn handle_index(Extension(surface): Extension<WebUiSurface>, headers: HeaderMap) -> Response {
-    if let Some(owner) = &surface.owner_security {
-        let status = match owner.status() {
-            Ok(status) => status,
-            Err(error) => {
-                tracing::error!(%error, "所有者安全状态读取失败，WebUI 已失败关闭");
-                let mut response = render_html_surface(owner_bootstrap::OWNER_UNAVAILABLE_HTML);
-                *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
-                return response;
-            }
-        };
-        if !status.initialized {
-            if !surface.direct_tls {
-                if let Some(redirect) = localhost_redirect(&headers) {
-                    return with_no_store(redirect.into_response());
-                }
-            }
-            return render_html_surface(owner_bootstrap::OWNER_BOOTSTRAP_HTML);
-        }
-    }
-
-    render_product_html(node_surface::NODE_APP_HTML)
-}
-
-fn localhost_redirect(headers: &HeaderMap) -> Option<Redirect> {
-    let host = headers.get(header::HOST)?.to_str().ok()?;
-    let port = host.strip_prefix("127.0.0.1:")?;
-    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    Some(Redirect::temporary(&format!("http://localhost:{port}/")))
 }
 
 fn with_no_store(mut response: Response) -> Response {
@@ -1195,16 +850,6 @@ async fn handle_node_app_css() -> impl IntoResponse {
     )
 }
 
-async fn handle_owner_bootstrap_js() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        owner_bootstrap::OWNER_BOOTSTRAP_JS,
-    )
-}
-
 async fn handle_webui_css() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
@@ -1237,15 +882,6 @@ fn owner_security_router(
         public_claim,
     };
     let routes = Router::new()
-        .route("/api/v1/auth/bootstrap", get(handle_bootstrap_status))
-        .route(
-            "/api/v1/auth/bootstrap/initialize",
-            post(handle_passwordless_setup),
-        )
-        .route(
-            "/api/v1/auth/bootstrap/recovery-confirm",
-            post(handle_bootstrap_recovery_confirm),
-        )
         .route("/api/v1/auth/session", get(handle_owner_session_status))
         .route(
             "/api/v1/auth/password/login",
@@ -1262,6 +898,11 @@ fn owner_security_router(
         .route("/api/v1/auth/logout", post(handle_owner_logout));
     #[cfg(test)]
     let routes = routes
+        .route("/api/v1/auth/bootstrap", get(handle_bootstrap_status))
+        .route(
+            "/api/v1/auth/bootstrap/recovery-confirm",
+            post(handle_bootstrap_recovery_confirm),
+        )
         .route(
             "/api/v1/auth/bootstrap/verify",
             post(handle_bootstrap_verify),
@@ -1356,7 +997,7 @@ async fn authorize_owner_access(
             &path,
             owner_api_error(
                 StatusCode::BAD_REQUEST,
-                "所有者初始化凭据不得出现在 URL query 中",
+                "认证凭据不得出现在 URL query 中",
             ),
         );
     }
@@ -1368,12 +1009,11 @@ async fn authorize_owner_access(
             None,
             &method,
             &path,
-            owner_api_error(StatusCode::FORBIDDEN, "所有者初始化请求缺少可信来源"),
+            owner_api_error(StatusCode::FORBIDDEN, "所有者请求缺少可信来源"),
         );
     };
     let (channel, source_ip) = if channel_hint == Some(OwnerBootstrapChannel::Local) {
         if (path.starts_with("/api/v1/auth/password")
-            || path == "/api/v1/auth/bootstrap/initialize"
             || path == "/api/v1/auth/logout")
             && !local_password_request_allowed(&access.owner, &request)
         {
@@ -1395,7 +1035,7 @@ async fn authorize_owner_access(
                 Some(OwnerBootstrapChannel::Public),
                 &method,
                 &path,
-                owner_api_error(StatusCode::FORBIDDEN, "本机初始化仅允许回环访问"),
+                owner_api_error(StatusCode::FORBIDDEN, "本机登录仅允许回环访问"),
             );
         };
         let client_ip = match public_claim.authorize(remote_ip, request.method(), request.headers())
@@ -1412,6 +1052,7 @@ async fn authorize_owner_access(
                 );
             }
         };
+        #[cfg(test)]
         match access.owner.status_for(OwnerBootstrapChannel::Public) {
             Ok(status) if status.initialized && path.starts_with("/api/v1/auth/bootstrap") => {
                 return finish_owner_response(
@@ -1531,10 +1172,6 @@ fn owner_audit_outcome(status: StatusCode) -> &'static str {
 }
 
 fn request_has_forwarding_headers(request: &axum::extract::Request) -> bool {
-    headers_have_forwarding(request.headers())
-}
-
-fn headers_have_forwarding(headers: &HeaderMap) -> bool {
     [
         "forwarded",
         "x-forwarded-for",
@@ -1543,7 +1180,7 @@ fn headers_have_forwarding(headers: &HeaderMap) -> bool {
         "x-real-ip",
     ]
     .iter()
-    .any(|name| headers.contains_key(*name))
+    .any(|name| request.headers().contains_key(*name))
 }
 
 async fn owner_no_store(request: axum::extract::Request, next: Next) -> Response {
@@ -1630,10 +1267,12 @@ fn owner_service_error(error: OwnerSecurityError) -> Response {
 }
 
 #[derive(Deserialize)]
+#[cfg(test)]
 struct BootstrapCodeRequest {
     code: String,
 }
 
+#[cfg(test)]
 impl fmt::Debug for BootstrapCodeRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -1656,10 +1295,12 @@ struct WebauthnRegistrationFinishRequest {
 }
 
 #[derive(Serialize)]
+#[cfg(test)]
 struct OwnerRecoveryCodeResponse {
     recovery_code: String,
 }
 
+#[cfg(test)]
 impl fmt::Debug for OwnerRecoveryCodeResponse {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -1670,28 +1311,19 @@ impl fmt::Debug for OwnerRecoveryCodeResponse {
 }
 
 #[derive(Deserialize)]
+#[cfg(test)]
 struct RecoveryConfirmationRequest {
     confirmed: bool,
     recovery_code: Option<String>,
 }
 
+#[cfg(test)]
 async fn handle_bootstrap_status(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
 ) -> Response {
     match owner.status_for(channel) {
         Ok(status) => (StatusCode::OK, Json(status)).into_response(),
-        Err(error) => owner_service_error(error),
-    }
-}
-
-async fn handle_passwordless_setup(
-    State(owner): State<Arc<OwnerSecurityService>>,
-    Extension(channel): Extension<OwnerBootstrapChannel>,
-    Json(request): Json<BootstrapCodeRequest>,
-) -> Response {
-    match owner.begin_passwordless_setup(channel, &request.code) {
-        Ok(recovery_code) => Json(OwnerRecoveryCodeResponse { recovery_code }).into_response(),
         Err(error) => owner_service_error(error),
     }
 }
@@ -1740,6 +1372,7 @@ async fn handle_webauthn_registration_finish(
     }
 }
 
+#[cfg(test)]
 async fn handle_bootstrap_recovery_confirm(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
@@ -3096,48 +2729,6 @@ mod tests {
             .unwrap_or_else(|_| panic!("response header {name} is not visible ASCII"))
     }
 
-    fn csp_nonce(response: &axum::response::Response) -> String {
-        let policy = response_header(response, "content-security-policy");
-        let marker = "'nonce-";
-        let start = policy
-            .find(marker)
-            .unwrap_or_else(|| panic!("CSP does not contain a nonce: {policy}"))
-            + marker.len();
-        let end = policy[start..]
-            .find('\'')
-            .map(|offset| start + offset)
-            .unwrap_or_else(|| panic!("CSP nonce is not terminated: {policy}"));
-        let nonce = &policy[start..end];
-        assert!(
-            nonce.len() >= 24,
-            "CSP nonce is unexpectedly short: {nonce}"
-        );
-        assert!(
-            policy.contains(&format!("script-src 'self' {marker}{nonce}'")),
-            "script-src and style-src must share one strict nonce: {policy}"
-        );
-        assert!(
-            policy.contains(&format!("style-src 'self' {marker}{nonce}'")),
-            "script-src and style-src must share one strict nonce: {policy}"
-        );
-        nonce.to_string()
-    }
-
-    async fn response_html_with_nonce(
-        response: axum::response::Response,
-        template: &str,
-    ) -> String {
-        let nonce = csp_nonce(&response);
-        let body = response_text(response).await;
-        assert!(!body.contains(CSP_NONCE_PLACEHOLDER));
-        assert!(
-            body.contains(&format!(r#"nonce="{nonce}""#)),
-            "response HTML does not consume the CSP nonce"
-        );
-        assert_eq!(body, template.replace(CSP_NONCE_PLACEHOLDER, &nonce));
-        body
-    }
-
     fn assert_security_headers(response: &axum::response::Response, hsts: bool) {
         assert_eq!(
             response_header(response, "x-content-type-options"),
@@ -3266,7 +2857,7 @@ mod tests {
             .expect("direct TLS bootstrap page");
         assert_eq!(page.status(), StatusCode::OK);
         assert_no_store(&page);
-        response_html_with_nonce(page, owner_bootstrap::OWNER_BOOTSTRAP_HTML).await;
+        assert_eq!(response_text(page).await, node_surface::NODE_APP_HTML);
 
         let status = fixture
             .app
@@ -3322,7 +2913,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn webui_security_headers_bind_csp_nonce_and_hsts_to_verified_https() {
+    async fn webui_security_headers_apply_hsts_to_verified_https() {
         let direct = direct_tls_public_owner_app_fixture(8080);
         let direct_page = direct
             .app
@@ -3333,21 +2924,7 @@ mod tests {
         assert_eq!(direct_page.status(), StatusCode::OK);
         assert_no_store(&direct_page);
         assert_security_headers(&direct_page, true);
-        let direct_nonce = csp_nonce(&direct_page);
-        response_html_with_nonce(direct_page, owner_bootstrap::OWNER_BOOTSTRAP_HTML).await;
-
-        let second_direct_page = direct
-            .app
-            .clone()
-            .oneshot(direct_tls_public_request("GET", "/", ""))
-            .await
-            .expect("second direct TLS secured page");
-        assert_security_headers(&second_direct_page, true);
-        assert_ne!(
-            csp_nonce(&second_direct_page),
-            direct_nonce,
-            "CSP nonce must be fresh for every HTML response"
-        );
+        assert_eq!(response_text(direct_page).await, node_surface::NODE_APP_HTML);
 
         let protected_api = direct
             .app
@@ -3369,7 +2946,7 @@ mod tests {
         assert_eq!(proxied_page.status(), StatusCode::OK);
         assert_no_store(&proxied_page);
         assert_security_headers(&proxied_page, true);
-        response_html_with_nonce(proxied_page, owner_bootstrap::OWNER_BOOTSTRAP_HTML).await;
+        assert_eq!(response_text(proxied_page).await, node_surface::NODE_APP_HTML);
 
         let local = owner_app_fixture(8080);
         let local_page = local
@@ -3387,7 +2964,7 @@ mod tests {
         assert_eq!(local_page.status(), StatusCode::OK);
         assert_no_store(&local_page);
         assert_security_headers(&local_page, false);
-        response_html_with_nonce(local_page, owner_bootstrap::OWNER_BOOTSTRAP_HTML).await;
+        assert_eq!(response_text(local_page).await, node_surface::NODE_APP_HTML);
 
         let rejected_plaintext = proxied
             .app
@@ -3516,7 +3093,7 @@ mod tests {
             .expect("public owner bootstrap page");
         assert_eq!(page.status(), StatusCode::OK);
         assert_no_store(&page);
-        response_html_with_nonce(page, owner_bootstrap::OWNER_BOOTSTRAP_HTML).await;
+        assert_eq!(response_text(page).await, node_surface::NODE_APP_HTML);
 
         let protected = fixture
             .app
@@ -3647,67 +3224,6 @@ mod tests {
             .all(|record| audit_details(record)["outcome"] != "accepted"));
         assert!(!audit.contains(fixture.code.as_str()));
         assert!(!audit.contains(&recovery_code));
-    }
-
-    #[tokio::test]
-    async fn owner_bootstrap_index_serves_secure_local_flow_only() {
-        let fixture = owner_app_fixture(8080);
-
-        let redirect = fixture
-            .app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/")
-                    .header(header::HOST, "127.0.0.1:8080")
-                    .body(Body::empty())
-                    .expect("literal loopback index request"),
-            )
-            .await
-            .expect("literal loopback index response");
-        assert_eq!(redirect.status(), StatusCode::TEMPORARY_REDIRECT);
-        assert_eq!(
-            redirect
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|value| value.to_str().ok()),
-            Some("http://localhost:8080/")
-        );
-        assert_no_store(&redirect);
-
-        let page = fixture
-            .app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/")
-                    .header(header::HOST, "localhost:8080")
-                    .body(Body::empty())
-                    .expect("owner bootstrap index request"),
-            )
-            .await
-            .expect("owner bootstrap index response");
-        assert_eq!(page.status(), StatusCode::OK);
-        assert_no_store(&page);
-        response_html_with_nonce(page, owner_bootstrap::OWNER_BOOTSTRAP_HTML).await;
-
-        let script = fixture
-            .app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/assets/owner_bootstrap.js")
-                    .body(Body::empty())
-                    .expect("owner bootstrap script request"),
-            )
-            .await
-            .expect("owner bootstrap script response");
-        assert_eq!(script.status(), StatusCode::OK);
-        assert_no_store(&script);
-        assert_eq!(
-            response_text(script).await,
-            owner_bootstrap::OWNER_BOOTSTRAP_JS
-        );
     }
 
     #[tokio::test]
@@ -3979,23 +3495,22 @@ mod tests {
         std::fs::create_dir(fixture.config_dir.join("owner"))
             .expect("create incomplete owner directory");
 
-        let page = fixture
+        let session = fixture
             .app
             .clone()
-            .oneshot(
+            .oneshot(request_from(
                 Request::builder()
-                    .uri("/")
+                    .uri("/api/v1/auth/session")
                     .header(header::HOST, "localhost:8080")
                     .body(Body::empty())
-                    .expect("locked index request"),
-            )
+                    .expect("locked session request"),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
             .await
-            .expect("locked index response");
-        assert_eq!(page.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert_no_store(&page);
-        let body = response_html_with_nonce(page, owner_bootstrap::OWNER_UNAVAILABLE_HTML).await;
-        assert!(!body.contains("node-snapshot"));
-        assert!(!body.contains(node_surface::NODE_APP_HTML));
+            .expect("locked session response");
+        assert_eq!(session.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_no_store(&session);
+        assert_eq!(response_json(session).await["code"], "owner_state_corrupt");
     }
 
     #[tokio::test]
@@ -4498,8 +4013,18 @@ mod tests {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let (adapter, _commands) = node_adapter_fixture(node_ui_manifest());
-        let fixture = owner_node_app_fixture(port, Some(adapter));
-        let app = fixture.app.clone();
+        let config_dir = unique_test_dir("owner-password-browser");
+        let config = ConfigManager::new_for_dir(config_dir.clone())?;
+        let service = Arc::new(OwnerSecurityService::open(&config, port, None, None)?);
+        let app = create_app_web_router_with_mutation_limiter(
+            Arc::new(AppController::new()),
+            WebUiAuth::disabled(),
+            Some(adapter),
+            Some(service),
+            None,
+            Arc::new(MutationRateLimiter::default()),
+            Some(config),
+        );
         let server = tokio::spawn(async move {
             axum::serve(
                 listener,
@@ -4513,10 +4038,10 @@ mod tests {
         let output = tokio::process::Command::new("node")
             .arg(script)
             .env("FUCKIPV6_E2E_URL", format!("http://localhost:{port}"))
-            .env("FUCKIPV6_E2E_BOOTSTRAP_CODE", fixture.code.as_str())
             .output()
             .await?;
         server.abort();
+        std::fs::remove_dir_all(config_dir)?;
 
         assert!(
             output.status.success(),
@@ -5565,7 +5090,7 @@ mod tests {
         assert!(local.contains("HttpOnly"));
         assert!(local.contains("SameSite=Strict"));
         assert!(local.contains("Path=/"));
-        assert!(local.contains("Max-Age=43200"));
+        assert!(!local.contains("Max-Age="));
         assert!(!local.contains("Secure"));
 
         let public = owner_session_cookie_header("fv1_public", OwnerBootstrapChannel::Public);

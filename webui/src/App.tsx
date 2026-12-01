@@ -594,11 +594,7 @@ function BottomNavigation({
   );
 }
 
-function AuthenticatedLoadingShell({
-  locale,
-}: {
-  locale: Locale;
-}): JSX.Element {
+function AuthenticatedLoadingShell({ locale }: { locale: Locale }): JSX.Element {
   const navigationLayout = useNavigationLayout();
   const [navigationDrawerOpen, setNavigationDrawerOpen] = useState(false);
   const closeNavigationDrawer = useCallback(
@@ -688,14 +684,6 @@ function AuthenticatedLoadingShell({
               aria-label={label(locale, "common.refresh")}
             >
               <RefreshCw className="spin" size={17} />
-            </button>
-            <button
-              className="icon-button"
-              type="button"
-              disabled
-              aria-label={label(locale, "owner_auth.session.logout")}
-            >
-              <LogOut size={17} />
             </button>
           </div>
         </header>
@@ -798,8 +786,7 @@ function FatalScreen({
 
 function LoginScreen({ locale, session }: { locale: Locale; session?: OwnerSession }): JSX.Element {
   const queryClient = useQueryClient();
-  const passwordless = session?.passwordless_login === true;
-  const unavailable = session?.password_configured === false && !passwordless;
+  const unavailable = session?.password_configured === false && !session.passwordless_login;
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState("");
@@ -827,7 +814,7 @@ function LoginScreen({ locale, session }: { locale: Locale; session?: OwnerSessi
             setPending(true);
             setFailure("");
             try {
-              const result = await loginWithPassword(passwordless ? undefined : password);
+              const result = await loginWithPassword(password);
               queryClient.setQueryData(SESSION_QUERY_KEY, result);
             } catch (error) {
               setFailure(label(locale, ownerPasswordErrorKey(error)));
@@ -837,16 +824,14 @@ function LoginScreen({ locale, session }: { locale: Locale; session?: OwnerSessi
               setPending(false);
             }
           }}>
-            {!passwordless && (
-              <label className="form-field">
-                <span>{label(locale, "owner_auth.password.label")}</span>
-                <input type="password" autoComplete="current-password" value={password}
-                  onChange={(event) => setPassword(event.target.value)} required autoFocus />
-              </label>
-            )}
-            <button className="primary-button auth-submit" type="submit" disabled={pending || (!passwordless && !password)}>
+            <label className="form-field">
+              <span>{label(locale, "owner_auth.password.label")}</span>
+              <input type="password" autoComplete="current-password" value={password}
+                onChange={(event) => setPassword(event.target.value)} required autoFocus />
+            </label>
+            <button className="primary-button auth-submit" type="submit" disabled={pending || !password}>
               <KeyRound size={16} />
-              {label(locale, passwordless ? "owner_auth.password.login_no_password" : "owner_auth.password.login")}
+              {label(locale, "owner_auth.password.login")}
             </button>
           </form>
         )}
@@ -1584,19 +1569,21 @@ function AppShell({
                 size={17}
               />
             </button>
-            <button
-              className="icon-button"
-              type="button"
-              disabled={logoutMutation.isPending}
-              onClick={() => logoutMutation.mutate()}
-              aria-label={label(locale, "owner_auth.session.logout")}
-            >
-              {logoutMutation.isPending ? (
-                <LoaderCircle className="spin" size={17} />
-              ) : (
-                <LogOut size={17} />
-              )}
-            </button>
+            {passwordConfigured && (
+              <button
+                className="icon-button"
+                type="button"
+                disabled={logoutMutation.isPending}
+                onClick={() => logoutMutation.mutate()}
+                aria-label={label(locale, "owner_auth.session.logout")}
+              >
+                {logoutMutation.isPending ? (
+                  <LoaderCircle className="spin" size={17} />
+                ) : (
+                  <LogOut size={17} />
+                )}
+              </button>
+            )}
 
           </div>
         </header>

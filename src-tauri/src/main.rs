@@ -2,10 +2,7 @@
 //!
 //! The node keeps its privileged runtime in `fuckipv6 --webview-shell`; this
 //! process only owns the native window and renders the same WebUI bundle the
-//! browser uses. Because WebKitGTK cannot run the owner's WebAuthn ceremony,
-//! the shell redeems the single-use bootstrap token the node writes into its
-//! runtime directory and keeps the resulting owner session cookie in this
-//! webview only.
+//! browser uses, including its local sign-in.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -15,12 +12,8 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use tauri::webview::cookie::Cookie;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-const DEFAULT_RUNTIME_DIR: &str = "/run/fuckipv6";
-const LEGACY_RUNTIME_DIR: &str = "/run/fuckipv6-gpui-root";
-const TOKEN_FILE: &str = "webview-shell.token";
 const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:8080/";
 const BACKEND_READY_TIMEOUT: Duration = Duration::from_secs(15);
 const BACKEND_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -153,71 +146,6 @@ fn start_backend(host: &str, port: u16) -> Result<Option<Child>, &'static str> {
     Err("client service unavailable")
 }
 
-fn token_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
-        if !dir.trim().is_empty() {
-            candidates.push(PathBuf::from(dir).join(TOKEN_FILE));
-        }
-    }
-    if let Ok(dir) = std::env::var("FUCKIPV6_RUNTIME_DIR") {
-        if !dir.trim().is_empty() {
-            candidates.push(PathBuf::from(dir).join(TOKEN_FILE));
-        }
-    }
-    candidates.push(PathBuf::from(DEFAULT_RUNTIME_DIR).join(TOKEN_FILE));
-    candidates.push(PathBuf::from(LEGACY_RUNTIME_DIR).join(TOKEN_FILE));
-    candidates
-}
-
-fn read_shell_tokens() -> Vec<String> {
-    let mut tokens = Vec::new();
-    for path in token_candidates() {
-        if let Ok(token) = std::fs::read_to_string(&path) {
-            let token = token.trim().to_string();
-            if !token.is_empty() && !tokens.contains(&token) {
-                tokens.push(token);
-            }
-        }
-    }
-    tokens
-}
-
-/// Minimal HTTP/1.1 POST: the shell only ever talks to the loopback node, so a
-/// full HTTP client would add a dependency without adding capability.
-fn redeem_session(host: &str, port: u16, token: &str) -> Result<String, String> {
-    let address = format!("{host}:{port}");
-    let mut stream = TcpStream::connect(&address).map_err(|error| error.to_string())?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .map_err(|error| error.to_string())?;
-    let body = format!("{{\"token\":\"{token}\"}}");
-    let request = format!(
-        "POST /api/auth/local-session HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|error| error.to_string())?;
-    let mut response = String::new();
-    stream
-        .read_to_string(&mut response)
-        .map_err(|error| error.to_string())?;
-    let status = response.lines().next().unwrap_or_default().to_string();
-    if !status.contains(" 200 ") {
-        return Err(status);
-    }
-    for line in response.lines() {
-        let lower = line.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("set-cookie:") {
-            let offset = line.len() - value.len();
-            return Ok(line[offset..].trim().to_string());
-        }
-    }
-    Err("missing Set-Cookie in local-session response".to_string())
-}
-
 fn run() -> Result<(), &'static str> {
     let url = std::env::var("FUCKIPV6_WEBUI_URL").unwrap_or_else(|_| DEFAULT_WEBUI_URL.to_string());
     let parsed = url
@@ -231,54 +159,15 @@ fn run() -> Result<(), &'static str> {
         .port_or_known_default()
         .ok_or("client service unavailable")?;
     let backend = start_backend(&host, port)?;
-    let origin = format!("{scheme}://{host}:{port}/", scheme = parsed.scheme());
 
     tauri::Builder::default()
         .manage(ShellBackend(Mutex::new(backend)))
         .setup(move |app| {
-            let window =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
-                    .title("fuckipv6")
-                    .inner_size(1440.0, 900.0)
-                    .min_inner_size(960.0, 640.0)
-                    .build()?;
-
-            let tokens = read_shell_tokens();
-            if tokens.is_empty() {
-                eprintln!(
-                    "[shell] no bootstrap token in {:?}; the owner gate will ask for a password",
-                    token_candidates()
-                );
-            } else {
-                // Stale tokens from earlier runs may still sit in another
-                // runtime directory: try each until the node accepts one.
-                for token in &tokens {
-                    match redeem_session(&host, port, token) {
-                        Ok(set_cookie) => match Cookie::parse(set_cookie) {
-                            Ok(mut cookie) => {
-                                cookie.set_domain(host.clone());
-                                match window.set_cookie(cookie) {
-                                    Ok(()) => {
-                                        eprintln!("[shell] local owner session established");
-                                        break;
-                                    }
-                                    Err(error) => {
-                                        eprintln!(
-                                            "[shell] could not install owner session: {error}"
-                                        )
-                                    }
-                                }
-                            }
-                            Err(error) => eprintln!("[shell] unparsable session cookie: {error}"),
-                        },
-                        Err(error) => eprintln!("[shell] token rejected: {error}"),
-                    }
-                }
-            }
-
-            window.navigate(origin.parse()?)?;
-            window.set_focus()?;
-            app.manage(());
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
+                .title("fuckipv6")
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(960.0, 640.0)
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())

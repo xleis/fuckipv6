@@ -1,7 +1,7 @@
 use super::audit::{AuditExportBundle, AuditLedgerHealth, OwnerSecurityAudit};
-use super::store::{
-    CommitOutcome, OwnerLoad, OwnerPersistence, OwnerStore, SessionChannel, StoredSession,
-};
+#[cfg(test)]
+use super::store::CommitOutcome;
+use super::store::{OwnerLoad, OwnerPersistence, OwnerStore, SessionChannel, StoredSession};
 use super::webauthn::OwnerWebauthn;
 use crate::config_manager::ConfigManager;
 use anyhow::{Context, Result};
@@ -14,11 +14,13 @@ use base64::Engine;
 #[cfg(test)]
 use fuckipv6_common::domain::PasskeyCredentialRef;
 use fuckipv6_common::domain::{AuditExportFilter, NodeId, PasskeyCredentialId, SessionRef};
+#[cfg(test)]
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(test)]
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use webauthn_rs::prelude::Url;
@@ -30,6 +32,7 @@ use webauthn_rs::prelude::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 const CEREMONY_TTL: Duration = Duration::from_secs(5 * 60);
 const OWNER_SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 const RECENT_AUTHENTICATION_TTL: Duration = Duration::from_secs(5 * 60);
@@ -53,6 +56,7 @@ impl OwnerBootstrapChannel {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum BootstrapPhase {
@@ -63,12 +67,14 @@ pub(crate) enum BootstrapPhase {
     Complete,
 }
 
+#[cfg(test)]
 impl BootstrapPhase {
     pub(crate) fn is_initialized(self) -> bool {
         self == Self::Complete
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Serialize)]
 pub(crate) struct BootstrapStatus {
     pub(crate) phase: BootstrapPhase,
@@ -143,6 +149,7 @@ impl AttemptState {
     }
 }
 
+#[cfg(test)]
 enum State {
     NoOwner,
     #[cfg(test)]
@@ -224,10 +231,13 @@ pub(crate) struct OwnerSecurityService {
     local_webauthn: OwnerWebauthn,
     public_webauthn: Option<OwnerWebauthn>,
     node_id: NodeId,
+    #[cfg(test)]
     display_name: String,
+    #[cfg(test)]
     state: Mutex<State>,
     #[cfg(test)]
     ceremonies: Mutex<OwnerCeremonies>,
+    #[cfg(test)]
     attempts: Mutex<AttemptState>,
     password_attempts: [Mutex<AttemptState>; 2],
 }
@@ -256,17 +266,51 @@ impl OwnerSecurityService {
         port: u16,
         public_origin: Option<&Url>,
     ) -> Result<(Self, Option<Zeroizing<String>>)> {
-        Self::from_config_with_public_origin_and_audit(config, port, public_origin, None)
+        let service = Self::new(config, port, public_origin, None)?;
+        let (state, bootstrap_code) = match service.persistence.load()? {
+            OwnerLoad::Uninitialized => {
+                let code = generate_secret()?;
+                service.persistence.provision_bootstrap_code(&code)?;
+                (State::NoOwner, Some(code))
+            }
+            OwnerLoad::Complete(store) => {
+                validate_owner_node(&store, &service.node_id)?;
+                (State::Complete, None)
+            }
+            OwnerLoad::Corrupt(reason) => anyhow::bail!("所有者安全状态损坏: {reason}"),
+        };
+        *service.state.lock().expect("owner state") = state;
+        Ok((service, bootstrap_code))
     }
 
-    pub(crate) fn from_config_with_public_origin_and_audit(
+    pub(crate) fn open(
         config: &ConfigManager,
         port: u16,
         public_origin: Option<&Url>,
         audit: Option<Arc<OwnerSecurityAudit>>,
-    ) -> Result<(Self, Option<Zeroizing<String>>)> {
+    ) -> Result<Self> {
+        let service = Self::new(config, port, public_origin, audit)?;
+        if matches!(service.persistence.load()?, OwnerLoad::Uninitialized) {
+            let display_name = config.node_display_name()?.unwrap_or_else(|| "本机所有者".into());
+            let store = OwnerStore::without_password(service.node_id.clone(), display_name)?;
+            service.persistence.commit_owner(&store, None)?;
+        }
+        service.load_complete()?;
+        if let Err(error) = service.persistence.consume_bootstrap_code() {
+            tracing::warn!(%error, "无法清理旧的初始化码验证器");
+        }
+        Ok(service)
+    }
+
+    fn new(
+        config: &ConfigManager,
+        port: u16,
+        public_origin: Option<&Url>,
+        audit: Option<Arc<OwnerSecurityAudit>>,
+    ) -> Result<Self> {
         let identity = config.load_node_identity()?;
         let node_id = NodeId::from_public_key(&identity.public_key_bytes());
+        #[cfg(test)]
         let display_name = config
             .node_display_name()?
             .unwrap_or_else(|| "本机所有者".to_string());
@@ -278,46 +322,24 @@ impl OwnerSecurityService {
                 node_id.clone(),
             )?),
         };
-        let (state, bootstrap_code) = match persistence.load()? {
-            OwnerLoad::Uninitialized => {
-                let code = generate_secret()?;
-                persistence
-                    .provision_bootstrap_code(&code)
-                    .context("无法生成本地所有者初始化上下文")?;
-                (State::NoOwner, Some(code))
-            }
-            OwnerLoad::Complete(store) => {
-                validate_owner_node(&store, &node_id)?;
-                persistence
-                    .consume_bootstrap_code()
-                    .context("无法清理已完成的初始化码验证器")?;
-                (State::Complete, None)
-            }
-            OwnerLoad::Corrupt(reason) => {
-                anyhow::bail!("所有者安全状态损坏，拒绝重新初始化: {reason}")
-            }
-        };
         let local_webauthn = OwnerWebauthn::new(port)?;
         let public_webauthn = public_origin.map(OwnerWebauthn::public).transpose()?;
-        Ok((
-            Self {
-                persistence,
-                audit,
-                local_webauthn,
-                public_webauthn,
-                node_id,
-                display_name,
-                state: Mutex::new(state),
-                #[cfg(test)]
-                ceremonies: Mutex::new(OwnerCeremonies::default()),
-                attempts: Mutex::new(AttemptState {
-                    failures: 0,
-                    blocked_until: None,
-                }),
-                password_attempts: [const { Mutex::new(AttemptState::new()) }; 2],
-            },
-            bootstrap_code,
-        ))
+        Ok(Self {
+            persistence,
+            audit,
+            local_webauthn,
+            public_webauthn,
+            node_id,
+            #[cfg(test)]
+            display_name,
+            #[cfg(test)]
+            state: Mutex::new(State::NoOwner),
+            #[cfg(test)]
+            ceremonies: Mutex::new(OwnerCeremonies::default()),
+            #[cfg(test)]
+            attempts: Mutex::new(AttemptState::new()),
+            password_attempts: [const { Mutex::new(AttemptState::new()) }; 2],
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -375,6 +397,7 @@ impl OwnerSecurityService {
         self.audit.active_path()
     }
 
+    #[cfg(test)]
     pub(crate) fn status(&self) -> ServiceResult<BootstrapStatus> {
         self.status_for(OwnerBootstrapChannel::Local)
     }
@@ -383,6 +406,7 @@ impl OwnerSecurityService {
         Ok(self.webauthn_for(channel)?.origin())
     }
 
+    #[cfg(test)]
     pub(crate) fn status_for(
         &self,
         channel: OwnerBootstrapChannel,
@@ -444,38 +468,6 @@ impl OwnerSecurityService {
         }
         self.check_bootstrap_code_locked(code)?;
         Ok(())
-    }
-
-    pub(crate) fn begin_passwordless_setup(
-        &self,
-        channel: OwnerBootstrapChannel,
-        code: &str,
-    ) -> ServiceResult<String> {
-        if self.status_for(channel)?.initialized {
-            return Err(OwnerSecurityError::AlreadyInitialized);
-        }
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| OwnerSecurityError::CorruptState)?;
-        expire_ceremony(&mut state, Instant::now());
-        if matches!(*state, State::Complete) {
-            return Err(OwnerSecurityError::AlreadyInitialized);
-        }
-        self.check_bootstrap_code_locked(code)?;
-        let candidate = OwnerStore::without_password(
-            self.node_id.clone(),
-            self.display_name.clone(),
-            unix_time_ms()?,
-        )?;
-        let recovery_code = generate_secret()?;
-        *state = State::AwaitingRecoveryConfirmation {
-            candidate,
-            recovery_verifier: secret_verifier(&recovery_code),
-            channel,
-            started_at: Instant::now(),
-        };
-        Ok(recovery_code.to_string())
     }
 
     #[cfg(test)]
@@ -600,6 +592,7 @@ impl OwnerSecurityService {
             .map(|_| ())
     }
 
+    #[cfg(test)]
     pub(crate) fn confirm_recovery_for(
         &self,
         channel: OwnerBootstrapChannel,
@@ -688,23 +681,6 @@ impl OwnerSecurityService {
             started_at: Instant::now(),
         });
         Ok(challenge)
-    }
-
-    /// Issues an owner session for the explicitly trusted local desktop shell.
-    ///
-    /// The caller must already have proven control of the node runtime
-    /// directory (the single-use token the node writes there for
-    /// `--webview-shell`). This session is bound to the local channel.
-    pub(crate) fn issue_local_shell_session(&self) -> ServiceResult<IssuedOwnerSession> {
-        self.load_complete()?;
-        let (token, stored) =
-            self.new_password_session(OwnerBootstrapChannel::Local, unix_time_ms()?, None)?;
-        let session = authenticated_session(stored.clone());
-        self.persistence.update(|store| {
-            store.prune_expired_sessions(stored.created_at_unix_ms);
-            store.insert_session(stored)
-        })?;
-        Ok(IssuedOwnerSession { token, session })
     }
 
     pub(crate) fn password_configured(&self) -> ServiceResult<bool> {
@@ -1277,6 +1253,7 @@ impl OwnerSecurityService {
         }
     }
 
+    #[cfg(test)]
     fn check_bootstrap_code_locked(&self, code: &str) -> ServiceResult<()> {
         let now = Instant::now();
         {
@@ -1474,6 +1451,7 @@ fn validate_owner_node(store: &OwnerStore, expected: &NodeId) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn phase_of(state: &State) -> BootstrapPhase {
     match state {
         State::NoOwner => BootstrapPhase::NoOwner,
@@ -1484,6 +1462,7 @@ fn phase_of(state: &State) -> BootstrapPhase {
     }
 }
 
+#[cfg(test)]
 fn expire_ceremony(state: &mut State, now: Instant) {
     let started_at = match &*state {
         #[cfg(test)]
@@ -1724,17 +1703,14 @@ mod tests {
 
     #[test]
     fn owner_passwordless_initialization_and_password_lifecycle() -> Result<()> {
-        let (mut service, code, dir) = service("password-lifecycle")?;
+        let (_, _, dir) = service("password-lifecycle")?;
+        let config = ConfigManager::new_for_dir(dir.clone())?;
         let local = OwnerBootstrapChannel::Local;
         let public = OwnerBootstrapChannel::Public;
-        service.public_webauthn = Some(OwnerWebauthn::public(&Url::parse(
-            "https://node.example.com",
-        )?)?);
-        let recovery_code = service.begin_passwordless_setup(local, &code)?;
-        assert!(service
-            .confirm_recovery_for(local, true, Some("incorrect"))
-            .is_err());
-        service.confirm_recovery_for(local, true, Some(&recovery_code))?;
+        let public_origin = Url::parse("https://node.example.com")?;
+        let service = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
+        assert!(!service.persistence.bootstrap_verifier_path().exists());
+        assert!(!dir.join("owner/recovery.verifier").exists());
         assert!(!service.password_configured()?);
         assert!(service.load_complete()?.passkeys.is_empty());
         assert!(matches!(
@@ -1742,11 +1718,7 @@ mod tests {
             Err(OwnerSecurityError::PublicPasswordRequired)
         ));
         let local_session = service.authenticate_with_password(local, None, None)?;
-        assert!(service
-            .issue_local_shell_session()?
-            .session
-            .credential_id
-            .is_none());
+        assert!(local_session.session.credential_id.is_none());
 
         let initial_password = "first testing password";
         let changed_password = "second testing password";
@@ -1797,7 +1769,9 @@ mod tests {
         assert!(service
             .authenticate_with_password(public, Some(initial_password), None)
             .is_err());
-        assert!(reopen_service(&dir)?.password_configured()?);
+        let reopened = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
+        assert!(reopened.password_configured()?);
+        assert!(reopened.authenticate_session(local, &changed.token).is_ok());
         service.set_password(local, &changed.token, Some(changed_password), None)?;
         assert!(service
             .authenticate_with_password(local, None, None)

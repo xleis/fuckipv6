@@ -214,7 +214,7 @@ fuckipv6 leave home
 
 ## 运行 WebUI
 
-只有无桌面节点会启动 WebUI；桌面节点必须使用 GPUI。headless WebUI 默认只在本机回环地址监听。完成所有者初始化后，回环请求与公网请求都要求有效的节点所有者会话，不存在匿名回环捷径。WebUI 地址：
+Tauri 桌面客户端和无头 WebUI 都默认通过本机回环访问。首次启动直接进入主界面，不需要初始化码或恢复码。密码默认不设置，可在「设置 → 所有者与安全」中启用；公网登录必须先设置密码。WebUI 地址：
 
 ```text
 http://127.0.0.1:8080
@@ -254,9 +254,9 @@ export FUCKIPV6_WEBUI_JWT_SECRET='使用足够长的随机签名密钥'
 - 证书/私钥应只允许 `root` 或专用服务用户读取，例如 `root:root`、目录 `0700`、文件 `0600`；运行用户必须保留可读权限；
 - 直接 TLS 与 `FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS` 互斥；直接 TLS 会拒绝 `Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto` 和 `X-Real-IP`；
 - 证书续期失败或新证书不匹配时，下次启动会失败关闭，不会回退到 HTTP；
-- 未配置密码时，非回环直接 TLS 只开放一次性所有者认领页与认领 API，普通管理 API 返回 HTTP 401。需要完成初始化后的远程管理时必须配置密码或等价的正式所有者会话。
+- 启用直接 TLS 之前，先使用同一个配置目录在本机启动 WebUI 并设置所有者密码。未设置所有者密码时，公网不会签发所有者会话。
 
-非回环监听必须显式设置 `FUCKIPV6_WEBUI_ALLOW_REMOTE=1`。除一次性直接 TLS 所有者认领外，还必须配置非空密码；否则节点拒绝启动。
+非回环监听必须显式设置 `FUCKIPV6_WEBUI_ALLOW_REMOTE=1`。上面的环境变量为旧 API 配置认证，不代替 WebUI 的所有者密码。
 
 ### 受信反向代理
 
@@ -274,17 +274,13 @@ export FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 - POST 必须带与配置 origin 完全匹配的 `Origin`；来源不明的跨站请求失败关闭；
 - 不接受 HTTP 降级；代理到 WebUI 的链路只能位于受信回环或受控管理网。
 
-### 所有者认领与安全响应头
+### 会话与安全响应头
 
-- 一次性初始化码只能放在 JSON 请求体中，禁止放入 URL、query、Referer 或日志；成功后公网认领入口永久返回 `410 Gone`；
-- 所有者初始化请求的最终 HTTP 状态写入配置目录下的 `owner-security-audit.jsonl`。文件权限为 `0600`，仅记录通道、来源 IP、方法、路径、状态和固定 outcome，不记录请求体、请求头、初始化码、恢复码或 Passkey；审计写入失败时控制面失败关闭；
+- 所有者认证请求的最终 HTTP 状态写入配置目录下的安全审计，不记录密码、请求体或请求头；
 - 已验证的 HTTPS 边界返回 `Strict-Transport-Security: max-age=31536000; includeSubDomains`；本机 HTTP 或未通过来源校验的请求不会误发 HSTS；
-- 生产 node surface 使用每次响应随机生成的 CSP nonce；脚本仅允许同源与对应 nonce，样式仅允许同源、对应 nonce 和运行时 `style` 属性；同时返回 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 与同源隔离响应头；
-- 旧的内嵌主界面仅作为迁移兼容路径，使用较宽松的 CSP；正式部署必须走 manifest 驱动 node surface，安全验收不以旧兼容页为准。
+- 主界面的 CSP 只允许同源脚本和样式表，并允许组件使用运行时 `style` 属性；同时返回 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 与同源隔离响应头。
 
 本地 IPC 默认监听 `127.0.0.1:6668`，可用 `FUCKIPV6_IPC_ADDR=[::1]:6668` 选择 IPv6 回环。由于 IPC 尚无认证握手，`FUCKIPV6_IPC_ALLOW_REMOTE=1` 只表示显式确认危险意图，非回环地址仍会拒绝启动；远程操作请使用 SSH 隧道。
-
-当前 WebUI 是功能较完整的无头界面，也是唯一使用应用内所有权认证与 Passkey 的产品表面。GPUI 已实现真实原生外壳、11 页真实快照投影和 manifest 动作接线，并消费同一命令和状态契约；GPUI 不启动 WebUI，也不包含应用内登录/Passkey/恢复入口，而是信任操作系统登录会话。完整交互、IME/无障碍、跨平台实机与自动对等测试仍未完成。
 
 ---
 

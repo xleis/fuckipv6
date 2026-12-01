@@ -2,9 +2,10 @@ use anyhow::{Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use fs2::FileExt;
+#[cfg(test)]
+use fuckipv6_common::domain::SecretRef;
 use fuckipv6_common::domain::{
-    NodeId, NodeOwner, PasskeyCredentialId, PasskeyCredentialRef, RecoveryState, SecretRef,
-    SessionRef,
+    NodeId, NodeOwner, PasskeyCredentialId, PasskeyCredentialRef, RecoveryState, SessionRef,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -88,7 +89,6 @@ impl OwnerStore {
     pub(crate) fn without_password(
         node_id: NodeId,
         display_name: String,
-        created_at_unix_ms: u64,
     ) -> Result<Self> {
         let store = Self {
             schema_version: OWNER_SCHEMA_VERSION,
@@ -96,11 +96,7 @@ impl OwnerStore {
                 node_id,
                 display_name,
                 passkeys: Vec::new(),
-                recovery: RecoveryState::Configured {
-                    secret_ref: SecretRef::parse(RECOVERY_SECRET_REF)
-                        .context("恢复凭据引用无效")?,
-                    configured_at_unix_ms: created_at_unix_ms,
-                },
+                recovery: RecoveryState::NotConfigured,
                 sessions: Vec::new(),
             },
             passkeys: Vec::new(),
@@ -214,6 +210,7 @@ impl OwnerStore {
         }
 
         match &self.owner.recovery {
+            RecoveryState::NotConfigured => {}
             RecoveryState::Configured { secret_ref, .. }
                 if secret_ref.as_str() == RECOVERY_SECRET_REF => {}
             _ => anyhow::bail!("owner recovery verifier reference is invalid"),
@@ -483,6 +480,7 @@ impl OwnerPersistence {
     /// Provision the one-time bootstrap code without ever persisting the code
     /// itself. Only its fixed-size digest is written to the protected config
     /// directory; the caller must display the plaintext once on the terminal.
+    #[cfg(test)]
     pub(crate) fn provision_bootstrap_code(&self, code: &str) -> Result<()> {
         if code.len() < 20 {
             anyhow::bail!("初始化码长度不足");
@@ -493,6 +491,7 @@ impl OwnerPersistence {
             .with_context(|| format!("无法写入本地初始化码验证器: {}", path.display()))
     }
 
+    #[cfg(test)]
     pub(crate) fn verify_bootstrap_code(&self, code: &str) -> Result<bool> {
         let path = self.bootstrap_verifier_path();
         let metadata = match std::fs::symlink_metadata(&path) {
@@ -541,19 +540,10 @@ impl OwnerPersistence {
             }
             Err(error) => return Err(error).context("无法检查所有者记录"),
         };
-        let verifier_file = match std::fs::symlink_metadata(&verifier_path) {
-            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => metadata,
-            Ok(_) => return Ok(OwnerLoad::Corrupt("recovery_verifier_invalid")),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(OwnerLoad::Corrupt("recovery_verifier_missing"))
-            }
-            Err(error) => return Err(error).context("无法检查恢复码验证器"),
-        };
-        if owner_file.len() == 0 || verifier_file.len() == 0 {
+        if owner_file.len() == 0 {
             return Ok(OwnerLoad::Corrupt("owner_record_empty"));
         }
         secure_file(&owner_path)?;
-        secure_file(&verifier_path)?;
 
         let content = match std::fs::read(&owner_path) {
             Ok(content) => content,
@@ -566,17 +556,37 @@ impl OwnerPersistence {
         if store.validate().is_err() {
             return Ok(OwnerLoad::Corrupt("owner_record_invalid"));
         }
-        match std::fs::read_to_string(&verifier_path) {
-            Ok(value) if !value.trim().is_empty() => {}
-            _ => return Ok(OwnerLoad::Corrupt("recovery_verifier_invalid")),
+        if store.owner.recovery.secret_ref().is_some() {
+            match std::fs::symlink_metadata(&verifier_path) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Ok(OwnerLoad::Corrupt("recovery_verifier_invalid")),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(OwnerLoad::Corrupt("recovery_verifier_missing"));
+                }
+                Err(error) => return Err(error).context("无法检查恢复码验证器"),
+            }
+            secure_file(&verifier_path)?;
+            match std::fs::read_to_string(&verifier_path) {
+                Ok(value) if !value.trim().is_empty() => {}
+                _ => return Ok(OwnerLoad::Corrupt("recovery_verifier_invalid")),
+            }
         }
         Ok(OwnerLoad::Complete(store))
     }
 
+    #[cfg(test)]
     pub(crate) fn commit(
         &self,
         store: &OwnerStore,
         recovery_verifier: &[u8; 32],
+    ) -> Result<CommitOutcome> {
+        self.commit_owner(store, Some(recovery_verifier))
+    }
+
+    pub(crate) fn commit_owner(
+        &self,
+        store: &OwnerStore,
+        recovery_verifier: Option<&[u8; 32]>,
     ) -> Result<CommitOutcome> {
         store.validate()?;
         let lock_path = self.config_dir.join(INIT_LOCK_FILE);
@@ -778,7 +788,7 @@ impl OwnerPersistence {
     fn commit_locked(
         &self,
         store: &OwnerStore,
-        recovery_verifier: &[u8; 32],
+        recovery_verifier: Option<&[u8; 32]>,
     ) -> Result<CommitOutcome> {
         let owner_dir = self.config_dir.join(OWNER_DIR);
         match std::fs::symlink_metadata(&owner_dir) {
@@ -804,10 +814,12 @@ impl OwnerPersistence {
             secure_directory(&staging)?;
             let owner_json = serde_json::to_vec_pretty(store).context("无法序列化所有者记录")?;
             write_private_file(&staging.join(OWNER_FILE), &owner_json)?;
-            write_private_file(
-                &staging.join(RECOVERY_VERIFIER_FILE),
-                URL_SAFE_NO_PAD.encode(recovery_verifier).as_bytes(),
-            )?;
+            if let Some(verifier) = recovery_verifier {
+                write_private_file(
+                    &staging.join(RECOVERY_VERIFIER_FILE),
+                    URL_SAFE_NO_PAD.encode(verifier).as_bytes(),
+                )?;
+            }
             sync_directory(&staging)?;
             std::fs::rename(&staging, &owner_dir).context("无法原子提交所有者记录")?;
             sync_directory(&self.config_dir)?;
@@ -822,6 +834,7 @@ impl OwnerPersistence {
     }
 }
 
+#[cfg(test)]
 fn bootstrap_verifier(code: &str) -> [u8; 32] {
     Sha256::digest(code.as_bytes()).into()
 }

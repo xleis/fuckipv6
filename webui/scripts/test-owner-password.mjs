@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
 const url = process.env.FUCKIPV6_E2E_URL;
-const code = process.env.FUCKIPV6_E2E_BOOTSTRAP_CODE;
-assert(url && code);
+assert(url);
 
 const browser = await chromium.launch();
 try {
@@ -16,20 +15,11 @@ try {
     }
   });
   page.on("pageerror", (error) => console.error(error.message));
-  await page.goto(url);
-  await page.locator("#bootstrap-code").fill(code);
-  await page.locator("#start-owner-setup").click();
-  await page.locator("#recovery-code").waitFor({ state: "visible" });
-  assert((await page.locator("#recovery-code").textContent()).trim());
-  await page.locator("#recovery-saved").check();
-  await page.locator("#confirm-recovery").click();
-
   const status = async () => (await context.request.get(`${url}/api/v1/auth/session`)).json();
-  const withoutPassword = page.getByRole("button", { name: "Continue without a password" });
   const loginResponse = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/v1/auth/password/login",
   );
-  await withoutPassword.click();
+  await page.goto(url);
   assert.equal((await loginResponse).status(), 200);
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   const oldCookie = (await context.cookies()).find((cookie) => cookie.httpOnly);
@@ -81,7 +71,6 @@ try {
   await form.getByText("Password cleared. Local sign-in no longer requires a password.").waitFor();
   assert.equal((await status()).password_configured, false);
   await signOut();
-  await withoutPassword.click();
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   assert.equal((await status()).authenticated, true);
 } finally {

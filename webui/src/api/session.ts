@@ -31,6 +31,7 @@ export async function loadOwnerSession(): Promise<OwnerSession> {
   const { response, payload } = await requestJson<OwnerSession>("/api/v1/auth/session");
   if (!response.ok) throw new Error(`Unable to read owner session (HTTP ${response.status})`);
   if (!payload || typeof payload.authenticated !== "boolean") throw new Error("Owner session response is invalid");
+  if (!payload.authenticated && payload.passwordless_login) return loginWithPassword();
   return payload;
 }
 

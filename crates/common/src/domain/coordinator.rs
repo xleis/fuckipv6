@@ -660,8 +660,8 @@ impl CoordinatorElectionProposal {
 
     /// Validate the proposal against the active administrator-signed candidate
     /// group and current health evidence. A new election is allowed only after
-    /// the current lease is no longer writable, and the old Leader is excluded
-    /// from preferred-candidate selection at that point.
+    /// the current lease is no longer writable. Multi-candidate groups exclude
+    /// the old Leader when selecting its replacement.
     pub fn validate_for_election(
         &self,
         network: &NetworkRecord,
@@ -2631,15 +2631,18 @@ pub struct CoordinatorRecoveryResponse {
 }
 
 impl CoordinatorCandidateStatus {
-    /// Deterministic preferred candidate after the current lease expires. The
-    /// previous Leader is excluded so a stale process cannot immediately win a
-    /// new term without the rest of the group first observing the failure.
+    /// A single configured candidate can seek a new term after expiry. In a
+    /// multi-candidate group the previous Leader must still yield to its peers.
     pub fn preferred_election_candidate(&self) -> Option<&CoordinatorCandidateStatusEntry> {
         let previous_leader = self.latest_term.as_ref().map(|term| &term.leader);
+        let single_candidate = self
+            .config
+            .as_ref()
+            .is_some_and(|config| config.candidates.len() == 1);
         self.candidates
             .iter()
             .filter(|candidate| candidate.eligible_for_election)
-            .filter(|candidate| previous_leader != Some(&candidate.node_id))
+            .filter(|candidate| single_candidate || previous_leader != Some(&candidate.node_id))
             .min_by(|left, right| {
                 left.priority
                     .cmp(&right.priority)
@@ -4788,7 +4791,7 @@ mod tests {
             leader: candidate_one.clone(),
             candidate_group: vec![candidate_one.clone()],
             candidate_config_revision: 1,
-            majority_proof: vec![candidate_one],
+            majority_proof: vec![candidate_one.clone()],
             majority_votes: vec![vote],
             authority: CoordinatorAuthority::Full,
             phase: CoordinatorPhase::Stable,
@@ -4799,7 +4802,7 @@ mod tests {
         let status = CoordinatorCandidateStatus::assess(
             &fixture.network,
             Some(&config),
-            &[declaration],
+            std::slice::from_ref(&declaration),
             Some(&latest_term),
             3_000,
         )
@@ -4807,7 +4810,38 @@ mod tests {
         assert_eq!(status.emergency, CoordinatorEmergencyState::None);
         assert!(status.candidates[0].eligible_for_election);
         assert_eq!(status.current_leader, None);
-        assert_eq!(status.latest_term, Some(latest_term));
+        assert_eq!(status.latest_term.as_ref(), Some(&latest_term));
+        let proposal = CoordinatorElectionProposal::signed(
+            fixture.network.network_id.clone(),
+            config.revision,
+            latest_term.term + 1,
+            vec![candidate_one],
+            3_000,
+            8_000,
+            &fixture.candidate_one,
+        )
+        .unwrap();
+        proposal
+            .validate_for_candidate_status(&status, 3_000)
+            .unwrap();
+        proposal
+            .validate_for_election(
+                &fixture.network,
+                &config,
+                &[declaration],
+                Some(&latest_term),
+                3_000,
+            )
+            .unwrap();
+        let unavailable = CoordinatorCandidateStatus::assess(
+            &fixture.network,
+            Some(&config),
+            &[],
+            Some(&latest_term),
+            3_000,
+        )
+        .unwrap();
+        assert!(unavailable.preferred_election_candidate().is_none());
     }
 
     #[test]

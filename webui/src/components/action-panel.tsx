@@ -1855,6 +1855,29 @@ function InvitationPreviewCard({
   onBackToEdit(): void;
   onConfirm(values: ActionValues): void;
 }) {
+  if (preview.state !== "active") {
+    return (
+      <section
+        className="network-profile-result join-preview-result"
+        data-testid="invitation-preview"
+        aria-live="polite"
+      >
+        <div className="network-profile-result-heading">
+          <strong>{preview.network_name}</strong>
+        </div>
+        <div className="inline-notice danger">
+          <ShieldAlert size={15} />
+          <span>{label(locale, `invitation.error.${preview.state}`)}</span>
+        </div>
+        <div className="recovery-actions">
+          <button className="secondary-button" type="button" onClick={onBackToEdit}>
+            {label(locale, "invitations.replace_link")}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   const exitMode = normalizeExitContributionMode(
     preview.terms.exit_contribution_mode,
     preview.terms.exit_contribution,
@@ -1862,7 +1885,6 @@ function InvitationPreviewCard({
   const exitRequired = exitMode === "required_on_join";
   const previewAcceptable =
     preview.can_accept &&
-    preview.state === "active" &&
     preview.remaining_uses > 0 &&
     preview.expires_at_unix_ms > previewLoadedAtUnixMs &&
     !preview.creates_permanent_membership &&

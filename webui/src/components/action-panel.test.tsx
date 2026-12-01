@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18nCatalog from "../../../crates/common/assets/i18n.json";
 import manifestFixture from "../../../contracts/typescript/fixtures/node-manifest.json";
 import productFixture from "../../../contracts/typescript/fixtures/product-visual-snapshot.json";
 import type {
@@ -2329,7 +2330,7 @@ describe("action panel private invitation workflows", () => {
       preview: {
         ...invitationPreview,
         state: "expired",
-        denial_key: "invitations.state.expired",
+        denial_key: "invitation.error.expired",
       },
     },
     {
@@ -2337,7 +2338,7 @@ describe("action panel private invitation workflows", () => {
       preview: {
         ...invitationPreview,
         state: "revoked",
-        denial_key: "invitations.state.revoked",
+        denial_key: "invitation.error.revoked",
       },
     },
     {
@@ -2346,7 +2347,7 @@ describe("action panel private invitation workflows", () => {
         ...invitationPreview,
         state: "exhausted",
         remaining_uses: 0,
-        denial_key: "invitations.state.exhausted",
+        denial_key: "invitation.error.exhausted",
       },
     },
     {
@@ -2403,6 +2404,21 @@ describe("action panel private invitation workflows", () => {
         }),
       );
       const preview = await screen.findByTestId("invitation-preview");
+      if (rejectedPreview.state !== "active") {
+        const key = `invitation.error.${rejectedPreview.state}` as const;
+        expect(i18nCatalog.messages["zh-CN"][key]).toBeTruthy();
+        expect(i18nCatalog.messages.en[key]).toBeTruthy();
+        expect(preview).toHaveTextContent(`translated:${key}`);
+        expect(within(preview).queryByRole("checkbox")).not.toBeInTheDocument();
+        await user.click(
+          within(preview).getByRole("button", { name: "translated:invitations.replace_link" }),
+        );
+        expect(screen.queryByTestId("invitation-preview")).not.toBeInTheDocument();
+        expect(screen.getByDisplayValue(String(invitationLink))).toBeInTheDocument();
+        expect(onSubmit).toHaveBeenCalledOnce();
+        now.mockRestore();
+        return;
+      }
       expect(preview).toHaveTextContent("translated:invitations.cannot_accept");
       expect(
         within(preview).getByRole("checkbox", {

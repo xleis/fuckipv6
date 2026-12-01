@@ -329,6 +329,8 @@ async fn probe_https_host(host: &str) -> Result<RecoveryProbeObservation, Recove
     let client = reqwest::Client::builder()
         .no_proxy()
         .https_only(true)
+        // Check HTTPS reachability without requiring HTTP/2 interoperability.
+        .http1_only()
         .resolve(host, address)
         .timeout(PROBE_STAGE_TIMEOUT)
         .build()

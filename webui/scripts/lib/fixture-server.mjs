@@ -37,6 +37,7 @@ export async function startFixtureServer({ manifest, fixture, distRoot, sharedAs
   const webuiCss = await readFile(join(sharedAssets, "webui.css"));
   const i18nJs = await readFile(join(sharedAssets, "i18n.js"));
   const sockets = new Set();
+  let languagePreference = fixture.language_preference;
 
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -57,10 +58,26 @@ export async function startFixtureServer({ manifest, fixture, distRoot, sharedAs
         fileResponse(response, i18nJs, "text/javascript; charset=utf-8");
         return;
       case "/api/v1/auth/session":
-        jsonResponse(response, { authenticated: true });
+        jsonResponse(response, { authenticated: true, password_configured: false, passwordless_login: true });
         return;
       case "/api/v1/settings/language":
-        jsonResponse(response, { preference: fixture.language_preference });
+        if (request.method === "PUT") {
+          request.setEncoding("utf8");
+          let body = "";
+          request.on("data", (chunk) => { body += chunk; });
+          request.on("end", () => {
+            try {
+              const { preference } = JSON.parse(body);
+              if (!["en", "zh-CN", "system"].includes(preference)) throw new Error("invalid preference");
+              languagePreference = preference;
+              jsonResponse(response, { preference });
+            } catch {
+              jsonResponse(response, { error: "invalid fixture language JSON" }, 400);
+            }
+          });
+        } else {
+          jsonResponse(response, { preference: languagePreference });
+        }
         return;
       case "/api/v1/manifest":
         jsonResponse(response, {

@@ -606,7 +606,7 @@ async function main() {
       })()`,
     );
 
-    const expectedModules = ["Overview", "Nodes", "Networks", "Activity", "Settings"];
+    const expectedModules = ["Overview", "Networks", "Activity", "Management", "Settings"];
     if (JSON.stringify(semantics.modules) !== JSON.stringify(expectedModules)) {
       throw new Error(`unexpected module order: ${JSON.stringify(semantics.modules)}`);
     }
@@ -648,7 +648,7 @@ async function main() {
       }
     }
 
-    await selectModulePage(cdp, "Nodes", "Node runtime");
+    await selectModulePage(cdp, "Management", "Node runtime");
     await waitForExpression(
       cdp,
       `Boolean(document.querySelector(".page-command-primary"))`,
@@ -764,7 +764,7 @@ async function main() {
       `!document.querySelector(".action-workspace")`,
       "action workspace close",
     );
-    await selectModulePage(cdp, "Networks", "Topology");
+    await selectModulePage(cdp, "Management", "Topology");
     await waitForExpression(
       cdp,
       `Boolean(document.querySelector(".topology-page .topology-canvas"))`,

@@ -83,6 +83,13 @@ describe("page state matrix", () => {
     );
   });
 
+  it("keeps recovery and settings available after node failure when control is available", () => {
+    expect(interactionBlockReason({ controlHealth: "available", nodePhase: "failed" })).toBeNull();
+    expect(interactionBlockReason({ controlHealth: "unavailable", nodePhase: "failed" })).toBe("control_unavailable");
+    expect(interactionBlockReason({ nodePhase: "failed", stale: true })).toBe("stale");
+    expect(interactionBlockReason({ degraded: true, controlHealth: "unavailable" })).toBe("control_unavailable");
+  });
+
   it("treats maintenance and unsupported capabilities as explicit blockers", () => {
     expect(primaryPageState({ maintenance: true }).kind).toBe("maintenance");
     expect(primaryPageState({ unsupported: true }).kind).toBe("unsupported");

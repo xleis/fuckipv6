@@ -1,0 +1,7 @@
+[
+  { "id": "overview", "label_key": "nav.overview", "default_page_id": "overview", "page_ids": ["overview"] },
+  { "id": "networks", "label_key": "nav.networks", "default_page_id": "networks", "page_ids": ["networks", "peers"] },
+  { "id": "activity", "label_key": "nav.activity", "default_page_id": "activity", "page_ids": ["activity", "files", "traffic"] },
+  { "id": "management", "label_key": "nav.management", "default_page_id": "network_management", "page_ids": ["network_management", "topology", "node_runtime", "routing", "exit_node", "relay", "logs"] },
+  { "id": "settings", "label_key": "nav.settings", "default_page_id": "settings", "page_ids": ["settings", "configuration", "identity"] }
+]

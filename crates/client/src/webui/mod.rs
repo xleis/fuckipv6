@@ -228,6 +228,11 @@ fn create_app_web_router_with_mutation_limiter(
         .route("/assets/i18n.js", get(handle_i18n_js))
         .route("/assets/app.js", get(handle_node_app_js))
         .route("/assets/app.css", get(handle_node_app_css))
+        .route("/assets/snapshot-worker.js", get(handle_snapshot_worker_js))
+        .route(
+            "/assets/topology-layout-worker.js",
+            get(handle_topology_worker_js),
+        )
         .route("/api/auth/login", post(handle_login))
         .merge(protected);
     if let Some(owner_routes) = owner_routes {
@@ -837,6 +842,26 @@ async fn handle_node_app_js() -> impl IntoResponse {
             (header::CACHE_CONTROL, "no-store"),
         ],
         node_surface::NODE_APP_JS,
+    )
+}
+
+async fn handle_snapshot_worker_js() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        node_surface::NODE_SNAPSHOT_WORKER_JS,
+    )
+}
+
+async fn handle_topology_worker_js() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        node_surface::NODE_TOPOLOGY_WORKER_JS,
     )
 }
 
@@ -3536,24 +3561,38 @@ mod tests {
         let body = response_text(response).await;
         assert_eq!(body, node_surface::NODE_APP_HTML);
 
-        let response = node_app
-            .oneshot(
-                Request::builder()
-                    .uri("/assets/app.js")
-                    .body(Body::empty())
-                    .expect("node application script request"),
-            )
-            .await
-            .expect("node application script response");
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok()),
-            Some("text/javascript; charset=utf-8")
-        );
-        assert_eq!(response_text(response).await, node_surface::NODE_APP_JS);
+        for (uri, expected) in [
+            ("/assets/app.js", node_surface::NODE_APP_JS),
+            (
+                "/assets/snapshot-worker.js",
+                node_surface::NODE_SNAPSHOT_WORKER_JS,
+            ),
+            (
+                "/assets/topology-layout-worker.js",
+                node_surface::NODE_TOPOLOGY_WORKER_JS,
+            ),
+        ] {
+            let response = node_app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .body(Body::empty())
+                        .expect("node application script request"),
+                )
+                .await
+                .expect("node application script response");
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok()),
+                Some("text/javascript; charset=utf-8")
+            );
+            assert_no_store(&response);
+            assert_eq!(response_text(response).await, expected);
+        }
 
         let legacy_app = create_app_web_router_with_auth(Arc::new(AppController::new()), auth);
         let response = legacy_app

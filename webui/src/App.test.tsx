@@ -45,6 +45,7 @@ import {
 import {
   loadLanguagePreference,
   loadOwnerSession,
+  saveLanguagePreference,
   reauthenticateWithPassword,
 } from "./api/session";
 import {
@@ -830,7 +831,7 @@ describe("React WebUI shell", () => {
     expect(screen.queryByText(/internal/)).not.toBeInTheDocument();
   });
 
-  it("renders five modules and all fourteen manifest-backed secondary pages", async () => {
+  it("renders the desktop modules and all reachable pages", async () => {
     authenticate();
     const user = userEvent.setup();
     renderApp();
@@ -840,25 +841,15 @@ describe("React WebUI shell", () => {
     ).toBeInTheDocument();
     expect(
       screen.getAllByRole("button", {
-        name: /^translated:nav\.(overview|nodes|networks|activity|settings)$/,
+        name: /^translated:nav\.(overview|management|networks|activity|settings)$/,
       }),
     ).toHaveLength(5);
 
     await expectModulePages(user, "overview", ["overview"]);
-    await expectModulePages(user, "nodes", [
-      "peers",
-      "node_runtime",
-      "routing",
-      "identity",
-    ]);
-    await expectModulePages(user, "networks", [
-      "networks",
-      "topology",
-      "exit_node",
-      "relay",
-    ]);
-    await expectModulePages(user, "activity", ["traffic", "activity", "logs", "files"]);
-    await expectModulePages(user, "settings", ["settings"]);
+    await expectModulePages(user, "networks", ["networks", "peers"]);
+    await expectModulePages(user, "activity", ["activity", "files", "traffic"]);
+    await expectModulePages(user, "management", ["network_management", "topology", "node_runtime", "routing", "exit_node", "relay", "logs"]);
+    await expectModulePages(user, "settings", ["settings", "configuration", "identity"]);
   });
 
   it("shows verifiable identity details with rotation impact and a recovery entry", async () => {
@@ -875,7 +866,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "nodes", "identity");
+    await selectModulePage(user, "settings", "identity");
 
     expect(
       await screen.findByRole("heading", { name: "translated:page.identity" }),
@@ -901,7 +892,7 @@ describe("React WebUI shell", () => {
       }),
     );
     expect(
-      await screen.findByRole("heading", { name: "translated:page.settings" }),
+      await screen.findByRole("heading", { name: "translated:nav.settings" }),
     ).toBeInTheDocument();
   });
 
@@ -952,7 +943,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "nodes", "identity");
+    await selectModulePage(user, "settings", "identity");
     const actionCard = await openPageAction(user, "rotate_node_identity");
     expect(
       within(actionCard).getByRole("textbox", {
@@ -1026,7 +1017,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "nodes", "node_runtime");
+    await selectModulePage(user, "management", "node_runtime");
 
     const interfaces = await screen.findByTestId("runtime-interfaces");
     expect(within(interfaces).getByText("fk-home")).toBeInTheDocument();
@@ -1100,7 +1091,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "nodes", "node_runtime");
+    await selectModulePage(user, "management", "node_runtime");
     const actionCard = await openPageAction(user, "get_node_diagnostics");
     await user.click(actionSubmitButton(actionCard, "get_node_diagnostics"));
     const diagnosticsPanel = await screen.findByTestId("runtime-diagnostics");
@@ -1259,7 +1250,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "nodes", "node_runtime");
+    await selectModulePage(user, "management", "node_runtime");
     const actionCard = await openPageAction(user, "get_node_diagnostics");
     await user.click(actionSubmitButton(actionCard, "get_node_diagnostics"));
     await waitFor(() =>
@@ -1458,7 +1449,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "nodes", "node_runtime");
+    await selectModulePage(user, "management", "node_runtime");
 
     const routing = await screen.findByTestId("runtime-routing");
     expect(routing.querySelectorAll("[data-routing-network]")).toHaveLength(4);
@@ -1525,7 +1516,7 @@ describe("React WebUI shell", () => {
     const { container } = renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "nodes", "routing");
+    await selectModulePage(user, "management", "routing");
 
     expect(
       await screen.findByRole("heading", { name: "translated:page.routing" }),
@@ -1546,7 +1537,7 @@ describe("React WebUI shell", () => {
       expect(within(commandSurface).queryByText(label)).toBeNull();
     }
 
-    await selectModulePage(user, "networks", "exit_node");
+    await selectModulePage(user, "management", "exit_node");
     await screen.findByRole("heading", { name: "translated:page.exit_node" });
     expect(container.querySelector(".traffic-routing-workspace")).toBeNull();
     expect(container.querySelector("[data-routing-authority]")).toBeNull();
@@ -1776,7 +1767,7 @@ describe("React WebUI shell", () => {
     const { container } = renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "networks", "exit_node");
+    await selectModulePage(user, "management", "exit_node");
 
     expect(
       await screen.findByRole("heading", { name: "translated:page.exit_node" }),
@@ -1794,9 +1785,8 @@ describe("React WebUI shell", () => {
     const { queryClient } = renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await user.click(
-      screen.getByRole("button", { name: "translated:nav.settings" }),
-    );
+    await selectModulePage(user, "settings", "configuration");
+    await user.click(screen.getByRole("button", { name: "translated:settings.json_editor" }));
     const editor = await screen.findByRole("textbox", {
       name: "translated:configuration.editor.label",
     });
@@ -1820,133 +1810,31 @@ describe("React WebUI shell", () => {
     });
 
     expect(
-      await screen.findByRole("heading", { name: "translated:page.settings" }),
+      await screen.findByRole("heading", { name: "translated:page.configuration" }),
     ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "translated:settings.json_editor" }));
     const restored = await screen.findByRole("textbox", {
       name: "translated:configuration.editor.label",
     });
     await waitFor(() => expect(restored).toHaveValue(draft));
   });
 
-  it("renders basic and advanced read-only settings with explicit capability states", async () => {
-    authenticate({
-      ...populatedSnapshot,
-      ui_mode: {
-        display: "headless",
-        effective: "web_ui",
-        gpui_available: false,
-        requested: "auto",
-      },
-      recent_activity: [activityAt(1)],
-    });
+  it("exposes editable local preferences without the unsupported-settings inventory", async () => {
+    authenticate(populatedSnapshot);
+    vi.mocked(saveLanguagePreference).mockResolvedValue("en");
     const user = userEvent.setup();
     const { container } = renderApp();
-
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await user.click(
-      screen.getByRole("button", { name: "translated:nav.settings" }),
-    );
-    await screen.findByRole("heading", { name: "translated:page.settings" });
-
-    const grid = container.querySelector<HTMLElement>(
-      ".settings-content > .settings-grid:not(.advanced-settings-grid)",
-    );
-    expect(grid).toBeInTheDocument();
-    const groups = Array.from(
-      grid?.querySelectorAll<HTMLElement>("[data-settings-group]") ?? [],
-    );
-    expect(groups.map((group) => group.dataset.settingsGroup)).toEqual([
-      "owner-security",
-      "remote-access",
-      "services-updates",
-      "file-share",
-      "discovery-index",
-      "data-recovery",
-    ]);
-    expect(
-      groups.map((group) => group.querySelector("h3")?.textContent),
-    ).toEqual([
-      "translated:settings.section.owner_security",
-      "translated:settings.section.remote_access",
-      "translated:settings.section.services_updates",
-      "translated:settings.section.file_share",
-      "translated:settings.section.discovery_index",
-      "translated:settings.section.data_recovery",
-    ]);
-
-    expect(groups[0]).toHaveTextContent("Visual Fixture Node");
-    expect(groups[0]).toHaveTextContent("node-visual-01");
-    expect(groups[0]).toHaveTextContent(
-      "translated:choice.permission.manage_networks",
-    );
-    expect(groups[1]).toHaveTextContent(
-      "translated:settings.value.not_exposed",
-    );
-    expect(groups[1]).not.toHaveTextContent(
-      "translated:settings.webui_configuration.detail",
-    );
-    expect(groups[2]).toHaveTextContent("translated:capability.file");
-    expect(groups[2]).toHaveTextContent(
-      "translated:status.capability.unsupported",
-    );
-    expect(groups[2]).toHaveTextContent(
-      "translated:settings.platform_limitations.detail",
-    );
-    expect(groups[2]).not.toHaveTextContent(
-      "translated:settings.platform_limitations.none",
-    );
-    expect(groups[3]).toHaveTextContent(
-      "translated:status.capability.unsupported",
-    );
-    expect(groups[4]).toHaveTextContent(
-      "translated:settings.discovery_index.detail",
-    );
-    expect(groups[5]).toHaveTextContent("translated:settings.value.read_only");
-    expect(groups[5]).toHaveTextContent("translated:settings.read_only.detail");
-    expect(grid?.querySelector(".owner-password-form input[type=password]")).not.toBeNull();
-    expect(grid?.querySelector(":is(button, input, select, textarea):not(.owner-password-form *)")).toBeNull();
-
-    const advanced = container.querySelector<HTMLElement>(".advanced-settings");
-    expect(advanced).toBeInTheDocument();
-    expect(
-      within(advanced as HTMLElement).getByRole("heading", {
-        name: "translated:settings.advanced.title",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      Array.from(
-        advanced?.querySelectorAll<HTMLElement>(
-          ".advanced-settings-grid > [data-settings-group]",
-        ) ?? [],
-      ).map((group) => group.dataset.settingsGroup),
-    ).toEqual([
-      "network-listeners",
-      "dns-privacy",
-      "transport-limits",
-      "web-security",
-      "observability-maintenance",
-    ]);
-    expect(
-      advanced?.querySelectorAll("[data-advanced-setting-id]"),
-    ).toHaveLength(21);
-    expect(
-      Array.from(
-        advanced?.querySelectorAll<HTMLElement>("[data-setting-state]") ?? [],
-      ).map((setting) => setting.dataset.settingState),
-    ).toEqual(
-      expect.arrayContaining([
-        "managed",
-        "read_only",
-        "partial",
-        "unsupported",
-      ]),
-    );
-    expect(
-      advanced?.querySelector('[data-advanced-setting-id="listen-ports"]'),
-    ).toHaveTextContent("127.0.0.1:9000");
-    expect(
-      advanced?.querySelector("button, input, select, textarea"),
-    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "translated:nav.settings" }));
+    const settings = container.querySelector<HTMLElement>(".settings-content")!;
+    await user.selectOptions(within(settings).getByRole("combobox", { name: "translated:common.language" }), "en");
+    await waitFor(() => expect(saveLanguagePreference).toHaveBeenCalledWith("en", expect.anything()));
+    expect(settings.querySelectorAll('input[type="password"]')).toHaveLength(2);
+    expect(within(settings).getByRole("button", { name: "translated:action.set_node_display_name" })).toBeEnabled();
+    expect(container.querySelector(".advanced-settings")).toBeNull();
+    expect(container.querySelector(".configuration-workspace")).toBeNull();
+    expect(container.querySelector(".policy-workspace")).toBeNull();
+    expect(container.querySelector(".global-bar .language-control")).toBeNull();
   });
 
   it("uses the desktop sidebar at the 1024px navigation breakpoint", async () => {
@@ -2106,7 +1994,7 @@ describe("React WebUI shell", () => {
       }),
     );
     expect(
-      await screen.findByRole("heading", { name: "translated:page.networks" }),
+      await screen.findByRole("heading", { name: "translated:desktop.page.networks" }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("joined-networks-section")).toBeInTheDocument();
     expect(search).toHaveValue("");
@@ -2179,7 +2067,7 @@ describe("React WebUI shell", () => {
     ).toBeNull();
   });
 
-  it("finds advanced settings and navigates to the settings page", async () => {
+  it("finds editable connection settings and navigates to their page", async () => {
     authenticate(populatedSnapshot);
     const user = userEvent.setup();
     renderApp();
@@ -2187,15 +2075,15 @@ describe("React WebUI shell", () => {
     const search = await screen.findByRole("textbox", {
       name: "translated:common.search",
     });
-    await user.type(search, "doh");
+    await user.type(search, "listen_port");
     await user.click(
       screen.getByRole("button", {
-        name: /translated:search\.kind\.setting · translated:settings\.row\.doh_upstreams/,
+        name: /translated:search\.kind\.setting · translated:settings\.connection\.listen_port/,
       }),
     );
 
     expect(
-      await screen.findByRole("heading", { name: "translated:page.settings" }),
+      await screen.findByRole("heading", { name: "translated:page.configuration" }),
     ).toBeInTheDocument();
     expect(search).toHaveValue("");
   });
@@ -2225,6 +2113,16 @@ describe("React WebUI shell", () => {
     {
       status: "uninitialized",
       value: snapshot,
+      action: "start_node",
+      quickAction: null,
+    },
+    {
+      status: "failed",
+      value: {
+        ...snapshot,
+        control_health: "available" as const,
+        lifecycle: { ...snapshot.lifecycle, phase: "failed" as const },
+      },
       action: "start_node",
       quickAction: null,
     },
@@ -2479,7 +2377,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "networks", "relay");
+    await selectModulePage(user, "management", "relay");
     await user.click(
       await screen.findByRole("checkbox", {
         name: "translated:relay.durable_audit.confirm",
@@ -2533,7 +2431,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "networks", "relay");
+    await selectModulePage(user, "management", "relay");
     await user.click(
       await screen.findByRole("checkbox", {
         name: "translated:relay.durable_audit.confirm",
@@ -2676,7 +2574,7 @@ describe("React WebUI shell", () => {
     const home = within(networks)
       .getByText("home")
       .closest(".overview-network-row");
-    expect(home).toHaveTextContent("translated:overview.network.detail");
+    expect(home).toHaveTextContent("translated:overview.network.peers");
     expect(home).toHaveTextContent("translated:overview.network.path");
     expect(home).toHaveTextContent(
       '"routing":"translated:choice.routing.bypass_mainland"',
@@ -2693,23 +2591,18 @@ describe("React WebUI shell", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows only observed overview metrics and environment facts for older snapshots", async () => {
+  it("keeps diagnostic facts in management and daily metrics on overview", async () => {
     authenticate(populatedSnapshot);
     renderApp();
 
     const metrics = await screen.findByTestId("overview-metrics");
-    expect(metrics).toHaveTextContent("v4242");
+    expect(metrics).not.toHaveTextContent("v4242");
+    expect(metrics.querySelectorAll("dd")).toHaveLength(2);
     expect(metrics.querySelectorAll("dd")[1]).toHaveTextContent(
       String(populatedSnapshot.networks.reduce((sum, network) => sum + network.peer_count, 0)),
     );
-    const environment = screen.getByTestId("overview-environment");
-    expect(Array.from(environment.querySelectorAll("dd"), (value) => value.textContent)).toEqual([
-      "translated:common.unknown",
-      "translated:common.unknown",
-      "2",
-      "7",
-    ]);
-    expect(screen.getByTitle("node-visual-01")).toHaveTextContent("node-visual-01");
+    expect(screen.queryByTestId("overview-environment")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("node-visual-01")).not.toBeInTheDocument();
     expect(screen.getByTestId("overview-shortcuts").previousElementSibling)
       .toHaveAttribute("data-testid", "overview-networks");
     expect(screen.queryByTestId("overview-onboarding")).not.toBeInTheDocument();
@@ -2722,9 +2615,7 @@ describe("React WebUI shell", () => {
     const onboarding = await screen.findByTestId("overview-onboarding");
     expect(within(onboarding).getAllByRole("button")).toHaveLength(3);
     expect(screen.queryByTestId("overview-shortcuts")).not.toBeInTheDocument();
-    expect(screen.getByTestId("overview-environment")).toHaveTextContent(
-      "translated:runtime.value.tun_platform.linux",
-    );
+    expect(screen.queryByTestId("overview-environment")).not.toBeInTheDocument();
     expect(screen.getByTestId("overview-networks")).toHaveTextContent(
       "translated:common.no_running_networks",
     );
@@ -2774,26 +2665,19 @@ describe("React WebUI shell", () => {
     expect(traffic).toHaveTextContent(
       "translated:traffic.session.state.fail_closed",
     );
-    expect(traffic).toHaveTextContent("exit.recovery.handshake_interrupted");
+    expect(traffic).toHaveTextContent("translated:traffic.session.failure.handshake_interrupted");
+    expect(traffic).not.toHaveTextContent("exit.recovery.handshake_interrupted");
 
     const session = await screen.findByTestId("overview-traffic-session");
     expect(session).toHaveTextContent("translated:traffic.session.title");
-    expect(session).toHaveTextContent(
-      "translated:traffic.session.changed_at_value",
-    );
-    expect(session).toHaveTextContent("translated:traffic.session.reason");
-    expect(session).toHaveTextContent(
-      "translated:traffic.session.failure.handshake_interrupted",
-    );
-    expect(session).toHaveTextContent(
-      "translated:traffic.session.validation.none",
-    );
-    expect(session).toHaveTextContent(
-      "translated:traffic.session.event.failure_detected",
-    );
-    expect(session).toHaveTextContent(
-      "translated:traffic.session.event.fail_closed",
-    );
+    expect(session).toHaveTextContent("translated:traffic.session.failure.handshake_interrupted");
+    expect(session).not.toHaveTextContent("exit.recovery.handshake_interrupted");
+    const user = userEvent.setup();
+    await user.click(within(session).getByRole("button", { name: /translated:overview.connection_details/ }));
+    const details = await screen.findByTestId("runtime-traffic-session");
+    expect(details).toHaveTextContent("translated:traffic.session.validation.none");
+    expect(details).toHaveTextContent("translated:traffic.session.event.failure_detected");
+    expect(details).toHaveTextContent("translated:traffic.session.event.fail_closed");
     expect(session).not.toHaveTextContent(
       "translated:traffic.session.state.protected",
     );
@@ -2852,13 +2736,23 @@ describe("React WebUI shell", () => {
 
       expect(
         await screen.findByRole("heading", {
-          name: "translated:page.networks",
+          name: action === "create_network" ? "translated:page.network_management" : "translated:desktop.page.networks",
         }),
       ).toBeInTheDocument();
       expect(document.querySelector(".page-switcher > summary")).toHaveTextContent(
-        "translated:nav.networks",
+        action === "create_network" ? "translated:nav.network_management" : "translated:nav.networks",
       );
       const actionCard = await screen.findByTestId(`action-card-${action}`);
+      if (action === "create_network") {
+        const advanced = actionCard.querySelector("details");
+        expect(advanced).not.toHaveAttribute("open");
+        expect(within(actionCard).getByRole("textbox", { name: "translated:field.network_name" })).toBeInTheDocument();
+        expect(advanced).toContainElement(within(actionCard).getByRole("spinbutton", { name: "translated:field.signaling_port" }));
+        await user.click(within(actionCard).getByText("translated:common.advanced_options"));
+        expect(within(actionCard).getByRole("spinbutton", { name: "translated:field.signaling_port" })).toBeInTheDocument();
+        expect(within(actionCard).queryByRole("textbox", { name: "translated:field.exit_contribution" })).toBeNull();
+        expect(within(actionCard).getByRole("combobox", { name: "translated:field.exit_contribution_scope" })).toBeInTheDocument();
+      }
       const actionDialog = actionCard.closest<HTMLElement>('[role="dialog"]');
       expect(actionDialog).not.toBeNull();
       expect(
@@ -3109,6 +3003,7 @@ describe("React WebUI shell", () => {
       command: "leave_network",
       payload: { network_name: "home" },
     });
+    await selectModulePage(user, "networks", "networks");
     await waitFor(() =>
       expect(
         within(screen.getByTestId("joined-networks-section")).queryByText(

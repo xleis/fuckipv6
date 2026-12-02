@@ -1822,12 +1822,9 @@ describe("action panel private invitation workflows", () => {
       }),
       "2",
     );
-    await user.type(
-      screen.getByRole("spinbutton", {
-        name: "translated:field.invitation_expires_in_ms",
-      }),
-      "3600000",
-    );
+    expect(screen.queryByRole("spinbutton", {
+      name: "translated:field.invitation_expires_in_ms",
+    })).not.toBeInTheDocument();
     await user.click(actionSubmitButton(createInvitation));
     const confirmation = await screen.findByTestId("action-confirmation");
     expect(confirmation).toHaveTextContent(
@@ -1847,7 +1844,7 @@ describe("action panel private invitation workflows", () => {
       role: "administrator",
       capabilities: "file",
       max_uses: "2",
-      expires_in_ms: "3600000",
+      expires_in_ms: "",
     });
     const shareLink = within(created).getByTestId("invitation-link");
     const shareLinkValue = (shareLink as HTMLInputElement).value;

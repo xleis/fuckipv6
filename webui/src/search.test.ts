@@ -24,16 +24,16 @@ describe("global object search", () => {
     expect(home.some((result) => result.kind === "peer" && result.networkName === "home")).toBe(true);
   });
 
-  it("finds advanced settings as navigation results", () => {
+  it("finds editable settings as navigation results", () => {
     installTestI18nRuntime();
 
-    const results = searchNodeSnapshot(manifest, snapshot, "doh", "en");
+    const results = searchNodeSnapshot(manifest, snapshot, "listen_port", "en");
     expect(
       results.some(
         (result) =>
           result.kind === "setting" &&
-          result.id === "setting:doh-upstreams" &&
-          result.pageId === "settings",
+          result.id === "setting:settings.connection.listen_port" &&
+          result.pageId === "configuration",
       ),
     ).toBe(true);
   });

@@ -85,6 +85,7 @@ type ActionPanelProps = {
   actions: NodeUiAction[];
   actionGroups: NodeUiActionGroup[];
   pageId?: string;
+  showToolbar?: boolean;
   snapshot: NodeSnapshot;
   selectedNetwork: string;
   locale: Locale;
@@ -112,7 +113,8 @@ export type ActionSubmission = {
 };
 
 const PRIMARY_ACTION_CANDIDATES: Record<string, string[]> = {
-  networks: ["create_network"],
+  networks: ["join_network", "create_network"],
+  network_management: ["create_network"],
   peers: ["probe_peer"],
   node_runtime: ["restart_node", "stop_node", "start_node"],
   routing: ["update_routing"],
@@ -123,8 +125,6 @@ const PRIMARY_ACTION_CANDIDATES: Record<string, string[]> = {
 
 const QUICK_ACTION_IDS: Record<string, string[]> = {
   networks: [
-    "list_network_members",
-    "list_invitations",
     "refresh_discovery_index",
   ],
   peers: ["get_blacklist"],
@@ -231,6 +231,7 @@ const selectInputs = new Set([
   "visibility",
   "join_mode",
   "exit_contribution_mode",
+  "exit_contribution_scope",
   "join_request_review_action",
   "member_lifecycle_action",
   "coordinator_willingness",
@@ -264,6 +265,12 @@ function selectOptions(
       text: label(locale, `choice.exit_contribution_mode.${value}`),
     }));
   }
+  if (field.input === "exit_contribution_scope") {
+    return ["not_applicable", "joining_members", "all_members"].map((value) => ({
+      value,
+      text: label(locale, `choice.exit_contribution_scope.${value}`),
+    }));
+  }
   if (field.input === "join_request_review_action") {
     return ["approve", "reject", "request_information"].map((value) => ({
       value,
@@ -271,11 +278,10 @@ function selectOptions(
     }));
   }
   if (field.input === "network_mode") {
-    return [
-      { value: "dual_stack", text: "dual_stack" },
-      { value: "ipv4_only", text: "ipv4_only" },
-      { value: "ipv6_only", text: "ipv6_only" },
-    ];
+    return ["dual_stack", "ipv4_only", "ipv6_only"].map((value) => ({
+      value,
+      text: label(locale, `choice.network_mode.${value}`),
+    }));
   }
   if (field.input === "member_lifecycle_action") {
     return [
@@ -307,13 +313,13 @@ function selectOptions(
     }
     return ["member", "discovery", "relay", "exit_node"].map((value) => ({
       value,
-      text: value,
+      text: label(locale, `choice.role.${value}`),
     }));
   }
   if (field.input === "routing_mode") {
     return ["mesh_only", "bypass_mainland", "global_proxy"].map((value) => ({
       value,
-      text: value,
+      text: label(locale, `choice.routing.${value}`),
     }));
   }
   if (field.input === "coordinator_willingness") {
@@ -323,9 +329,9 @@ function selectOptions(
     }));
   }
   return [
-    { value: "default", text: "default" },
-    { value: "all", text: "all" },
-    { value: "none", text: "none" },
+    { value: "default", text: label(locale, "choice.network.default") },
+    { value: "all", text: label(locale, "choice.network.all") },
+    { value: "none", text: label(locale, "choice.network.none") },
     ...snapshot.networks.map((network) => ({
       value: network.name,
       text: network.name,
@@ -3195,6 +3201,42 @@ function ActionCard({
   const joinTarget = String(values.target ?? "").trim();
   const joiningByInvitation = action.id === "join_network" && isInvitationLinkInput(joinTarget);
   const linkOnlyJoin = action.id === "join_network" && (!joinTarget || joiningByInvitation);
+  const visibleFields = action.fields.filter((field) =>
+    (!linkOnlyJoin || field.id === "target") &&
+    (action.id !== "preview_invitation" || !["network_id", "coordinator_url", "code"].includes(field.id)) &&
+    (action.id !== "create_invitation" || field.id !== "expires_in_ms") &&
+    (!["create_network", "preview_network_profile", "update_network_profile"].includes(action.id) || field.id !== "exit_contribution"),
+  );
+  const primaryFieldIds = ["name", "purpose", "join_mode", "auto_connect"];
+  const basicFields = action.id === "create_network"
+    ? visibleFields.filter((field) => primaryFieldIds.includes(field.id))
+    : visibleFields;
+  const advancedFields = action.id === "create_network"
+    ? visibleFields.filter((field) => !primaryFieldIds.includes(field.id))
+    : [];
+
+  function renderField(field: NodeUiField): JSX.Element {
+    return (
+      <FieldControl
+        key={field.id}
+        field={action.id === "join_network" && field.id === "target"
+          ? { ...field, label_key: "join.link" }
+          : field}
+        locale={locale}
+        snapshot={snapshot}
+        value={values[field.id] ?? ""}
+        onChange={(value) => {
+          editedFields.current.add(field.id);
+          setValues((current) => ({ ...current, [field.id]: value }));
+          if (action.id === "join_network" && field.id === "target") {
+            setErrors([]);
+            setFailure("");
+          }
+        }}
+      />
+    );
+  }
+
 
   useEffect(() => {
     if (previousSelectedNetwork.current === selectedNetwork) return;
@@ -3918,7 +3960,10 @@ function ActionCard({
         <p className="form-error" role="alert">{failure}</p>
       ) : null}
       {open && !invitationPreview && !invitationAccepted ? (
-        <form className="action-form" onSubmit={handleSubmit}>
+        <form className="action-form" onSubmit={handleSubmit} onInvalidCapture={(event) => {
+          const details = (event.target as HTMLElement).closest("details");
+          if (details) details.open = true;
+        }}>
           {pageBlocked || executionBlocked || governanceBlocked ? (
             <div className="inline-notice warning">
               <ShieldAlert size={15} />
@@ -3951,32 +3996,13 @@ function ActionCard({
                 />
               </label>
             ) : null}
-            {action.fields
-              .filter(
-                (field) =>
-                  (!linkOnlyJoin || field.id === "target") &&
-                  (action.id !== "preview_invitation" ||
-                    !["network_id", "coordinator_url", "code"].includes(field.id)),
-              )
-              .map((field) => (
-                <FieldControl
-                  key={field.id}
-                  field={action.id === "join_network" && field.id === "target"
-                    ? { ...field, label_key: "join.link" }
-                    : field}
-                  locale={locale}
-                  snapshot={snapshot}
-                  value={values[field.id] ?? ""}
-                  onChange={(value) => {
-                    editedFields.current.add(field.id);
-                    setValues((current) => ({ ...current, [field.id]: value }));
-                    if (action.id === "join_network" && field.id === "target") {
-                      setErrors([]);
-                      setFailure("");
-                    }
-                  }}
-                />
-              ))}
+            {basicFields.map(renderField)}
+            {advancedFields.length ? (
+              <details className="action-advanced-fields advanced-disclosure">
+                <summary>{label(locale, "common.advanced_options")}</summary>
+                <div className="form-grid">{advancedFields.map(renderField)}</div>
+              </details>
+            ) : null}
           </div>
           {errors.length > 0 ? (
             <ul className="form-errors" role="alert">
@@ -4140,7 +4166,7 @@ export function ActionPanel(props: ActionPanelProps) {
   const hasGovernanceWriteAction = renderedActions.some((action) =>
     actionRequiresCoordinatorGovernance(action),
   );
-  const visibleGovernanceFreezeNotice = hasGovernanceWriteAction
+  const visibleGovernanceFreezeNotice = props.showToolbar !== false && hasGovernanceWriteAction
     ? governanceFreezeNotice
     : null;
   const commandPageId = props.pageId ?? inferCommandPageId(renderedActions);
@@ -4397,7 +4423,7 @@ export function ActionPanel(props: ActionPanelProps) {
       aria-label={label(locale, "common.actions_panel_title")}
       data-testid="page-command-surface"
     >
-      {renderedActions.length > 0 ? (
+      {props.showToolbar !== false && renderedActions.length > 0 ? (
         <div className="page-command-toolbar" role="toolbar">
           {primaryAction && !openAction
             ? commandButton(

@@ -798,7 +798,7 @@ export function trafficProtectionStatus(
   return {
     id,
     label: label(locale, `traffic.session.state.${id}`),
-    detail: session?.reason_code || label(locale, "traffic.session.no_reason"),
+    detail: session?.failure ? label(locale, `traffic.session.failure.${session.failure}`) : "",
     tone:
       id === "protected"
         ? "good"
@@ -818,12 +818,14 @@ export function defaultNetworkName(
 ): string {
   if (
     selected &&
-    snapshot.networks.some((network) => network.name === selected)
+    (snapshot.networks.some((network) => network.name === selected) ||
+      snapshot.configuration?.networks.some((network) => network.network_name === selected))
   )
     return selected;
   return (
     snapshot.networks.find((network) => network.status === "online")?.name ??
     snapshot.networks[0]?.name ??
+    snapshot.configuration?.networks[0]?.network_name ??
     ""
   );
 }
@@ -916,9 +918,12 @@ export function executionBlockReason(
   if (action.id === "rebuild_tun" && !snapshot.tun_capabilities?.can_rebuild) {
     return tunBlockReason(snapshot.tun_capabilities);
   }
+  const recoveringFailedNode = snapshot.lifecycle.phase === "failed" &&
+    ["stop_node", "restart_node", "shutdown_node"].includes(action.id);
   if (
     action.availability === "node_running" &&
-    snapshot.lifecycle.phase !== "running"
+    snapshot.lifecycle.phase !== "running" &&
+    !recoveringFailedNode
   )
     return "node_not_running";
   if (

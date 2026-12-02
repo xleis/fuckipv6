@@ -46,15 +46,12 @@ export type ConfigurationDraftMemo = {
   activeIssuePath: string;
 };
 
-export const CONFIGURATION_ACTION_IDS = new Set([
-  "get_configuration",
-  "preview_configuration",
-  "apply_configuration",
-  "rollback_configuration",
-  "get_configuration_history",
-]);
+export { CONFIGURATION_ACTION_IDS } from "../settings";
+
+import { ConnectionSettings } from "./connection-settings";
 
 type ConfigurationWorkflowProps = {
+  connectionForm?: boolean;
   actions: NodeUiAction[];
   snapshot: NodeSnapshot;
   selectedNetwork: string;
@@ -181,6 +178,7 @@ function AuditDetails({
 }
 
 export function ConfigurationWorkflow({
+  connectionForm = false,
   actions,
   snapshot,
   selectedNetwork,
@@ -223,9 +221,8 @@ export function ConfigurationWorkflow({
   const [applied, setApplied] = useState<ConfigurationApplyResult | null>(
     draft?.applied ?? null,
   );
-  const [busy, setBusy] = useState<BusyState>(
-    draft?.document ? null : "load",
-  );
+  const [busy, setBusy] = useState<BusyState>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState("");
   const [notice, setNotice] = useState("");
@@ -242,6 +239,9 @@ export function ConfigurationWorkflow({
     : null;
   const viewBlocked = getAction
     ? executionBlockReason(getAction, snapshot, selectedNetwork)
+    : "backend_unavailable";
+  const previewBlocked = previewAction
+    ? executionBlockReason(previewAction, snapshot, selectedNetwork)
     : "backend_unavailable";
   const applyBlocked = applyAction
     ? executionBlockReason(applyAction, snapshot, selectedNetwork)
@@ -289,6 +289,7 @@ export function ConfigurationWorkflow({
     pendingReason,
     pageReason,
     blockReasonText(viewBlocked, locale),
+    blockReasonText(previewBlocked, locale),
     !previewAction && unavailableReason,
   );
   const applyReason = firstReason(
@@ -403,13 +404,13 @@ export function ConfigurationWorkflow({
   ]);
 
   useEffect(() => {
-    if (!getAction || initialLoadStarted.current) return;
+    if (!getAction || viewBlocked || initialLoadStarted.current) return;
     initialLoadStarted.current = true;
     void loadAll(Boolean(draft?.document));
     // The initial load is deliberately once per mounted settings page. Command
     // callbacks are recreated by AppShell and must not restart the workflow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [getAction]);
+  }, [getAction, viewBlocked]);
 
   function replaceEditor(value: string, importedName = ""): void {
     setEditor(value);
@@ -490,6 +491,45 @@ export function ConfigurationWorkflow({
     }
   }
 
+  async function saveConnection(networks: ConfigurationDocument["networks"]): Promise<boolean> {
+    if (!document || pending || pageBlocked || previewBlocked || applyBlocked) return false;
+    setBusy("apply");
+    setError("");
+    setNotice("");
+    setApplied(null);
+    setPreview(null);
+    try {
+      const values = { expected_revision: String(document.revision), networks: JSON.stringify(networks) };
+      const checked = await request(previewAction, values);
+      if (checked.status !== "configuration_preview") throw new Error();
+      if (checked.data.revision_conflict) {
+        throw new ConfigurationWorkflowError(label(locale, "configuration.revision_conflict"));
+      }
+      if (checked.data.validation_errors.length) {
+        throw new ConfigurationWorkflowError(label(locale, "configuration.apply.invalid"));
+      }
+      if (!checked.data.has_changes) {
+        setNotice(label(locale, "configuration.applied.unchanged"));
+        return true;
+      }
+      if (!checked.data.can_apply) throw new ConfigurationWorkflowError(label(locale, "configuration.apply.blocked"));
+      const saved = await request(applyAction, values);
+      if (saved.status !== "configuration_applied") throw new Error();
+      setApplied(saved.data);
+      setDocument(saved.data.document);
+      setEditor(configurationJson(saved.data.document));
+      const restart = saved.data.diffs.some((diff) => diff.impact === "restart_required");
+      setNotice(restart ? label(locale, "management.restart_to_apply") : outcomeSummary(saved, locale));
+      await refreshHistory();
+      return true;
+    } catch (failure) {
+      setError(errorText(failure, locale));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function rollbackDraft(target: ConfigurationHistoryEntry): Promise<void> {
     if (!rollbackAction || !document || rollbackBlocked) return;
     setRollbackTarget(null);
@@ -551,13 +591,36 @@ export function ConfigurationWorkflow({
     editorElement.setSelectionRange(selection.start, selection.end);
   }
 
+  let connectionNetworks = document?.networks ?? null;
+  let connectionError = "";
+  if (connectionForm && dirty) {
+    try {
+      connectionNetworks = parseConfigurationNetworks(editor, locale);
+    } catch (failure) {
+      connectionNetworks = null;
+      connectionError = failure instanceof Error ? failure.message : errorText(failure, locale);
+    }
+  }
+
   return (
     <section
       className="configuration-workspace"
       aria-labelledby={titleId}
       data-testid="configuration-workspace"
     >
-      <header className="configuration-heading">
+      {connectionForm ? (
+        <div className="configuration-heading-actions connection-toolbar">
+          <span className="visually-hidden" id={titleId}>{label(locale, "page.configuration")}</span>
+          <button className="icon-button" type="button" disabled={Boolean(reloadReason)}
+            aria-label={label(locale, "configuration.reload_latest")} onClick={() => void loadAll(dirty)}>
+            <RefreshCw size={16} />
+          </button>
+          <button className="secondary-button" type="button" aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced((current) => !current)}>
+            {label(locale, "settings.json_editor")}
+          </button>
+        </div>
+      ) : <header className="configuration-heading">
         <div className="configuration-heading-mark">
           <FileJson size={22} />
         </div>
@@ -600,7 +663,7 @@ export function ConfigurationWorkflow({
             ) : null}
           </div>
         </div>
-      </header>
+      </header>}
 
       {pageBlocked ? (
         <div className="inline-notice warning">
@@ -636,12 +699,29 @@ export function ConfigurationWorkflow({
         </div>
       ) : null}
 
+      {connectionForm && connectionNetworks && !showAdvanced ? (
+        <ConnectionSettings
+          networks={connectionNetworks}
+          dirty={dirty}
+          onChange={(networks) => replaceEditor(JSON.stringify(networks, null, 2))}
+          selectedNetwork={selectedNetwork}
+          locale={locale}
+          busy={pending}
+          blockedReason={firstReason(pageReason, blockReasonText(previewBlocked, locale), blockReasonText(applyBlocked, locale))}
+          onSave={saveConnection}
+        />
+      ) : null}
+
+      {connectionForm && connectionError && !showAdvanced ? (
+        <p className="form-error" role="alert">{connectionError}</p>
+      ) : null}
+
       {busy === "load" && !document ? (
         <div className="configuration-loading" role="status">
           <LoaderCircle className="spin" size={18} />
           <span>{label(locale, "configuration.loading")}</span>
         </div>
-      ) : document ? (
+      ) : document && (!connectionForm || showAdvanced) ? (
         <>
           <div className="configuration-editor-grid">
             <section className="configuration-editor-card">

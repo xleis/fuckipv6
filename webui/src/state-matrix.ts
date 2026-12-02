@@ -98,7 +98,7 @@ const DEFINITIONS: Record<
   node_failed: {
     priority: 70,
     tone: "danger",
-    blocking: true,
+    blocking: false,
     titleKey: "state.node_failed.title",
     detailKey: "state.node_failed.detail",
     when: (signals) => signals.nodePhase === "failed",
@@ -170,8 +170,9 @@ export function pageStateDefinition(kind: PageStateKind): PageState {
 export function interactionBlockReason(
   signals: PageStateSignals,
 ): PageStateKind | null {
-  const state = primaryPageState(signals);
-  return state.blocking && state.kind !== "initial_loading" ? state.kind : null;
+  return (Object.keys(DEFINITIONS) as PageStateKind[])
+    .filter((kind) => kind !== "initial_loading" && DEFINITIONS[kind].blocking && DEFINITIONS[kind].when(signals))
+    .sort((left, right) => DEFINITIONS[left].priority - DEFINITIONS[right].priority)[0] ?? null;
 }
 
 export function pageUnsupported(

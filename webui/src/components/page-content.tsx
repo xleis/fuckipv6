@@ -17,6 +17,7 @@ import {
   Check,
   CheckCircle2,
   CircleDot,
+  ChevronRight,
   Copy,
   Cpu,
   Database,
@@ -25,16 +26,20 @@ import {
   FolderOpen,
   Gauge,
   Globe2,
+  Inbox,
   KeyRound,
+  Link2,
   Network,
+  Pencil,
   Plus,
   RadioTower,
   RefreshCw,
   Search,
   Server,
   ShieldCheck,
-  SlidersHorizontal,
+  Settings as SettingsIcon,
   UserPlus,
+  Users,
   Waypoints,
   Wifi,
   WifiOff,
@@ -112,8 +117,15 @@ import type {
   RelayAuditExportReceipt,
   RelayAuditExportRequest,
 } from "../api/owner-audit";
-import { ownerPasswordErrorKey, SESSION_QUERY_KEY, updateOwnerPassword } from "../api/session";
 import {
+  ownerPasswordErrorKey,
+  SESSION_QUERY_KEY,
+  updateOwnerPassword,
+  type LanguagePreference,
+} from "../api/session";
+import {
+  blockReasonText,
+  executionBlockReason,
   i18n,
   label,
   primaryStatus,
@@ -133,8 +145,7 @@ import {
 } from "../discovery";
 import { t, tr } from "../i18n";
 import { resolveNetworkMembershipId } from "../members";
-import { projectSecurityState } from "../security-state";
-import { advancedSettingsGroups } from "../settings";
+import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
 import { FilesPage } from "./files-page";
@@ -148,6 +159,17 @@ const TOPOLOGY_ACTION_IDS = new Set([
 
 type PageContentProps = {
   ownerPasswordConfigured?: boolean;
+  languageSettings?: {
+    preference: LanguagePreference;
+    pending: boolean;
+    failed: boolean;
+    onChange(preference: LanguagePreference): void;
+  };
+  onLogout?(): void;
+  logoutPending?: boolean;
+  logoutFailed?: boolean;
+  pendingAction?: string | null;
+  interactionBlocked?: PageStateKind | null;
   page: NodeUiPage;
   snapshot: NodeSnapshot;
   locale: Locale;
@@ -886,6 +908,124 @@ const OVERVIEW_SHORTCUTS = [
   ["join_network", "action.join_network", UserPlus],
 ] as const;
 
+function TrafficSessionDetails({ snapshot, locale }: Pick<PageContentProps, "snapshot" | "locale">) {
+  const traffic = trafficProtectionStatus(snapshot, locale);
+  const trafficSession = snapshot.traffic_session;
+  const trafficValidation = trafficSession?.validation;
+  const trafficEvents = (trafficSession?.events ?? []).slice(-8).reverse();
+  return (
+        <section
+          className={`surface-card traffic-session-card ${traffic.tone}`}
+          data-testid="runtime-traffic-session"
+        >
+        <div className="card-heading">
+          <div>
+            <h3>{label(locale, "traffic.session.title")}</h3>
+            <p>
+              {trafficSession?.changed_at_unix_ms
+                ? tr(locale, "traffic.session.changed_at_value", {
+                    time: formatTimestamp(
+                      locale,
+                      trafficSession.changed_at_unix_ms,
+                    ),
+                  })
+                : label(locale, "traffic.session.not_observed")}
+            </p>
+          </div>
+          {traffic.id === "protected" ? (
+            <ShieldCheck size={17} />
+          ) : traffic.id === "fail_closed" ? (
+            <AlertTriangle size={17} />
+          ) : (
+            <Activity size={17} />
+          )}
+        </div>
+        <div className="traffic-session-summary">
+          <span className={`status-pill ${traffic.tone}`}>{traffic.label}</span>
+        </div>
+        <div className="traffic-session-meta">
+            {trafficSession?.failure ? (
+              <span>
+                {label(locale, "traffic.session.failure")}
+                <code>{trafficFailureLabel(locale, trafficSession.failure)}</code>
+              </span>
+            ) : null}
+        </div>
+        {trafficValidation ? (
+          <>
+            <h4>{label(locale, "traffic.session.validation.title")}</h4>
+            <p className="traffic-session-validation-time">
+              {tr(locale, "traffic.session.validation.observed_at", {
+                time: formatTimestamp(
+                  locale,
+                  trafficValidation.observed_at_unix_ms,
+                ),
+              })}
+            </p>
+            <div className="traffic-session-validation">
+              {(
+                [
+                  ["tun", trafficValidation.tun_validated],
+                  ["routes", trafficValidation.routes_validated],
+                  ["dns", trafficValidation.dns_validated],
+                  ["reachability", trafficValidation.reachability_validated],
+                ] as Array<[string, boolean]>
+              ).map(([key, passed]) => (
+                <span
+                  className={`status-pill ${passed ? "good" : "bad"}`}
+                  key={key}
+                >
+                  {label(locale, `traffic.session.validation.${key}`)}:{" "}
+                  {label(
+                    locale,
+                    passed
+                      ? "traffic.session.validation.passed"
+                      : "traffic.session.validation.failed",
+                  )}
+                </span>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="traffic-session-empty">
+            {label(locale, "traffic.session.validation.none")}
+          </p>
+        )}
+        {trafficEvents.length > 0 ? (
+          <>
+            <h4>{label(locale, "traffic.session.events.title")}</h4>
+            <div className="traffic-session-events">
+              {trafficEvents.map((event, index) => (
+                <div
+                  className="traffic-session-event"
+                  data-event-kind={event.kind}
+                  key={`${event.occurred_at_unix_ms}-${event.kind}-${index}`}
+                >
+                  <CircleDot size={14} className={statusTone(event.state)} />
+                  <span>
+                    <strong>
+                      {label(locale, `traffic.session.event.${event.kind}`)}
+                    </strong>
+                    <small>
+                      {label(locale, `traffic.session.state.${event.state}`)} ·{" "}
+                      {formatTimestamp(locale, event.occurred_at_unix_ms)}
+                    </small>
+                    {event.failure ? (
+                      <code>
+                        {label(locale, "traffic.session.failure")}:{" "}
+                        {trafficFailureLabel(locale, event.failure)}
+                      </code>
+                    ) : null}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : null}
+        </section>
+  );
+}
+
 function Overview({
   snapshot,
   locale,
@@ -899,55 +1039,16 @@ function Overview({
   const status = primaryStatus(snapshot, locale);
   const traffic = trafficProtectionStatus(snapshot, locale);
   const trafficSession = snapshot.traffic_session;
-  const trafficValidation = trafficSession?.validation;
-  const trafficEvents = (trafficSession?.events ?? []).slice(-8).reverse();
   const issues = overviewIssues(snapshot, locale);
   const activity = recentOverviewActivity(snapshot, locale);
   const nodeName =
     snapshot.identity?.display_name?.trim() ||
     label(locale, "overview.node_name_fallback");
-  const nodeId = snapshot.identity?.node_id;
-  const nodeIdCharacters = Array.from(nodeId ?? "");
-  const shownNodeId =
-    nodeIdCharacters.length <= 20
-      ? nodeId
-      : `${nodeIdCharacters.slice(0, 12).join("")}…${nodeIdCharacters.slice(-6).join("")}`;
-  const unknown = label(locale, "common.unknown");
-  const tun = snapshot.tun_capabilities;
-  const observedTun = tun?.reasons?.includes("unknown") ? undefined : tun;
   const metrics = [
     ["overview.row.networks", snapshot.networks.length],
-    [
-      "overview.metric.peers",
-      snapshot.networks.reduce((total, network) => total + network.peer_count, 0),
-    ],
-    [
-      "runtime.metric.configured_networks",
-      snapshot.configuration?.networks.length ?? unknown,
-    ],
-    ["common.snapshot", `v${snapshot.revision}`],
-  ] as const;
-  const environment = [
-    [
-      "runtime.row.tun_platform",
-      observedTun
-        ? label(locale, `runtime.value.tun_platform.${observedTun.platform}`)
-        : unknown,
-    ],
-    [
-      "runtime.row.tun_supported",
-      observedTun
-        ? label(locale, observedTun.supported ? "common.yes" : "common.no")
-        : unknown,
-    ],
-    ["runtime.section.services", snapshot.embedded_services?.length ?? unknown],
-    [
-      "settings.row.granted_permissions",
-      snapshot.permissions?.permissions.length ?? unknown,
-    ],
+    ["overview.metric.peers", snapshot.networks.reduce((total, network) => total + network.peer_count, 0)],
   ] as const;
   const shortcut = (actionId: string) => {
-    onNavigate("networks");
     onRequestAction(actionId);
   };
   const shortcutButtons = (
@@ -982,12 +1083,6 @@ function Overview({
         <div className="hero-status-copy">
           <span>{label(locale, "common.primary_status")}</span>
           <h2>{nodeName}</h2>
-          {nodeId ? (
-            <div className="hero-node-identity">
-              <span>{label(locale, "overview.node_id")}</span>
-              <code title={nodeId}>{shownNodeId}</code>
-            </div>
-          ) : null}
           <p className="overview-status-line">
             <strong>{status.label}</strong>
             <span>{status.detail}</span>
@@ -1067,9 +1162,8 @@ function Overview({
                     <span>
                       <strong>{network.name}</strong>
                       <small>
-                        {tr(locale, "overview.network.detail", {
+                        {tr(locale, "overview.network.peers", {
                           peers: network.peer_count,
-                          tun: network.tun_name,
                         })}
                       </small>
                       <small>
@@ -1094,138 +1188,21 @@ function Overview({
             </section>
           ) : null}
 
-          <section className="surface-card" data-testid="overview-environment">
-            <div className="card-heading">
-              <h3>{label(locale, "overview.environment")}</h3>
-              <Cpu size={17} aria-hidden="true" />
-            </div>
-            <dl className="overview-environment">
-              {environment.map(([key, value]) => (
-                <div key={key}>
-                  <dt>{label(locale, key)}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
+
         </div>
 
         <div className="overview-column">
-        <section
-          className={`surface-card traffic-session-card overview-traffic-card ${traffic.tone}`}
-          data-testid="overview-traffic-session"
-        >
-        <div className="card-heading">
-          <div>
+        <section className={`surface-card traffic-session-card overview-traffic-card ${traffic.tone}`}
+          data-testid="overview-traffic-session">
+          <div className="card-heading">
             <h3>{label(locale, "traffic.session.title")}</h3>
-            <p>
-              {trafficSession?.changed_at_unix_ms
-                ? tr(locale, "traffic.session.changed_at_value", {
-                    time: formatTimestamp(
-                      locale,
-                      trafficSession.changed_at_unix_ms,
-                    ),
-                  })
-                : label(locale, "traffic.session.not_observed")}
-            </p>
-          </div>
-          {traffic.id === "protected" ? (
             <ShieldCheck size={17} />
-          ) : traffic.id === "fail_closed" ? (
-            <AlertTriangle size={17} />
-          ) : (
-            <Activity size={17} />
-          )}
-        </div>
-        <div className="traffic-session-summary">
+          </div>
           <span className={`status-pill ${traffic.tone}`}>{traffic.label}</span>
-        </div>
-        <div className="traffic-session-meta">
-            {trafficSession?.reason_code ? (
-              <span>
-                {label(locale, "traffic.session.reason")}
-                <code>{trafficSession.reason_code}</code>
-              </span>
-            ) : null}
-            {trafficSession?.failure ? (
-              <span>
-                {label(locale, "traffic.session.failure")}
-                <code>{trafficFailureLabel(locale, trafficSession.failure)}</code>
-              </span>
-            ) : null}
-        </div>
-        {trafficValidation ? (
-          <>
-            <h4>{label(locale, "traffic.session.validation.title")}</h4>
-            <p className="traffic-session-validation-time">
-              {tr(locale, "traffic.session.validation.observed_at", {
-                time: formatTimestamp(
-                  locale,
-                  trafficValidation.observed_at_unix_ms,
-                ),
-              })}
-            </p>
-            <div className="traffic-session-validation">
-              {(
-                [
-                  ["tun", trafficValidation.tun_validated],
-                  ["routes", trafficValidation.routes_validated],
-                  ["dns", trafficValidation.dns_validated],
-                  ["reachability", trafficValidation.reachability_validated],
-                ] as Array<[string, boolean]>
-              ).map(([key, passed]) => (
-                <span
-                  className={`status-pill ${passed ? "good" : "bad"}`}
-                  key={key}
-                >
-                  {label(locale, `traffic.session.validation.${key}`)}:{" "}
-                  {label(
-                    locale,
-                    passed
-                      ? "traffic.session.validation.passed"
-                      : "traffic.session.validation.failed",
-                  )}
-                </span>
-              ))}
-            </div>
-          </>
-        ) : (
-          <p className="traffic-session-empty">
-            {label(locale, "traffic.session.validation.none")}
-          </p>
-        )}
-        {trafficEvents.length > 0 ? (
-          <>
-            <h4>{label(locale, "traffic.session.events.title")}</h4>
-            <div className="traffic-session-events">
-              {trafficEvents.map((event, index) => (
-                <div
-                  className="traffic-session-event"
-                  data-event-kind={event.kind}
-                  key={`${event.occurred_at_unix_ms}-${event.kind}-${index}`}
-                >
-                  <CircleDot size={14} className={statusTone(event.state)} />
-                  <span>
-                    <strong>
-                      {label(locale, `traffic.session.event.${event.kind}`)}
-                    </strong>
-                    <small>
-                      {label(locale, `traffic.session.state.${event.state}`)} ·{" "}
-                      {formatTimestamp(locale, event.occurred_at_unix_ms)}
-                    </small>
-                    {event.failure ? (
-                      <code>
-                        {label(locale, "traffic.session.failure")}:{" "}
-                        {trafficFailureLabel(locale, event.failure)}
-                      </code>
-                    ) : null}
-                    {event.reason_code ? <code>{event.reason_code}</code> : null}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </>
-        ) : null}
+          {trafficSession?.failure ? <p>{trafficFailureLabel(locale, trafficSession.failure)}</p> : null}
+          <button className="text-button" type="button" onClick={() => onNavigate("node_runtime")}>
+            {label(locale, "overview.connection_details")} <ChevronRight size={15} aria-hidden="true" />
+          </button>
         </section>
 
         <section
@@ -2176,6 +2153,7 @@ function NodeRuntime({
         diagnostics={recentDiagnostics}
         locale={locale}
       />
+      <TrafficSessionDetails snapshot={snapshot} locale={locale} />
 
       <section className="surface-card" data-testid="runtime-state">
         <div className="card-heading">
@@ -2818,6 +2796,10 @@ function Networks({
   const facets = useMemo(() => discoveryFacets(snapshot), [snapshot]);
   const staleResults = discoveryHasStaleResults(projection);
   const discoveryActionPending = projection.state === "pending";
+  const policyNotices = (snapshot.memberships ?? []).filter((membership) =>
+    membership.policy_confirmation_required ||
+    (membership.current_terms_hash && membership.current_terms_hash !== membership.terms_hash),
+  );
 
   function updateFilter<Key extends keyof DiscoveryFilters>(
     key: Key,
@@ -2863,7 +2845,7 @@ function Networks({
         )}
       </section>
 
-      {(snapshot.memberships?.length ?? 0) > 0 ? (
+      {policyNotices.length > 0 ? (
         <section
           className="surface-card membership-policy-section"
           data-testid="membership-policy-section"
@@ -2873,10 +2855,10 @@ function Networks({
               <h3>{label(locale, "membership.policy.title")}</h3>
               <p>{label(locale, "membership.policy.local_exit_separate")}</p>
             </div>
-            <span>{snapshot.memberships?.length}</span>
+            <span>{policyNotices.length}</span>
           </div>
           <div className="membership-policy-grid">
-            {(snapshot.memberships ?? []).map((membership) => (
+            {policyNotices.map((membership) => (
               <MembershipPolicyNotice
                 key={membership.network_id}
                 membership={membership}
@@ -3834,7 +3816,7 @@ function Routing({
         <section className="surface-card route-card" key={config.network_name}>
           <div className="card-heading">
             <h3>{config.network_name}</h3>
-            <span className="status-pill neutral">{config.routing_mode}</span>
+            <span className="status-pill neutral">{label(locale, `choice.routing.${config.routing_mode}`)}</span>
           </div>
           <dl className="detail-list">
             <div>
@@ -5527,7 +5509,7 @@ function CapabilityPage({
         </div>
         <div>
           <span>{label(locale, `capability.${kind}`)}</span>
-          <h2>{capability?.state ?? "unknown"}</h2>
+          <h2>{label(locale, `status.capability.${capability?.state ?? "unknown"}`)}</h2>
         </div>
       </section>
       {kind === "exit" && localExit ? (
@@ -5873,7 +5855,6 @@ function OwnerPasswordSettings({ locale, configured }: { locale: Locale; configu
 
   return (
     <form className="owner-password-form" onSubmit={(event) => { event.preventDefault(); void changePassword(false); }}>
-      <h4>{label(locale, "owner_auth.password.label")}</h4>
       <p>{label(locale, configured ? "owner_auth.password.configured" : "owner_auth.password.unconfigured")}</p>
       {configured && (
         <label className="form-field">
@@ -5912,343 +5893,153 @@ function OwnerPasswordSettings({ locale, configured }: { locale: Locale; configu
 }
 
 function Settings({
+  page,
   snapshot,
   locale,
   selectedNetwork,
   ownerPasswordConfigured,
-  manifestActions = [],
-}: Omit<PageContentProps, "page" | "onSelectNetwork" | "onNavigate">) {
-  const security = projectSecurityState(
-    snapshot,
-    locale,
-    manifestActions,
-    selectedNetwork,
-  );
-  const capabilities = snapshot.capabilities?.capabilities ?? [];
-  const embeddedServices = snapshot.embedded_services ?? [];
-  const fileCapability = snapshot.file_capability;
-  const fileState =
-    fileCapability?.state ??
-    capabilities.find((capability) => capability.kind === "file")?.state ??
-    "unknown";
-  const unsupportedCapabilities = capabilities
-    .filter((capability) => capability.state === "unsupported")
-    .map((capability) => label(locale, `capability.${capability.kind}`));
-  const unsupportedReasons = (
-    snapshot.exit_node_capabilities?.unsupported_reasons ?? []
-  ).map((reason) => label(locale, `exit_node.unsupported_reason.${reason}`));
-  const platformLimitations =
-    unsupportedCapabilities.length === 0 && unsupportedReasons.length === 0
-      ? label(locale, "settings.platform_limitations.none")
-      : [
-          tr(locale, "settings.platform_limitations.detail", {
-            capabilities:
-              unsupportedCapabilities.join(
-                label(locale, "common.list_separator"),
-              ) || label(locale, "capability.exit"),
-          }),
-          unsupportedReasons.length
-            ? tr(locale, "settings.platform_limitations.reasons", {
-                reasons: unsupportedReasons.join(
-                  label(locale, "common.list_separator"),
-                ),
-              })
-            : "",
-        ]
-          .filter(Boolean)
-          .join(label(locale, "common.list_separator"));
-  const discoveryRoles = snapshot.networks
-    .filter((network) => network.roles.includes("discovery"))
-    .map(
-      (network) =>
-        `${network.name} · ${label(locale, `status.network.${network.status}`)}`,
-    )
-    .join(label(locale, "common.list_separator"));
-  const advancedGroups = advancedSettingsGroups(snapshot, locale);
-  const advancedIcons: Record<string, LucideIcon> = {
-    "network-listeners": Network,
-    "dns-privacy": Globe2,
-    "transport-limits": Gauge,
-    "web-security": ShieldCheck,
-    "observability-maintenance": Activity,
-  };
-
+  languageSettings,
+  onRequestAction,
+  onNavigate,
+  onLogout,
+  logoutPending,
+  logoutFailed,
+  interactionBlocked,
+  pendingAction,
+}: PageContentProps) {
+  const rename = page.actions.find((action) => action.id === "set_node_display_name");
+  const renameReason = interactionBlocked
+    ? label(locale, pageStateDefinition(interactionBlocked).titleKey)
+    : rename && blockReasonText(executionBlockReason(rename, snapshot, selectedNetwork), locale);
   return (
     <div className="settings-content">
-      <div className="settings-grid">
-        <SettingsSection
-          group="owner-security"
-          title={label(locale, "settings.section.owner_security")}
-          icon={ShieldCheck}
-        >
-          <dl className="detail-list security-facts">
-            {security.facts.map((fact) => (
-              <div
-                key={fact.id}
-                data-security-fact={fact.id}
-                data-tone={fact.tone ?? "neutral"}
-              >
-                <dt>{fact.label}</dt>
-                <dd>
-                  <span>{fact.value}</span>
-                  {fact.detail ? (
-                    <small className="security-fact-detail">
-                      {fact.detail}
-                    </small>
-                  ) : null}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {ownerPasswordConfigured !== undefined && (
-            <OwnerPasswordSettings locale={locale} configured={ownerPasswordConfigured} />
-          )}
-        </SettingsSection>
-
-        <SettingsSection
-          group="remote-access"
-          title={label(locale, "settings.section.remote_access")}
-          icon={Globe2}
-        >
-          <dl className="detail-list">
-            <div>
-              <dt>{label(locale, "settings.row.effective_ui")}</dt>
-              <dd>
-                {snapshot.ui_mode
-                  ? label(
-                      locale,
-                      `choice.ui_mode.${snapshot.ui_mode.effective}`,
-                    )
-                  : label(locale, "common.unknown")}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.display_environment")}</dt>
-              <dd>
-                {snapshot.ui_mode
-                  ? label(
-                      locale,
-                      `choice.display_environment.${snapshot.ui_mode.display}`,
-                    )
-                  : label(locale, "common.unknown")}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.webui_configuration")}</dt>
-              <dd>{label(locale, "settings.value.not_exposed")}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.session_security")}</dt>
-              <dd>{label(locale, "settings.value.not_exposed")}</dd>
-            </div>
-          </dl>
-        </SettingsSection>
-
-        <SettingsSection
-          group="services-updates"
-          title={label(locale, "settings.section.services_updates")}
-          icon={Server}
-        >
-          <dl className="detail-list">
-            {capabilities.length ? (
-              capabilities.map((capability) => (
-                <div key={capability.kind}>
-                  <dt>{label(locale, `capability.${capability.kind}`)}</dt>
-                  <dd>
-                    {label(locale, `status.capability.${capability.state}`)}
-                  </dd>
-                </div>
-              ))
-            ) : (
-              <div>
-                <dt>{label(locale, "settings.row.capabilities")}</dt>
-                <dd>{label(locale, "common.unknown")}</dd>
-              </div>
-            )}
-            {embeddedServices.length ? (
-              embeddedServices.map((service) => (
-                <div key={service.network_name}>
-                  <dt>{service.network_name}</dt>
-                  <dd>
-                    {label(locale, `status.service.${service.status}`)}
-                  </dd>
-                </div>
-              ))
-            ) : (
-              <div>
-                <dt>{label(locale, "settings.row.embedded_services")}</dt>
-                <dd>{label(locale, "common.none")}</dd>
-              </div>
-            )}
-            <div>
-              <dt>{label(locale, "settings.row.update_configuration")}</dt>
-              <dd>{label(locale, "settings.updates.detail")}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.platform_limitations")}</dt>
-              <dd>{platformLimitations}</dd>
-            </div>
-          </dl>
-        </SettingsSection>
-
-        <SettingsSection
-          group="file-share"
-          title={label(locale, "settings.section.file_share")}
-          icon={Boxes}
-        >
-          <dl className="detail-list" data-testid="file-capability-status">
-            <div>
-              <dt>{label(locale, "settings.row.file_state")}</dt>
-              <dd data-file-state={fileState}>
-                {label(locale, `status.capability.${fileState}`)}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.file_available")}</dt>
-              <dd
-                data-file-available-bytes={
-                  fileCapability?.available_bytes ?? ""
-                }
-              >
-                {fileCapability?.available_bytes !== null &&
-                fileCapability?.available_bytes !== undefined
-                  ? formatBytes(locale, fileCapability.available_bytes)
-                  : label(locale, "common.not_available")}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.file_active_transfers")}</dt>
-              <dd
-                data-file-active-transfers={
-                  fileCapability?.active_transfers ?? ""
-                }
-              >
-                {fileCapability
-                  ? formatInteger(locale, fileCapability.active_transfers ?? 0)
-                  : label(locale, "common.unknown")}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.file_error")}</dt>
-              <dd
-                data-file-root-state={fileCapability?.root_error ? "error" : "clear"}
-              >
-                {fileCapability?.root_error
-                  ? label(locale, "file.page.local_state.root_error")
-                  : label(locale, "settings.file.no_root_error")}
-              </dd>
-            </div>
-          </dl>
-        </SettingsSection>
-
-        <SettingsSection
-          group="discovery-index"
-          title={label(locale, "settings.section.discovery_index")}
-          icon={Wifi}
-        >
-          <dl className="detail-list">
-            <div>
-              <dt>{label(locale, "settings.row.discovery_roles")}</dt>
-              <dd>
-                {discoveryRoles ||
-                  label(locale, "settings.discovery_roles.none")}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.discovery_index")}</dt>
-              <dd>{label(locale, "settings.discovery_index.detail")}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.custom_discovery_index")}</dt>
-              <dd>{label(locale, "settings.custom_index.detail")}</dd>
-            </div>
-          </dl>
-        </SettingsSection>
-
-        <SettingsSection
-          group="data-recovery"
-          title={label(locale, "settings.section.data_recovery")}
-          icon={Database}
-        >
-          <dl className="detail-list">
-            <div>
-              <dt>{label(locale, "settings.row.snapshot_revision")}</dt>
-              <dd>{snapshot.revision}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.configured_networks")}</dt>
-              <dd>{snapshot.configuration?.networks.length ?? 0}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.recent_activity")}</dt>
-              <dd>{snapshot.recent_activity?.length ?? 0}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.backup_restore")}</dt>
-              <dd>{label(locale, "settings.backup.detail")}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "settings.row.write_mode")}</dt>
-              <dd>
-                {label(locale, "settings.value.read_only")} ·{" "}
-                {label(locale, "settings.read_only.detail")}
-              </dd>
-            </div>
-          </dl>
-        </SettingsSection>
-      </div>
-
-      <section
-        className="advanced-settings"
-        aria-labelledby="advanced-settings-title"
-      >
-        <div className="advanced-settings-heading">
-          <div>
-            <h2 id="advanced-settings-title">
-              {label(locale, "settings.advanced.title")}
-            </h2>
-            <p>{label(locale, "settings.advanced.description")}</p>
+      <SettingsSection group="general" title={label(locale, "settings.general")} icon={SettingsIcon}>
+        {languageSettings ? (
+          <label className="preference-row">
+            <span>{label(locale, "common.language")}</span>
+            <select
+              value={languageSettings.preference}
+              disabled={languageSettings.pending}
+              onChange={(event) => languageSettings.onChange(event.target.value as LanguagePreference)}
+            >
+              <option value="system">{label(locale, "lang.system")}</option>
+              <option value="zh-CN">简体中文</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+        ) : null}
+        {languageSettings?.failed ? (
+          <p className="form-error" role="alert">{label(locale, "error.language_persistence_failed")}</p>
+        ) : null}
+        {rename && snapshot.identity ? (
+          <div className="preference-row">
+            <span>{label(locale, "field.display_name")}</span>
+            <button
+              type="button"
+              className="secondary-button"
+              aria-label={label(locale, rename.label_key)}
+              disabled={Boolean(renameReason) || Boolean(pendingAction)}
+              title={renameReason || undefined}
+              onClick={() => onRequestAction(rename.id)}
+            >
+              {snapshot.identity.display_name || label(locale, rename.label_key)}
+            </button>
           </div>
-          <SlidersHorizontal size={20} />
-        </div>
-        <div className="settings-grid advanced-settings-grid">
-          {advancedGroups.map((group) => {
-            const Icon = advancedIcons[group.id] ?? SlidersHorizontal;
-            return (
-              <SettingsSection
-                key={group.id}
-                group={group.id}
-                title={group.title}
-                icon={Icon}
-              >
-                <dl className="detail-list advanced-detail-list">
-                  {group.rows.map((setting) => (
-                    <div
-                      key={setting.id}
-                      data-advanced-setting-id={setting.id}
-                      data-search-keywords={setting.keywords}
-                    >
-                      <dt>{setting.title}</dt>
-                      <dd>
-                        <span
-                          className={`settings-state ${setting.state}`}
-                          data-setting-state={setting.state}
-                        >
-                          {label(
-                            locale,
-                            `settings.advanced.state.${setting.state}`,
-                          )}
-                        </span>
-                        <span>{setting.detail}</span>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </SettingsSection>
-            );
-          })}
-        </div>
-      </section>
+        ) : null}
+      </SettingsSection>
+      {ownerPasswordConfigured !== undefined ? (
+        <SettingsSection group="owner-security" title={label(locale, "owner_auth.password.label")} icon={ShieldCheck}>
+          <OwnerPasswordSettings locale={locale} configured={ownerPasswordConfigured} />
+          {onLogout ? (
+            <div className="preference-row">
+              <button className="secondary-button" type="button" disabled={logoutPending} onClick={onLogout}>
+                {label(locale, "owner_auth.session.logout")}
+              </button>
+            </div>
+          ) : null}
+          {logoutFailed ? (
+            <p className="form-error" role="alert">{label(locale, "owner_auth.session.logout_failed")}</p>
+          ) : null}
+        </SettingsSection>
+      ) : null}
+      <div className="settings-links">
+        {([ ["configuration", Network], ["identity", KeyRound] ] as const).map(([id, Icon]) => (
+          <button className="compact-row settings-link" key={id} type="button" onClick={() => onNavigate(id)}>
+            <Icon size={18} aria-hidden="true" />
+            <span>{label(locale, `nav.${id}`)}</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const NETWORK_MANAGEMENT_SHORTCUTS = [
+  ["list_network_members", Users],
+  ["create_invitation", UserPlus],
+  ["list_invitations", Link2],
+  ["list_join_requests", Inbox],
+  ["update_network_profile", Pencil],
+] as const;
+
+function NetworkManagement({
+  snapshot, page, locale, selectedNetwork, pendingAction, interactionBlocked,
+  onSelectNetwork, onRequestAction, onNavigate,
+}: PageContentProps) {
+  const networkNames = [...new Set([
+    ...snapshot.networks.map((network) => network.name),
+    ...(snapshot.configuration?.networks ?? []).map((network) => network.network_name),
+  ])];
+  const networkName = networkNames.includes(selectedNetwork) ? selectedNetwork : networkNames[0];
+  const networkId = networkName ? resolveNetworkMembershipId(snapshot.memberships, networkName) : null;
+  const network = snapshot.networks.find((entry) => entry.name === networkName);
+  if (!networkName) return empty(label(locale, "discovery.empty.joined"));
+  return (
+    <div className="page-stack">
+    <section className="surface-card management-network">
+      <div className="management-network-header">
+        <label className="form-field">
+          <span>{label(locale, "common.choose_network")}</span>
+          <select value={networkName} onChange={(event) => onSelectNetwork(event.target.value)}>
+            {networkNames.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        {network ? (
+          <span className={`status-pill ${statusTone(network.status)}`}>
+            {label(locale, `status.network.${network.status}`)}
+          </span>
+        ) : null}
+      </div>
+      <div className="management-network-actions">
+        {NETWORK_MANAGEMENT_SHORTCUTS.flatMap(([id, Icon]) => {
+          const action = page.actions.find((entry) => entry.id === id);
+          if (!action || (action.fields.some((field) => field.id === "network_id") && !networkId)) return [];
+          const blocked = executionBlockReason(action, snapshot, networkName);
+          return (
+            <button
+              className="secondary-button"
+              key={id}
+              type="button"
+              disabled={Boolean(blocked || pendingAction || interactionBlocked)}
+              title={blockReasonText(blocked, locale) || undefined}
+              onClick={() => onRequestAction(id, { network_name: networkName, ...(networkId ? { network_id: networkId } : {}) })}
+            >
+              <Icon size={16} aria-hidden="true" /> {label(locale, action.label_key)}
+            </button>
+          );
+        })}
+        <button className="secondary-button" type="button" onClick={() => onNavigate("routing")}>
+          <Waypoints size={16} aria-hidden="true" /> {label(locale, "nav.routing")}
+        </button>
+      </div>
+    </section>
+    {(snapshot.memberships ?? []).filter((membership) => membership.network_name === networkName).map((membership) => (
+      <details className="surface-card advanced-disclosure" key={membership.network_id}>
+        <summary>{label(locale, "membership.policy.title")}</summary>
+        <MembershipPolicyNotice membership={membership} snapshot={snapshot} locale={locale} onRequestAction={onRequestAction} />
+      </details>
+    ))}
     </div>
   );
 }
@@ -6267,7 +6058,9 @@ const PAGE_ICONS: Record<string, LucideIcon> = {
   logs: Boxes,
   files: FolderOpen,
   identity: KeyRound,
-  settings: Cpu,
+  settings: SettingsIcon,
+  configuration: Network,
+  network_management: Network,
 };
 
 export function PageContent(props: PageContentProps) {
@@ -6279,6 +6072,12 @@ export function PageContent(props: PageContentProps) {
       break;
     case "networks":
       content = <Networks {...props} />;
+      break;
+    case "network_management":
+      content = <NetworkManagement {...props} />;
+      break;
+    case "configuration":
+      content = <></>;
       break;
     case "peers":
       content = <Peers {...props} />;

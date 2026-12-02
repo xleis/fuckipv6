@@ -1,5 +1,4 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   useMutation,
   useQuery,
@@ -9,12 +8,10 @@ import {
 import {
   Activity as ActivityIcon,
   AlertCircle,
-  CheckCircle2,
   ChevronDown,
   Globe2,
   KeyRound,
   LoaderCircle,
-  LogOut,
   Menu,
   Network as NetworkIcon,
   RefreshCw,
@@ -75,11 +72,10 @@ import {
   type RelayAuditExportRequest,
 } from "./api/owner-audit";
 import { createCoalescedTask } from "./coalesced-task";
-import { tr } from "./i18n";
 import {
   NAVIGATION_MODULES,
   navigationModuleForPage,
-  type NavigationModuleContract,
+  desktopPages,
 } from "./navigation";
 import {
   ActionPanel,
@@ -87,10 +83,10 @@ import {
   type ActionSubmission,
 } from "./components/action-panel";
 import {
-  CONFIGURATION_ACTION_IDS,
   ConfigurationWorkflow,
   type ConfigurationDraftMemo,
 } from "./components/configuration-workflow";
+import { CONFIGURATION_ACTION_IDS } from "./settings";
 import { PageContent } from "./components/page-content";
 import {
   POLICY_ACTION_IDS,
@@ -137,14 +133,14 @@ type ModuleDefinition = {
 
 const MODULE_ICONS: Record<string, typeof Globe2> = {
   overview: Globe2,
-  nodes: ServerCog,
+  management: ServerCog,
   networks: NetworkIcon,
   activity: ActivityIcon,
   settings: SettingsIcon,
 };
 
 const MODULES: ModuleDefinition[] = NAVIGATION_MODULES.map(
-  (module: NavigationModuleContract) => ({
+  (module) => ({
     id: module.id,
     labelKey: module.labelKey,
     defaultPageId: module.defaultPageId,
@@ -859,7 +855,7 @@ function TopStatus({
         <span className="top-status-dot" aria-hidden="true" />
         <div>
           <strong>{status.label}</strong>
-          <span>{status.detail}</span>
+          {!healthy ? <span>{status.detail}</span> : null}
         </div>
       </div>
       <div
@@ -870,78 +866,9 @@ function TopStatus({
         <span className="top-status-dot" aria-hidden="true" />
         <div>
           <strong>{traffic.label}</strong>
-          <span>{traffic.detail}</span>
+          {traffic.detail ? <span>{traffic.detail}</span> : null}
         </div>
       </div>
-    </div>
-  );
-}
-
-function LanguageMenu({
-  locale,
-  preference,
-  disabled,
-  onChange,
-}: {
-  locale: Locale;
-  preference: LanguagePreference;
-  disabled: boolean;
-  onChange(preference: LanguagePreference): void;
-}): JSX.Element {
-  const choices: Array<{ value: LanguagePreference; title: string }> = [
-    { value: "system", title: tr(locale, "lang.system", {}) },
-    { value: "zh-CN", title: "简体中文" },
-    { value: "en", title: "English" },
-  ];
-  return (
-    <div className="language-control">
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            className="toolbar-button"
-            type="button"
-            disabled={disabled}
-            aria-label={label(locale, "common.language")}
-          >
-            <Globe2 size={16} />
-            <span>
-              {choices.find((choice) => choice.value === preference)?.title ??
-                preference}
-            </span>
-            <ChevronDown size={14} />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            className="dropdown-content"
-            align="end"
-            sideOffset={8}
-          >
-            <DropdownMenu.Label className="dropdown-label">
-              {label(locale, "common.language")}
-            </DropdownMenu.Label>
-            {choices.map((choice) => (
-              <DropdownMenu.Item
-                className="dropdown-item"
-                key={choice.value}
-                onSelect={() => onChange(choice.value)}
-              >
-                {choice.value === preference ? (
-                  <CheckCircle2 size={15} />
-                ) : (
-                  <span className="menu-spacer" />
-                )}
-                {choice.title}
-              </DropdownMenu.Item>
-            ))}
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-      {disabled ? (
-        <small className="control-reason" role="status">
-          {label(locale, "common.control_pending")}
-        </small>
-      ) : null}
     </div>
   );
 }
@@ -973,8 +900,8 @@ function AppShell({
   onUiSessionChange(patch: Partial<UiSessionMemo>): void;
   queryClient: QueryClient;
 }): JSX.Element {
-  const initialPage =
-    manifest.pages.find((page) => page.id === "overview") ?? manifest.pages[0];
+  const pages = useMemo(() => desktopPages(manifest), [manifest]);
+  const initialPage = pages.find((page) => page.id === "overview") ?? pages[0];
   const pageId = uiSession.pageId || (initialPage?.id ?? "overview");
   const selectedNetworkState = uiSession.selectedNetwork;
   const searchQuery = uiSession.searchQuery;
@@ -986,6 +913,7 @@ function AppShell({
     useState<NodeDiagnosticsSnapshot | null>(null);
   const [refreshFailure, setRefreshFailure] = useState<unknown>(null);
   const [manualRefreshPending, setManualRefreshPending] = useState(false);
+  const [policyExpanded, setPolicyExpanded] = useState(false);
   const navigationLayout = useNavigationLayout();
   const [navigationDrawerOpen, setNavigationDrawerOpen] = useState(false);
   const navigationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -1033,7 +961,7 @@ function AppShell({
   );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const activePage =
-    manifest.pages.find((page) => page.id === pageId) ?? initialPage;
+    pages.find((page) => page.id === pageId) ?? initialPage;
   const activeModule = moduleForPage(activePage?.id ?? "overview");
   const selectedNetwork = defaultNetworkName(snapshot, selectedNetworkState);
   const manifestActions = useMemo(
@@ -1047,8 +975,8 @@ function AppShell({
     [manifest],
   );
   const searchResults = useMemo(
-    () => searchNodeSnapshot(manifest, snapshot, searchQuery, locale),
-    [locale, manifest, searchQuery, snapshot],
+    () => searchNodeSnapshot({ ...manifest, pages }, snapshot, searchQuery, locale),
+    [locale, manifest, pages, searchQuery, snapshot],
   );
   const searchOpen = searchQuery.trim().length > 0;
   const controlRefreshing = refreshing || manualRefreshPending;
@@ -1395,10 +1323,10 @@ function AppShell({
   }
 
   function navigate(nextPage: string, networkName?: string): void {
-    if (!manifest.pages.some((page) => page.id === nextPage)) return;
+    if (!pages.some((page) => page.id === nextPage)) return;
     if (
       networkName &&
-      snapshot.networks.some((network) => network.name === networkName)
+      defaultNetworkName(snapshot, networkName) === networkName
     ) {
       setSelectedNetworkState(networkName);
     }
@@ -1418,6 +1346,9 @@ function AppShell({
   }
 
   function requestAction(actionId: string, initialValues?: ActionValues): void {
+    const destination = pages.find((page) => page.actions.some((action) => action.id === actionId));
+    if (!destination) return;
+    if (destination.id !== activePage?.id) navigate(destination.id);
     requestedActionSequence.current += 1;
     setRequestedAction({
       requestId: requestedActionSequence.current,
@@ -1427,22 +1358,15 @@ function AppShell({
   }
 
   function selectModule(module: ModuleDefinition): void {
-    const next =
-      module.pages.find(
-        (id) =>
-          id === module.defaultPageId &&
-          manifest.pages.some((page) => page.id === id),
-      ) ??
-      module.pages.find((id) => manifest.pages.some((page) => page.id === id));
-    if (next) {
-      setPageId(next);
-      setSearchQuery("");
-    }
+    const next = pages.some((page) => page.id === module.defaultPageId)
+      ? module.defaultPageId
+      : module.pages.find((id) => pages.some((page) => page.id === id));
+    if (next) navigate(next);
     setNavigationDrawerOpen(false);
   }
 
   const subpages = activeModule.pages
-    .map((id) => manifest.pages.find((page) => page.id === id))
+    .map((id) => pages.find((page) => page.id === id))
     .filter((page): page is NodeUiPage => Boolean(page));
   const navigationFooter = (
     <>
@@ -1554,12 +1478,6 @@ function AppShell({
             <TopStatus snapshot={snapshot} locale={locale} />
           </div>
           <div className="global-actions">
-            <LanguageMenu
-              locale={locale}
-              preference={languagePreference}
-              disabled={languageMutation.isPending}
-              onChange={(preference) => languageMutation.mutate(preference)}
-            />
             <button
               className="icon-button"
               type="button"
@@ -1574,22 +1492,6 @@ function AppShell({
                 size={17}
               />
             </button>
-            {passwordConfigured && (
-              <button
-                className="icon-button"
-                type="button"
-                disabled={logoutMutation.isPending}
-                onClick={() => logoutMutation.mutate()}
-                aria-label={label(locale, "owner_auth.session.logout")}
-              >
-                {logoutMutation.isPending ? (
-                  <LoaderCircle className="spin" size={17} />
-                ) : (
-                  <LogOut size={17} />
-                )}
-              </button>
-            )}
-
           </div>
         </header>
 
@@ -1648,6 +1550,17 @@ function AppShell({
                 />
                 <PageContent
                   ownerPasswordConfigured={ownerSession?.password_configured}
+                  languageSettings={{
+                    preference: languagePreference,
+                    pending: languageMutation.isPending,
+                    failed: languageMutation.isError,
+                    onChange: (preference) => languageMutation.mutate(preference),
+                  }}
+                  onLogout={passwordConfigured ? () => logoutMutation.mutate() : undefined}
+                  logoutPending={logoutMutation.isPending}
+                  logoutFailed={logoutMutation.isError}
+                  pendingAction={pendingAction}
+                  interactionBlocked={interactionBlocked}
                   page={activePage}
                   snapshot={snapshot}
                   locale={locale}
@@ -1655,6 +1568,8 @@ function AppShell({
                   recentDiagnostics={recentDiagnostics}
                   headingActions={
                     <ActionPanel
+                      key={activePage.id}
+                      showToolbar={activePage.id !== "settings"}
                       pageId={activePage.id}
                       actions={activePage.actions.filter(
                         (action) =>
@@ -1713,6 +1628,7 @@ function AppShell({
                         CONFIGURATION_ACTION_IDS.has(action.id),
                       ) ? (
                         <ConfigurationWorkflow
+                          connectionForm
                           actions={activePage.actions.filter((action) =>
                             CONFIGURATION_ACTION_IDS.has(action.id),
                           )}
@@ -1729,19 +1645,23 @@ function AppShell({
                       {activePage.actions.some((action) =>
                         POLICY_ACTION_IDS.has(action.id),
                       ) ? (
-                        <PolicyWorkflow
-                          actions={activePage.actions.filter((action) =>
-                            POLICY_ACTION_IDS.has(action.id),
-                          )}
-                          snapshot={snapshot}
-                          selectedNetwork={selectedNetwork}
-                          locale={locale}
-                          pendingAction={pendingAction}
-                          interactionBlocked={interactionBlocked}
-                          draft={uiSession.policyDraft}
-                          onDraftChange={handlePolicyDraftChange}
-                          onSubmit={submitConfigurationAction}
-                        />
+                        <details className="surface-card advanced-disclosure" open={policyExpanded}
+                          onToggle={(event) => setPolicyExpanded(event.currentTarget.open)}>
+                          <summary>{label(locale, "policy.title")}</summary>
+                          {policyExpanded ? (
+                            <PolicyWorkflow
+                              actions={activePage.actions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
+                              snapshot={snapshot}
+                              selectedNetwork={selectedNetwork}
+                              locale={locale}
+                              pendingAction={pendingAction}
+                              interactionBlocked={interactionBlocked}
+                              draft={uiSession.policyDraft}
+                              onDraftChange={handlePolicyDraftChange}
+                              onSubmit={submitConfigurationAction}
+                            />
+                          ) : null}
+                        </details>
                       ) : null}
                       {activePage.actions.some((action) =>
                         TRAFFIC_POLICY_ACTION_IDS.has(action.id),

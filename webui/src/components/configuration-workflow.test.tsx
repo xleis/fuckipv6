@@ -19,6 +19,7 @@ import { installTestI18nRuntime } from "../test/runtime";
 import {
   CONFIGURATION_ACTION_IDS,
   ConfigurationWorkflow,
+  type ConfigurationDraftMemo,
 } from "./configuration-workflow";
 
 const manifest = manifestFixture as NodeUiManifest;
@@ -92,6 +93,9 @@ function renderWorkflow(onSubmit: (
   values: ActionValues,
 ) => Promise<NodeCommandOutcome>, overrides: {
   actions?: NodeUiAction[];
+  connectionForm?: boolean;
+  draft?: ConfigurationDraftMemo | null;
+  onDraftChange?(draft: ConfigurationDraftMemo): void;
   pendingAction?: string | null;
   interactionBlocked?: PageStateKind | null;
 } = {}) {
@@ -104,6 +108,9 @@ function renderWorkflow(onSubmit: (
       pendingAction={overrides.pendingAction ?? null}
       interactionBlocked={overrides.interactionBlocked ?? null}
       onSubmit={onSubmit}
+      connectionForm={overrides.connectionForm}
+      draft={overrides.draft}
+      onDraftChange={overrides.onDraftChange}
     />,
   );
 }
@@ -516,5 +523,101 @@ describe("transactional configuration workflow", () => {
       "translated:configuration.rollback.current",
     );
     expect(rollbackButtons[1]).toBeEnabled();
+  });
+});
+
+
+describe("editable connection settings", () => {
+  const document: ConfigurationDocument = {
+    schema_version: 1,
+    revision: 5,
+    networks: {
+      home: {
+        p2p: { listen_port: 3000, connect_timeout: 30, heartbeat_interval: 15, nat_detection: { enabled: true, stun_servers: ["stun.example:3478"] } },
+        tun: { mtu: 1280, enabled: true },
+        log: { level: "info", file: "/private/node.log" },
+        credentials: "[redacted]",
+      },
+      studio: { p2p: { listen_port: 4000 }, tun: { mtu: 1400 } },
+    },
+  };
+
+  function backend(conflict = false) {
+    return vi.fn(async (action: NodeUiAction, values: ActionValues): Promise<NodeCommandOutcome> => {
+      if (action.id === "get_configuration") return { status: "configuration", data: document };
+      if (action.id === "get_configuration_history") return { status: "configuration_history", data: [] };
+      const networks = JSON.parse(String(values.networks)) as ConfigurationDocument["networks"];
+      const candidate = { ...document, revision: 6, networks };
+      if (action.id === "preview_configuration") return {
+        status: "configuration_preview",
+        data: { ...previewAt(5, 1500), current: document, candidate, revision_conflict: conflict, can_apply: !conflict },
+      };
+      if (action.id === "apply_configuration") return {
+        status: "configuration_applied",
+        data: { ...appliedAt(5, 1500), document: candidate },
+      };
+      throw new Error(`unexpected action ${action.id}`);
+    });
+  }
+
+  it("saves the full document while preserving hidden fields and changes across network selection", async () => {
+    const user = userEvent.setup();
+    const onSubmit = backend();
+    renderWorkflow(onSubmit, { connectionForm: true });
+    const port = await screen.findByRole("spinbutton", { name: "translated:settings.connection.listen_port" });
+    await user.clear(port);
+    await user.type(port, "3999");
+    const picker = screen.getByRole("combobox", { name: "translated:common.choose_network" });
+    await user.selectOptions(picker, "studio");
+    const mtu = screen.getByRole("spinbutton", { name: "translated:settings.connection.mtu" });
+    await user.clear(mtu);
+    await user.type(mtu, "1500");
+    await user.selectOptions(picker, "home");
+    expect(screen.getByRole("spinbutton", { name: "translated:settings.connection.listen_port" })).toHaveValue(3999);
+    await user.click(screen.getByRole("button", { name: "translated:settings.save" }));
+    await screen.findByText("translated:management.restart_to_apply");
+    const writes = onSubmit.mock.calls.filter(([action]) => ["preview_configuration", "apply_configuration"].includes(action.id));
+    expect(writes.map(([action]) => action.id)).toEqual(["preview_configuration", "apply_configuration"]);
+    expect(writes[0][1]).toEqual(writes[1][1]);
+    expect(writes[1][1].expected_revision).toBe("5");
+    expect(JSON.parse(String(writes[1][1].networks))).toEqual({
+      home: { ...document.networks.home as object, p2p: {
+        listen_port: 3999, connect_timeout: 30, heartbeat_interval: 15,
+        nat_detection: { enabled: true, stun_servers: ["stun.example:3478"] },
+      } },
+      studio: { p2p: { listen_port: 4000 }, tun: { mtu: 1500 } },
+    });
+    expect(screen.getByRole("button", { name: "translated:settings.save" })).toBeDisabled();
+  });
+
+  it("shares form edits with the JSON editor and restores them after remounting", async () => {
+    const user = userEvent.setup();
+    const onSubmit = backend();
+    let draft: ConfigurationDraftMemo | null = null;
+    const onDraftChange = (next: ConfigurationDraftMemo) => { draft = next; };
+    const first = renderWorkflow(onSubmit, { connectionForm: true, onDraftChange });
+    const timeout = await screen.findByRole("spinbutton", { name: "translated:settings.connection.timeout" });
+    await user.clear(timeout);
+    await user.type(timeout, "45");
+    await user.click(screen.getByRole("button", { name: "translated:settings.json_editor" }));
+    const editor = screen.getByRole("textbox", { name: "translated:configuration.editor.label" });
+    expect(JSON.parse((editor as HTMLTextAreaElement).value).home.p2p.connect_timeout).toBe(45);
+    first.unmount();
+    renderWorkflow(onSubmit, { connectionForm: true, draft, onDraftChange });
+    expect(await screen.findByRole("spinbutton", { name: "translated:settings.connection.timeout" })).toHaveValue(45);
+    await waitFor(() => expect(screen.getByRole("button", { name: "translated:settings.save" })).toBeEnabled());
+  });
+
+  it("keeps edited values and skips applying when the server reports a revision conflict", async () => {
+    const user = userEvent.setup();
+    const onSubmit = backend(true);
+    renderWorkflow(onSubmit, { connectionForm: true });
+    const mtu = await screen.findByRole("spinbutton", { name: "translated:settings.connection.mtu" });
+    await user.clear(mtu);
+    await user.type(mtu, "1500");
+    await user.click(screen.getByRole("button", { name: "translated:settings.save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("translated:configuration.revision_conflict");
+    expect(mtu).toHaveValue(1500);
+    expect(onSubmit.mock.calls.map(([action]) => action.id)).not.toContain("apply_configuration");
   });
 });

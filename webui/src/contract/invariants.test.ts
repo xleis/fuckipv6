@@ -33,6 +33,7 @@ import {
   buildCommand,
   commandEnvelope,
   coordinatorGovernanceFreezeReason,
+  defaultNetworkName,
   executionBlockReason,
   initialActionValues,
   operationStateIsTerminal,
@@ -348,7 +349,7 @@ describe("node UI contract invariants", () => {
     expect(trafficProtectionStatus(value, "zh-CN")).toMatchObject({
       id: "fail_closed",
       label: "translated:traffic.session.state.fail_closed",
-      detail: "exit.recovery.handshake_interrupted",
+      detail: "translated:traffic.session.failure.handshake_interrupted",
       tone: "bad",
     });
 
@@ -1673,6 +1674,23 @@ describe("node UI contract invariants", () => {
     ).toBe(false);
   });
 
+  it("allows failed-node recovery while preserving lifecycle and permission gates", () => {
+    const snapshot = emptySnapshot();
+    snapshot.lifecycle.phase = "failed";
+    snapshot.permissions!.permissions.push("stop_node");
+    for (const id of ["stop_node", "restart_node", "shutdown_node"]) {
+      const action = manifest.pages.flatMap((page) => page.actions).find((candidate) => candidate.id === id)!;
+      expect(executionBlockReason(action, snapshot, "")).toBeNull();
+      snapshot.lifecycle.phase = "stopped";
+      expect(executionBlockReason(action, snapshot, "")).toBe("node_not_running");
+      snapshot.lifecycle.phase = "failed";
+      const permissions = snapshot.permissions!.permissions;
+      snapshot.permissions!.permissions = [];
+      expect(executionBlockReason(action, snapshot, "")).toBe("permission_denied");
+      snapshot.permissions!.permissions = permissions;
+    }
+  });
+
   it("keeps Relay role actions on the shared command and selection gates", () => {
     const action = manifest.pages
       .flatMap((page) => page.actions)
@@ -2989,4 +3007,12 @@ describe("node UI contract invariants", () => {
       }),
     ).toThrow("traffic policy preview candidate invalid");
   });
+});
+
+
+it("keeps a saved, stopped network selected for management", () => {
+  const value = structuredClone(productVisualFixture.snapshot) as NodeSnapshot;
+  value.networks = [];
+  expect(defaultNetworkName(value, "home")).toBe("home");
+  expect(defaultNetworkName(value, "")).toBe(value.configuration?.networks[0]?.network_name ?? "");
 });

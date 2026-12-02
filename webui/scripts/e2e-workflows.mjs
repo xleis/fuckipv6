@@ -41,10 +41,12 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
   // Begin away from the initial Overview page so a no-op click cannot pass.
   for (const module of [...modules.slice(1), modules[0]]) {
     const button = sidebar.getByRole("button", { name: messages[module.label_key], exact: true });
-    const target = manifest.pages.find((entry) => entry.id === module.default_page_id);
+    const target = manifest.pages.find((entry) => entry.id === module.default_page_id) ?? {
+      id: module.default_page_id, title_key: `page.${module.default_page_id}`,
+    };
     if (!await record(`module-${module.id}-clickable`, () => button.click())) continue;
     await record(`module-${module.id}-heading`, async () => {
-      const title = messages[target.title_key];
+      const title = messages[target.id === "networks" ? "desktop.page.networks" : target.id === "settings" ? "nav.settings" : target.title_key];
       const main = page.locator(`.app-main[data-page="${target.id}"]`);
       const region = main.getByRole("region", { name: title, exact: true });
       await region.getByRole("heading", { level: 1, name: title, exact: true }).waitFor();
@@ -58,14 +60,13 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
         page.locator(".topology-stage-empty").getByText(messages["topology.state.empty.title"], { exact: true }).waitFor());
     }
     if (target.id === "settings") {
-      await record("settings-load-configuration", () =>
-        page.getByTestId("configuration-workspace").getByText(
-          messages["configuration.revision"].replace("{revision}", CONFIGURATION_REVISION), { exact: true },
-        ).waitFor());
-      await record("settings-load-policy", () =>
-        page.getByRole("region", { name: messages["policy.current.title"], exact: true }).getByText(
-          messages["policy.current.revision"].replace("{revision}", POLICY_REVISION), { exact: true },
-        ).waitFor());
+      await record("settings-edits-language", () =>
+        page.getByRole("combobox", { name: messages["common.language"], exact: true }).waitFor());
+      await record("settings-edits-password", async () => {
+        assert.equal(await page.locator('.settings-content input[type="password"]').count(), 2);
+        assert.equal(await page.getByTestId("configuration-workspace").count(), 0);
+        assert.equal(await page.getByTestId("coordinator-governance-frozen").count(), 0);
+      });
     }
   }
   await record("icon-buttons-labelled", async () => {
@@ -97,12 +98,51 @@ async function verifyCompactOverview(page, messages, record) {
   }
 }
 
+async function verifyPreferences(page, messages, record) {
+  const sidebar = page.locator('[data-ui-region="sidebar"]');
+  await sidebar.getByRole("button", { name: messages["nav.settings"], exact: true }).click();
+  await record("settings-persists-language", async () => {
+    const language = page.getByRole("combobox", { name: messages["common.language"], exact: true });
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith("/api/v1/settings/language") && response.request().method() === "PUT"),
+      language.selectOption("system"),
+    ]);
+    await page.reload();
+    // Navigation is session-local, while the preference is saved by the backend.
+    await sidebar.getByRole("button", { name: messages["nav.settings"], exact: true }).click();
+    assert.equal(await language.inputValue(), "system");
+  });
+  await record("settings-screenshot", () => page.screenshot({ path: join(OUTPUT_ROOT, "settings-1440.png"), fullPage: true }));
+  await record("connection-form-shares-json-draft", async () => {
+    await page.locator(".settings-content").getByRole("button", { name: messages["nav.configuration"], exact: true }).click();
+    const port = page.getByRole("spinbutton", { name: messages["settings.connection.listen_port"], exact: true });
+    await port.fill("31000");
+    await page.getByRole("button", { name: messages["settings.json_editor"], exact: true }).click();
+    const editor = page.getByRole("textbox", { name: messages["configuration.editor.label"], exact: true });
+    assert.ok(Object.values(JSON.parse(await editor.inputValue())).some((network) => network.p2p.listen_port === 31000));
+    await page.getByRole("button", { name: messages["settings.json_editor"], exact: true }).click();
+    assert.equal(await port.inputValue(), "31000");
+    assert.equal(await page.getByRole("button", { name: messages["settings.save"], exact: true }).isEnabled(), true);
+    await page.screenshot({ path: join(OUTPUT_ROOT, "connection-1440.png"), fullPage: true });
+  });
+  await record("management-keeps-policy-collapsed", async () => {
+    await sidebar.getByRole("button", { name: messages["nav.management"], exact: true }).click();
+    await page.getByRole("heading", { name: messages["page.network_management"], level: 1, exact: true }).waitFor();
+    assert.equal(await page.getByTestId("policy-workspace").count(), 0);
+    await page.locator(".advanced-disclosure > summary").filter({ hasText: messages["policy.title"] }).click();
+    await page.getByRole("region", { name: messages["policy.current.title"], exact: true }).getByText(
+      messages["policy.current.revision"].replace("{revision}", POLICY_REVISION), { exact: true },
+    ).waitFor();
+    await page.screenshot({ path: join(OUTPUT_ROOT, "management-1440.png"), fullPage: true });
+  });
+}
+
 async function main() {
   await mkdir(SHARED_ROOT, { recursive: true });
-  const [manifest, fixture, { modules }, { messages }] = await Promise.all([
+  const [manifest, fixture, modules, { messages }] = await Promise.all([
     readJson(join(FIXTURE_ROOT, "node-manifest.json")),
     readJson(join(FIXTURE_ROOT, "product-visual-snapshot.json")),
-    readJson(join(REPO_ROOT, "crates/common/assets/ui-navigation.json")),
+    readJson(join(REPO_ROOT, "webui/src/navigation.json")),
     readJson(join(REPO_ROOT, "crates/common/assets/i18n.json")),
   ]);
   const checks = [];
@@ -132,7 +172,7 @@ async function main() {
           data: {
             schema_version: 1,
             revision: CONFIGURATION_REVISION,
-            networks: Object.fromEntries(fixture.snapshot.configuration.networks.map(({ network_name, mtu }) => [network_name, { mtu }])),
+            networks: Object.fromEntries(fixture.snapshot.configuration.networks.map(({ network_name, mtu }) => [network_name, { tun: { mtu }, p2p: { listen_port: 3000, connect_timeout: 30, heartbeat_interval: 15, nat_detection: { enabled: true } }, log: { level: "info" } }])),
           },
         },
         get_configuration_history: { status: "configuration_history", data: [] },
@@ -148,7 +188,7 @@ async function main() {
     });
     browser = await chromium.launch(process.env.CHROME_BIN
       ? { executablePath: process.env.CHROME_BIN }
-      : { channel: "chrome" });
+      : {});
     browserVersion = browser.version();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
     page.setDefaultTimeout(10_000);
@@ -160,6 +200,8 @@ async function main() {
       }
     });
     await verifyShell(page, server, manifest, modules, messages.en, record);
+    await verifyPreferences(page, messages.en, record);
+    await page.locator('[data-ui-region="sidebar"]').getByRole("button", { name: messages.en["nav.overview"], exact: true }).click();
     await verifyCompactOverview(page, messages.en, record);
   } catch (error) {
     failures.push(`harness: ${error.message}`);

@@ -24,6 +24,8 @@ import type {
   NodeUiPage,
 } from "../../../contracts/typescript/node-contract-v1";
 import type { ActivityPresentationSignals } from "../activity";
+import { desktopPages } from "../navigation";
+import type { ComponentProps } from "react";
 import { PageContent } from "./page-content";
 import { installTestI18nRuntime, translated } from "../test/runtime";
 
@@ -34,7 +36,7 @@ const networksPage = manifest.pages.find(
 const activityPage = manifest.pages.find(
   (page) => page.id === "activity",
 ) as NodeUiPage;
-const settingsPage = manifest.pages.find(
+const settingsPage = desktopPages(manifest).find(
   (page) => page.id === "settings",
 ) as NodeUiPage;
 const runtimePage = manifest.pages.find(
@@ -117,7 +119,7 @@ function renderNetworks(snapshot: NodeSnapshot, onRequestAction = vi.fn()) {
 
 function renderSettings(
   snapshot: NodeSnapshot,
-  actions = settingsPage.actions,
+  overrides: Partial<ComponentProps<typeof PageContent>> = {},
 ) {
   return render(
     <PageContent
@@ -130,7 +132,8 @@ function renderSettings(
       onNavigate={() => {}}
       onRequestAction={() => {}}
       onRunAction={async () => {}}
-      manifestActions={actions}
+      manifestActions={settingsPage.actions}
+      {...overrides}
     />,
   );
 }
@@ -1052,133 +1055,34 @@ describe("Exit connection evidence and activity", () => {
   });
 });
 
-describe("security and privacy settings", () => {
-  it("renders factual security state in the shared order without promotional copy", () => {
-    const { container } = renderSettings(baseSnapshot);
-    const facts = Array.from(
-      container.querySelectorAll("[data-security-fact]"),
-    ).map((fact) => fact.getAttribute("data-security-fact"));
-
-    expect(facts).toEqual([
-      "owner_identity",
-      "node_id",
-      "public_key_fingerprint",
-      "access_model",
-      "granted_permissions",
-      "local_policy_revision",
-      "local_policy_validity",
-      "local_policy_rules",
-      "local_policy_vetoes",
-      "network_acls",
-      "field_privacy_policies",
-      "membership_policy_revisions",
-      "policy_write_access",
-    ]);
-
-    const ownerSection = container.querySelector(
-      '[data-settings-group="owner-security"]',
-    ) as HTMLElement | null;
-    expect(ownerSection).not.toBeNull();
-    expect(ownerSection).toHaveTextContent(
-      translated("settings.section.owner_security"),
-    );
-    expect(
-      within(ownerSection as HTMLElement).queryByText(
-        translated("identity.security.title"),
-      ),
-    ).not.toBeInTheDocument();
-    expect(
-      within(ownerSection as HTMLElement).queryByText(
-        translated("settings.advanced.webui_session.detail"),
-      ),
-    ).not.toBeInTheDocument();
+describe("local settings", () => {
+  it("edits the display name through its real command and links to detailed preferences", async () => {
+    const onRequestAction = vi.fn();
+    const onNavigate = vi.fn();
+    const user = userEvent.setup();
+    const { container } = renderSettings(baseSnapshot, { onRequestAction, onNavigate });
+    await user.click(screen.getByRole("button", { name: translated("action.set_node_display_name") }));
+    expect(onRequestAction).toHaveBeenCalledWith("set_node_display_name");
+    await user.click(screen.getByRole("button", { name: translated("nav.configuration") }));
+    expect(onNavigate).toHaveBeenCalledWith("configuration");
+    await user.click(screen.getByRole("button", { name: translated("nav.identity") }));
+    expect(onNavigate).toHaveBeenCalledWith("identity");
+    expect(container.querySelector("[data-security-fact]")).toBeNull();
+    expect(container.querySelector(".advanced-settings")).toBeNull();
+    expect(container.querySelector("[data-settings-group='file-share']")).toBeNull();
   });
 
-  it("renders path-free File capability state without inventing content controls", () => {
-    const snapshot: NodeSnapshot = {
-      ...baseSnapshot,
-      file_capability: {
-        state: "degraded",
-        network_id: "net_file_home",
-        access_epoch: 12,
-        share_revision: 7,
-        available_bytes: 2_147_483_648,
-        root_error: "file_root_unavailable",
-        active_transfers: 3,
-      },
-    };
-    const { container } = renderSettings(snapshot);
-    const section = container.querySelector(
-      '[data-settings-group="file-share"]',
-    ) as HTMLElement | null;
-    const card = screen.getByTestId("file-capability-status");
-
-    expect(section).not.toBeNull();
-    expect(section).toHaveTextContent(translated("settings.section.file_share"));
-    expect(card).toHaveTextContent(translated("status.capability.degraded"));
-    expect(card).not.toHaveTextContent("net_file_home");
-    expect(card).not.toHaveTextContent("file_root_unavailable");
-    expect(card).toHaveTextContent(
-      translated("file.page.local_state.root_error"),
-    );
-    expect(card.querySelector("[data-file-state]")).toHaveAttribute(
-      "data-file-state",
-      "degraded",
-    );
-    expect(card.querySelector("[data-file-available-bytes]")).toHaveAttribute(
-      "data-file-available-bytes",
-      "2147483648",
-    );
-    expect(card.querySelector("[data-file-active-transfers]")).toHaveAttribute(
-      "data-file-active-transfers",
-      "3",
-    );
-    expect(card.querySelector("[data-file-root-state]")).toHaveAttribute(
-      "data-file-root-state",
-      "error",
-    );
-    expect(card).toHaveTextContent(
-      translated("file.page.local_state.root_error"),
-    );
-    expect(card).not.toHaveTextContent("file_root_unavailable");
-    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  it("persists language changes from the settings control", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderSettings(baseSnapshot, { languageSettings: { preference: "system", pending: false, failed: false, onChange } });
+    await user.selectOptions(screen.getByRole("combobox", { name: translated("common.language") }), "en");
+    expect(onChange).toHaveBeenCalledWith("en");
   });
 
-  it("shows the read-only policy reason, permission, request path, and command", () => {
-    const permissions = baseSnapshot.permissions;
-    if (!permissions) throw new Error("fixture permissions missing");
-    const snapshot: NodeSnapshot = {
-      ...baseSnapshot,
-      permissions: {
-        ...permissions,
-        permissions: permissions.permissions.filter(
-          (permission) => permission !== "manage_networks",
-        ),
-      },
-    };
-    const actions = settingsPage.actions.filter(
-      (action) => action.id === "apply_policy",
-    );
-    const { container } = renderSettings(snapshot, actions);
-    const access = container.querySelector(
-      '[data-security-fact="policy_write_access"]',
-    ) as HTMLElement | null;
-
-    expect(access).not.toBeNull();
-    expect(access).toHaveAttribute("data-tone", "warn");
-    expect(access).toHaveTextContent(
-      translated("settings.policy_access.read_only"),
-    );
-    expect(access).toHaveTextContent("translated:blocked.permission_denied");
-    expect(access).toHaveTextContent(
-      translated("settings.policy_access.required_permission"),
-    );
-    expect(access).toHaveTextContent(
-      translated("settings.policy_access.request_path"),
-    );
-    expect(access).toHaveTextContent(
-      translated("settings.policy_access.command"),
-    );
+  it("disables edits while a page is stale", () => {
+    renderSettings(baseSnapshot, { interactionBlocked: "stale" });
+    expect(screen.getByRole("button", { name: translated("action.set_node_display_name") })).toBeDisabled();
   });
 });
 

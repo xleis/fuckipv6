@@ -4,7 +4,7 @@ import type {
 } from "../../contracts/typescript/node-contract-v1";
 import { t, tr } from "./i18n";
 import { navigationModuleForPage } from "./navigation";
-import { advancedSettingSearchEntries } from "./settings";
+import { CONNECTION_FIELDS } from "./settings";
 
 export type SearchResultKind =
   | "page"
@@ -123,17 +123,21 @@ export function searchNodeSnapshot(
     );
   }
 
-  for (const setting of advancedSettingSearchEntries(snapshot, locale)) {
-    push(
-      {
-        id: `setting:${setting.id}`,
-        kind: "setting",
-        title: setting.title,
-        detail: `${setting.group} · ${setting.detail}`,
-        pageId: "settings",
-      },
-      `${setting.keywords} setting settings advanced 高级 设置`,
-    );
+  for (const [key, pageId] of [
+    ["common.language", "settings"],
+    ["field.display_name", "settings"],
+    ["owner_auth.password.label", "settings"],
+    ["settings.connection.log_level", "configuration"],
+    ["settings.connection.nat_detection", "configuration"],
+    ...CONNECTION_FIELDS.map(({ labelKey }) => [labelKey, "configuration"]),
+  ]) {
+    push({
+      id: `setting:${key}`,
+      kind: "setting",
+      title: t(locale, key),
+      detail: t(locale, `page.${pageId}`),
+      pageId,
+    }, key);
   }
 
   return matches

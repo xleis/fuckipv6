@@ -11317,3 +11317,30 @@ th {
 .action-advanced-fields > summary {
   padding: var(--space-3) 0;
 }
+
+.network-card-links,
+.contextual-list-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.contextual-list-controls {
+  margin-block: var(--space-3);
+}
+.password-settings > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.password-settings > summary > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+.password-settings[open] > summary svg {
+  transform: rotate(90deg);
+}
+.internet-exit-form .preference-row select {
+  width: min(55%, 260px);
+}

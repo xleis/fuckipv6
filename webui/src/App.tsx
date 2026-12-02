@@ -87,6 +87,7 @@ import {
   type ConfigurationDraftMemo,
 } from "./components/configuration-workflow";
 import { CONFIGURATION_ACTION_IDS } from "./settings";
+import { networkManagerActionVisible } from "./members";
 import { PageContent } from "./components/page-content";
 import {
   POLICY_ACTION_IDS,
@@ -908,7 +909,7 @@ function AppShell({
   const requestedAction = uiSession.requestedAction;
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [activeOperation, setActiveOperation] =
-    useState<NodeOperationSnapshot | null>(null);
+    useState<{ pageId: string; operation: NodeOperationSnapshot } | null>(null);
   const [recentDiagnostics, setRecentDiagnostics] =
     useState<NodeDiagnosticsSnapshot | null>(null);
   const [refreshFailure, setRefreshFailure] = useState<unknown>(null);
@@ -1208,7 +1209,7 @@ function AppShell({
       idempotencyKeys.current.get(fingerprint) ?? newIdempotencyKey();
     idempotencyKeys.current.set(fingerprint, idempotencyKey);
     const rememberOperation = (operation: NodeOperationSnapshot) => {
-      setActiveOperation(operation);
+      setActiveOperation({ pageId, operation });
       onOperation(operation);
     };
     try {
@@ -1237,8 +1238,7 @@ function AppShell({
               throw new Error(label(locale, "common.operation_failed_generic"));
             })();
       if (submission.operation) {
-        setActiveOperation(submission.operation);
-        onOperation(submission.operation);
+        rememberOperation(submission.operation);
       }
       if (submission.outcome?.status === "diagnostics") {
         setRecentDiagnostics(submission.outcome.data);
@@ -1268,7 +1268,8 @@ function AppShell({
           SNAPSHOT_QUERY_KEY,
           submission.outcome.data.snapshot,
         );
-      } else {
+      } else if (submission.outcome?.status !== "rejected" &&
+        !["network_members", "invitations", "join_requests"].includes(submission.outcome?.status ?? "")) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
           queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
@@ -1289,13 +1290,13 @@ function AppShell({
 
   async function cancelActiveOperation(operationId: string): Promise<void> {
     const operation = await cancelOperation(operationId);
-    setActiveOperation(operation);
+    setActiveOperation({ pageId, operation });
   }
 
   async function retryActiveOperation(): Promise<void> {
     const last = lastOperationSubmission.current;
     if (!last) throw new Error(label(locale, "common.operation_failed_generic"));
-    await submitAction(last.action, last.values, setActiveOperation);
+    await submitAction(last.action, last.values, () => {});
   }
 
   async function runDirectAction(actionId: string): Promise<void> {
@@ -1304,7 +1305,7 @@ function AppShell({
     );
     if (!action || pendingAction) return;
     try {
-      const submission = await submitAction(action, {}, setActiveOperation);
+      const submission = await submitAction(action, {}, () => {});
       if (submission.outcome?.status === "rejected") {
         setRefreshFailure(new Error(submission.outcome.data.message));
       }
@@ -1317,7 +1318,7 @@ function AppShell({
     action: NodeUiAction,
     values: ActionValues,
   ): Promise<NodeCommandOutcome> {
-    const submission = await submitAction(action, values, setActiveOperation);
+    const submission = await submitAction(action, values, () => {});
     if (submission.outcome) return submission.outcome;
     throw new Error(label(locale, "common.operation_failed_generic"));
   }
@@ -1331,6 +1332,7 @@ function AppShell({
       setSelectedNetworkState(networkName);
     }
     setRequestedAction(null);
+    if (nextPage !== pageId) setActiveOperation(null);
     setPageId(nextPage);
     setSearchQuery("");
     document.getElementById("page-content")?.focus();
@@ -1575,7 +1577,11 @@ function AppShell({
                         (action) =>
                           !CONFIGURATION_ACTION_IDS.has(action.id) &&
                           !POLICY_ACTION_IDS.has(action.id) &&
-                          !TRAFFIC_POLICY_ACTION_IDS.has(action.id),
+                          !TRAFFIC_POLICY_ACTION_IDS.has(action.id) &&
+                          action.id !== "update_routing" &&
+                          networkManagerActionVisible(action.id, snapshot.memberships?.find(
+                            (item) => item.network_name === selectedNetwork,
+                          )?.role),
                       )}
                       actionGroups={manifest.action_groups}
                       snapshot={snapshot}
@@ -1592,10 +1598,10 @@ function AppShell({
                     />
                   }
                   pageStatus={
-                    activeOperation ? (
+                    activeOperation?.pageId === pageId ? (
                       <div className="page-operation-status">
                         <OperationStatusCard
-                          operation={activeOperation}
+                          operation={activeOperation.operation}
                           locale={locale}
                           onCancel={cancelActiveOperation}
                           onRetry={retryActiveOperation}
@@ -1666,6 +1672,8 @@ function AppShell({
                       {activePage.actions.some((action) =>
                         TRAFFIC_POLICY_ACTION_IDS.has(action.id),
                       ) ? (
+                        <details className="surface-card advanced-disclosure">
+                          <summary>{label(locale, "settings.advanced")}</summary>
                         <TrafficRoutingWorkflow
                           actions={activePage.actions.filter((action) =>
                             TRAFFIC_POLICY_ACTION_IDS.has(action.id),
@@ -1680,6 +1688,7 @@ function AppShell({
                           onSubmit={submitConfigurationAction}
                           onNavigate={navigate}
                         />
+                        </details>
                       ) : null}
                     </>
                   }

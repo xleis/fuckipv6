@@ -42,7 +42,6 @@ import {
   exportMemberDirectory,
   filterMembers,
   memberCapabilitiesText,
-  memberDisplayName,
   memberExitDeclaredText,
   memberExitFreshnessText,
   memberExitReasonText,
@@ -146,10 +145,12 @@ function memberStatusClass(member: NetworkMember): string {
 
 function MemberDetail({
   member,
+  displayName,
   locale,
   generatedAtUnixMs,
 }: {
   member: NetworkMember | null;
+  displayName: string;
   locale: Locale;
   generatedAtUnixMs: number;
 }) {
@@ -174,7 +175,7 @@ function MemberDetail({
       <div className="member-detail-heading">
         <div>
           <span>{label(locale, "member_directory.detail_title")}</span>
-          <h4>{memberDisplayName(member)}</h4>
+          <h4>{displayName}</h4>
         </div>
         <span
           className={`status-pill ${memberStatusClass(member)}`}
@@ -184,22 +185,6 @@ function MemberDetail({
         </span>
       </div>
       <dl className="member-detail-grid">
-        <div>
-          <dt>{label(locale, "member_directory.display_name")}</dt>
-          <dd>{member.display_name ?? label(locale, "common.unknown")}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "member_directory.node_id")}</dt>
-          <dd>
-            <code>{member.node_id}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "member_directory.fingerprint")}</dt>
-          <dd>
-            <code>{memberFingerprintText(locale, member)}</code>
-          </dd>
-        </div>
         <div>
           <dt>{label(locale, "member_directory.role")}</dt>
           <dd>{memberRoleText(locale, member)}</dd>
@@ -335,6 +320,23 @@ function MemberDetail({
           </div>
         </dl>
       </section>
+      <details className="advanced-disclosure">
+        <summary>{label(locale, "settings.advanced")}</summary>
+        <dl className="member-detail-grid">
+        <div>
+          <dt>{label(locale, "member_directory.node_id")}</dt>
+          <dd>
+            <code>{member.node_id}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>{label(locale, "member_directory.fingerprint")}</dt>
+          <dd>
+            <code>{memberFingerprintText(locale, member)}</code>
+          </dd>
+        </div>
+        </dl>
+      </details>
     </section>
   );
 }
@@ -425,6 +427,11 @@ export function MemberDirectoryCard({
     }
   }
 
+  const memberLabels = useMemo(() => new Map(directory.members.map((member, index) => [
+    member.node_id,
+    member.display_name || tr(locale, "member_directory.unnamed", { number: i18n().formatInteger(locale, index + 1) }),
+  ])), [directory.members, locale]);
+  const memberName = (member: NetworkMember): string => memberLabels.get(member.node_id) ?? label(locale, "common.unknown");
   const governanceActions = selectedMember?.available_actions ?? [];
   const canGovern =
     Boolean(onSubmit) &&
@@ -533,7 +540,7 @@ export function MemberDirectoryCard({
               locale,
               `choice.member_lifecycle.${submission.outcome.data.action}`,
             ),
-            member: memberDisplayName(member),
+            member: memberName(member),
             revision: i18n().formatInteger(
               locale,
               submission.outcome.data.revision,
@@ -710,7 +717,7 @@ export function MemberDirectoryCard({
                     member.exit_availability,
                     directory.generated_at_unix_ms,
                   );
-                  const labelText = `${memberDisplayName(member)} · ${memberStatusText(
+                  const labelText = `${memberName(member)} · ${memberStatusText(
                     locale,
                     member,
                   )} · ${memberPresenceText(locale, member)} · ${label(
@@ -733,11 +740,10 @@ export function MemberDirectoryCard({
                     >
                       <span className="member-row-main">
                         <span className="member-avatar" aria-hidden="true">
-                          {memberDisplayName(member).slice(0, 1).toUpperCase()}
+                          {memberName(member).slice(0, 1).toUpperCase()}
                         </span>
                         <span className="member-row-name">
-                          <strong>{memberDisplayName(member)}</strong>
-                          <code>{member.node_id}</code>
+                          <strong>{memberName(member)}</strong>
                         </span>
                       </span>
                       <span className="member-row-badges">
@@ -767,6 +773,7 @@ export function MemberDirectoryCard({
         </div>
         <MemberDetail
           member={selectedMember}
+          displayName={selectedMember ? memberName(selectedMember) : ""}
           locale={locale}
           generatedAtUnixMs={directory.generated_at_unix_ms}
         />
@@ -850,7 +857,7 @@ export function MemberDirectoryCard({
             {label(locale, `choice.member_lifecycle.${dialog.action}`)}
           </h4>
           <p className="member-governance-target">
-            <strong>{memberDisplayName(dialog.member)}</strong>{" "}
+            <strong>{memberName(dialog.member)}</strong>{" "}
             <code>{dialog.member.node_id}</code>
           </p>
           {dialog.preview ? (

@@ -3579,7 +3579,20 @@ async fn handle_invitation_list(
     let Some(store) = require_invitation_store(store, session_manager, tx)? else {
         return Ok(());
     };
-    let invitations = store.list(&network_id, &actor, unix_time_ms())?;
+    let invitations = match store.list(&network_id, &actor, unix_time_ms()) {
+        Ok(invitations) => invitations,
+        Err(error) if error.to_string() == "invitation.error.permission_denied" => {
+            return send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::protocol_error(
+                    ErrorCode::Forbidden,
+                    "invitation.error.permission_denied",
+                ),
+            );
+        }
+        Err(error) => return Err(error),
+    };
     send_binary(
         tx,
         session_manager,

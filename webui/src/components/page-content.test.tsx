@@ -1086,6 +1086,50 @@ describe("local settings", () => {
   });
 });
 
+describe("joined-network controls", () => {
+  it.each(["member", "owner"] as const)("shows only relevant management actions for a %s", async (role) => {
+    const page = desktopPages(manifest).find((item) => item.id === "network_management")!;
+    const snapshot = policySnapshot(false);
+    snapshot.memberships![0].role = role;
+    const onRequestAction = vi.fn();
+    const onNavigate = vi.fn();
+    const user = userEvent.setup();
+    renderSettings(snapshot, { page, onRequestAction, onNavigate });
+    await user.click(screen.getByRole("button", { name: translated("action.list_network_members") }));
+    expect(onRequestAction).toHaveBeenCalledWith("list_network_members", { network_name: "home", network_id: "net_policy_home" });
+    expect(Boolean(screen.queryByRole("button", { name: translated("action.list_invitations") }))).toBe(role === "owner");
+    await user.click(screen.getByRole("button", { name: translated("nav.topology") }));
+    expect(onNavigate).toHaveBeenCalledWith("topology");
+    await user.click(screen.getByRole("button", { name: translated("network.exit.title") }));
+    expect(onNavigate).toHaveBeenCalledWith("routing");
+  });
+
+  it("switches to an authorized online Exit without changing the local Exit role", async () => {
+    const page = desktopPages(manifest).find((item) => item.id === "routing")!;
+    const snapshot = policySnapshot(true);
+    const config = snapshot.configuration!.networks.find((item) => item.network_name === "home")!;
+    snapshot.configuration = { ...snapshot.configuration!, networks: [ { ...config, routing_mode: "mesh_only", exit_node: null, exit_node_enabled: true } ] };
+    const exit = "node_peer-tokyo";
+    snapshot.exit_selections = [{
+      network_id: "net_policy_home", policy_revision: 1, evaluated_at_unix_ms: Date.now(),
+      resolution: {
+        mode: { mode: "member_choice" }, subject: "node-visual-01", policy_revision: 1,
+        candidates: [], selectable_exits: [exit],
+      },
+    }];
+    const onSubmitAction = vi.fn(async () => ({}));
+    const user = userEvent.setup();
+    renderSettings(snapshot, { page, onSubmitAction });
+    expect(screen.getByRole("combobox", { name: translated("network.exit.title") })).toHaveValue("mesh_only");
+    expect(screen.queryByRole("option", {name: "10.66.0.4"})).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: translated("network.exit.title") }), "global_proxy");
+    expect(onSubmitAction).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: translated("network.exit.apply") }));
+    expect(onSubmitAction).toHaveBeenCalledWith(expect.objectContaining({id: "update_routing"}),
+      { network_name: "home", mode: "global_proxy", exit_node: "peer-tokyo", is_exit_node: true }, expect.any(Function));
+  });
+});
+
 describe("membership policy reconfirmation", () => {
   it("requires separate Exit consent and reports capability separately from enabled state", async () => {
     const user = userEvent.setup();

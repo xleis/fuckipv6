@@ -972,6 +972,8 @@ describe("React WebUI shell", () => {
       command: "rotate_node_identity",
       payload: { expected_fingerprint: oldFingerprint },
     });
+    await user.click(screen.getByRole("button", { name: "translated:nav.settings" }));
+    expect(screen.queryByTestId("operation-status")).not.toBeInTheDocument();
   });
 
   it("renders authoritative interfaces and diagnostics on node runtime", async () => {

@@ -63,7 +63,11 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
       await record("settings-edits-language", () =>
         page.getByRole("combobox", { name: messages["common.language"], exact: true }).waitFor());
       await record("settings-edits-password", async () => {
-        assert.equal(await page.locator('.settings-content input[type="password"]').count(), 2);
+        const passwordFields = page.locator('.settings-content input[type="password"]:visible');
+        assert.equal(await passwordFields.count(), 0);
+        await page.locator(".password-settings summary").click();
+        assert.equal(await passwordFields.count(), 2);
+        await page.locator(".password-settings summary").click();
         assert.equal(await page.getByTestId("configuration-workspace").count(), 0);
         assert.equal(await page.getByTestId("coordinator-governance-frozen").count(), 0);
       });

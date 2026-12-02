@@ -315,12 +315,20 @@ export async function loadSnapshot(previous?: NodeSnapshot): Promise<NodeSnapsho
 }
 
 export async function sendCommand(envelope: NodeCommandHttpRequest): Promise<NodeApiCommandResponse> {
-  const payload = await apiRequest<NodeApiCommandResponse>("/api/v1/commands", {
+  const { response, payload } = await requestJson<NodeApiCommandResponse>("/api/v1/commands", {
     method: "POST",
     body: JSON.stringify(envelope),
   });
+  // The adapter returns command rejections as 4xx with a validated outcome.
+  if (!response.ok && !payload?.result) {
+    throw new HttpError(response.status, payload as NodeApiErrorResponse | null);
+  }
+  if (!payload) throw new ContractError("empty command response");
   if (payload.result) {
-    validateCommandResponse(payload, envelope.request.request_id);
+    const outcome = validateCommandResponse(payload, envelope.request.request_id);
+    if (!response.ok && outcome.status !== "rejected") {
+      throw new ContractError("failed command response has no rejection");
+    }
   } else {
     validateAcceptedCommandResponse(payload, envelope.request.request_id);
   }

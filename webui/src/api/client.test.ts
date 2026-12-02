@@ -71,6 +71,21 @@ describe("request identities", () => {
     );
   });
 
+  it("delivers the coordinator rejection from a non-success HTTP status", async () => {
+    const outcome = {
+      status: "rejected",
+      data: { code: "permission_denied", message_key: "invitation.error.forbidden" },
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      schema_version: 1,
+      result: { request_id: 33, outcome },
+    }), { status: 403 })));
+    await expect(sendCommand({
+      schema_version: 1,
+      request: { request_id: 33, command: { command: "list_invitations", payload: { network_id: "net_test" } } },
+    })).resolves.toMatchObject({ result: { outcome } });
+  });
+
   it("keeps ordinary authentication failures distinct from reauthentication", async () => {
     vi.stubGlobal(
       "fetch",

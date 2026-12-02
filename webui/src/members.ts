@@ -308,6 +308,16 @@ export function resolveNetworkMembershipId(
   );
 }
 
+const NETWORK_MANAGER_ACTIONS = new Set([
+  "create_invitation", "list_invitations", "get_invitation_status", "revoke_invitation",
+  "list_join_requests", "review_join_request", "batch_review_join_requests",
+  "update_network_profile", "preview_network_profile_update",
+]);
+
+export function networkManagerActionVisible(actionId: string, role?: MembershipRole): boolean {
+  return role !== "member" || !NETWORK_MANAGER_ACTIONS.has(actionId);
+}
+
 export function memberDisplayName(member: NetworkMember): string {
   return member.display_name ?? member.node_id;
 }

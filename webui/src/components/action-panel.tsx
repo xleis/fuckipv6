@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -78,6 +79,7 @@ import {
   type ActionValues,
 } from "../contract/invariants";
 import { MemberDirectoryCard } from "../member-directory";
+import { resolveNetworkMembershipId } from "../members";
 import { tr } from "../i18n";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 
@@ -3000,6 +3002,12 @@ function AdminRecoveryListCard({
   );
 }
 
+const NETWORK_LIST_ACTIONS = new Set([
+  "list_network_members",
+  "list_invitations",
+  "list_join_requests",
+]);
+
 function ActionCard({
   action,
   snapshot,
@@ -3082,6 +3090,8 @@ function ActionCard({
       ? { invitation_link: invitationLinkFromValues(requestedValues) ?? "" }
       : {}),
   }));
+  const [contextualList] = useState(() => NETWORK_LIST_ACTIONS.has(action.id) && Boolean(requestedValues?.network_id));
+  const startedContextualList = useRef(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [result, setResult] = useState("");
   const [profileOutcome, setProfileOutcome] =
@@ -3552,6 +3562,13 @@ function ActionCard({
     }
   }
 
+  const loadContextualList = useEffectEvent(() => { void submit(); });
+  useEffect(() => {
+    if (!open || !contextualList || blocked || activePendingAction || startedContextualList.current) return;
+    startedContextualList.current = true;
+    loadContextualList();
+  }, [open, contextualList, blocked, activePendingAction]);
+
   async function confirmJoin(): Promise<void> {
     if (
       !joinPreview ||
@@ -3808,7 +3825,7 @@ function ActionCard({
           />
         </button>
       ) : null}
-      {result && !invitationPreview ? (
+      {result && !invitationPreview && !contextualList ? (
         <p className="form-success" role="status">
           {result}
         </p>
@@ -3959,7 +3976,20 @@ function ActionCard({
       {(invitationPreview || invitationAccepted) && failure ? (
         <p className="form-error" role="alert">{failure}</p>
       ) : null}
-      {open && !invitationPreview && !invitationAccepted ? (
+      {open && contextualList ? (
+        <div className="contextual-list-controls">
+          {failure || errors.length || blocked ? (
+            <p className="form-error" role="alert">{failure || errors.join(" · ") || confirmBlockedReason}</p>
+          ) : null}
+          {pending ? <span role="status">{label(locale, "common.operation_in_progress")}</span> : (
+            <button type="button" className="secondary-button" disabled={Boolean(blocked || activePendingAction)}
+              onClick={() => void submit()}>
+              <RefreshCw size={16} aria-hidden="true" /> {label(locale, "common.refresh")}
+            </button>
+          )}
+        </div>
+      ) : null}
+      {open && !contextualList && !invitationPreview && !invitationAccepted ? (
         <form className="action-form" onSubmit={handleSubmit} onInvalidCapture={(event) => {
           const details = (event.target as HTMLElement).closest("details");
           if (details) details.open = true;
@@ -4263,7 +4293,12 @@ export function ActionPanel(props: ActionPanelProps) {
       props.requestedAction?.actionId === action.id
         ? (props.requestedAction.requestId ?? requestedCardKeys[action.id])
         : requestedCardKeys[action.id];
-    const cardKey = requestId ? `${action.id}:${requestId}` : action.id;
+    const requestedValues = props.requestedAction?.actionId === action.id
+      ? props.requestedAction.values : undefined;
+    const networkId = NETWORK_LIST_ACTIONS.has(action.id)
+      ? (requestedValues?.network_id ?? resolveNetworkMembershipId(props.snapshot.memberships, props.selectedNetwork))
+      : null;
+    const cardKey = `${action.id}:${requestId ?? ""}:${networkId ?? ""}`;
     return (
       <ActionCard
         key={cardKey}
@@ -4275,11 +4310,7 @@ export function ActionPanel(props: ActionPanelProps) {
         interactionBlocked={props.interactionBlocked}
         governanceBlockedReason={governanceBlockedReason}
         requested={props.requestedAction?.actionId === action.id}
-        requestedValues={
-          props.requestedAction?.actionId === action.id
-            ? props.requestedAction.values
-            : undefined
-        }
+        requestedValues={networkId ? { ...requestedValues, network_id: networkId } : requestedValues}
         open={effectiveOpenActionId === action.id}
         showHeader={false}
         onOpen={() => setOpenActionId(action.id)}

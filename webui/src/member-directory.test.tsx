@@ -218,9 +218,11 @@ describe("MemberDirectoryCard", () => {
     expect(within(listbox).getAllByRole("option").length).toBeLessThan(39);
     await user.click(option);
     expect(option).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("member-detail")).toHaveTextContent(
-      "translated:member_directory.display_name",
-    );
+    const detail = screen.getByTestId("member-detail");
+    expect(within(detail).getByRole("heading", { name: "Alpha owner" })).toBeVisible();
+    const advanced = detail.querySelector("details")!;
+    expect(advanced).not.toHaveAttribute("open");
+    expect(within(listbox).queryByText("node-000")).not.toBeInTheDocument();
 
     view.rerender(
       <MemberDirectoryCard

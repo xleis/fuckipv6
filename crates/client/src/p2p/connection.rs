@@ -1843,7 +1843,9 @@ impl P2pEngine {
         .ok_or_else(|| anyhow::anyhow!("No connection to peer {dst_ip}"))?;
 
         if udp_probe.requires_tcp_fallback() {
-            if interactive && tcp_probe_link.is_none() {
+            // Prefer an already-open data link to waiting for a fresh probe
+            // dial. The background probes can establish the separate channel.
+            if interactive && tcp_probe_link.is_none() && tcp_link.is_none() {
                 tcp_probe_link = self.ensure_tcp_probe_link(client_id.as_ref()).await.ok();
                 if tcp_probe_link.is_none() {
                     tcp_link = self.ensure_tcp_link(client_id.as_ref()).await.ok();
@@ -1957,7 +1959,7 @@ impl P2pEngine {
             idx.get(&dst_ip).cloned()
         };
         let tcp_preferred = if let Some(client_id) = client_id.as_ref() {
-            let (tcp_fallback_required, tcp_active) = {
+            let (tcp_fallback_required, data_link, probe_link) = {
                 let connections = self.connections.read().await;
                 connections
                     .get(client_id.as_ref())
@@ -1965,14 +1967,22 @@ impl P2pEngine {
                         (
                             connection.udp_probe.requires_tcp_fallback(),
                             connection.tcp_link.is_some(),
+                            connection.tcp_probe_link.is_some(),
                         )
                     })
-                    .unwrap_or((false, false))
+                    .unwrap_or((false, false, false))
             };
-            if tcp_fallback_required && !tcp_active {
+            // An authenticated probe link is sufficient for an ICMP batch.
+            // In its absence keep the existing one-dial-per-batch fallback.
+            let probe_batch = probe_link && packets.iter().all(|(buffer, len)| {
+                buffer
+                    .get(DATA_HEADER_LEN..DATA_HEADER_LEN.saturating_add(*len))
+                    .is_some_and(is_latency_sensitive_packet)
+            });
+            if tcp_fallback_required && !data_link && !probe_batch {
                 let _ = self.ensure_tcp_link(client_id.as_ref()).await;
             }
-            tcp_fallback_required && self.tcp_link(client_id.as_ref()).await.is_some()
+            tcp_fallback_required && (probe_batch || self.tcp_link(client_id.as_ref()).await.is_some())
         } else {
             false
         };
@@ -4366,6 +4376,25 @@ mod tests {
         assert_eq!(probe_link.remote_addr, endpoint_b);
         assert!(probe_link.authenticated.load(Ordering::Acquire));
 
+        let mut ping = vec![0u8; DATA_HEADER_LEN + 28 + AEAD_TAG_LEN];
+        ping[DATA_HEADER_LEN] = 0x45;
+        ping[DATA_HEADER_LEN + 9] = 1;
+        let ping_payload = ping[DATA_HEADER_LEN..DATA_HEADER_LEN + 28].to_vec();
+        {
+            let _blocked_dial = engine_a.tcp_connect_lock.lock().await;
+            let result = tokio::time::timeout(
+                Duration::from_secs(1),
+                engine_a.send_batch_to_or_fallback_in_place(
+                    IpAddr::V6(ip_b),
+                    vec![(&mut ping, 28)],
+                ),
+            )
+            .await
+            .context("ICMP batch waited for an unnecessary business dial")??;
+            assert!(matches!(result.as_slice(), [Ok(InPlaceSendOutcome::Sent)]));
+        }
+        receive_payload_until(&engine_b, IpAddr::V6(ip_a), &ping_payload).await?;
+
         // Establish the business stream second. Its empty authentication frame
         // alone must not claim the Data slot; the following payload does that.
         let data_link = engine_a.ensure_tcp_link("b").await?;
@@ -4451,6 +4480,20 @@ mod tests {
             inbound_data_on_b.frames_written.load(Ordering::Relaxed) > 0,
             "return payload must reuse the accepted business TCP connection"
         );
+
+        // A NATed peer may have only an inbound business stream. A reply must
+        // reuse it rather than blocking behind a dial for a probe stream.
+        {
+            let _blocked_dial = engine_b.tcp_connect_lock.lock().await;
+            engine_b.connections.write().await.get_mut("a").unwrap().tcp_probe_link = None;
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                engine_b.send_to(ip_a, ip_b, &icmp_payload),
+            )
+            .await
+            .context("ICMP reply waited for a probe dial instead of reusing TCP")??;
+        }
+        receive_payload_until(&engine_a, IpAddr::V6(ip_b), &icmp_payload).await?;
 
         assert!(engine_a
             .active_endpoint_by_ip(IpAddr::V6(ip_b))

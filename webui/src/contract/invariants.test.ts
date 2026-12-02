@@ -1237,6 +1237,8 @@ describe("node UI contract invariants", () => {
       data: NetworkMemberDirectory;
     };
     memberViewer.data.viewer_role = "member";
+    memberViewer.data.can_manage_members = false;
+    memberViewer.data.members[1].available_actions = ["exit"];
     expect(
       validateCommandResponse(
         {
@@ -1251,6 +1253,9 @@ describe("node UI contract invariants", () => {
         471,
       ),
     ).toEqual(memberViewer);
+    memberViewer.data.members[1].available_actions = ["remove"];
+    expect(() => validateCommandOutcome(memberViewer)).toThrow("exposes actions without governance");
+
 
     const duplicate = structuredClone(outcome) as unknown as {
       data: NetworkMemberDirectory;

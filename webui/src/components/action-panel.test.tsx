@@ -1003,7 +1003,6 @@ describe("action panel Coordinator governance gate", () => {
   });
 
   it("disables embedded join request review while frozen", async () => {
-    const user = userEvent.setup();
     render(
       <ActionPanel
         actions={joinRequestReviewActions}
@@ -1026,7 +1025,6 @@ describe("action panel Coordinator governance gate", () => {
       />,
     );
 
-    await user.click(actionSubmitButton(listJoinRequests));
     const list = await screen.findByTestId("join-request-list");
     for (const labelKey of [
       "choice.join_request_review.approve",
@@ -1040,7 +1038,6 @@ describe("action panel Coordinator governance gate", () => {
   });
 
   it("keeps invitation status refresh usable while disabling revoke", async () => {
-    const user = userEvent.setup();
     render(
       <ActionPanel
         actions={[listInvitations, getInvitationStatus, revokeInvitation]}
@@ -1066,7 +1063,7 @@ describe("action panel Coordinator governance gate", () => {
       />,
     );
 
-    await user.click(actionSubmitButton(listInvitations));
+    expect(screen.queryByLabelText("translated:field.network_id")).not.toBeInTheDocument();
     const list = await screen.findByTestId("invitation-list");
     expect(
       within(list).getByRole("button", {
@@ -1991,7 +1988,7 @@ describe("action panel private invitation workflows", () => {
       />,
     );
 
-    await user.click(actionSubmitButton(listInvitations));
+    expect(screen.queryByLabelText("translated:field.network_id")).not.toBeInTheDocument();
     const list = await screen.findByTestId("invitation-list");
     expect(list).toHaveTextContent("translated:invitations.state.active");
     expect(list).toHaveTextContent("translated:join_request.role.member");
@@ -3372,7 +3369,6 @@ describe("action panel member governance", () => {
       />,
     );
 
-    await user.click(actionSubmitButton(listNetworkMembers));
     await user.click(
       await screen.findByRole("option", { name: /Governed member/ }),
     );

@@ -81,6 +81,7 @@ import type {
   NodeProblem,
   LocalExitCapabilityStage,
   NodeRoutingDefaultAction,
+  NodeRoutingMode,
   NodeRoutingSummarySnapshot,
   NodeRoutingTargetSnapshot,
   NodeSnapshot,
@@ -144,7 +145,7 @@ import {
   type DiscoveryResult,
 } from "../discovery";
 import { t, tr } from "../i18n";
-import { resolveNetworkMembershipId } from "../members";
+import { networkManagerActionVisible, resolveNetworkMembershipId } from "../members";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
@@ -465,7 +466,6 @@ function NetworkContextMenu({
             </div>
             <div className="network-name">
               <strong>{network.name}</strong>
-              <span>{network.tun_name}</span>
             </div>
             <span className={`status-pill ${statusTone(network.status)}`}>
               {t(locale, `status.network.${network.status}`)}
@@ -543,6 +543,14 @@ function NetworkContextMenu({
           <div className="network-addresses">
             <code>{network.assigned_ipv4 ?? "IPv4 —"}</code>
             <code>{network.assigned_ipv6 ?? "IPv6 —"}</code>
+          </div>
+          <div className="network-card-links">
+            <button className="secondary-button" type="button" onClick={() => navigate("topology")}>
+              <Waypoints size={16} aria-hidden="true" /> {label(locale, "nav.topology")}
+            </button>
+            <button className="secondary-button" type="button" onClick={() => navigate("routing")}>
+              <DoorOpen size={16} aria-hidden="true" /> {label(locale, "network.exit.title")}
+            </button>
           </div>
         </article>
       </ContextMenu.Trigger>
@@ -3801,48 +3809,98 @@ function Traffic({
   );
 }
 
-function Routing({
-  snapshot,
-  locale,
-}: Omit<
-  PageContentProps,
-  "page" | "selectedNetwork" | "onSelectNetwork" | "onNavigate"
->) {
-  const configs = snapshot.configuration?.networks ?? [];
-  if (configs.length === 0) return empty(label(locale, "common.no_data"));
+function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBlocked, pendingAction, onSubmitAction }: PageContentProps) {
+  const config = snapshot.configuration?.networks.find((item) => item.network_name === selectedNetwork);
+  const action = page.actions.find((entry) => entry.id === "update_routing");
+  const networkId = resolveNetworkMembershipId(snapshot.memberships, selectedNetwork);
+  const resolution = snapshot.exit_selections?.find((item) => item.network_id === networkId)?.resolution;
+  const options = (resolution?.selectable_exits ?? []).flatMap((id) => {
+    const peer = snapshot.peers.find((item) => item.network_name === selectedNetwork && item.online &&
+      (item.peer_id === id || `node_${item.peer_id}` === id));
+    if (!peer) return [];
+    const name = snapshot.topology?.nodes.find((node) => node.node_id === id)?.display_name;
+    return [{ peer, name: name || peer.virtual_ipv4 || peer.virtual_ipv6 }];
+  });
+  const currentExit = options.find(({peer}) => [peer.peer_id, peer.virtual_ipv4, peer.virtual_ipv6].includes(config?.exit_node));
+  const [modeDraft, setModeDraft] = useState<NodeRoutingMode | null>(null);
+  const [targetDraft, setTargetDraft] = useState<string | null>(null);
+  const [failure, setFailure] = useState("");
+  if (!config || !action || !onSubmitAction) return null;
+  const submit = onSubmitAction;
+  const mode = modeDraft ?? config.routing_mode;
+  const target = targetDraft ?? currentExit?.peer.peer_id ?? options[0]?.peer.peer_id ?? "";
+  const blocked = interactionBlocked ? label(locale, pageStateDefinition(interactionBlocked).titleKey)
+    : blockReasonText(executionBlockReason(action, snapshot, selectedNetwork), locale);
+  const canSelectExit = options.some(({peer}) => peer.peer_id === target);
+  const changed = mode !== config.routing_mode || (mode !== "mesh_only" && target !== (currentExit?.peer.peer_id ?? ""));
+
+  async function apply(event: FormEvent) {
+    event.preventDefault();
+    if (!action || !config || !changed || blocked || pendingAction || (mode !== "mesh_only" && !canSelectExit)) return;
+    setFailure("");
+    try {
+      const result = await submit(action, {
+        network_name: selectedNetwork, mode, is_exit_node: config.exit_node_enabled,
+        ...(mode === "mesh_only" ? {} : { exit_node: target }),
+      }, () => {});
+      if (result.outcome?.status === "rejected") {
+        setFailure(problemTextWithRecovery(result.outcome.data, locale));
+      } else if (!result.outcome || (result.operation && result.operation.state !== "succeeded")) {
+        setFailure(label(locale, result.operation?.error?.message_key ?? "common.operation_failed_generic"));
+      } else {
+        setModeDraft(null);
+        setTargetDraft(null);
+      }
+    } catch {
+      setFailure(label(locale, "common.operation_failed_generic"));
+    }
+  }
+
   return (
-    <div className="settings-grid">
-      {configs.map((config) => (
-        <section className="surface-card route-card" key={config.network_name}>
-          <div className="card-heading">
-            <h3>{config.network_name}</h3>
-            <span className="status-pill neutral">{label(locale, `choice.routing.${config.routing_mode}`)}</span>
-          </div>
-          <dl className="detail-list">
-            <div>
-              <dt>{label(locale, "field.exit_node")}</dt>
-              <dd>{config.exit_node || "—"}</dd>
-            </div>
-            <div>
-              <dt>MTU</dt>
-              <dd>{config.mtu}</dd>
-            </div>
-            <div>
-              <dt>ACL</dt>
-              <dd>
-                {config.acl_enabled
-                  ? `${config.acl_rule_count} rules`
-                  : "disabled"}
-              </dd>
-            </div>
-            <div>
-              <dt>Direct CIDR</dt>
-              <dd>{config.direct_cidrs.length}</dd>
-            </div>
-          </dl>
-        </section>
-      ))}
-    </div>
+    <form className="internet-exit-form" onSubmit={apply}>
+      <div className="preference-row">
+        <label htmlFor="internet-exit-mode">{label(locale, "network.exit.title")}</label>
+        <select id="internet-exit-mode" value={mode} disabled={Boolean(blocked || pendingAction)}
+          onChange={(event) => { setModeDraft(event.target.value as NodeRoutingMode); setFailure(""); }}>
+          <option value="mesh_only">{label(locale, "network.exit.local")}</option>
+          <option value="global_proxy" disabled={options.length === 0}>{label(locale, "network.exit.global")}</option>
+          <option value="bypass_mainland" disabled={options.length === 0}>{label(locale, "choice.routing.bypass_mainland")}</option>
+        </select>
+      </div>
+      {options.length > 0 ? (
+        <div className="preference-row">
+          <label htmlFor="internet-exit-device">{label(locale, "network.exit.provider")}</label>
+          <select id="internet-exit-device" value={target} disabled={Boolean(blocked || pendingAction || mode === "mesh_only")}
+            onChange={(event) => { setTargetDraft(event.target.value); setFailure(""); }}>
+            {options.map(({peer, name}) => <option key={peer.peer_id} value={peer.peer_id}>{name}</option>)}
+          </select>
+        </div>
+      ) : <p className="muted-copy">{label(locale, "network.exit.unavailable")}</p>}
+      {failure || blocked ? <p className="form-error" role="alert">{failure || blocked}</p> : null}
+      <div className="dialog-actions">
+        <button type="submit" className="primary-button" disabled={!changed || Boolean(blocked || pendingAction) || (mode !== "mesh_only" && !canSelectExit)}>
+          {label(locale, pendingAction === action.id ? "common.operation_in_progress" : "network.exit.apply")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Routing(props: PageContentProps) {
+  const {snapshot, locale, selectedNetwork, onSelectNetwork} = props;
+  const configs = snapshot.configuration?.networks ?? [];
+  const networkName = configs.some((item) => item.network_name === selectedNetwork) ? selectedNetwork : configs[0]?.network_name;
+  if (!networkName) return empty(label(locale, "common.no_data"));
+  return (
+    <section className="surface-card management-network">
+      <label className="form-field">
+        <span>{label(locale, "common.choose_network")}</span>
+        <select value={networkName} onChange={(event) => onSelectNetwork(event.target.value)}>
+          {configs.map((item) => <option key={item.network_name} value={item.network_name}>{item.network_name}</option>)}
+        </select>
+      </label>
+      <InternetExit key={networkName} {...props} selectedNetwork={networkName} />
+    </section>
   );
 }
 
@@ -5855,7 +5913,6 @@ function OwnerPasswordSettings({ locale, configured }: { locale: Locale; configu
 
   return (
     <form className="owner-password-form" onSubmit={(event) => { event.preventDefault(); void changePassword(false); }}>
-      <p>{label(locale, configured ? "owner_auth.password.configured" : "owner_auth.password.unconfigured")}</p>
       {configured && (
         <label className="form-field">
           <span>{label(locale, "owner_auth.password.current")}</span>
@@ -5949,7 +6006,13 @@ function Settings({
       </SettingsSection>
       {ownerPasswordConfigured !== undefined ? (
         <SettingsSection group="owner-security" title={label(locale, "owner_auth.password.label")} icon={ShieldCheck}>
-          <OwnerPasswordSettings locale={locale} configured={ownerPasswordConfigured} />
+          <details className="password-settings">
+            <summary className="preference-row">
+              <span>{label(locale, ownerPasswordConfigured ? "owner_auth.password.change" : "owner_auth.password.set")}</span>
+              <span>{label(locale, ownerPasswordConfigured ? "owner_auth.password.on" : "owner_auth.password.off")} <ChevronRight size={16} aria-hidden="true" /></span>
+            </summary>
+            <OwnerPasswordSettings locale={locale} configured={ownerPasswordConfigured} />
+          </details>
           {onLogout ? (
             <div className="preference-row">
               <button className="secondary-button" type="button" disabled={logoutPending} onClick={onLogout}>
@@ -5992,7 +6055,8 @@ function NetworkManagement({
     ...(snapshot.configuration?.networks ?? []).map((network) => network.network_name),
   ])];
   const networkName = networkNames.includes(selectedNetwork) ? selectedNetwork : networkNames[0];
-  const networkId = networkName ? resolveNetworkMembershipId(snapshot.memberships, networkName) : null;
+  const membership = snapshot.memberships?.find((item) => item.network_name === networkName);
+  const networkId = membership?.network_id;
   const network = snapshot.networks.find((entry) => entry.name === networkName);
   if (!networkName) return empty(label(locale, "discovery.empty.joined"));
   return (
@@ -6014,7 +6078,8 @@ function NetworkManagement({
       <div className="management-network-actions">
         {NETWORK_MANAGEMENT_SHORTCUTS.flatMap(([id, Icon]) => {
           const action = page.actions.find((entry) => entry.id === id);
-          if (!action || (action.fields.some((field) => field.id === "network_id") && !networkId)) return [];
+          if (!action || !networkManagerActionVisible(id, membership?.role) ||
+            (action.fields.some((field) => field.id === "network_id") && !networkId)) return [];
           const blocked = executionBlockReason(action, snapshot, networkName);
           return (
             <button
@@ -6029,8 +6094,11 @@ function NetworkManagement({
             </button>
           );
         })}
+        <button className="secondary-button" type="button" onClick={() => onNavigate("topology")}>
+          <Waypoints size={16} aria-hidden="true" /> {label(locale, "nav.topology")}
+        </button>
         <button className="secondary-button" type="button" onClick={() => onNavigate("routing")}>
-          <Waypoints size={16} aria-hidden="true" /> {label(locale, "nav.routing")}
+          <DoorOpen size={16} aria-hidden="true" /> {label(locale, "network.exit.title")}
         </button>
       </div>
     </section>

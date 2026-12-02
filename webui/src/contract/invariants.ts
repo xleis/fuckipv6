@@ -4164,7 +4164,8 @@ function memberDirectory(value: unknown): NetworkMemberDirectory {
         return value;
       });
       unique(actions, `member ${index} available action`);
-      if (!canManage)
+      // A regular member can leave the network; that is not roster governance.
+      if (!canManage && actions.some((action) => action !== "exit"))
         fail(`member ${index} exposes actions without governance`);
     }
 
@@ -4473,7 +4474,9 @@ export function problemText(
   const key = problem.message_key || `error.${problem.code}`;
   const localized = i18n().tr(locale, key, problem.params ?? {});
   if (localized !== key) return localized;
-  return label(locale, "common.operation_failed_generic");
+  const fallbackKey = `error.${problem.code}`;
+  const fallback = label(locale, fallbackKey);
+  return fallback === fallbackKey ? label(locale, "common.operation_failed_generic") : fallback;
 }
 
 export function problemTextWithRecovery(

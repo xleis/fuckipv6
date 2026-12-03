@@ -2621,8 +2621,11 @@ describe("React WebUI shell", () => {
     renderApp();
 
     const onboarding = await screen.findByTestId("overview-onboarding");
-    expect(within(onboarding).getAllByRole("button")).toHaveLength(3);
-    expect(screen.queryByTestId("overview-shortcuts")).not.toBeInTheDocument();
+    const networks = screen.getByTestId("overview-networks");
+    const shortcuts = within(networks).getByTestId("overview-shortcuts");
+    expect(shortcuts.parentElement).toBe(networks.querySelector(".overview-section-heading"));
+    expect(within(networks).getAllByRole("button")).toHaveLength(3);
+    expect(within(onboarding).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByTestId("overview-environment")).not.toBeInTheDocument();
     expect(screen.getByTestId("overview-networks")).toHaveTextContent(
       "translated:overview.onboarding.title",

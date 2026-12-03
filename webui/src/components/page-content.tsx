@@ -1055,7 +1055,7 @@ function Overview({
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const activityTime = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const shortcutButtons = (
-    <div className="overview-shortcuts" data-testid={hasNetworks ? "overview-shortcuts" : undefined}>
+    <div className="overview-shortcuts" data-testid="overview-shortcuts">
       {OVERVIEW_SHORTCUTS.map(([id, key, Icon]) => (
         <button className="overview-shortcut" type="button" key={id} onClick={() => onRequestAction(id)}>
           <Icon size={16} aria-hidden="true" />
@@ -1099,7 +1099,7 @@ function Overview({
       <section className="overview-networks" data-testid="overview-networks">
         <div className="overview-section-heading">
           <h3>{label(locale, "overview.networks_title")}{hasNetworks ? <span className="overview-network-count">{number.format(snapshot.networks.length)}</span> : null}</h3>
-          {hasNetworks ? shortcutButtons : null}
+          {shortcutButtons}
         </div>
         {hasNetworks ? <div className="overview-network-columns" aria-hidden="true">
           <span>{label(locale, "overview.columns.network")}</span>
@@ -1120,13 +1120,13 @@ function Overview({
             ? `${deviceCounts.unknown ? "≥" : ""}${number.format(deviceCounts.online)}` : "—";
           return (
             <button
-              className="overview-network-row"
+              className="overview-list-row overview-network-row"
               type="button"
               key={network.name}
               onClick={() => onNavigate(topologyAvailable ? "topology" : "network_management", network.name)}
             >
-              <span className="overview-network-label">
-                <span className="overview-network-icon"><Network size={16} aria-hidden="true" /></span>
+              <span className="overview-list-label overview-network-label">
+                <Network size={16} aria-hidden="true" />
                 <strong title={network.name}>{network.name}</strong>
               </span>
               <span className="overview-network-devices" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>
@@ -1147,11 +1147,9 @@ function Overview({
             </button>
           );
         }) : (
-          <div className="overview-onboarding" data-testid="overview-onboarding">
-            <Network size={25} aria-hidden="true" />
-            <h4>{label(locale, "overview.onboarding.title")}</h4>
-            {shortcutButtons}
-          </div>
+          <p className="overview-list-row overview-onboarding" data-testid="overview-onboarding">
+            <span className="overview-list-label"><Network size={16} aria-hidden="true" />{label(locale, "overview.onboarding.title")}</span>
+          </p>
         )}
       </section>
 
@@ -1164,8 +1162,8 @@ function Overview({
             </button>
           </div>
           {activity.map((entry) => (
-            <div className={`overview-activity-row severity-${entry.severity}`} key={entry.id} data-activity-action={entry.title} data-audit-id={entry.id}>
-              <strong><CircleDot size={14} aria-hidden="true" />{entry.title}</strong>
+            <div className={`overview-list-row overview-activity-row severity-${entry.severity}`} key={entry.id} data-activity-action={entry.title} data-audit-id={entry.id}>
+              <strong className="overview-list-label"><CircleDot size={16} aria-hidden="true" /><span>{entry.title}</span></strong>
               <small>{entry.detail}</small>
               <time dateTime={new Date(entry.occurredAt).toISOString()} title={formatTimestamp(locale, entry.occurredAt)}>{activityTime.format(entry.occurredAt)}</time>
             </div>

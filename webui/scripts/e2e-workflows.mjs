@@ -93,6 +93,23 @@ async function verifyDesktopOverview(page, record) {
     });
     assert.deepEqual(painted, []);
   });
+  await record("overview-lists-share-columns-and-insets", async () => {
+    const overview = page.locator(".overview-stack");
+    await overview.getByTestId("overview-activity").waitFor();
+    const alignments = await overview.evaluate(async (stack) => {
+      await stack.ownerDocument.fonts.ready;
+      const bounds = (selector) => stack.querySelector(selector).getBoundingClientRect();
+      const aligned = (a, b, edge) => Math.abs(bounds(a)[edge] - bounds(b)[edge]) <= 1;
+      return {
+        headings: aligned(".overview-networks h3", ".overview-activity h3", "left"),
+        titles: aligned(".overview-network-label strong", ".overview-activity-row strong > span", "left"),
+        detail: aligned(".overview-network-devices", ".overview-activity-row small", "left"),
+        rightEdge: aligned(".overview-network-arrow", ".overview-activity-row time", "right"),
+        shortcuts: aligned(".overview-shortcuts", ".overview-more", "right"),
+      };
+    });
+    for (const [part, aligned] of Object.entries(alignments)) assert.ok(aligned, `${part} is not aligned`);
+  });
   await record("overview-instrument-shares-heading-readout-and-footer-baselines", async () => {
     const overview = page.locator(".overview-stack");
     await overview.waitFor();
@@ -128,7 +145,7 @@ async function verifyCompactOverview(page, messages, record) {
       const graph = overview.getByTestId("overview-traffic-graph");
       assert.ok((await graph.locator("svg").boundingBox())?.height >= 120, "traffic graph collapsed");
       const overflow = await overview.evaluate((stack) => {
-        const elements = [stack, ...stack.querySelectorAll(".overview-dashboard, .overview-bandwidth, .overview-quality, .overview-networks, .overview-shortcut, .overview-network-row")];
+        const elements = [stack, ...stack.querySelectorAll(".overview-dashboard, .overview-bandwidth, .overview-quality, .overview-networks, .overview-shortcuts, .overview-list-row")];
         return elements.filter((element) => element.scrollWidth > element.clientWidth + 1)
           .map((element) => element.className);
       });
@@ -187,6 +204,11 @@ async function main() {
     readJson(join(REPO_ROOT, "webui/src/navigation.json")),
     readJson(join(REPO_ROOT, "crates/common/assets/i18n.json")),
   ]);
+  fixture.snapshot.recent_activity = [{
+    audit_id: "overview-layout-audit", actor: "node-owner", action: "network.create",
+    resource: fixture.snapshot.networks[0].name, outcome: "succeeded",
+    occurred_at_unix_ms: Date.UTC(2026, 0, 1), summary: "", details: {},
+  }];
   const checks = [];
   const failures = [];
   const consoleErrors = [];

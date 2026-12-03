@@ -543,11 +543,11 @@ async function main() {
               ["traffic_session", '[data-testid="overview-traffic-session"]'],
               ["traffic_heading", '[data-testid="overview-traffic-session"] #overview-exit-heading'],
               ["networks", '[data-testid="overview-networks"]'],
-              ["networks_heading", '[data-testid="overview-networks"] .overview-panel-heading'],
+              ["networks_heading", '[data-testid="overview-networks"] .overview-section-heading'],
               ["network_first", '[data-testid="overview-networks"] .overview-network-row'],
               ["network_second", '[data-testid="overview-networks"] .overview-network-row:nth-of-type(2)'],
               ["activity", '[data-testid="overview-activity"]'],
-              ["activity_heading", '[data-testid="overview-activity"] .overview-panel-heading'],
+              ["activity_heading", '[data-testid="overview-activity"] .overview-section-heading'],
               ["shortcuts", '[data-testid="overview-shortcuts"]'],
               ["shortcut_first", '[data-testid="overview-shortcuts"] > :first-child'],
             ].map(([name, selector]) => {
@@ -575,7 +575,7 @@ async function main() {
           ),
           overview_network_rows: [...document.querySelectorAll(".overview-network-row")].map((element) => {
             const bounds = element.getBoundingClientRect();
-            const cardBounds = element.closest(".overview-networks-card")?.getBoundingClientRect();
+            const cardBounds = element.closest(".overview-networks")?.getBoundingClientRect();
             const style = getComputedStyle(element);
             return {
               width: bounds.width,

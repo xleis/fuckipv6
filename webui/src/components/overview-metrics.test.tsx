@@ -73,9 +73,9 @@ it("keeps the chart mounted, drawing only measured zero and retaining nonzero sa
   fireEvent.focus(slider);
   fireEvent.keyDown(slider, { key: "ArrowLeft" });
   expect(slider).toHaveAttribute("aria-valuetext", expect.stringContaining("1.6 Mbps"));
-  expect(screen.getByTestId("overview-graph-tooltip")).toHaveTextContent("800 Kbps");
+  expect(screen.getByTestId("overview-graph-inspection")).toHaveTextContent("800 Kbps");
   fireEvent.keyDown(slider, { key: "Escape" });
-  expect(screen.queryByTestId("overview-graph-tooltip")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("overview-graph-inspection")).not.toBeInTheDocument();
   rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={63_100} />);
   expect(graph).toHaveAttribute("data-state", "idle");
   expect(graph.querySelectorAll('circle[cy="160"]')).toHaveLength(2);

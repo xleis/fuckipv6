@@ -1078,8 +1078,8 @@ function Overview({
       </header>
 
       {issues.length > 0 ? (
-        <section className="surface-card issues-card overview-issues-card" data-testid="overview-issues">
-          <div className="card-heading"><h3>{label(locale, "overview.need_attention")}</h3><AlertTriangle size={17} aria-hidden="true" /></div>
+        <section className="overview-issues" data-testid="overview-issues">
+          <div className="overview-section-heading"><h3>{label(locale, "overview.need_attention")}</h3><AlertTriangle size={17} aria-hidden="true" /></div>
           {issues.map((issue) => (
             <p className="issue-row" key={issue}><span>{issue}</span></p>
           ))}
@@ -1096,8 +1096,8 @@ function Overview({
         formatTimestamp={(ms) => formatTimestamp(locale, ms)}
       />
 
-      <section className="overview-panel overview-networks-card" data-testid="overview-networks">
-        <div className="overview-panel-heading">
+      <section className="overview-networks" data-testid="overview-networks">
+        <div className="overview-section-heading">
           <h3>{label(locale, "overview.networks_title")}{hasNetworks ? <span className="overview-network-count">{number.format(snapshot.networks.length)}</span> : null}</h3>
           {hasNetworks ? shortcutButtons : null}
         </div>
@@ -1156,8 +1156,8 @@ function Overview({
       </section>
 
       {activity.length ? (
-        <section className="overview-panel overview-activity-card" data-testid="overview-activity">
-          <div className="overview-panel-heading">
+        <section className="overview-activity" data-testid="overview-activity">
+          <div className="overview-section-heading">
             <h3>{label(locale, "overview.activity_title")}</h3>
             <button type="button" className="overview-more" onClick={() => onNavigate("activity")}>
               {label(locale, "overview.activity.view_all")}<ChevronRight size={15} aria-hidden="true" />

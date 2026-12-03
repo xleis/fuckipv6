@@ -144,16 +144,18 @@ function TrafficGraph({ points, peak, measured, number, locale }: {
           })}
           {showInspection ? <line className="overview-graph-cursor" x1={cursor * 6} x2={cursor * 6} y1="0" y2="160" vectorEffect="non-scaling-stroke" /> : null}
         </svg>
-        {showInspection ? (
-          <div className="overview-graph-tooltip" style={{ insetInlineStart: `clamp(0px, calc(${cursor}% - 70px), calc(100% - 140px))` }} data-testid="overview-graph-tooltip" aria-hidden="true">
-            <time dateTime={new Date(selected.at).toISOString()}>{time}</time>
-            {currentReadings.map(({ direction, Icon, reading }) => <span key={direction} className={`overview-series-${direction}`}><Icon size={12} />{reading}</span>)}
-          </div>
-        ) : null}
       </div>
       <span className="overview-graph-unit" aria-hidden="true">{peak > 0 ? SPEED_UNITS[scale] : null}</span>
       <div className="overview-graph-time" aria-hidden="true">
         {TIME_TICKS.map((offset) => <span key={offset}>{offset ? `−${offset} s` : label(locale, "overview.graph.now")}</span>)}
+      </div>
+      <div className="overview-graph-inspection" aria-hidden="true">
+        {showInspection ? (
+          <span data-testid="overview-graph-inspection">
+            <time dateTime={new Date(selected.at).toISOString()}>{time}</time>
+            {currentReadings.map(({ direction, Icon, reading }) => <span key={direction} className={`overview-series-${direction}`}><Icon size={12} />{reading}</span>)}
+          </span>
+        ) : null}
       </div>
     </div>
   );
@@ -191,9 +193,9 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
   const graphState = peak > 0 ? "history" : measured ? "idle" : "unmeasured";
 
   return (
-    <div className="overview-panel overview-dashboard" data-testid="overview-metrics">
+    <div className="overview-dashboard" data-testid="overview-metrics">
       <section className="overview-bandwidth" aria-labelledby="overview-bandwidth-heading">
-        <div className="overview-panel-heading">
+        <div className="overview-section-heading">
           <h3 id="overview-bandwidth-heading">{label(locale, "overview.graph.title")}</h3>
           <span className="overview-window">{label(locale, "overview.graph.window")}</span>
         </div>
@@ -228,7 +230,7 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
         </div>
       </section>
       <section className="overview-quality" aria-labelledby="overview-quality-heading">
-        <div className="overview-panel-heading">
+        <div className="overview-section-heading">
           <h3 id="overview-quality-heading">{label(locale, "overview.quality.title")}</h3><Signal size={16} aria-hidden="true" />
         </div>
         <dl className="overview-quality-readings">

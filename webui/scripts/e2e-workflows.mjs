@@ -79,6 +79,20 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
 }
 
 async function verifyDesktopOverview(page, record) {
+  await record("overview-uses-only-the-page-background", async () => {
+    const overview = page.locator(".overview-stack");
+    await overview.locator(".overview-network-row").first().hover();
+    const painted = await overview.evaluate((stack) => {
+      const view = stack.ownerDocument.defaultView;
+      const nodes = [stack.closest(".workspace"), stack, ...stack.querySelectorAll("*")];
+      return nodes.filter((node) => {
+        if (!(node instanceof view.HTMLElement)) return false;
+        const { backgroundColor, backgroundImage } = view.getComputedStyle(node);
+        return backgroundColor !== "rgba(0, 0, 0, 0)" || backgroundImage !== "none";
+      }).map((node) => node.className);
+    });
+    assert.deepEqual(painted, []);
+  });
   await record("overview-instrument-shares-heading-readout-and-footer-baselines", async () => {
     const overview = page.locator(".overview-stack");
     await overview.waitFor();
@@ -91,8 +105,9 @@ async function verifyDesktopOverview(page, record) {
         readouts: aligned(".overview-series-legend dd", ".overview-quality-readings dd", "top"),
         footerStart: aligned(".overview-volume", ".overview-exit", "top"),
         footerEnd: aligned(".overview-volume", ".overview-exit", "bottom"),
-        cardLeft: aligned(".overview-dashboard", ".overview-networks-card", "left"),
-        cardRight: aligned(".overview-dashboard", ".overview-networks-card", "right"),
+        sectionLeft: aligned(".overview-dashboard", ".overview-networks", "left"),
+        sectionRight: aligned(".overview-dashboard", ".overview-networks", "right"),
+        headingInset: aligned(".overview-header h1", ".overview-bandwidth h3", "left"),
       };
     });
     for (const [region, aligned] of Object.entries(layout)) assert.ok(aligned, `${region} is not aligned`);
@@ -113,7 +128,7 @@ async function verifyCompactOverview(page, messages, record) {
       const graph = overview.getByTestId("overview-traffic-graph");
       assert.ok((await graph.locator("svg").boundingBox())?.height >= 120, "traffic graph collapsed");
       const overflow = await overview.evaluate((stack) => {
-        const elements = [stack, ...stack.querySelectorAll(".overview-panel, .overview-bandwidth, .overview-quality, .overview-shortcut, .overview-network-row")];
+        const elements = [stack, ...stack.querySelectorAll(".overview-dashboard, .overview-bandwidth, .overview-quality, .overview-networks, .overview-shortcut, .overview-network-row")];
         return elements.filter((element) => element.scrollWidth > element.clientWidth + 1)
           .map((element) => element.className);
       });

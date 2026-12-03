@@ -1,7 +1,7 @@
 [
   { "id": "overview", "label_key": "nav.overview", "default_page_id": "overview", "page_ids": ["overview"], "secondary_page_ids": ["activity"] },
-  { "id": "networks", "label_key": "nav.networks", "default_page_id": "networks", "page_ids": ["networks", "peers"] },
-  { "id": "activity", "label_key": "nav.activity", "default_page_id": "traffic", "page_ids": ["files", "traffic"] },
-  { "id": "management", "label_key": "nav.management", "default_page_id": "network_management", "page_ids": ["network_management", "topology", "node_runtime", "routing", "exit_node", "relay", "logs"] },
-  { "id": "settings", "label_key": "nav.settings", "default_page_id": "settings", "page_ids": ["settings", "configuration", "identity"] }
+  { "id": "networks", "label_key": "nav.networks", "default_page_id": "networks", "page_ids": ["networks"], "secondary_page_ids": ["network_discovery", "network_details", "topology", "network_security", "network_activity", "network_exit", "network_relay", "network_coordinator", "network_files"] },
+  { "id": "nodes", "label_key": "nav.nodes", "default_page_id": "node_runtime", "page_ids": ["node_runtime", "identity", "exit_node", "files", "relay", "logs"] },
+  { "id": "routing", "label_key": "nav.routing", "default_page_id": "routing", "page_ids": ["routing", "traffic"] },
+  { "id": "settings", "label_key": "nav.settings", "default_page_id": "settings", "page_ids": ["settings", "configuration"] }
 ]

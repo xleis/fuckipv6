@@ -782,6 +782,17 @@ async function selectModulePage(
   );
 }
 
+async function showJoinedNetworks(): Promise<HTMLElement> {
+  const tab = await waitFor(() => {
+    const button = screen.getByRole("button", { name: "translated:nav.networks" });
+    expect(button).toBeEnabled();
+    return button;
+  });
+  fireEvent.click(tab);
+  fireEvent.click(await screen.findByRole("button", { name: "translated:network.view.list" }));
+  return screen.findByTestId("joined-networks-section");
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   installTestI18nRuntime();
@@ -831,26 +842,43 @@ describe("React WebUI shell", () => {
     expect(screen.queryByText(/internal/)).not.toBeInTheDocument();
   });
 
-  it("renders the desktop modules and all reachable pages", async () => {
+  it("renders the five desktop tabs in order and groups node, routing, and settings pages", async () => {
     authenticate();
     const user = userEvent.setup();
     renderApp();
 
-    expect(
-      await screen.findByRole("heading", { name: "translated:page.overview" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getAllByRole("button", {
-        name: /^translated:nav\.(overview|management|networks|activity|settings)$/,
-      }),
-    ).toHaveLength(5);
-
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    const sidebar = within(screen.getByRole("navigation", { name: "translated:common.main_navigation" }));
+    expect(sidebar.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      "translated:nav.overview", "translated:nav.networks", "translated:nav.nodes", "translated:nav.routing", "translated:nav.settings",
+    ]);
     await expectModulePages(user, "overview", ["overview"]);
-    await expectModulePages(user, "networks", ["networks", "peers"]);
-    await expectModulePages(user, "activity", ["files", "traffic"]);
-    expect(screen.getByRole("heading", { name: "translated:page.traffic" })).toBeInTheDocument();
-    await expectModulePages(user, "management", ["network_management", "topology", "node_runtime", "routing", "exit_node", "relay", "logs"]);
-    await expectModulePages(user, "settings", ["settings", "configuration", "identity"]);
+    await expectModulePages(user, "nodes", ["node_runtime", "identity", "exit_node", "files", "relay", "logs"]);
+    expect(screen.getByRole("heading", { name: "translated:page.node_runtime" })).toBeInTheDocument();
+    await expectModulePages(user, "routing", ["routing", "traffic"]);
+    expect(screen.getByRole("heading", { name: "translated:page.routing" })).toBeInTheDocument();
+    await expectModulePages(user, "settings", ["settings", "configuration"]);
+  });
+
+  it("opens the network topology first and reaches discovery from a labeled icon", async () => {
+    authenticate();
+    const user = userEvent.setup();
+    const { container } = renderApp();
+    await screen.findByRole("heading", { name: "translated:page.overview", level: 1 });
+    await user.click(screen.getByRole("button", { name: "translated:nav.networks" }));
+
+    await screen.findByRole("heading", { name: "translated:network.tab.mine", level: 1 });
+    const stage = container.querySelector(".topology-stage");
+    const joined = screen.getByTestId("joined-networks-section");
+    expect(stage).toBeInTheDocument();
+    expect(stage!.compareDocumentPosition(joined) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("discovery-results-section")).not.toBeInTheDocument();
+    const discover = screen.getByRole("button", { name: "translated:nav.network_discovery" });
+    expect(discover).toHaveTextContent(/^$/);
+    discover.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByTestId("discovery-results-section")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "translated:nav.networks" })).toHaveAttribute("aria-current", "page");
   });
 
   it("shows verifiable identity details with rotation impact and a recovery entry", async () => {
@@ -867,7 +895,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "settings", "identity");
+    await selectModulePage(user, "nodes", "identity");
 
     expect(
       await screen.findByRole("heading", { name: "translated:page.identity" }),
@@ -895,6 +923,37 @@ describe("React WebUI shell", () => {
     expect(
       await screen.findByRole("heading", { name: "translated:nav.settings" }),
     ).toBeInTheDocument();
+  });
+
+  it("renames the local identity through the existing node command", async () => {
+    const current = { ...populatedSnapshot, embedded_services: [] };
+    authenticate(current);
+    const renamed = {
+      ...current,
+      revision: populatedSnapshot.revision + 1,
+      identity: { ...populatedSnapshot.identity!, display_name: "Travel node" },
+    };
+    vi.mocked(sendCommand).mockImplementationOnce(async ({ request }) => ({
+      schema_version: 1,
+      request_id: request.request_id,
+      server_time: "2026-12-03T00:00:00Z",
+      result: { request_id: request.request_id, outcome: { status: "snapshot", data: renamed } as unknown as ProjectedNodeCommandOutcome },
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    await selectModulePage(user, "nodes", "identity");
+    const form = await openPageAction(user, "set_node_display_name");
+    const name = within(form).getByRole("textbox", { name: "translated:field.display_name" });
+    await user.clear(name);
+    await user.type(name, "Travel node");
+    await user.click(actionSubmitButton(form, "set_node_display_name"));
+    const confirmation = await screen.findByTestId("action-confirmation");
+    await user.click(within(confirmation).getByRole("button", { name: "translated:common.confirm_action" }));
+    expect(vi.mocked(sendCommand).mock.calls[0][0].request.command).toEqual({
+      command: "set_node_display_name", payload: { display_name: "Travel node" },
+    });
+    expect(await screen.findByRole("heading", { name: "Travel node" })).toBeInTheDocument();
   });
 
   it("applies a one-POST identity rotation without polling or a stale refresh", async () => {
@@ -944,7 +1003,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "settings", "identity");
+    await selectModulePage(user, "nodes", "identity");
     const actionCard = await openPageAction(user, "rotate_node_identity");
     expect(
       within(actionCard).getByRole("textbox", {
@@ -1020,7 +1079,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "node_runtime");
+    await selectModulePage(user, "nodes", "node_runtime");
 
     const interfaces = await screen.findByTestId("runtime-interfaces");
     expect(within(interfaces).getByText("fk-home")).toBeInTheDocument();
@@ -1094,7 +1153,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "node_runtime");
+    await selectModulePage(user, "nodes", "node_runtime");
     const actionCard = await openPageAction(user, "get_node_diagnostics");
     await user.click(actionSubmitButton(actionCard, "get_node_diagnostics"));
     const diagnosticsPanel = await screen.findByTestId("runtime-diagnostics");
@@ -1253,7 +1312,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "node_runtime");
+    await selectModulePage(user, "nodes", "node_runtime");
     const actionCard = await openPageAction(user, "get_node_diagnostics");
     await user.click(actionSubmitButton(actionCard, "get_node_diagnostics"));
     await waitFor(() =>
@@ -1452,7 +1511,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "node_runtime");
+    await selectModulePage(user, "nodes", "node_runtime");
 
     const routing = await screen.findByTestId("runtime-routing");
     expect(routing.querySelectorAll("[data-routing-network]")).toHaveLength(4);
@@ -1519,7 +1578,7 @@ describe("React WebUI shell", () => {
     const { container } = renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "routing");
+    await selectModulePage(user, "routing", "routing");
 
     expect(
       await screen.findByRole("heading", { name: "translated:page.routing" }),
@@ -1540,7 +1599,7 @@ describe("React WebUI shell", () => {
       expect(within(commandSurface).queryByText(label)).toBeNull();
     }
 
-    await selectModulePage(user, "management", "exit_node");
+    await selectModulePage(user, "nodes", "exit_node");
     await screen.findByRole("heading", { name: "translated:page.exit_node" });
     expect(container.querySelector(".traffic-routing-workspace")).toBeNull();
     expect(container.querySelector("[data-routing-authority]")).toBeNull();
@@ -1768,7 +1827,7 @@ describe("React WebUI shell", () => {
     const { container } = renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "exit_node");
+    await selectModulePage(user, "nodes", "exit_node");
 
     expect(
       await screen.findByRole("heading", { name: "translated:page.exit_node" }),
@@ -1831,7 +1890,7 @@ describe("React WebUI shell", () => {
     await user.selectOptions(within(settings).getByRole("combobox", { name: "translated:common.language" }), "en");
     await waitFor(() => expect(saveLanguagePreference).toHaveBeenCalledWith("en", expect.anything()));
     expect(settings.querySelectorAll('input[type="password"]')).toHaveLength(2);
-    expect(within(settings).getByRole("button", { name: "translated:action.set_node_display_name" })).toBeEnabled();
+    expect(within(settings).queryByRole("button", { name: "translated:action.set_node_display_name" })).not.toBeInTheDocument();
     expect(container.querySelector(".advanced-settings")).toBeNull();
     expect(container.querySelector(".configuration-workspace")).toBeNull();
     expect(container.querySelector(".policy-workspace")).toBeNull();
@@ -1994,10 +2053,8 @@ describe("React WebUI shell", () => {
         name: /translated:search\.kind\.network · home/,
       }),
     );
-    expect(
-      await screen.findByRole("heading", { name: "translated:desktop.page.networks" }),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("joined-networks-section")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "home", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "translated:nav.networks" })).toHaveAttribute("aria-current", "page");
     expect(search).toHaveValue("");
 
     await user.type(search, "peer-tokyo");
@@ -2006,9 +2063,7 @@ describe("React WebUI shell", () => {
         name: /translated:search\.kind\.peer · peer-tokyo/,
       }),
     );
-    expect(
-      await screen.findByRole("heading", { name: "translated:page.peers" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "translated:network.tab.members" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByText("peer-tokyo")).toBeInTheDocument();
   });
 
@@ -2378,7 +2433,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "relay");
+    await selectModulePage(user, "nodes", "relay");
     await user.click(
       await screen.findByRole("checkbox", {
         name: "translated:relay.durable_audit.confirm",
@@ -2432,7 +2487,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await selectModulePage(user, "management", "relay");
+    await selectModulePage(user, "nodes", "relay");
     await user.click(
       await screen.findByRole("checkbox", {
         name: "translated:relay.durable_audit.confirm",
@@ -2596,8 +2651,8 @@ describe("React WebUI shell", () => {
     const networks = await screen.findByTestId("overview-networks");
     const network = populatedSnapshot.networks[1].name;
     await userEvent.click(within(networks).getByRole("button", { name: new RegExp(network) }));
-    await screen.findByRole("heading", { name: "translated:page.network_management", level: 1 });
-    expect(document.querySelector(".management-network-header select")).toHaveValue(network);
+    await screen.findByRole("heading", { name: network, level: 1 });
+    expect(screen.getByRole("button", { name: "translated:nav.networks" })).toHaveAttribute("aria-current", "page");
   });
 
   it("keeps diagnostic facts in management and daily metrics on overview", async () => {
@@ -2770,12 +2825,10 @@ describe("React WebUI shell", () => {
 
       expect(
         await screen.findByRole("heading", {
-          name: action === "create_network" ? "translated:page.network_management" : "translated:desktop.page.networks",
+          name: action === "create_network" ? "translated:network.tab.mine" : /translated:.*(?:network_discovery|tab\.discover)/,
         }),
       ).toBeInTheDocument();
-      expect(document.querySelector(".page-switcher > summary")).toHaveTextContent(
-        action === "create_network" ? "translated:nav.network_management" : "translated:nav.networks",
-      );
+      expect(screen.getByRole("button", { name: "translated:nav.networks" })).toHaveAttribute("aria-current", "page");
       const actionCard = await screen.findByTestId(`action-card-${action}`);
       if (action === "create_network") {
         const advanced = actionCard.querySelector("details");
@@ -2859,9 +2912,8 @@ describe("React WebUI shell", () => {
       }),
     );
 
-    const joined = await screen.findByTestId("joined-networks-section");
     const results = screen.getByTestId("discovery-results-section");
-    expect(joined).toHaveTextContent("translated:discovery.empty.joined");
+    expect(screen.queryByTestId("joined-networks-section")).not.toBeInTheDocument();
     expect(
       within(results).getByText("translated:discovery.search.private_note"),
     ).toBeInTheDocument();
@@ -2977,6 +3029,10 @@ describe("React WebUI shell", () => {
       ...governanceSnapshot,
       revision: governanceSnapshot.revision + 1,
       networks: [remainingNetwork],
+      configuration: governanceSnapshot.configuration && {
+        ...governanceSnapshot.configuration,
+        networks: governanceSnapshot.configuration.networks.filter(({ network_name }) => network_name !== "home"),
+      },
       lifecycle: {
         ...governanceSnapshot.lifecycle,
         active_networks: 1,
@@ -3004,12 +3060,7 @@ describe("React WebUI shell", () => {
     const user = userEvent.setup();
     renderApp();
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: /translated:shortcut\.discover_networks/,
-      }),
-    );
-    const joined = await screen.findByTestId("joined-networks-section");
+    const joined = await showJoinedNetworks();
     const homeCard = within(joined).getByText("home").closest("article");
     expect(homeCard).not.toBeNull();
     fireEvent.contextMenu(homeCard!);
@@ -3020,12 +3071,12 @@ describe("React WebUI shell", () => {
     );
 
     const leaveAction = await screen.findByTestId("action-card-leave_network");
-    expect(
-      within(leaveAction).getByLabelText("translated:field.network_name"),
-    ).toHaveValue("home");
+    expect(screen.getByRole("heading", { name: "home", level: 1 })).toBeInTheDocument();
+    expect(within(leaveAction).queryByLabelText("translated:field.network_name")).not.toBeInTheDocument();
 
     await user.click(actionSubmitButton(leaveAction, "leave_network"));
     const dialog = await screen.findByTestId("action-confirmation");
+    expect(dialog).toHaveTextContent("translated:network.action_target");
     await user.click(
       within(dialog).getByRole("button", {
         name: "translated:common.confirm_action",
@@ -3037,7 +3088,7 @@ describe("React WebUI shell", () => {
       command: "leave_network",
       payload: { network_name: "home" },
     });
-    await selectModulePage(user, "networks", "networks");
+    await showJoinedNetworks();
     await waitFor(() =>
       expect(
         within(screen.getByTestId("joined-networks-section")).queryByText(
@@ -3055,12 +3106,7 @@ describe("React WebUI shell", () => {
     const user = userEvent.setup();
     renderApp();
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: /translated:shortcut\.discover_networks/,
-      }),
-    );
-    const joined = await screen.findByTestId("joined-networks-section");
+    const joined = await showJoinedNetworks();
     const trigger = within(joined).getByRole("button", {
       name: "translated:common.actions · home",
     });
@@ -3094,12 +3140,7 @@ describe("React WebUI shell", () => {
     authenticate(populatedSnapshot);
     renderApp();
 
-    await screen
-      .findByRole("button", {
-        name: /translated:shortcut\.discover_networks/,
-      })
-      .then((button) => button.click());
-    const joined = await screen.findByTestId("joined-networks-section");
+    const joined = await showJoinedNetworks();
     const homeCard = within(joined).getByText("home").closest("article");
     expect(homeCard).not.toBeNull();
 
@@ -3133,12 +3174,7 @@ describe("React WebUI shell", () => {
     authenticate(populatedSnapshot);
     renderApp();
 
-    await screen
-      .findByRole("button", {
-        name: /translated:shortcut\.discover_networks/,
-      })
-      .then((button) => button.click());
-    const joined = await screen.findByTestId("joined-networks-section");
+    const joined = await showJoinedNetworks();
     const homeCard = within(joined).getByText("home").closest("article");
     expect(homeCard).not.toBeNull();
 
@@ -3178,12 +3214,7 @@ describe("React WebUI shell", () => {
     authenticate(populatedSnapshot);
     renderApp();
 
-    await screen
-      .findByRole("button", {
-        name: /translated:shortcut\.discover_networks/,
-      })
-      .then((button) => button.click());
-    const joined = await screen.findByTestId("joined-networks-section");
+    const joined = await showJoinedNetworks();
     const homeCard = within(joined).getByText("home").closest("article");
     const trigger = within(joined).getByRole("button", {
       name: "translated:common.actions · home",

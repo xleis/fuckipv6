@@ -113,6 +113,7 @@ export type FilesPageProps = {
   snapshot: NodeSnapshot;
   locale: Locale;
   selectedNetwork: string;
+  networkScope?: string | { name: string };
 };
 
 function targetKey(target: FilePeerTarget): string {
@@ -394,7 +395,11 @@ export function FilesPage({
   snapshot,
   locale,
   selectedNetwork,
+  networkScope,
 }: FilesPageProps): JSX.Element {
+  const networkScopeId = typeof networkScope === "string" ? networkScope : undefined;
+  const networkScopeName = typeof networkScope === "object" ? networkScope.name : undefined;
+  const restricted = Boolean(networkScopeId || networkScopeName);
   const [targets, setTargets] = useState<FilePeerTarget[]>([]);
   const [targetsState, setTargetsState] = useState<LoadState>("loading");
   const [targetsError, setTargetsError] = useState<FileError | null>(null);
@@ -439,7 +444,9 @@ export function FilesPage({
         const payload = await apiRequest<unknown>(FILE_TARGETS_PATH, {
           signal,
         });
-        const nextTargets = parseTargets(payload);
+        if (signal.aborted) return;
+        const nextTargets = parseTargets(payload).filter((target) => networkScopeId
+          ? target.network_id === networkScopeId : !networkScopeName || target.network_name === networkScopeName);
         setTargets(nextTargets);
         setSelectedTargetKey((current) => {
           if (nextTargets.some((target) => targetKey(target) === current)) {
@@ -463,7 +470,7 @@ export function FilesPage({
         setTargetsState("error");
       }
     },
-    [locale, selectedNetwork],
+    [locale, networkScopeId, networkScopeName, selectedNetwork],
   );
 
   useEffect(() => {
@@ -523,6 +530,7 @@ export function FilesPage({
   );
 
   useEffect(() => {
+    if (restricted) return;
     const controller = new AbortController();
     let timer: number | null = null;
     let stopped = false;
@@ -545,7 +553,7 @@ export function FilesPage({
       controller.abort();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [loadTransfers, transferRefresh]);
+  }, [loadTransfers, restricted, transferRefresh]);
 
   const selectTarget = (key: string) => {
     setSelectedTargetKey(key);
@@ -1067,7 +1075,7 @@ export function FilesPage({
         </section>
       ) : null}
 
-      <section
+      {!restricted ? <section
         className="surface-card file-transfers"
         aria-labelledby="file-transfers-title"
       >
@@ -1234,7 +1242,7 @@ export function FilesPage({
             })}
           </div>
         ) : null}
-      </section>
+      </section> : null}
 
     </div>
   );

@@ -49,6 +49,11 @@ type Props = {
   onSubmitAction?: TopologyActionSubmit;
   presentationSignals?: TopologyPresentationSignals;
   headingActions?: ReactNode;
+  title?: string;
+  afterStage?: ReactNode;
+  allNetworks?: boolean;
+  embedded?: boolean;
+  onOpenNetwork?: (id: string) => void;
 };
 
 function validNetworkId(
@@ -116,6 +121,8 @@ function TopologyNodeDetail({
   networkId,
   member,
   generatedAtUnixMs,
+  networkNames,
+  onOpenNetwork,
   onClose,
 }: {
   node: TopologyNode | null;
@@ -123,6 +130,8 @@ function TopologyNodeDetail({
   networkId: string | null;
   member: NetworkMember | null;
   generatedAtUnixMs: number;
+  networkNames: ReadonlyMap<string, string>;
+  onOpenNetwork?: (id: string) => void;
   onClose(): void;
 }) {
   const drawerRef = useRef<HTMLElement>(null);
@@ -319,15 +328,16 @@ function TopologyNodeDetail({
         <div>
           <dt>{label(locale, "topology.detail.networks")}</dt>
           <dd>
-            {node.networks
-              .map(
-                (network) =>
-                  `${network.network_id} · ${label(
-                    locale,
-                    `join_request.role.${network.role}`,
-                  )}`,
-              )
-              .join(label(locale, "common.list_separator"))}
+            <ul className="network-topology-memberships">
+              {node.networks.map((network) => (
+                <li key={network.network_id}>
+                  {onOpenNetwork ? <button type="button" className="network-name-link" onClick={() => onOpenNetwork(network.network_id)}>
+                    {networkNames.get(network.network_id) ?? network.network_id}
+                  </button> : <strong>{networkNames.get(network.network_id) ?? network.network_id}</strong>}
+                  <small>{label(locale, `join_request.role.${network.role}`)} · {label(locale, `member_directory.presence.${network.presence.state}`)}</small>
+                </li>
+              ))}
+            </ul>
           </dd>
         </div>
       </dl>
@@ -344,6 +354,11 @@ export function TopologyPage({
   onSubmitAction,
   presentationSignals,
   headingActions,
+  title,
+  afterStage,
+  allNetworks = false,
+  embedded = false,
+  onOpenNetwork,
 }: Props) {
   const [selectedNetworkId, setSelectedNetworkId] = useState<string | null>(null);
   const networkId = validNetworkId(
@@ -553,19 +568,19 @@ export function TopologyPage({
         (node.networks.some((network) => network.network_id === networkId) ||
           !networkId),
     ) ?? null;
-  const pathNodes = [currentNode, relayNode, exitNode].filter(
+  const pathNodes = (allNetworks && (topology?.boundaries.length ?? 0) > 1 ? [] : [currentNode, relayNode, exitNode]).filter(
     (node, index, nodes): node is TopologyNode =>
       Boolean(node) && nodes.findIndex((item) => item?.node_id === node?.node_id) === index,
   );
   const activeConnections =
-    networkConnections.filter((connection) => connection.state === "active")
+    (allNetworks ? (topology?.connections ?? []) : networkConnections).filter((connection) => connection.state === "active")
       .length;
   const healthyNodes =
-    networkNodes.filter((node) => node.health === "healthy").length;
+    (allNetworks ? (topology?.nodes ?? []) : networkNodes).filter((node) => node.health === "healthy").length;
   const currentNetwork = topology?.boundaries.find(
     (boundary) => boundary.network_id === networkId,
   );
-  const recentConnections = [...networkConnections]
+  const recentConnections = [...(allNetworks ? topology?.connections ?? [] : networkConnections)]
     .sort(
       (left, right) =>
         (right.observed_at_unix_ms ?? 0) - (left.observed_at_unix_ms ?? 0),
@@ -573,6 +588,10 @@ export function TopologyPage({
     .slice(0, 3);
 
   function selectNetwork(nextNetworkId: string): void {
+    if (allNetworks && onOpenNetwork) {
+      onOpenNetwork(nextNetworkId);
+      return;
+    }
     if (nextNetworkId === networkId) return;
     setSelectedNetworkId(nextNetworkId);
     setSelected(new Set());
@@ -646,7 +665,7 @@ export function TopologyPage({
     );
   }
 
-  const heading = (
+  const heading = embedded ? null : (
     <header className="topology-hero">
       <div className="topology-hero-copy">
         <span className="topology-hero-icon" aria-hidden="true">
@@ -656,12 +675,12 @@ export function TopologyPage({
           <span className="topology-eyebrow">
             {label(locale, "topology.hero.eyebrow")}
           </span>
-          <h1 id="page-title">{label(locale, "page.topology")}</h1>
+          <h1 id="page-title">{title ?? label(locale, "page.topology")}</h1>
           {topology ? (
             <p>
               {tr(locale, "topology.hero.summary", {
                 networks: String(topology.boundaries.length),
-                nodes: String(networkNodes.length),
+                nodes: String(allNetworks ? topology.nodes.length : networkNodes.length),
                 exit: exitNode
                   ? (exitNode.display_name?.trim() || exitNode.node_id)
                   : label(locale, "common.none"),
@@ -672,7 +691,7 @@ export function TopologyPage({
       </div>
       <div className="topology-hero-actions">
         {headingActions}
-        {topology ? (
+        {topology && listAction ? (
           <button
             className="primary-icon-button"
             type="button"
@@ -724,6 +743,7 @@ export function TopologyPage({
             <div className="topology-legend" aria-hidden="true" />
           </div>
         </div>
+        {afterStage}
         <div className="topology-insights">
           <section className="topology-insight-card">
             <div className="topology-insight-heading">
@@ -785,7 +805,7 @@ export function TopologyPage({
         </div>
         <div className="topology-stat">
           <span>{label(locale, "topology.metric.nodes")}</span>
-          <strong>{networkNodes.length}</strong>
+          <strong>{allNetworks ? topology.nodes.length : networkNodes.length}</strong>
           <small>
             {tr(locale, "topology.metric.healthy", {
               count: String(healthyNodes),
@@ -795,7 +815,7 @@ export function TopologyPage({
         <div className="topology-stat">
           <span>{label(locale, "topology.metric.network")}</span>
           <strong>{topology.boundaries.length}</strong>
-          <small>{currentNetwork?.name ?? label(locale, "common.none")}</small>
+          <small>{allNetworks ? label(locale, "network.all") : currentNetwork?.name ?? label(locale, "common.none")}</small>
         </div>
       </section>
 
@@ -808,7 +828,7 @@ export function TopologyPage({
         selectedNodeIds={selectedSet}
         onToggleNode={toggleNode}
         onOpenNode={openNode}
-        networkId={networkId}
+        networkId={allNetworks ? null : networkId}
         membersByNodeId={membersByNodeId}
         lifecycleActions={lifecycleActionsFor}
         onPrepareLifecycle={prepareLifecycle}
@@ -817,6 +837,7 @@ export function TopologyPage({
         selectionNotice={selectionNotice}
       />
 
+      {afterStage}
       <div className="topology-insights">
         <section className="topology-insight-card">
           <div className="topology-insight-heading">
@@ -898,7 +919,7 @@ export function TopologyPage({
         </section>
       </div>
 
-      <details className="topology-governance-disclosure">
+      {!allNetworks ? <details className="topology-governance-disclosure">
         <summary>
           <SlidersHorizontal size={16} aria-hidden="true" />
           <span>{label(locale, "topology.governance.more")}</span>
@@ -925,13 +946,15 @@ export function TopologyPage({
           onRefreshDirectory={() => void refreshDirectory()}
           onSelectedChange={setSelected}
         />
-      </details>
+      </details> : null}
 
       {detailNode ? (
         <TopologyNodeDetail
           node={detailNode}
           locale={locale}
-          networkId={networkId}
+          networkId={allNetworks ? null : networkId}
+          networkNames={new Map(topology.boundaries.map(({ network_id, name }) => [network_id, name]))}
+          onOpenNetwork={allNetworks ? onOpenNetwork : undefined}
           member={membersByNodeId.get(detailNode.node_id) ?? null}
           generatedAtUnixMs={topologyGeneratedAtUnixMs}
           onClose={() => setDetailNodeId(null)}

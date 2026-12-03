@@ -118,15 +118,18 @@ function expectedConnectionStates(scenario) {
 }
 
 function graphForNetwork(topology, networkId) {
-  const nodes = topology.nodes.filter((node) =>
-    node.networks.some((membership) => membership.network_id === networkId),
-  );
+  const nodes = topology.nodes.flatMap((node) => {
+    const membership = node.networks.find((entry) => entry.network_id === networkId);
+    return membership ? [{ ...node, networks: [membership], health: membership.health, capabilities: membership.capabilities }] : [];
+  });
   const ids = new Set(nodes.map((node) => node.node_id));
   return {
     ...topology,
+    boundaries: topology.boundaries.filter((boundary) => boundary.network_id === networkId),
     nodes,
-    // A connection between visible members can describe more than one network.
-    connections: topology.connections.filter(({ from, to }) => ids.has(from) && ids.has(to)),
+    connections: topology.connections.flatMap((connection) =>
+      connection.networks?.includes(networkId) && ids.has(connection.from) && ids.has(connection.to)
+        ? [{ ...connection, networks: [networkId] }] : []),
   };
 }
 
@@ -950,32 +953,8 @@ async function navigateToTopology(session) {
   );
   await waitFor(
     session,
-    `Boolean(document.querySelector(".page-switcher"))`,
-    "page switcher",
-  );
-  await evaluate(
-    session,
-    `(() => {
-      const switcher = document.querySelector(".page-switcher");
-      if (!switcher) return false;
-      switcher.open = true;
-      return true;
-    })()`,
-  );
-  await waitFor(
-    session,
-    `[...document.querySelectorAll(".page-switcher-menu button")].some((element) => element.textContent?.trim() === "Topology")`,
-    "Topology page option",
-  );
-  await evaluate(
-    session,
-    `(() => {
-      const option = [...document.querySelectorAll(".page-switcher-menu button")].find(
-        (element) => element.textContent?.trim() === "Topology",
-      );
-      option?.click();
-      return Boolean(option);
-    })()`,
+    `Boolean(document.querySelector('.app-main[data-page="networks"] .topology-stage'))`,
+    "default Networks topology",
   );
 }
 
@@ -984,10 +963,11 @@ async function selectTopologyNetwork(session, topology, networkId) {
   assert.ok(boundary, `unknown fixture network ${networkId}`);
   const chip = `[...document.querySelectorAll(".topology-network-chips button")].find((button) => button.textContent?.trim() === ${JSON.stringify(boundary.name)})`;
   await waitFor(session, `Boolean(${chip})`, `${boundary.name} network chip`);
-  if (!(await evaluate(session, `(${chip}).getAttribute("aria-pressed") === "true"`))) {
-    await clickElement(session, chip, `${boundary.name} network chip`);
-    await movePointerAway(session);
-  }
+  await clickElement(session, chip, `${boundary.name} network chip`);
+  const topologyTab = `[...document.querySelectorAll('.app-main[data-page="network_details"] .network-tabs button')].find((button) => button.textContent?.trim() === "Members and topology")`;
+  await waitFor(session, `Boolean(${topologyTab})`, `${boundary.name} topology tab`);
+  await clickElement(session, topologyTab, `${boundary.name} topology tab`);
+  await movePointerAway(session);
   const graph = graphForNetwork(topology, networkId);
   const nodeIds = graph.nodes.map((node) => node.node_id);
   const connectionIds = graph.connections.map((connection) => connection.connection_id);
@@ -1241,7 +1221,7 @@ function interactionSemantics(session) {
   );
 }
 
-function assertInteractionSemantics(state, semantics, graph, totalNodes) {
+function assertInteractionSemantics(state, semantics, graph) {
   assert.equal(semantics.viewport.width, VIEWPORT.width, `${state} viewport width`);
   assert.equal(semantics.viewport.height, VIEWPORT.height, `${state} viewport height`);
   assert.equal(
@@ -1287,7 +1267,7 @@ function assertInteractionSemantics(state, semantics, graph, totalNodes) {
     assert.equal(semantics.menu, null);
     assert.deepEqual(semantics.selection.selected_ids, []);
     assert.equal(semantics.filter.search, "Studio");
-    assert.equal(semantics.filter.count, `Showing 1 of ${totalNodes} nodes`);
+    assert.equal(semantics.filter.count, `Showing 1 of ${graph.nodes.length} nodes`);
     assert.equal(semantics.filter.rendered_nodes, 1);
     assert.deepEqual(semantics.filter.node_ids, [INTERACTION_NODE_ID]);
     return;
@@ -1607,8 +1587,20 @@ async function main() {
       assert.equal(dimensions.height, VIEWPORT.height * VIEWPORT.deviceScaleFactor);
       const detailNode = topology.nodes.find((node) => node.node_id === scenario.expect.detail_node_id);
       const detail = detailNode ? await detailEvidence(cdp, detailNode.node_id) : null;
+      const networkIds = new Set(scenario.topology.boundaries.map((boundary) => boundary.network_id));
+      const roleLabels = { owner: "Owner", administrator: "Administrator", member: "Member", guest: "Guest" };
+      const roleLabel = roleLabels[detailNode?.networks[0]?.role];
+      const caps = { coordinator: "Coordinator", relay: "Relay", exit: "Exit", file: "File" };
+      const originalNode = scenario.topology.nodes.find((node) => node.node_id === detailNode?.node_id);
+      const aggregateCaps = originalNode?.capabilities?.map((capability) => caps[capability]).join(", ");
+      const scopedCaps = detailNode?.capabilities?.map((capability) => caps[capability]).join(", ");
+      const expectedDetail = scenario.expect.detail_contains.filter((text) =>
+        text !== aggregateCaps && !networkIds.has(text) && (!roleLabel || !Object.values(roleLabels).includes(text)));
+      if (scenario.expect.detail_contains.includes(networkId)) expectedDetail.push(topology.boundaries[0].name);
+      if (roleLabel) expectedDetail.push(roleLabel);
+      if (scopedCaps) expectedDetail.push(scopedCaps);
       if (detail) {
-        for (const expectedText of scenario.expect.detail_contains) {
+        for (const expectedText of expectedDetail) {
           assert.ok(
             detail.text.includes(expectedText),
             `${scenario.id}/${networkId} detail must include ${JSON.stringify(expectedText)}; received ${JSON.stringify(detail.text)}`,
@@ -1637,11 +1629,11 @@ async function main() {
         semantics,
         detail,
         assertions: {
-          boundary_ids: scenario.expect.boundary_ids,
+          boundary_ids: topology.boundaries.map((boundary) => boundary.network_id),
           node_ids: topology.nodes.map((node) => node.node_id),
           shared_node_ids: topology.nodes.filter((node) => node.networks.length > 1).map((node) => node.node_id),
           connection_states: topology.connections.map((connection) => connection.state),
-          detail_contains: detail ? scenario.expect.detail_contains : [],
+          detail_contains: detail ? expectedDetail : [],
         },
       };
       await writeFile(imagePath, image);
@@ -1748,7 +1740,7 @@ async function main() {
       }
       await sleep(150);
       const semantics = await interactionSemantics(cdp);
-      assertInteractionSemantics(state, semantics, graphForNetwork(scenario.topology, networkId), scenario.topology.nodes.length);
+      assertInteractionSemantics(state, semantics, graphForNetwork(scenario.topology, networkId));
       const screenshot = await cdp.send("Page.captureScreenshot", {
         format: "png",
         fromSurface: true,

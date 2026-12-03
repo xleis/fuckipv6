@@ -29,7 +29,10 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
   const sidebar = page.locator('[data-ui-region="sidebar"]:visible');
   const buttons = sidebar.getByRole("button");
   await record("shell-renders", () => shell.waitFor());
-  await record("module-tabs-match-contract", async () => assert.equal(await buttons.count(), modules.length));
+  await record("module-tabs-in-product-order", async () => {
+    assert.deepEqual(await buttons.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))),
+      ["nav.overview", "nav.networks", "nav.nodes", "nav.routing", "nav.settings"].map((key) => messages[key]));
+  });
   await record("document-lang", async () => {
     assert.equal(await page.locator("html").getAttribute("lang"), "en");
   });
@@ -46,7 +49,7 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
     };
     if (!await record(`module-${module.id}-clickable`, () => button.click())) continue;
     await record(`module-${module.id}-heading`, async () => {
-      const title = messages[target.id === "networks" ? "desktop.page.networks" : target.id === "settings" ? "nav.settings" : target.title_key];
+      const title = messages[target.id === "networks" ? "network.tab.mine" : target.id === "settings" ? "nav.settings" : target.title_key];
       const main = page.locator(`.app-main[data-page="${target.id}"]`);
       const region = main.getByRole("region", { name: title, exact: true });
       await region.getByRole("heading", { level: 1, name: title, exact: true }).waitFor();
@@ -55,9 +58,22 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
       assert.equal(await button.getAttribute("aria-current"), "page");
       assert.equal(await sidebar.locator('button[aria-current="page"]').count(), 1);
     });
-    if (target.id === "topology") {
-      await record("topology-empty-state", () =>
-        page.locator(".topology-stage-empty").getByText(messages["topology.state.empty.title"], { exact: true }).waitFor());
+    if (target.id === "networks") {
+      await record("network-landing-keeps-topology-and-joined-networks", async () => {
+        await page.locator(".topology-stage").waitFor();
+        await page.getByRole("button", { name: messages["action.create_network"], exact: true }).waitFor();
+        await page.getByRole("button", { name: messages["network.view.list"], exact: true }).click();
+        await page.getByTestId("joined-networks-section").waitFor();
+        assert.equal(await page.getByTestId("discovery-results-section").count(), 0);
+      });
+      await record("network-discovery-opens-from-its-icon", async () => {
+        const discover = page.getByRole("button", { name: messages["nav.network_discovery"], exact: true });
+        assert.equal((await discover.textContent()).trim(), "");
+        await discover.focus();
+        await page.keyboard.press("Enter");
+        await page.getByTestId("discovery-results-section").waitFor();
+        assert.equal(await button.getAttribute("aria-current"), "page");
+      });
     }
     if (target.id === "settings") {
       await record("settings-edits-language", () =>
@@ -194,15 +210,19 @@ async function verifyPreferences(page, messages, record) {
     assert.equal(await page.getByRole("button", { name: messages["settings.save"], exact: true }).isEnabled(), true);
     await page.screenshot({ path: join(OUTPUT_ROOT, "connection-1440.png"), fullPage: true });
   });
-  await record("management-keeps-policy-collapsed", async () => {
-    await sidebar.getByRole("button", { name: messages["nav.management"], exact: true }).click();
-    await page.getByRole("heading", { name: messages["page.network_management"], level: 1, exact: true }).waitFor();
-    assert.equal(await page.getByTestId("policy-workspace").count(), 0);
-    await page.locator(".advanced-disclosure > summary").filter({ hasText: messages["policy.title"] }).click();
-    await page.getByRole("region", { name: messages["policy.current.title"], exact: true }).getByText(
+  await record("network-policy-is-under-the-selected-network", async () => {
+    await sidebar.getByRole("button", { name: messages["nav.overview"], exact: true }).click();
+    await page.locator(".overview-network-row").first().click();
+    const network = page.locator('.app-main[data-page="network_details"]');
+    await network.waitFor();
+    assert.equal(await network.getByTestId("policy-workspace").count(), 0);
+    await network.getByText(messages["network.tab.security"], { exact: true }).click();
+    const security = page.locator('.app-main[data-page="network_security"]');
+    await security.waitFor();
+    await security.getByRole("region", { name: messages["policy.current.title"], exact: true }).getByText(
       messages["policy.current.revision"].replace("{revision}", POLICY_REVISION), { exact: true },
     ).waitFor();
-    await page.screenshot({ path: join(OUTPUT_ROOT, "management-1440.png"), fullPage: true });
+    await page.screenshot({ path: join(OUTPUT_ROOT, "network-security-1440.png"), fullPage: true });
   });
 }
 
@@ -214,6 +234,11 @@ async function main() {
     readJson(join(REPO_ROOT, "webui/src/navigation.json")),
     readJson(join(REPO_ROOT, "crates/common/assets/i18n.json")),
   ]);
+  fixture.snapshot.memberships = fixture.snapshot.networks.map(({ name }) => ({
+    network_id: name, network_name: name, node_id: fixture.snapshot.identity.node_id,
+    role: "owner", state: "active", local_policy_revision: 1,
+    created_at_unix_ms: Date.UTC(2026, 0, 1), updated_at_unix_ms: Date.UTC(2026, 0, 1),
+  }));
   fixture.snapshot.recent_activity = [{
     audit_id: "overview-layout-audit", actor: "node-owner", action: "network.create",
     resource: fixture.snapshot.networks[0].name, outcome: "succeeded",

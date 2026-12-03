@@ -147,6 +147,7 @@ export function activityObjectTarget(
     snapshot.memberships?.find((membership) => membership.network_id === networkId)
       ?.network_name ??
     snapshot.network_profiles?.find((profile) => profile.network_id === networkId)?.name ??
+    snapshot.topology?.boundaries.find((boundary) => boundary.network_id === networkId)?.name ??
     snapshot.networks.find((network) => network.name === networkId)?.name;
 
   if (entry.object_kind === "network") {
@@ -165,7 +166,7 @@ export function activityObjectTarget(
     }
     const nodeNetworkId = entry.network_id ?? node.networks[0]?.network_id;
     const name = nodeNetworkId ? networkName(nodeNetworkId) : undefined;
-    return { pageId: "topology", networkName: name };
+    return name ? { pageId: "topology", networkName: name } : null;
   }
 
   if (entry.object_kind === "node") {

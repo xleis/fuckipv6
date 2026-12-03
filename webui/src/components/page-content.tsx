@@ -12,11 +12,13 @@ import {
   Activity,
   AlertTriangle,
   ArrowDownToLine,
+  ArrowLeft,
   ArrowUpFromLine,
   Boxes,
   Check,
   CheckCircle2,
   CircleDot,
+  Compass,
   ChevronRight,
   Copy,
   Cpu,
@@ -32,6 +34,8 @@ import {
   Network,
   Pencil,
   Plus,
+  Play,
+  Square,
   RadioTower,
   RefreshCw,
   Search,
@@ -146,7 +150,8 @@ import {
   type DiscoveryResult,
 } from "../discovery";
 import { t, tr } from "../i18n";
-import { networkManagerActionVisible, resolveNetworkMembershipId } from "../members";
+import { resolveNetworkMembershipId } from "../members";
+import { isNetworkDetailPage, knownNetworkNames, networkActionTarget, networkActionVisible, networkContext, NETWORK_DETAIL, scopedNetworkSnapshot } from "../network-workspace";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
@@ -178,6 +183,7 @@ type PageContentProps = {
   snapshot: NodeSnapshot;
   locale: Locale;
   selectedNetwork: string;
+  networkTabs?: NodeUiPage[];
   recentDiagnostics: NodeDiagnosticsSnapshot | null;
   headingActions?: ReactNode;
   pageStatus?: ReactNode;
@@ -190,9 +196,9 @@ type PageContentProps = {
   onSubmitAction?: TopologyActionSubmit;
   overviewSampledAt?: number | null;
   overviewUnavailable?: boolean;
+  canViewActivity?: boolean;
   topologySignals?: TopologyPresentationSignals;
   activitySignals?: ActivityPresentationSignals;
-  canViewActivity?: boolean;
   onExportRelayAudit?: (
     request: RelayAuditExportRequest,
   ) => Promise<RelayAuditExportReceipt>;
@@ -306,16 +312,16 @@ function routingProblemLabel(
 function NetworkContextMenu({
   network,
   networkId,
+  hasExit,
   locale,
-  onSelectNetwork,
   onNavigate,
   onRequestAction,
 }: {
   network: NodeNetworkSnapshot;
   networkId: string | null;
+  hasExit: boolean;
   locale: Locale;
-  onSelectNetwork(name: string): void;
-  onNavigate(pageId: string): void;
+  onNavigate(pageId: string, networkName?: string): void;
   onRequestAction(actionId: string, initialValues?: ActionValues): void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -351,18 +357,15 @@ function NetworkContextMenu({
   }, []);
 
   function navigate(pageId: string): void {
-    onSelectNetwork(network.name);
-    onNavigate(pageId);
+    onNavigate(pageId, network.name);
   }
 
   function leaveNetwork(): void {
-    onSelectNetwork(network.name);
     onRequestAction("leave_network", { network_name: network.name });
   }
 
   function openMembers(): void {
     if (!networkId) return;
-    onSelectNetwork(network.name);
     onRequestAction("list_network_members", { network_id: networkId });
   }
 
@@ -471,7 +474,7 @@ function NetworkContextMenu({
               <Network size={18} />
             </div>
             <div className="network-name">
-              <strong>{network.name}</strong>
+              <button type="button" className="network-name-link" onClick={() => navigate(NETWORK_DETAIL)}>{network.name}</button>
             </div>
             <span className={`status-pill ${statusTone(network.status)}`}>
               {t(locale, `status.network.${network.status}`)}
@@ -501,21 +504,21 @@ function NetworkContextMenu({
                   </DropdownMenu.Label>
                   <DropdownMenu.Item
                     className="dropdown-item"
-                    onSelect={() => navigate("peers")}
+                    onSelect={() => navigate("topology")}
                   >
-                    {label(locale, "nav.peers")}
+                    {label(locale, "network.tab.members")}
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
                     className="dropdown-item"
-                    onSelect={() => navigate("routing")}
+                    onSelect={() => navigate("network_security")}
                   >
-                    {label(locale, "nav.routing")}
+                    {label(locale, "network.tab.security")}
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
                     className="dropdown-item"
-                    onSelect={() => navigate("traffic")}
+                    onSelect={() => navigate("network_activity")}
                   >
-                    {label(locale, "nav.traffic")}
+                    {label(locale, "network.tab.activity")}
                   </DropdownMenu.Item>
                   {networkId ? (
                     <DropdownMenu.Item
@@ -543,7 +546,7 @@ function NetworkContextMenu({
             </div>
             <div>
               <span>{formatDuration(locale, network.uptime_secs)}</span>
-              <strong>{network.roles.join(" · ") || "member"}</strong>
+              <strong>{network.roles.map((role) => label(locale, `choice.role.${role}`)).join(" · ") || "—"}</strong>
             </div>
           </div>
           <div className="network-addresses">
@@ -551,12 +554,14 @@ function NetworkContextMenu({
             <code>{network.assigned_ipv6 ?? "IPv6 —"}</code>
           </div>
           <div className="network-card-links">
-            <button className="secondary-button" type="button" onClick={() => navigate("topology")}>
-              <Waypoints size={16} aria-hidden="true" /> {label(locale, "nav.topology")}
+            <button className="secondary-button" type="button" onClick={() => navigate("network_details")}>
+              <SettingsIcon size={16} aria-hidden="true" /> {label(locale, "nav.network_details")}
             </button>
-            <button className="secondary-button" type="button" onClick={() => navigate("routing")}>
-              <DoorOpen size={16} aria-hidden="true" /> {label(locale, "network.exit.title")}
-            </button>
+            {hasExit ? (
+              <button className="secondary-button" type="button" onClick={() => navigate("network_exit")}>
+                <DoorOpen size={16} aria-hidden="true" /> {label(locale, "network.exit.title")}
+              </button>
+            ) : null}
           </div>
         </article>
       </ContextMenu.Trigger>
@@ -567,21 +572,21 @@ function NetworkContextMenu({
           </ContextMenu.Label>
           <ContextMenu.Item
             className="context-item"
-            onSelect={() => navigate("peers")}
+            onSelect={() => navigate("topology")}
           >
-            {label(locale, "nav.peers")}
+            {label(locale, "network.tab.members")}
           </ContextMenu.Item>
           <ContextMenu.Item
             className="context-item"
-            onSelect={() => navigate("routing")}
+            onSelect={() => navigate("network_security")}
           >
-            {label(locale, "nav.routing")}
+            {label(locale, "network.tab.security")}
           </ContextMenu.Item>
           <ContextMenu.Item
             className="context-item"
-            onSelect={() => navigate("traffic")}
+            onSelect={() => navigate("network_activity")}
           >
-            {label(locale, "nav.traffic")}
+            {label(locale, "network.tab.activity")}
           </ContextMenu.Item>
           {networkId ? (
             <ContextMenu.Item className="context-item" onSelect={openMembers}>
@@ -1041,9 +1046,9 @@ function Overview({
   locale,
   overviewSampledAt = null,
   overviewUnavailable = false,
+  canViewActivity = false,
   onNavigate,
   onRequestAction,
-  canViewActivity = false,
 }: Pick<
   PageContentProps,
   "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "canViewActivity" | "onNavigate" | "onRequestAction"
@@ -1111,8 +1116,6 @@ function Overview({
         </div> : null}
         {hasNetworks ? snapshot.networks.map((network) => {
           const deviceCounts = network.devices;
-          const networkId = resolveNetworkMembershipId(snapshot.memberships, network.name);
-          const topologyAvailable = snapshot.topology?.boundaries.some((boundary) => boundary.network_id === networkId || boundary.name === network.name);
           const seen = isMeasuringNetwork(network.status) ? paths.get(network.name) : null;
           const measured = seen ? seen.direct + seen.relay : 0;
           // A positive count is evidence; zero only means none when every local peer has a path observation.
@@ -1125,7 +1128,7 @@ function Overview({
               className="overview-list-row overview-network-row"
               type="button"
               key={network.name}
-              onClick={() => onNavigate(topologyAvailable ? "topology" : "network_management", network.name)}
+              onClick={() => onNavigate(NETWORK_DETAIL, network.name)}
             >
               <span className="overview-list-label overview-network-label">
                 <Network size={16} aria-hidden="true" />
@@ -2362,6 +2365,13 @@ function NodeRuntime({
             ))}
       </section>
 
+      <CoordinatorState embeddedServices={embeddedServices} locale={locale} identity={snapshot.identity} />
+    </div>
+  );
+}
+
+function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServices: NonNullable<NodeSnapshot["embedded_services"]>; locale: Locale; identity: NodeSnapshot["identity"] }) {
+  return (
       <section className="surface-card" data-testid="runtime-control-plane">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.control_plane")}</h3>
@@ -2400,9 +2410,9 @@ function NodeRuntime({
                 emergencyLeader.remaining_ms > 0;
               const emergencyScope = !emergencyActive
                 ? "none"
-                : snapshot.identity?.node_id == null
+                : identity?.node_id == null
                   ? "unknown"
-                  : emergencyLeader.leader === snapshot.identity.node_id
+                  : emergencyLeader.leader === identity.node_id
                     ? "local"
                     : "remote";
               const emergencyState = !emergencyLeader
@@ -2565,7 +2575,6 @@ function NodeRuntime({
               );
             })}
       </section>
-    </div>
   );
 }
 
@@ -2677,7 +2686,14 @@ function DiscoveryResultCard({
             </dd>
           </div>
         </dl>
+        <dl>
+          <div><dt>{label(locale, "network.discovery.members")}</dt><dd>{result.memberCount == null ? "—" : formatInteger(locale, result.memberCount)}</dd></div>
+          <div><dt>{label(locale, "network.discovery.exit_policy")}</dt><dd>{result.exitMode
+            ? label(locale, `choice.exit_contribution_mode.${result.exitMode}`)
+            : result.exitObligation ? label(locale, `choice.exit_contribution.${result.exitObligation}`) : "—"}</dd></div>
+        </dl>
         <p>{label(locale, "discovery.result.privacy_summary")}</p>
+        {result.privacyChanges.length ? <ul>{result.privacyChanges.map((change, index) => <li key={`${index}:${change}`}>{change}</li>)}</ul> : null}
       </details>
       <div className="discovery-result-actions">
         <button
@@ -2696,43 +2712,14 @@ function DiscoveryResultCard({
   );
 }
 
-function Networks({
-  snapshot,
-  locale,
-  onSelectNetwork,
-  onNavigate,
-  onRequestAction,
-  onRunAction,
-}: Omit<PageContentProps, "page" | "selectedNetwork">) {
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filters, setFilters] = useState<DiscoveryFilters>({
-    ...EMPTY_DISCOVERY_FILTERS,
-  });
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSearchQuery(searchInput), 250);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
-
-  const projection = useMemo(
-    () => projectDiscovery(snapshot, searchQuery, filters),
-    [filters, searchQuery, snapshot],
-  );
-  const facets = useMemo(() => discoveryFacets(snapshot), [snapshot]);
-  const staleResults = discoveryHasStaleResults(projection);
-  const discoveryActionPending = projection.state === "pending";
+function JoinedNetworks({
+  snapshot, locale, onNavigate, onRequestAction,
+}: PageContentProps) {
   const policyNotices = (snapshot.memberships ?? []).filter((membership) =>
     membership.policy_confirmation_required ||
     (membership.current_terms_hash && membership.current_terms_hash !== membership.terms_hash),
   );
-
-  function updateFilter<Key extends keyof DiscoveryFilters>(
-    key: Key,
-    value: DiscoveryFilters[Key],
-  ): void {
-    setFilters((current) => ({ ...current, [key]: value }));
-  }
+  const configuredOnly = knownNetworkNames(snapshot).filter((name) => !snapshot.networks.some((entry) => entry.name === name));
 
   return (
     <div className="network-page-stack">
@@ -2745,27 +2732,26 @@ function Networks({
             <h3>{label(locale, "discovery.section.joined")}</h3>
             <p>{label(locale, "discovery.section.joined_detail")}</p>
           </div>
-          <span>{snapshot.networks.length}</span>
+          <span>{snapshot.networks.length + configuredOnly.length}</span>
         </div>
-        {snapshot.networks.length === 0 ? (
+        {snapshot.networks.length === 0 && configuredOnly.length === 0 ? (
           <div className="empty-state">
             {label(locale, "discovery.empty.joined")}
           </div>
         ) : (
           <div className="network-grid">
-            {snapshot.networks.map((network) => (
-              <NetworkContextMenu
-                key={network.name}
-                network={network}
-                networkId={resolveNetworkMembershipId(
-                  snapshot.memberships,
-                  network.name,
-                )}
-                locale={locale}
-                onSelectNetwork={onSelectNetwork}
-                onNavigate={onNavigate}
-                onRequestAction={onRequestAction}
-              />
+            {snapshot.networks.map((network) => {
+              const context = networkContext(snapshot, network.name);
+              return <NetworkContextMenu key={network.name} network={network}
+                networkId={context.id ?? null} hasExit={context.capabilities.has("exit")}
+                locale={locale} onNavigate={onNavigate} onRequestAction={onRequestAction} />;
+            })}
+            {configuredOnly.map((name) => (
+              <button className="compact-row settings-link" key={name} type="button" onClick={() => onNavigate("network_details", name)}>
+                <Network size={18} aria-hidden="true" />
+                <span>{name}</span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
             ))}
           </div>
         )}
@@ -2796,7 +2782,37 @@ function Networks({
           </div>
         </section>
       ) : null}
+    </div>
+  );
+}
 
+function NetworkDiscovery({ snapshot, locale, onRequestAction, onRunAction }: PageContentProps) {
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filters, setFilters] = useState<DiscoveryFilters>({ ...EMPTY_DISCOVERY_FILTERS });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchQuery(searchInput), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const projection = useMemo(
+    () => projectDiscovery(snapshot, searchQuery, filters),
+    [filters, searchQuery, snapshot],
+  );
+  const facets = useMemo(() => discoveryFacets(snapshot), [snapshot]);
+  const staleResults = discoveryHasStaleResults(projection);
+  const discoveryActionPending = projection.state === "pending";
+
+  function updateFilter<Key extends keyof DiscoveryFilters>(
+    key: Key,
+    value: DiscoveryFilters[Key],
+  ): void {
+    setFilters((current) => ({ ...current, [key]: value }));
+  }
+
+  return (
+    <div className="network-page-stack">
       <section
         className="surface-card discovery-section"
         data-testid="discovery-results-section"
@@ -3092,9 +3108,11 @@ function Peers({
             : `${(Number(cell.getValue()) / 1000).toFixed(1)} ms`,
       },
       {
-        header: "P2P",
-        accessorKey: "p2p_active",
-        cell: (cell) => (cell.getValue() ? "P2P" : "Relay"),
+        header: label(locale, "network.peer.path"),
+        accessorKey: "last_tx_path",
+        cell: ({ row }) => row.original.online && row.original.last_tx_path
+          ? label(locale, `network.peer.path.${row.original.last_tx_path}`)
+          : "—",
       },
     ],
     [locale],
@@ -3110,7 +3128,7 @@ function Peers({
   if ((snapshot.peers ?? []).length === 0)
     return empty(label(locale, "common.no_data"));
   return (
-    <div className="table-shell">
+    <div className="table-shell" data-testid="network-peer-paths">
       <table>
         <thead>
           {table.getHeaderGroups().map((group) => (
@@ -3190,12 +3208,11 @@ function activityNetworkName(
 function ActivityPage({
   snapshot,
   locale,
-  onSelectNetwork,
   onNavigate,
   activitySignals,
 }: Pick<
   PageContentProps,
-  "snapshot" | "locale" | "onSelectNetwork" | "onNavigate" | "activitySignals"
+  "snapshot" | "locale" | "onNavigate" | "activitySignals"
 >) {
   const [filters, setFilters] = useState<ActivityFilters>({
     ...EMPTY_ACTIVITY_FILTERS,
@@ -3646,10 +3663,7 @@ function ActivityPage({
                       data-testid={`activity-object-link-${entry.audit_id}`}
                       aria-label={`${label(locale, "activity.link.open_object")}: ${object}`}
                       onClick={() => {
-                        if (target.networkName) {
-                          onSelectNetwork(target.networkName);
-                        }
-                        onNavigate(target.pageId);
+                        onNavigate(target.pageId, target.networkName);
                       }}
                     >
                       {label(locale, "activity.link.open_object")}
@@ -3730,7 +3744,7 @@ function Traffic({
 function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBlocked, pendingAction, onSubmitAction }: PageContentProps) {
   const config = snapshot.configuration?.networks.find((item) => item.network_name === selectedNetwork);
   const action = page.actions.find((entry) => entry.id === "update_routing");
-  const networkId = resolveNetworkMembershipId(snapshot.memberships, selectedNetwork);
+  const networkId = networkContext(snapshot, selectedNetwork).id;
   const resolution = snapshot.exit_selections?.find((item) => item.network_id === networkId)?.resolution;
   const options = (resolution?.selectable_exits ?? []).flatMap((id) => {
     const peer = snapshot.peers.find((item) => item.network_name === selectedNetwork && item.online &&
@@ -5868,24 +5882,14 @@ function OwnerPasswordSettings({ locale, configured }: { locale: Locale; configu
 }
 
 function Settings({
-  page,
-  snapshot,
   locale,
-  selectedNetwork,
   ownerPasswordConfigured,
   languageSettings,
-  onRequestAction,
   onNavigate,
   onLogout,
   logoutPending,
   logoutFailed,
-  interactionBlocked,
-  pendingAction,
 }: PageContentProps) {
-  const rename = page.actions.find((action) => action.id === "set_node_display_name");
-  const renameReason = interactionBlocked
-    ? label(locale, pageStateDefinition(interactionBlocked).titleKey)
-    : rename && blockReasonText(executionBlockReason(rename, snapshot, selectedNetwork), locale);
   return (
     <div className="settings-content">
       <SettingsSection group="general" title={label(locale, "settings.general")} icon={SettingsIcon}>
@@ -5905,21 +5909,6 @@ function Settings({
         ) : null}
         {languageSettings?.failed ? (
           <p className="form-error" role="alert">{label(locale, "error.language_persistence_failed")}</p>
-        ) : null}
-        {rename && snapshot.identity ? (
-          <div className="preference-row">
-            <span>{label(locale, "field.display_name")}</span>
-            <button
-              type="button"
-              className="secondary-button"
-              aria-label={label(locale, rename.label_key)}
-              disabled={Boolean(renameReason) || Boolean(pendingAction)}
-              title={renameReason || undefined}
-              onClick={() => onRequestAction(rename.id)}
-            >
-              {snapshot.identity.display_name || label(locale, rename.label_key)}
-            </button>
-          </div>
         ) : null}
       </SettingsSection>
       {ownerPasswordConfigured !== undefined ? (
@@ -5944,89 +5933,214 @@ function Settings({
         </SettingsSection>
       ) : null}
       <div className="settings-links">
-        {([ ["configuration", Network], ["identity", KeyRound] ] as const).map(([id, Icon]) => (
-          <button className="compact-row settings-link" key={id} type="button" onClick={() => onNavigate(id)}>
-            <Icon size={18} aria-hidden="true" />
-            <span>{label(locale, `nav.${id}`)}</span>
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        ))}
+        <button className="compact-row settings-link" type="button" onClick={() => onNavigate("configuration")}>
+          <Network size={18} aria-hidden="true" />
+          <span>{label(locale, "nav.configuration")}</span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
       </div>
     </div>
   );
 }
 
 const NETWORK_MANAGEMENT_SHORTCUTS = [
-  ["list_network_members", Users],
-  ["create_invitation", UserPlus],
-  ["list_invitations", Link2],
-  ["list_join_requests", Inbox],
-  ["update_network_profile", Pencil],
+  ["create_invitation", UserPlus], ["list_invitations", Link2], ["list_join_requests", Inbox],
+  ["update_network_profile", Pencil], ["publish_network_discovery", Globe2],
 ] as const;
 
-function NetworkManagement({
-  snapshot, page, locale, selectedNetwork, pendingAction, interactionBlocked,
-  onSelectNetwork, onRequestAction, onNavigate,
-}: PageContentProps) {
-  const networkNames = [...new Set([
-    ...snapshot.networks.map((network) => network.name),
-    ...(snapshot.configuration?.networks ?? []).map((network) => network.network_name),
-  ])];
-  const networkName = networkNames.includes(selectedNetwork) ? selectedNetwork : networkNames[0];
-  const membership = snapshot.memberships?.find((item) => item.network_name === networkName);
-  const networkId = membership?.network_id;
-  const network = snapshot.networks.find((entry) => entry.name === networkName);
-  if (!networkName) return empty(label(locale, "discovery.empty.joined"));
+function NetworkDetails({ snapshot, page, locale, selectedNetwork, pendingAction, interactionBlocked, onRequestAction }: PageContentProps) {
+  const context = networkContext(snapshot, selectedNetwork);
+  const { id, network, profile, membership, capabilities } = context;
+  const runtime = network?.status ?? (context.config ? "offline" : null);
+  const running = runtime === "online" || runtime === "degraded" || runtime === "connecting";
+  const lifecycleAction = running ? "stop_networks" : "start_networks";
+  const target = (actionId: string) => page.actions.find((action) => action.id === actionId && networkActionVisible(action, context));
+  function shortcut(actionId: string, Icon: LucideIcon) {
+    const action = target(actionId);
+    if (!action) return null;
+    const blocked = executionBlockReason(action, snapshot, selectedNetwork);
+    return (
+      <button className={actionId === "leave_network" ? "danger-button" : "secondary-button"}
+        key={actionId} type="button" disabled={Boolean(blocked || pendingAction || interactionBlocked)}
+        title={blockReasonText(blocked, locale) || undefined}
+        onClick={() => onRequestAction(actionId, networkActionTarget(action, context))}>
+        <Icon size={16} aria-hidden="true" /> {label(locale, action.label_key)}
+      </button>
+    );
+  }
   return (
     <div className="page-stack">
-    <section className="surface-card management-network">
-      <div className="management-network-header">
-        <label className="form-field">
-          <span>{label(locale, "common.choose_network")}</span>
-          <select value={networkName} onChange={(event) => onSelectNetwork(event.target.value)}>
-            {networkNames.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        </label>
-        {network ? (
-          <span className={`status-pill ${statusTone(network.status)}`}>
-            {label(locale, `status.network.${network.status}`)}
+      <section className="surface-card management-network" data-testid="network-overview">
+        <div className="card-heading">
+          <h2>{label(locale, "network.tab.overview")}</h2>
+          <span className={`status-pill ${statusTone(runtime ?? "unknown")}`}>
+            {runtime ? label(locale, `status.network.${runtime}`) : "—"}
           </span>
-        ) : null}
-      </div>
-      <div className="management-network-actions">
-        {NETWORK_MANAGEMENT_SHORTCUTS.flatMap(([id, Icon]) => {
-          const action = page.actions.find((entry) => entry.id === id);
-          if (!action || !networkManagerActionVisible(id, membership?.role) ||
-            (action.fields.some((field) => field.id === "network_id") && !networkId)) return [];
-          const blocked = executionBlockReason(action, snapshot, networkName);
-          return (
-            <button
-              className="secondary-button"
-              key={id}
-              type="button"
-              disabled={Boolean(blocked || pendingAction || interactionBlocked)}
-              title={blockReasonText(blocked, locale) || undefined}
-              onClick={() => onRequestAction(id, { network_name: networkName, ...(networkId ? { network_id: networkId } : {}) })}
-            >
-              <Icon size={16} aria-hidden="true" /> {label(locale, action.label_key)}
-            </button>
-          );
-        })}
-        <button className="secondary-button" type="button" onClick={() => onNavigate("topology")}>
-          <Waypoints size={16} aria-hidden="true" /> {label(locale, "nav.topology")}
-        </button>
-        <button className="secondary-button" type="button" onClick={() => onNavigate("routing")}>
-          <DoorOpen size={16} aria-hidden="true" /> {label(locale, "network.exit.title")}
-        </button>
-      </div>
-    </section>
-    {(snapshot.memberships ?? []).filter((membership) => membership.network_name === networkName).map((membership) => (
-      <details className="surface-card advanced-disclosure" key={membership.network_id}>
-        <summary>{label(locale, "membership.policy.title")}</summary>
-        <MembershipPolicyNotice membership={membership} snapshot={snapshot} locale={locale} onRequestAction={onRequestAction} />
-      </details>
-    ))}
+        </div>
+        {profile?.purpose ? <p>{profile.purpose}</p> : null}
+        <dl className="detail-list">
+          <div><dt>{label(locale, "discovery.result.network_id")}</dt><dd><code>{id ?? "—"}</code></dd></div>
+          <div><dt>{label(locale, "field.membership_role")}</dt><dd>{context.role ? label(locale, `join_request.role.${context.role}`) : "—"}</dd></div>
+          <div><dt>{label(locale, "discovery.result.capabilities")}</dt><dd>{capabilities.size ? [...capabilities].map((kind) => label(locale, `capability.${kind}`)).join(" · ") : "—"}</dd></div>
+          <div><dt>{label(locale, "field.visibility")}</dt><dd>{profile ? label(locale, `choice.visibility.${profile.visibility}`) : "—"}</dd></div>
+          <div><dt>{label(locale, "field.join_mode")}</dt><dd>{profile ? label(locale, `choice.join_mode.${profile.join_mode}`) : "—"}</dd></div>
+          <div><dt>{label(locale, "network.addresses")}</dt><dd><code>{[network?.assigned_ipv4, network?.assigned_ipv6].filter(Boolean).join(" · ") || "—"}</code></dd></div>
+        </dl>
+        <div className="management-network-actions">
+          {running || runtime === "offline" || runtime === "failed" ? shortcut(lifecycleAction, running ? Square : Play) : null}
+          {NETWORK_MANAGEMENT_SHORTCUTS.map(([actionId, Icon]) => shortcut(actionId, Icon))}
+        </div>
+      </section>
+      {membership ? (
+        <details className="surface-card advanced-disclosure" open={Boolean(membership.policy_confirmation_required || (membership.current_terms_hash && membership.current_terms_hash !== membership.terms_hash))}>
+          <summary>{label(locale, "membership.policy.title")}</summary>
+          <MembershipPolicyNotice membership={membership} snapshot={snapshot} locale={locale} onRequestAction={onRequestAction} />
+        </details>
+      ) : null}
+      {target("leave_network") ? (
+        <details className="surface-card advanced-disclosure">
+          <summary>{label(locale, "network.other_actions")}</summary>
+          <div className="management-network-actions">{shortcut("leave_network", DoorOpen)}</div>
+        </details>
+      ) : null}
     </div>
+  );
+}
+
+function MyNetworks(props: PageContentProps) {
+  const { page, snapshot, locale, onNavigate, onRequestAction } = props;
+  const [view, setView] = useState<"topology" | "list">("topology");
+  const headingActions = (
+    <>
+      {props.headingActions}
+      <button className="secondary-button" type="button" onClick={() => onRequestAction("join_network")}>
+        <UserPlus size={16} aria-hidden="true" /> {label(locale, "action.join_network")}
+      </button>
+      <button className="icon-button" type="button" aria-label={label(locale, "nav.network_discovery")}
+        title={label(locale, "nav.network_discovery")} onClick={() => onNavigate("network_discovery")}>
+        <Compass size={18} aria-hidden="true" />
+      </button>
+    </>
+  );
+  return (
+    <div className="page-stack">
+      <header className="page-heading">
+        <div className="page-heading-copy">
+          <div className="page-heading-icon"><Network size={20} /></div>
+          <h1 id="page-title">{label(locale, page.title_key)}</h1>
+        </div>
+        <div className="page-heading-actions">{headingActions}</div>
+      </header>
+      <nav className="network-tabs" aria-label={label(locale, "network.view.label")}>
+        <button type="button" aria-pressed={view === "topology"} onClick={() => setView("topology")}>{label(locale, "nav.topology")}</button>
+        <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")}>{label(locale, "network.view.list")}</button>
+      </nav>
+      {view === "topology" ? (
+        <TopologyPage embedded allNetworks topology={snapshot.topology ?? null} locale={locale} actions={[]}
+          presentationSignals={props.topologySignals}
+          onOpenNetwork={(id) => {
+            const network = snapshot.topology?.boundaries.find((entry) => entry.network_id === id);
+            if (network) onNavigate(NETWORK_DETAIL, network.name);
+          }} />
+      ) : null}
+      <JoinedNetworks {...props} />
+    </div>
+  );
+}
+
+function NetworkCapabilityMembers({ snapshot, locale, kind }: { snapshot: NodeSnapshot; locale: Locale; kind: "relay" | "coordinator" }) {
+  const nodes = snapshot.topology?.nodes.filter((node) => node.capabilities?.includes(kind)) ?? [];
+  return (
+    <section className="surface-card">
+      <div className="card-heading"><h2>{label(locale, "network.capability_members")}</h2></div>
+      {nodes.length ? nodes.map((node) => (
+        <div className="compact-row" key={node.node_id}>
+          <RadioTower size={16} aria-hidden="true" />
+          <strong>{node.display_name?.trim() || node.node_id}</strong>
+          <span className={`status-pill ${statusTone(node.health)}`}>{label(locale, `topology.health.${node.health}`)}</span>
+        </div>
+      )) : empty(label(locale, "common.no_data"))}
+    </section>
+  );
+}
+
+function NetworkDetailWorkspace(props: PageContentProps) {
+  const { page, snapshot, selectedNetwork, locale, onNavigate, networkTabs = [page] } = props;
+  const context = useMemo(() => networkContext(snapshot, selectedNetwork), [snapshot, selectedNetwork]);
+  const scoped = useMemo(() => scopedNetworkSnapshot(snapshot, context), [snapshot, context]);
+  const scopedProps = { ...props, snapshot: scoped };
+  let content: ReactNode = null;
+  if (context.exists && networkTabs.some((tab) => tab.id === page.id)) {
+    switch (page.id) {
+      case NETWORK_DETAIL:
+        content = <NetworkDetails {...scopedProps} />;
+        break;
+      case "topology":
+        content = <>
+          <TopologyPage key={context.id ?? selectedNetwork} embedded topology={scoped.topology ?? null} locale={locale}
+            preferredNetworkId={context.id} presentationSignals={props.topologySignals}
+            actions={page.actions.filter((action) => TOPOLOGY_ACTION_IDS.has(action.id) && networkActionVisible(action, context))}
+            onSubmitAction={props.onSubmitAction} />
+          <section className="surface-card">
+            <h2>{label(locale, "network.peer.title")}</h2>
+            <Peers {...scopedProps} />
+          </section>
+        </>;
+        break;
+      case "network_security":
+        content = props.footer ?? empty(label(locale, "network.security.read_only"));
+        break;
+      case "network_activity":
+        content = <ActivityPage key={selectedNetwork} {...scopedProps} />;
+        break;
+      case "network_exit":
+        content = <>
+          <InternetExit key={selectedNetwork} {...scopedProps} />
+          <ExitGovernanceCard snapshot={scoped} locale={locale} />
+          <ExitActivityTimeline snapshot={scoped} locale={locale} />
+        </>;
+        break;
+      case "network_relay":
+        content = <>
+          <NetworkCapabilityMembers snapshot={scoped} locale={locale} kind="relay" />
+          <RelayCapabilityDetails snapshot={scoped} locale={locale} />
+        </>;
+        break;
+      case "network_coordinator":
+        content = <>
+          <NetworkCapabilityMembers snapshot={scoped} locale={locale} kind="coordinator" />
+          <CoordinatorState embeddedServices={scoped.embedded_services ?? []} locale={locale} identity={scoped.identity} />
+        </>;
+        break;
+      case "network_files":
+        content = <>
+          <button type="button" className="secondary-button network-file-queue" onClick={() => onNavigate("files")}>{label(locale, "network.files.transfers")}</button>
+          <FilesPage key={context.id ?? selectedNetwork} snapshot={scoped} locale={locale} selectedNetwork={selectedNetwork} networkScope={context.id ?? { name: selectedNetwork }} />
+        </>;
+    }
+  }
+  return (
+    <section className="page-content" aria-labelledby="page-title" data-network-detail={selectedNetwork}>
+      <header className="page-heading">
+        <div className="page-heading-copy">
+          <button type="button" className="icon-button" aria-label={label(locale, "network.back_to_networks")}
+            title={label(locale, "network.back_to_networks")} onClick={() => onNavigate("networks")}><ArrowLeft size={18} aria-hidden="true" /></button>
+          <h1 id="page-title">{selectedNetwork || label(locale, "page.network_details")}</h1>
+        </div>
+        {context.exists ? <div className="page-heading-actions">{props.headingActions}</div> : null}
+      </header>
+      {context.exists ? (
+        <nav className="network-tabs" aria-label={label(locale, "page.network_details")}>
+          {networkTabs.map((tab) => (
+            <button key={tab.id} type="button" aria-current={tab.id === page.id ? "page" : undefined}
+              onClick={() => onNavigate(tab.id, selectedNetwork)}>{label(locale, tab.nav_label_key)}</button>
+          ))}
+        </nav>
+      ) : null}
+      {props.pageStatus}
+      {content ? <div className="page-stack network-detail-body">{content}</div>
+        : empty(label(locale, context.exists ? "network.capability_unavailable" : "network.no_longer_available"))}
+    </section>
   );
 }
 
@@ -6046,21 +6160,23 @@ const PAGE_ICONS: Record<string, LucideIcon> = {
   identity: KeyRound,
   settings: SettingsIcon,
   configuration: Network,
-  network_management: Network,
+  network_details: Network,
+  network_discovery: Compass,
 };
 
 export function PageContent(props: PageContentProps) {
   const { page, snapshot, locale, selectedNetwork } = props;
+  if (isNetworkDetailPage(page.id)) return <NetworkDetailWorkspace {...props} />;
   let content: JSX.Element;
   switch (page.id) {
     case "overview":
       content = <Overview {...props} />;
       break;
     case "networks":
-      content = <Networks {...props} />;
+      content = <MyNetworks {...props} />;
       break;
-    case "network_management":
-      content = <NetworkManagement {...props} />;
+    case "network_discovery":
+      content = <NetworkDiscovery {...props} />;
       break;
     case "configuration":
       content = <></>;
@@ -6070,24 +6186,6 @@ export function PageContent(props: PageContentProps) {
       break;
     case "node_runtime":
       content = <NodeRuntime {...props} />;
-      break;
-    case "topology":
-      content = (
-        <TopologyPage
-          topology={snapshot.topology ?? null}
-          locale={locale}
-          presentationSignals={props.topologySignals}
-          preferredNetworkId={
-            snapshot.topology?.boundaries.find((boundary) => boundary.name === selectedNetwork)?.network_id ??
-            resolveNetworkMembershipId(snapshot.memberships, selectedNetwork)
-          }
-          actions={(props.manifestActions ?? []).filter((action) =>
-            TOPOLOGY_ACTION_IDS.has(action.id),
-          )}
-          onSubmitAction={props.onSubmitAction}
-          headingActions={props.headingActions}
-        />
-      );
       break;
     case "traffic":
       content = <Traffic {...props} />;
@@ -6143,12 +6241,13 @@ export function PageContent(props: PageContentProps) {
       content = empty(label(locale, "common.unknown_page"));
   }
   const Icon = PAGE_ICONS[page.id] ?? CircleDot;
-  if (page.id === "topology") {
+  if (page.id === "networks") {
     return (
       <section
         className="page-content page-content-topology"
         aria-labelledby="page-title"
       >
+        {props.pageStatus}
         {content}
         {props.footer}
       </section>
@@ -6175,8 +6274,18 @@ export function PageContent(props: PageContentProps) {
             <h1 id="page-title">{label(locale, page.title_key)}</h1>
           </div>
         </div>
-        {props.headingActions ? (
-          <div className="page-heading-actions">{props.headingActions}</div>
+        {props.headingActions || page.id === "network_discovery" ? (
+          <div className="page-heading-actions">
+            {page.id === "network_discovery" ? (
+              <button className="icon-button" type="button"
+                aria-label={label(locale, "network.back_to_networks")}
+                title={label(locale, "network.back_to_networks")}
+                onClick={() => props.onNavigate("networks")}>
+                <ArrowLeft size={18} aria-hidden="true" />
+              </button>
+            ) : null}
+            {props.headingActions}
+          </div>
         ) : null}
       </header>
       {props.pageStatus}

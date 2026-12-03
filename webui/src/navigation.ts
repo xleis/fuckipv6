@@ -1,4 +1,5 @@
 import type { NodeUiManifest, NodeUiPage } from "../../contracts/typescript/node-contract-v1";
+import { POLICY_ACTION_IDS } from "./components/policy-workflow";
 import { CONFIGURATION_ACTION_IDS } from "./settings";
 import navigation from "./navigation.json";
 
@@ -10,7 +11,7 @@ export const NAVIGATION_MODULES = navigation.map((module) => ({
   secondaryPageIds: module.secondary_page_ids ?? [],
 }));
 
-const NETWORK_USE_ACTIONS = new Set([
+const NETWORK_DISCOVERY_ACTIONS = new Set([
   "refresh_discovery_index",
   "retry_discovery_index",
   "preview_join_network",
@@ -20,8 +21,15 @@ const NETWORK_USE_ACTIONS = new Set([
   "submit_join_request",
   "withdraw_join_request",
   "resubmit_join_request",
-  "acknowledge_membership_policy",
 ]);
+
+const MEMBER_ACTIONS = new Set([
+  "list_network_members", "preview_member_removal", "change_member_lifecycle",
+]);
+const COORDINATOR_ACTIONS = new Set([
+  "get_coordinator_candidates", "update_coordinator_candidates", "publish_coordinator_candidate_declaration",
+]);
+const isCoordinatorAction = (id: string) => COORDINATOR_ACTIONS.has(id) || id.includes("admin_recover");
 
 /** Arrange the desktop views without changing the node's command contract. */
 export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
@@ -31,28 +39,42 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
   const page = (id: string, pageActions: NodeUiPage["actions"]): NodeUiPage => ({
     id, title_key: `page.${id}`, nav_label_key: `nav.${id}`, actions: pageActions,
   });
+  const available = (id: string) => manifest.pages.some((entry) => entry.id === id);
+  const adjust = (original: NodeUiPage, keys: string, pageActions = original.actions): NodeUiPage => ({
+    ...original, title_key: keys, nav_label_key: keys, actions: pageActions,
+  });
+  const scoped = (id: string, key: string, pageActions: NodeUiPage["actions"] = []): NodeUiPage =>
+    adjust(page(id, pageActions), key);
   return [
-    ...manifest.pages.map((original) => {
+    ...manifest.pages.filter((original) => original.id !== "peers").map((original) => {
       switch (original.id) {
         case "networks":
-          return { ...original, title_key: "desktop.page.networks", actions: networks.filter((action) => NETWORK_USE_ACTIONS.has(action.id)) };
-        case "peers":
-          return { ...original, actions: original.actions.filter((action) => action.id === "probe_peer") };
+          return adjust(original, "network.tab.mine", networks.filter((action) => action.id === "create_network"));
+        case "topology":
+          return adjust(original, "network.tab.members", [
+            ...networks.filter((action) => MEMBER_ACTIONS.has(action.id)), ...actions("peers"),
+          ]);
         case "node_runtime":
           return { ...original, actions: [...original.actions, ...settings.filter((action) => action.id === "shutdown_node")] };
-        case "identity":
-          return { ...original, actions: original.actions.filter((action) => action.id !== "set_node_display_name") };
         case "settings":
-          return { ...original, title_key: "nav.settings", actions: actions("identity").filter((action) => action.id === "set_node_display_name") };
+          return { ...original, title_key: "nav.settings", actions: original.actions.filter((action) => POLICY_ACTION_IDS.has(action.id)) };
         default:
           return original;
       }
     }),
-    page("network_management", [
-      ...networks.filter((action) => !NETWORK_USE_ACTIONS.has(action.id)),
-      ...actions("peers").filter((action) => action.id !== "probe_peer"),
-      ...settings.filter((action) => !CONFIGURATION_ACTION_IDS.has(action.id) && action.id !== "shutdown_node"),
-    ]),
+    ...(available("networks") ? [
+      scoped("network_discovery", "network.tab.discover", networks.filter((action) => NETWORK_DISCOVERY_ACTIONS.has(action.id))),
+      scoped("network_details", "network.tab.overview", [
+        ...networks.filter(({id}) => id !== "create_network" && !NETWORK_DISCOVERY_ACTIONS.has(id) && !MEMBER_ACTIONS.has(id) && !isCoordinatorAction(id)),
+        ...settings.filter(({id}) => id === "get_network_allocation" || id === "update_network_allocation"),
+      ]),
+      scoped("network_security", "network.tab.security", settings.filter(({id}) => POLICY_ACTION_IDS.has(id))),
+      ...(available("activity") ? [scoped("network_activity", "network.tab.activity")] : []),
+      scoped("network_exit", "network.exit.title", [...actions("routing").filter(({id}) => id === "update_routing"), ...actions("exit_node").filter(({id}) => id === "set_exit_node_role")]),
+      scoped("network_relay", "capability.relay", actions("relay")),
+      scoped("network_coordinator", "capability.coordinator", [...networks, ...actions("node_runtime")].filter(({id}) => isCoordinatorAction(id))),
+      ...(available("files") ? [scoped("network_files", "nav.files")] : []),
+    ] : []),
     page("configuration", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))),
   ];
 }

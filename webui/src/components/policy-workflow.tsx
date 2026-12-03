@@ -218,6 +218,7 @@ type PolicyWorkflowProps = {
   actions: NodeUiAction[];
   snapshot: NodeSnapshot;
   selectedNetwork: string;
+  networkScopeId?: string;
   locale: Locale;
   pendingAction: string | null;
   interactionBlocked?: PageStateKind | null;
@@ -1430,10 +1431,30 @@ function ExplanationCard({
   );
 }
 
+function policySnapshotForNetwork(snapshot: PolicySnapshot, networkId: string): PolicySnapshot {
+  return { network_acls: (snapshot.network_acls ?? []).filter((entry) => entry.network_id === networkId) };
+}
+
+export function scopedPolicyCandidate(current: PolicySnapshot, candidate: PolicySnapshot, networkId: string): PolicySnapshot {
+  return {
+    ...current,
+    network_acls: [
+      ...(current.network_acls ?? []).filter((entry) => entry.network_id !== networkId),
+      ...(candidate.network_acls ?? []).filter((entry) => entry.network_id === networkId),
+    ],
+  };
+}
+
+export function policyPreviewStaysInNetwork(preview: PolicyPreview, networkId: string): boolean {
+  return !preview.includes_local_policy && preview.network_ids.every((id) => id === networkId) &&
+    preview.affected_objects.every((object) => object.network_id === networkId);
+}
+
 export function PolicyWorkflow({
   actions,
   snapshot,
   selectedNetwork,
+  networkScopeId,
   locale,
   pendingAction,
   interactionBlocked = null,
@@ -1583,11 +1604,18 @@ export function PolicyWorkflow({
   const missingPrivilegeConfirmation = Boolean(
     preview?.risk.requires_explicit_confirmation && !confirmPrivilegeExpansion,
   );
+  const visibleCurrent = current && (networkScopeId ? policySnapshotForNetwork(current.snapshot, networkScopeId) : current.snapshot);
+  function checkedPreview(candidate: PolicyPreview): PolicyPreview {
+    if (networkScopeId && !policyPreviewStaysInNetwork(candidate, networkScopeId)) {
+      throw new Error(label(locale, "network.security.scope_error"));
+    }
+    return candidate;
+  }
   const rollbackPreview =
     preview?.rollback_target_revision !== null &&
     preview?.rollback_target_revision !== undefined;
   const canApply = Boolean(
-    preview &&
+    preview && (!networkScopeId || policyPreviewStaysInNetwork(preview, networkScopeId)) &&
     !rollbackPreview &&
     preview.can_apply &&
     preview.has_changes &&
@@ -1599,7 +1627,7 @@ export function PolicyWorkflow({
     !pending,
   );
   const canRollback = Boolean(
-    preview &&
+    preview && (!networkScopeId || policyPreviewStaysInNetwork(preview, networkScopeId)) &&
     rollbackPreview &&
     preview.can_apply &&
     preview.has_changes &&
@@ -1761,7 +1789,10 @@ export function PolicyWorkflow({
       if (outcome.status !== "policy_history") {
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
-      setHistory(outcome.data);
+      const data = outcome.data;
+      setHistory(networkScopeId ? { ...data, entries: data.entries.filter((entry) =>
+        entry.affected_objects.length > 0 && entry.affected_objects.every((object) => object.network_id === networkScopeId),
+      ) } : data);
       setHistoryError("");
     } catch (historyFailure) {
       setHistoryError(
@@ -1959,6 +1990,11 @@ export function PolicyWorkflow({
     let parsed: PolicyTestInput;
     try {
       parsed = parsePolicyTestInputJson(editor);
+      if (networkScopeId && (parsed.network_id !== networkScopeId || parsed.request.resource_network_id !== networkScopeId ||
+        (parsed.network_acl && parsed.network_acl.network_id !== networkScopeId))) {
+        setJsonError(label(locale, "network.security.scope_error"));
+        return;
+      }
       setJsonError("");
     } catch (error) {
       setMode("advanced");
@@ -1993,7 +2029,11 @@ export function PolicyWorkflow({
     setApplied(null);
     setConfirmPrivilegeExpansion(false);
     try {
-      const candidate = structuredPolicySnapshot(structured);
+      const changes = structuredPolicySnapshot(structured);
+      if (networkScopeId && (structured.networkId !== networkScopeId || structured.includeLocalPolicy)) {
+        throw new Error(label(locale, "network.security.scope_error"));
+      }
+      const candidate = networkScopeId ? scopedPolicyCandidate(current.snapshot, changes, networkScopeId) : changes;
       const outcome = await request(previewAction, {
         expected_revision: String(current.revision),
         candidate_json: policyJson(candidate),
@@ -2001,7 +2041,7 @@ export function PolicyWorkflow({
       if (outcome.status !== "policy_preview") {
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
-      setPreview(outcome.data);
+      setPreview(checkedPreview(outcome.data));
       setNotice(outcomeSummary(outcome, locale));
     } catch (previewFailure) {
       setPreview(null);
@@ -2074,7 +2114,7 @@ export function PolicyWorkflow({
       if (outcome.status !== "policy_preview") {
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
-      setPreview(outcome.data);
+      setPreview(checkedPreview(outcome.data));
       setNotice(outcomeSummary(outcome, locale));
     } catch (rollbackPreviewFailure) {
       setPreview(null);
@@ -2134,7 +2174,7 @@ export function PolicyWorkflow({
 
   function loadCurrentIntoEditor(): void {
     if (!current) return;
-    const next = structuredSnapshotDraft(current.snapshot, structured);
+    const next = structuredSnapshotDraft(visibleCurrent ?? current.snapshot, structured);
     setStructured(next);
     setEditor(prettyPolicy(structuredPolicyInput(next)));
     setMode("structured");
@@ -2314,10 +2354,10 @@ export function PolicyWorkflow({
                   <div>
                     <dt>{label(locale, "policy.current.local_policy")}</dt>
                     <dd>
-                      {current.snapshot.local_policy
+                      {visibleCurrent?.local_policy
                         ? tr(locale, "policy.current.rules_count", {
                             count:
-                              current.snapshot.local_policy.rules?.length ?? 0,
+                              visibleCurrent.local_policy.rules?.length ?? 0,
                           })
                         : label(locale, "policy.current.none")}
                     </dd>
@@ -2325,8 +2365,8 @@ export function PolicyWorkflow({
                   <div>
                     <dt>{label(locale, "policy.current.network_acls")}</dt>
                     <dd>
-                      {current.snapshot.network_acls?.length
-                        ? current.snapshot.network_acls
+                      {visibleCurrent?.network_acls?.length
+                        ? visibleCurrent.network_acls
                             .map((entry) =>
                               tr(locale, "policy.current.acl_revision", {
                                 network: entry.network_id,
@@ -2919,6 +2959,7 @@ export function PolicyWorkflow({
                   >
                     <input
                       id="policy-network-id"
+                      readOnly={Boolean(networkScopeId)}
                       value={structured.networkId}
                       spellCheck={false}
                       placeholder="net_..."
@@ -3112,6 +3153,7 @@ export function PolicyWorkflow({
                   >
                     <input
                       id="policy-resource-network"
+                      readOnly={Boolean(networkScopeId)}
                       value={structured.resourceNetworkId}
                       spellCheck={false}
                       onChange={(event) =>
@@ -3174,6 +3216,7 @@ export function PolicyWorkflow({
                     <input
                       type="checkbox"
                       checked={structured.includeLocalPolicy}
+                      disabled={Boolean(networkScopeId)}
                       onChange={(event) =>
                         updateStructured({
                           ...structured,

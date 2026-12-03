@@ -5,10 +5,12 @@ import type {
   NodeSnapshot,
   NodeUiManifest,
 } from "../../contracts/typescript/node-contract-v1";
+import { desktopPages } from "./navigation";
 import { searchNodeSnapshot } from "./search";
 import { installTestI18nRuntime } from "./test/runtime";
 
-const manifest = manifestFixture as NodeUiManifest;
+const backendManifest = manifestFixture as NodeUiManifest;
+const manifest = { ...backendManifest, pages: desktopPages(backendManifest) };
 const snapshot = productFixture.snapshot as NodeSnapshot;
 
 describe("global object search", () => {
@@ -20,13 +22,23 @@ describe("global object search", () => {
     expect(identity.some((result) => result.kind === "identity")).toBe(true);
 
     const home = searchNodeSnapshot(manifest, snapshot, "home", "en");
-    expect(home.some((result) => result.kind === "network" && result.networkName === "home")).toBe(true);
-    expect(home.some((result) => result.kind === "peer" && result.networkName === "home")).toBe(true);
+    expect(home).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "network", pageId: "network_details", networkName: "home" }),
+      expect.objectContaining({ kind: "peer", pageId: "topology", networkName: "home" }),
+    ]));
+    const discovery = searchNodeSnapshot(manifest, snapshot, "discover", "en");
+    expect(discovery).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "page", pageId: "network_discovery" }),
+    ]));
   });
 
   it("finds editable settings as navigation results", () => {
     installTestI18nRuntime();
 
+    const identity = searchNodeSnapshot(manifest, snapshot, "display_name", "en");
+    expect(identity).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "setting:field.display_name", pageId: "identity" }),
+    ]));
     const results = searchNodeSnapshot(manifest, snapshot, "listen_port", "en");
     expect(
       results.some(

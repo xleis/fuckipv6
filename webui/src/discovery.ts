@@ -33,6 +33,10 @@ export type DiscoveryResult = {
   capabilities: CapabilityKind[];
   visibility: NetworkVisibility;
   joinMode: NetworkJoinMode;
+  memberCount?: number;
+  exitMode?: NetworkDiscoveryDocument["exit_contribution_mode"];
+  exitObligation?: NetworkDiscoveryDocument["exit_contribution"];
+  privacyChanges: string[];
   verifiedAtUnixMs: number;
   stale: boolean;
 };
@@ -226,6 +230,10 @@ export function projectDiscovery(
     capabilities: [...record.document.capability_summary],
     visibility: record.document.visibility,
     joinMode: record.document.join_mode,
+    memberCount: record.document.member_count,
+    exitMode: record.document.exit_contribution_mode,
+    exitObligation: record.document.exit_contribution,
+    privacyChanges: record.document.privacy_changes ?? [],
     verifiedAtUnixMs: record.acceptedAtUnixMs,
     stale:
       stateValue === "degraded" ||

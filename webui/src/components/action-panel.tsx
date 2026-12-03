@@ -83,12 +83,15 @@ import { resolveNetworkMembershipId } from "../members";
 import { tr } from "../i18n";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 
+import { networkActionTarget, type NetworkContext } from "../network-workspace";
+
 type ActionPanelProps = {
   actions: NodeUiAction[];
   actionGroups: NodeUiActionGroup[];
   pageId?: string;
   showToolbar?: boolean;
   snapshot: NodeSnapshot;
+  networkTarget?: NetworkContext | null;
   selectedNetwork: string;
   locale: Locale;
   pendingAction: string | null;
@@ -115,9 +118,13 @@ export type ActionSubmission = {
 };
 
 const PRIMARY_ACTION_CANDIDATES: Record<string, string[]> = {
-  networks: ["join_network", "create_network"],
-  network_management: ["create_network"],
+  networks: ["create_network"],
+  network_discovery: ["join_network"],
   peers: ["probe_peer"],
+  topology: ["probe_peer"],
+  network_exit: ["set_exit_node_role"],
+  network_relay: ["set_relay_role"],
+  network_coordinator: ["get_coordinator_candidates"],
   node_runtime: ["restart_node", "stop_node", "start_node"],
   routing: ["update_routing"],
   exit_node: ["set_local_exit_capability", "set_exit_node_role"],
@@ -126,9 +133,7 @@ const PRIMARY_ACTION_CANDIDATES: Record<string, string[]> = {
 };
 
 const QUICK_ACTION_IDS: Record<string, string[]> = {
-  networks: [
-    "refresh_discovery_index",
-  ],
+  network_discovery: ["refresh_discovery_index"],
   peers: ["get_blacklist"],
   node_runtime: ["refresh_snapshot", "get_node_diagnostics"],
   routing: ["get_traffic_policy"],
@@ -3018,6 +3023,7 @@ function ActionCard({
   governanceBlockedReason,
   requested,
   requestedValues,
+  lockedValues,
   joinAction,
   joinPending,
   previewJoinAction,
@@ -3049,6 +3055,7 @@ function ActionCard({
   governanceBlockedReason: string;
   requested: boolean;
   requestedValues?: ActionValues;
+  lockedValues?: ActionValues;
   joinAction?: NodeUiAction;
   joinPending: boolean;
   previewJoinAction?: NodeUiAction;
@@ -3084,6 +3091,7 @@ function ActionCard({
   const [values, setValues] = useState<ActionValues>(() => ({
     ...initialActionValues(action, snapshot, selectedNetwork),
     ...requestedValues,
+    ...lockedValues,
     ...(action.id === "preview_invitation" &&
     requestedValues &&
     !requestedValues.invitation_link
@@ -3212,6 +3220,7 @@ function ActionCard({
   const joiningByInvitation = action.id === "join_network" && isInvitationLinkInput(joinTarget);
   const linkOnlyJoin = action.id === "join_network" && (!joinTarget || joiningByInvitation);
   const visibleFields = action.fields.filter((field) =>
+    !Object.hasOwn(lockedValues ?? {}, field.id) &&
     (!linkOnlyJoin || field.id === "target") &&
     (action.id !== "preview_invitation" || !["network_id", "coordinator_url", "code"].includes(field.id)) &&
     (action.id !== "create_invitation" || field.id !== "expires_in_ms") &&
@@ -3252,7 +3261,7 @@ function ActionCard({
     if (previousSelectedNetwork.current === selectedNetwork) return;
     previousSelectedNetwork.current = selectedNetwork;
     setConfirming(false);
-    setValues(initialActionValues(action, snapshot, selectedNetwork));
+    setValues({ ...initialActionValues(action, snapshot, selectedNetwork), ...lockedValues });
     setErrors([]);
     setFailure("");
     setProfileOutcome(null);
@@ -3270,7 +3279,7 @@ function ActionCard({
     setInvitationPreviewLoadedAtUnixMs(0);
     setInvitationConfirmed(false);
     setInvitationExitConfirmed(false);
-  }, [action, selectedNetwork, snapshot]);
+  }, [action, lockedValues, selectedNetwork, snapshot]);
 
   useEffect(() => {
     if (requested) onRequestedActionOpened();
@@ -4104,6 +4113,7 @@ function ActionCard({
                 ) : null}
               </div>
             </div>
+            {lockedValues && selectedNetwork ? <p className="dialog-secondary-copy">{tr(locale, "network.action_target", { network: selectedNetwork })}</p> : null}
             {confirmBlockedReason ? (
               <small className="control-reason" role="status">
                 {confirmBlockedReason}
@@ -4206,7 +4216,7 @@ export function ActionPanel(props: ActionPanelProps) {
     props.snapshot,
   );
   const primaryAction =
-    primaryCandidate && !actionBlockReason(primaryCandidate)
+    primaryCandidate && (props.pageId === "networks" || !actionBlockReason(primaryCandidate))
       ? primaryCandidate
       : undefined;
   const quickActions = (QUICK_ACTION_IDS[commandPageId] ?? []).flatMap(
@@ -4311,6 +4321,7 @@ export function ActionPanel(props: ActionPanelProps) {
         governanceBlockedReason={governanceBlockedReason}
         requested={props.requestedAction?.actionId === action.id}
         requestedValues={networkId ? { ...requestedValues, network_id: networkId } : requestedValues}
+        lockedValues={props.networkTarget ? networkActionTarget(action, props.networkTarget) : undefined}
         open={effectiveOpenActionId === action.id}
         showHeader={false}
         onOpen={() => setOpenActionId(action.id)}
@@ -4465,16 +4476,18 @@ export function ActionPanel(props: ActionPanelProps) {
           {quickActions.map((action) =>
             commandButton(action, "icon-button page-command-icon", true),
           )}
-          <button
-            type="button"
-            className="icon-button page-command-more"
-            aria-label={label(locale, "common.more_actions")}
-            aria-expanded={menuOpen}
-            aria-controls={menuId}
-            onClick={() => setMenuOpen((current) => !current)}
-          >
-            <MoreHorizontal size={17} />
-          </button>
+          {props.pageId !== "networks" || !primaryAction || renderedActions.length > 1 ? (
+            <button
+              type="button"
+              className="icon-button page-command-more"
+              aria-label={label(locale, "common.more_actions")}
+              aria-expanded={menuOpen}
+              aria-controls={menuId}
+              onClick={() => setMenuOpen((current) => !current)}
+            >
+              <MoreHorizontal size={17} />
+            </button>
+          ) : null}
         </div>
       ) : null}
       {visibleGovernanceFreezeNotice}
@@ -4568,7 +4581,7 @@ export function ActionPanel(props: ActionPanelProps) {
               >
                 <header className="action-workspace-heading">
                   <div>
-                    <span>{label(locale, openAction.group_label_key)}</span>
+                    <span>{label(locale, openAction.group_label_key)}{props.networkTarget ? ` · ${props.networkTarget.name}` : ""}</span>
                     <h2 id={workspaceTitleId}>
                       {label(locale, openAction.label_key)}
                     </h2>

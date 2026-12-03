@@ -6,7 +6,6 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import {
-  Activity as ActivityIcon,
   AlertCircle,
   ChevronDown,
   Globe2,
@@ -16,6 +15,7 @@ import {
   Network as NetworkIcon,
   RefreshCw,
   RotateCcw,
+  Route,
   Search as SearchIcon,
   ServerCog,
   Settings as SettingsIcon,
@@ -89,6 +89,7 @@ import {
 } from "./components/configuration-workflow";
 import { CONFIGURATION_ACTION_IDS } from "./settings";
 import { networkManagerActionVisible } from "./members";
+import { isNetworkDetailPage, knownNetworkNames, networkActionTarget, networkActionVisible, networkContext, networkDetailPages, NETWORK_DETAIL, pinNetworkLifecycleCommand, scopedNetworkSnapshot } from "./network-workspace";
 import { PageContent } from "./components/page-content";
 import {
   POLICY_ACTION_IDS,
@@ -136,9 +137,9 @@ type ModuleDefinition = {
 
 const MODULE_ICONS: Record<string, typeof Globe2> = {
   overview: Globe2,
-  management: ServerCog,
+  nodes: ServerCog,
   networks: NetworkIcon,
-  activity: ActivityIcon,
+  routing: Route,
   settings: SettingsIcon,
 };
 
@@ -170,6 +171,7 @@ type UiSessionMemo = {
   requestedAction: RequestedActionMemo | null;
   configurationDraft: ConfigurationDraftMemo | null;
   policyDraft: PolicyDraftMemo | null;
+  networkPolicyDraft: { id: string; value: PolicyDraftMemo } | null;
   trafficPolicyDraft: TrafficPolicyDraftMemo | null;
 };
 
@@ -180,6 +182,7 @@ const EMPTY_UI_SESSION: UiSessionMemo = {
   requestedAction: null,
   configurationDraft: null,
   policyDraft: null,
+  networkPolicyDraft: null,
   trafficPolicyDraft: null,
 };
 
@@ -915,9 +918,9 @@ function AppShell({
     useState<{ pageId: string; operation: NodeOperationSnapshot } | null>(null);
   const [recentDiagnostics, setRecentDiagnostics] =
     useState<NodeDiagnosticsSnapshot | null>(null);
+  const [localPolicyExpanded, setLocalPolicyExpanded] = useState(false);
   const [refreshFailure, setRefreshFailure] = useState<unknown>(null);
   const [manualRefreshPending, setManualRefreshPending] = useState(false);
-  const [policyExpanded, setPolicyExpanded] = useState(false);
   const navigationLayout = useNavigationLayout();
   const [navigationDrawerOpen, setNavigationDrawerOpen] = useState(false);
   const navigationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -963,11 +966,25 @@ function AppShell({
     },
     [onUiSessionChange],
   );
+  const navigationRevision = useRef(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const activePage =
     pages.find((page) => page.id === pageId) ?? initialPage;
   const activeModule = moduleForPage(activePage?.id ?? "overview");
-  const selectedNetwork = defaultNetworkName(snapshot, selectedNetworkState);
+  const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
+  const selectedNetwork = scopedDetail ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
+  const detailContext = useMemo(() => scopedDetail ? networkContext(snapshot, selectedNetwork) : null, [scopedDetail, selectedNetwork, snapshot]);
+  const detailNetworkId = detailContext?.id;
+  const setNetworkPolicyDraft = useCallback((value: PolicyDraftMemo) => {
+    if (detailNetworkId) onUiSessionChange({ networkPolicyDraft: { id: detailNetworkId, value } });
+  }, [detailNetworkId, onUiSessionChange]);
+  const networkTabs = detailContext ? networkDetailPages(pages, detailContext) : undefined;
+  const detailVisible = Boolean(networkTabs?.some((tab) => tab.id === activePage?.id));
+  const actionSnapshot = useMemo(() => detailContext && detailVisible
+    ? scopedNetworkSnapshot(snapshot, detailContext) : snapshot, [detailContext, detailVisible, snapshot]);
+  const activeActions = activePage?.actions.filter((action) => detailContext
+    ? detailVisible && networkActionVisible(action, detailContext)
+    : networkManagerActionVisible(action.id, snapshot.memberships?.find((item) => item.network_name === selectedNetwork)?.role)) ?? [];
   const manifestActions = useMemo(
     () => [
       ...new Map(
@@ -1223,10 +1240,15 @@ function AppShell({
     values: ActionValues,
     onOperation: (operation: NodeOperationSnapshot) => void,
   ): Promise<ActionSubmission> {
+    const submissionView = navigationRevision.current;
+    if (detailContext && (!detailVisible || !networkActionVisible(action, detailContext))) {
+      throw new Error(label(locale, "network.no_longer_available"));
+    }
+    values = detailContext ? { ...values, ...networkActionTarget(action, detailContext) } : values;
     setPendingAction(action.id);
     const fingerprint = JSON.stringify([
       action.id,
-      selectedNetwork,
+      detailContext?.id ?? selectedNetwork,
       Object.keys(values)
         .sort()
         .map((key) => [key, values[key]]),
@@ -1246,6 +1268,9 @@ function AppShell({
         locale,
         idempotencyKey,
       );
+      if (detailContext) {
+        envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, detailContext.name);
+      }
       const response = await sendWithReauthentication(envelope);
       if (response.operation) {
         lastOperationSubmission.current = {
@@ -1301,6 +1326,13 @@ function AppShell({
           queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
         ]);
       }
+      if (navigationRevision.current === submissionView &&
+          (submission.outcome?.status === "network_created" || submission.outcome?.status === "network_joined")) {
+        setSelectedNetworkState(submission.outcome.status === "network_created"
+          ? submission.outcome.data.network_name : submission.outcome.data.membership.network_name);
+        setRequestedAction(null);
+        setPageId(NETWORK_DETAIL);
+      }
       if (
         submission.outcome?.status !== "rejected" &&
         submission.outcome?.status !== "member_lifecycle_batch" &&
@@ -1351,14 +1383,19 @@ function AppShell({
 
   function navigate(nextPage: string, networkName?: string): void {
     if (!pages.some((page) => page.id === nextPage)) return;
-    if (
-      networkName &&
-      defaultNetworkName(snapshot, networkName) === networkName
-    ) {
+    if (isNetworkDetailPage(nextPage)) {
+      const name = networkName || selectedNetwork || knownNetworkNames(snapshot)[0];
+      if (!name) return;
+      if (networkName && !knownNetworkNames(snapshot).includes(name)) return;
+      setSelectedNetworkState(name);
+    } else if (networkName && knownNetworkNames(snapshot).includes(networkName)) {
       setSelectedNetworkState(networkName);
     }
     setRequestedAction(null);
-    if (nextPage !== pageId) setActiveOperation(null);
+    if (nextPage !== pageId || (networkName && networkName !== selectedNetwork)) {
+      ++navigationRevision.current;
+      setActiveOperation(null);
+    }
     setPageId(nextPage);
     setSearchQuery("");
     document.getElementById("page-content")?.focus();
@@ -1374,15 +1411,25 @@ function AppShell({
   }
 
   function requestAction(actionId: string, initialValues?: ActionValues): void {
-    const destination = pages.find((page) => page.actions.some((action) => action.id === actionId));
+    const destination = activePage?.actions.some((action) => action.id === actionId)
+      ? activePage : pages.find((page) => page.actions.some((action) => action.id === actionId));
     if (!destination) return;
-    if (destination.id !== activePage?.id) navigate(destination.id);
+    if (isNetworkDetailPage(destination.id)) {
+      const requestedId = initialValues?.network_id;
+      const known = knownNetworkNames(snapshot);
+      const requestedName = typeof initialValues?.network_name === "string" ? initialValues.network_name
+        : typeof requestedId === "string" ? known.find((name) => networkContext(snapshot, name).id === requestedId) : selectedNetwork;
+      if (!requestedName || !known.includes(requestedName)) return;
+      const context = networkContext(snapshot, requestedName);
+      const action = destination.actions.find((entry) => entry.id === actionId);
+      if (!action || !networkActionVisible(action, context) || !networkDetailPages(pages, context).includes(destination)) return;
+      if (destination.id !== activePage?.id || requestedName !== selectedNetwork) navigate(destination.id, requestedName);
+      initialValues = { ...initialValues, ...networkActionTarget(action, context) };
+    } else if (destination.id !== activePage?.id) {
+      navigate(destination.id);
+    }
     requestedActionSequence.current += 1;
-    setRequestedAction({
-      requestId: requestedActionSequence.current,
-      actionId,
-      values: initialValues,
-    });
+    setRequestedAction({ requestId: requestedActionSequence.current, actionId, values: initialValues });
   }
 
   function selectModule(module: ModuleDefinition): void {
@@ -1595,27 +1642,23 @@ function AppShell({
                   interactionBlocked={interactionBlocked}
                   page={activePage}
                   snapshot={snapshot}
-                  locale={locale}
                   canViewActivity={pages.some((page) => page.id === "activity")}
+                  locale={locale}
                   selectedNetwork={selectedNetwork}
+                  networkTabs={networkTabs}
                   recentDiagnostics={recentDiagnostics}
                   headingActions={
                     <ActionPanel
-                      key={activePage.id}
+                      key={`${activePage.id}:${detailContext?.id ?? detailContext?.name ?? ""}`}
                       showToolbar={activePage.id !== "settings"}
                       pageId={activePage.id}
-                      actions={activePage.actions.filter(
-                        (action) =>
-                          !CONFIGURATION_ACTION_IDS.has(action.id) &&
-                          !POLICY_ACTION_IDS.has(action.id) &&
-                          !TRAFFIC_POLICY_ACTION_IDS.has(action.id) &&
-                          action.id !== "update_routing" &&
-                          networkManagerActionVisible(action.id, snapshot.memberships?.find(
-                            (item) => item.network_name === selectedNetwork,
-                          )?.role),
+                      actions={activeActions.filter((action) =>
+                        !CONFIGURATION_ACTION_IDS.has(action.id) && !POLICY_ACTION_IDS.has(action.id) &&
+                        !TRAFFIC_POLICY_ACTION_IDS.has(action.id) && action.id !== "update_routing",
                       )}
                       actionGroups={manifest.action_groups}
-                      snapshot={snapshot}
+                      snapshot={actionSnapshot}
+                      networkTarget={detailContext && detailVisible ? detailContext : null}
                       selectedNetwork={selectedNetwork}
                       locale={locale}
                       pendingAction={pendingAction}
@@ -1681,25 +1724,33 @@ function AppShell({
                           onSubmit={submitConfigurationAction}
                         />
                       ) : null}
-                      {activePage.actions.some((action) =>
-                        POLICY_ACTION_IDS.has(action.id),
-                      ) ? (
-                        <details className="surface-card advanced-disclosure" open={policyExpanded}
-                          onToggle={(event) => setPolicyExpanded(event.currentTarget.open)}>
-                          <summary>{label(locale, "policy.title")}</summary>
-                          {policyExpanded ? (
-                            <PolicyWorkflow
-                              actions={activePage.actions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
-                              snapshot={snapshot}
-                              selectedNetwork={selectedNetwork}
-                              locale={locale}
-                              pendingAction={pendingAction}
-                              interactionBlocked={interactionBlocked}
-                              draft={uiSession.policyDraft}
-                              onDraftChange={handlePolicyDraftChange}
-                              onSubmit={submitConfigurationAction}
-                            />
-                          ) : null}
+                      {activePage.id === "network_security" && detailContext && detailVisible ? (
+                        activeActions.some((action) => POLICY_ACTION_IDS.has(action.id)) && detailContext.id ? (
+                          <PolicyWorkflow
+                            key={detailContext.id}
+                            actions={activeActions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
+                            snapshot={actionSnapshot}
+                            selectedNetwork={selectedNetwork}
+                            networkScopeId={detailContext.id}
+                            locale={locale}
+                            pendingAction={pendingAction}
+                            interactionBlocked={interactionBlocked}
+                            draft={uiSession.networkPolicyDraft?.id === detailContext.id ? uiSession.networkPolicyDraft.value : null}
+                            onDraftChange={setNetworkPolicyDraft}
+                            onSubmit={submitConfigurationAction}
+                          />
+                        ) : <div className="empty-state">{label(locale, "network.security.read_only")}</div>
+                      ) : null}
+                      {activePage.id === "settings" && activePage.actions.some((action) => POLICY_ACTION_IDS.has(action.id)) ? (
+                        <details className="surface-card advanced-disclosure" open={localPolicyExpanded}
+                          onToggle={(event) => setLocalPolicyExpanded(event.currentTarget.open)}>
+                          <summary>{label(locale, "settings.policy_bundle")}</summary>
+                          {localPolicyExpanded ? <PolicyWorkflow
+                            actions={activePage.actions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
+                            snapshot={snapshot} selectedNetwork={selectedNetwork} locale={locale}
+                            pendingAction={pendingAction} interactionBlocked={interactionBlocked}
+                            draft={uiSession.policyDraft} onDraftChange={handlePolicyDraftChange} onSubmit={submitConfigurationAction}
+                          /> : null}
                         </details>
                       ) : null}
                       {activePage.actions.some((action) =>

@@ -1087,7 +1087,7 @@ describe("Topology page integration", () => {
         page={topologyPage}
         snapshot={snapshot}
         locale="zh-CN"
-        selectedNetwork="home"
+        selectedNetwork={snapshot.topology.boundaries[0].name}
         recentDiagnostics={null}
         onSelectNetwork={() => {}}
         onNavigate={() => {}}

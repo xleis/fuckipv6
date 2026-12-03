@@ -11368,3 +11368,73 @@ th {
   .overview-shortcuts { column-gap: 10px; }
   .overview-graph-time span:nth-child(even) { display: none; }
 }
+
+/* Network workspace: these route-local controls stay visible in compact mode. */
+.network-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .8rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: .5rem;
+}
+
+.network-tabs > button {
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: .55rem .7rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.network-tabs > button:is([aria-current="page"], [aria-pressed="true"]) {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 650;
+}
+
+.network-name-link {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  padding: .15rem 0;
+  text-align: start;
+  cursor: pointer;
+}
+
+.network-name-link:hover { text-decoration: underline; }
+.network-detail-body { min-width: 0; }
+.network-detail-body .network-file-queue { justify-self: start; }
+
+/* Keep discovery and creation visible even when a governance notice is shown. */
+.page-content-topology .page-heading-actions {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.page-content-topology .page-heading-actions > :is(.icon-button, .secondary-button),
+.page-content-topology .page-command-primary {
+  flex: none;
+  white-space: nowrap;
+}
+.page-content-topology .page-heading-actions .page-command-surface { width: auto; }
+.page-content-topology .page-heading-actions [data-testid="coordinator-governance-frozen"] {
+  max-inline-size: min(42vw, 32rem);
+  margin-top: var(--space-2);
+}
+.page-content-topology [data-testid="coordinator-governance-frozen"] > div {
+  display: grid;
+  gap: .15rem;
+}
+@media (max-width: 760px) {
+  .page-content-topology .page-heading-actions [data-testid="coordinator-governance-frozen"] {
+    max-inline-size: min(65vw, 32rem);
+  }
+}
+
+.network-topology-memberships { list-style: none; margin: 0; padding: 0; }
+.network-topology-memberships li { display: flex; flex-direction: column; margin-bottom: .35rem; }
+[data-network-detail] .page-heading h1 { overflow-wrap: anywhere; }

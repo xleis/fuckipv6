@@ -4,6 +4,7 @@ import type {
 } from "../../contracts/typescript/node-contract-v1";
 import { t, tr } from "./i18n";
 import { navigationModuleForPage } from "./navigation";
+import { isNetworkDetailPage, NETWORK_DETAIL } from "./network-workspace";
 import { CONNECTION_FIELDS } from "./settings";
 
 export type SearchResultKind =
@@ -57,6 +58,9 @@ export function searchNodeSnapshot(
   };
 
   for (const page of manifest.pages) {
+    // An object result carries the network name. A bare detail page would
+    // instead open whichever network was selected previously.
+    if (isNetworkDetailPage(page.id)) continue;
     const module = navigationModuleForPage(page.id);
     push(
       {
@@ -99,7 +103,7 @@ export function searchNodeSnapshot(
           tun: network.tun_name,
           peers: network.peer_count,
         }),
-        pageId: "networks",
+        pageId: NETWORK_DETAIL,
         networkName: network.name,
       },
       `${network.name} ${network.assigned_ipv4 ?? ""} ${network.assigned_ipv6 ?? ""} network`,
@@ -116,7 +120,7 @@ export function searchNodeSnapshot(
           network: peer.network_name,
           address: peer.virtual_ipv6,
         }),
-        pageId: "peers",
+        pageId: "topology",
         networkName: peer.network_name,
       },
       `${peer.peer_id} ${peer.network_name} ${peer.virtual_ipv6} ${peer.virtual_ipv4 ?? ""} peer`,
@@ -125,7 +129,7 @@ export function searchNodeSnapshot(
 
   for (const [key, pageId] of [
     ["common.language", "settings"],
-    ["field.display_name", "settings"],
+    ["field.display_name", "identity"],
     ["owner_auth.password.label", "settings"],
     ["settings.connection.log_level", "configuration"],
     ["settings.connection.nat_detection", "configuration"],

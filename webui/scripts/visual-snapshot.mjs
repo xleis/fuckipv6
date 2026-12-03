@@ -596,7 +596,7 @@ async function main() {
       })()`,
     );
 
-    const expectedModules = ["Overview", "Networks", "Activity", "Management", "Settings"];
+    const expectedModules = ["Overview", "Networks", "Nodes", "Routing", "Settings"];
     if (JSON.stringify(semantics.modules) !== JSON.stringify(expectedModules)) {
       throw new Error(`unexpected module order: ${JSON.stringify(semantics.modules)}`);
     }
@@ -638,7 +638,7 @@ async function main() {
       }
     }
 
-    await selectModulePage(cdp, "Management", "Node runtime");
+    await selectModulePage(cdp, "Nodes", "Node runtime");
     await waitForExpression(
       cdp,
       `Boolean(document.querySelector(".page-command-primary"))`,
@@ -754,7 +754,7 @@ async function main() {
       `!document.querySelector(".action-workspace")`,
       "action workspace close",
     );
-    await selectModulePage(cdp, "Management", "Topology");
+    await selectModulePage(cdp, "Networks", "My networks");
     await waitForExpression(
       cdp,
       `Boolean(document.querySelector(".topology-page .topology-canvas"))`,
@@ -773,8 +773,8 @@ async function main() {
             ["page_switcher", ".page-switcher"],
             ["topbar_search", ".global-search-topbar"],
             ["workspace", ".workspace"],
-            ["page_heading", ".topology-hero h1"],
-            ["topology_hero", ".topology-hero"],
+            ["page_heading", ".app-main[data-page=networks] .page-heading h1"],
+            ["topology_hero", ".app-main[data-page=networks] .page-heading"],
             ["topology_state", ".topology-state-band"],
             ["topology_canvas_stage", ".topology-stage"],
             ["topology_canvas", ".topology-canvas"],
@@ -824,7 +824,7 @@ async function main() {
           network_picker: document.querySelector(".network-picker")
             ? text(document.querySelector(".network-picker"))
             : null,
-          page_heading: text(document.querySelector(".topology-hero h1")),
+          page_heading: text(document.querySelector(".app-main[data-page=networks] .page-heading h1")),
           shell_regions: [...document.querySelectorAll("[data-ui-region]")].map(
             (element) => element.getAttribute("data-ui-region"),
           ),
@@ -838,7 +838,7 @@ async function main() {
       })()`,
     );
     if (
-      topologySemantics.page_heading !== "Topology" ||
+      topologySemantics.page_heading !== "My networks" ||
       topologySemantics.network_picker !== null ||
       topologySemantics.topology.detail_open ||
       topologySemantics.topology.boundaries === 0 ||

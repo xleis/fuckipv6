@@ -88,6 +88,14 @@ afterEach(() => {
 });
 
 describe("FilesPage", () => {
+  it("does not borrow a target or poll the unscoped transfer list in network detail", async () => {
+    const fetchMock = stubFetch(standardHandler({ targets: [target] }));
+    render(<FilesPage snapshot={snapshot} locale="zh-CN" selectedNetwork="other" networkScope="net_other" />);
+    expect(await screen.findByTestId("file-no-targets")).toBeInTheDocument();
+    expect(callsTo(fetchMock, "/api/v1/file/directory")).toHaveLength(0);
+    expect(callsTo(fetchMock, "/api/v1/file/transfers")).toHaveLength(0);
+  });
+
   it("shows explicit empty states when no File target exists", async () => {
     stubFetch(standardHandler({ targets: [] }));
     renderPage();

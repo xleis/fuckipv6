@@ -1056,20 +1056,15 @@ describe("Exit connection evidence and activity", () => {
 });
 
 describe("local settings", () => {
-  it("edits the display name through its real command and links to detailed preferences", async () => {
-    const onRequestAction = vi.fn();
+  it("keeps local settings separate from node identity actions", async () => {
     const onNavigate = vi.fn();
     const user = userEvent.setup();
-    const { container } = renderSettings(baseSnapshot, { onRequestAction, onNavigate });
-    await user.click(screen.getByRole("button", { name: translated("action.set_node_display_name") }));
-    expect(onRequestAction).toHaveBeenCalledWith("set_node_display_name");
+    const { container } = renderSettings(baseSnapshot, { onNavigate });
+    expect(screen.queryByRole("button", { name: translated("action.set_node_display_name") })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: translated("nav.configuration") }));
     expect(onNavigate).toHaveBeenCalledWith("configuration");
-    await user.click(screen.getByRole("button", { name: translated("nav.identity") }));
-    expect(onNavigate).toHaveBeenCalledWith("identity");
     expect(container.querySelector("[data-security-fact]")).toBeNull();
     expect(container.querySelector(".advanced-settings")).toBeNull();
-    expect(container.querySelector("[data-settings-group='file-share']")).toBeNull();
   });
 
   it("persists language changes from the settings control", async () => {
@@ -1080,28 +1075,50 @@ describe("local settings", () => {
     expect(onChange).toHaveBeenCalledWith("en");
   });
 
-  it("disables edits while a page is stale", () => {
-    renderSettings(baseSnapshot, { interactionBlocked: "stale" });
-    expect(screen.getByRole("button", { name: translated("action.set_node_display_name") })).toBeDisabled();
+  it("disables a language change while one is already pending", () => {
+    renderSettings(baseSnapshot, { languageSettings: { preference: "system", pending: true, failed: false, onChange: vi.fn() } });
+    expect(screen.getByRole("combobox", { name: translated("common.language") })).toBeDisabled();
   });
 });
 
 describe("joined-network controls", () => {
+  it("shows only the chosen network’s peers and distinguishes observed paths from offline or unknown", () => {
+    const snapshot = policySnapshot(false);
+    const peer = snapshot.peers.find(({ network_name }) => network_name === "home")!;
+    snapshot.peers = [
+      { ...peer, peer_id: "home-relay", online: true, p2p_active: false, last_tx_path: "relay" },
+      { ...peer, peer_id: "home-direct", online: true, p2p_active: false, last_tx_path: "direct" },
+      { ...peer, peer_id: "home-unknown", online: true, p2p_active: false, last_tx_path: null },
+      { ...peer, peer_id: "home-offline", online: false, p2p_active: false, last_tx_path: "relay" },
+      { ...peer, network_name: "studio", peer_id: "studio-relay", online: true, last_tx_path: "relay" },
+    ];
+    renderSettings(snapshot, { page: desktopPages(manifest).find((item) => item.id === "topology") });
+    const table = within(screen.getByTestId("network-peer-paths"));
+    expect(table.getByRole("row", {name: /home-relay/})).toHaveTextContent(translated("network.peer.path.relay"));
+    expect(table.getByRole("row", {name: /home-direct/})).toHaveTextContent(translated("network.peer.path.direct"));
+    for (const name of [/home-offline/, /home-unknown/]) {
+      expect(within(table.getByRole("row", { name })).getAllByRole("cell").at(-1)).toHaveTextContent(/^—$/);
+    }
+    expect(table.queryByText("studio-relay")).not.toBeInTheDocument();
+  });
+
   it.each(["member", "owner"] as const)("shows only relevant management actions for a %s", async (role) => {
-    const page = desktopPages(manifest).find((item) => item.id === "network_management")!;
+    const page = desktopPages(manifest).find((item) => item.id === "network_details")!;
     const snapshot = policySnapshot(false);
     snapshot.memberships![0].role = role;
     const onRequestAction = vi.fn();
     const onNavigate = vi.fn();
     const user = userEvent.setup();
-    renderSettings(snapshot, { page, onRequestAction, onNavigate });
-    await user.click(screen.getByRole("button", { name: translated("action.list_network_members") }));
-    expect(onRequestAction).toHaveBeenCalledWith("list_network_members", { network_name: "home", network_id: "net_policy_home" });
+    const networkTabs = [page, desktopPages(manifest).find((item) => item.id === "topology")!];
+    renderSettings(snapshot, { page, networkTabs, onRequestAction, onNavigate });
+    expect(screen.getByRole("heading", { name: "home", level: 1 })).toBeInTheDocument();
     expect(Boolean(screen.queryByRole("button", { name: translated("action.list_invitations") }))).toBe(role === "owner");
-    await user.click(screen.getByRole("button", { name: translated("nav.topology") }));
-    expect(onNavigate).toHaveBeenCalledWith("topology");
-    await user.click(screen.getByRole("button", { name: translated("network.exit.title") }));
-    expect(onNavigate).toHaveBeenCalledWith("routing");
+    if (role === "owner") {
+      await user.click(screen.getByRole("button", { name: translated("action.list_invitations") }));
+      expect(onRequestAction).toHaveBeenCalledWith("list_invitations", { network_id: "net_policy_home" });
+    }
+    await user.click(screen.getByRole("button", { name: translated("network.tab.members") }));
+    expect(onNavigate).toHaveBeenCalledWith("topology", "home");
   });
 
   it("switches to an authorized online Exit without changing the local Exit role", async () => {

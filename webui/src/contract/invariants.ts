@@ -934,13 +934,16 @@ export function executionBlockReason(
     return "node_not_stopped";
   if (
     action.availability === "network_online" &&
-    !snapshot.networks.some((network) => network.status === "online")
+    !snapshot.networks.some((network) => network.status === "online" ||
+      (["stop_networks", "restart_networks"].includes(action.id) &&
+        network.name === selectedNetwork && ["connecting", "degraded"].includes(network.status)))
   ) {
     return "no_online_network";
   }
   if (
     action.availability === "network_selected" &&
-    !snapshot.networks.some((network) => network.name === selectedNetwork)
+    !snapshot.networks.some((network) => network.name === selectedNetwork) &&
+    !(action.id === "leave_network" && snapshot.configuration?.networks.some((network) => network.network_name === selectedNetwork))
   ) {
     return "no_network_selected";
   }

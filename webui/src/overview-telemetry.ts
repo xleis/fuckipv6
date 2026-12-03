@@ -115,7 +115,9 @@ export function measureOverview(
     }
   }
 
-  const history = continuous && elapsed >= 0 && elapsed <= OVERVIEW_MAX_SAMPLE_GAP_MS ? previous.points : [];
+  // A gap in a continuing connection stays visible as a missing point;
+  // never derive a rate across it or connect the strokes on either side.
+  const history = continuous && elapsed >= 0 ? previous.points : [];
   return {
     sample: { at, networks },
     points: [...history.filter((point) => point.at >= at - OVERVIEW_GRAPH_MS), { at, upload, download, ...meshQuality(snapshot.peers, networks) }],

@@ -48,6 +48,31 @@ it("combines real samples in one shared plot and clears measurements when stale"
   expect(graph.querySelectorAll("polyline")).toHaveLength(0);
 });
 
+it("uses a compact readout for measured zero, preserving a nonzero sample until it expires", () => {
+  installTestI18nRuntime();
+  const { rerender } = render(<OverviewMetrics {...props} snapshot={sample(0)} sampledAt={1_000} />);
+  const graph = screen.getByTestId("overview-traffic-graph");
+  expect(graph).toHaveAttribute("data-state", "unmeasured");
+  rerender(<OverviewMetrics {...props} snapshot={sample(0)} sampledAt={2_000} />);
+  expect(graph).toHaveAttribute("data-state", "idle");
+  expect(graph.querySelector("svg")).toBeNull();
+  rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={3_000} />);
+  rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={4_000} />);
+  expect(graph).toHaveAttribute("data-state", "history");
+  const slider = screen.getByRole("slider");
+  expect(slider).toHaveAttribute("aria-valuetext", expect.stringContaining("0 bps"));
+  fireEvent.focus(slider);
+  fireEvent.keyDown(slider, { key: "ArrowLeft" });
+  expect(slider).toHaveAttribute("aria-valuetext", expect.stringContaining("1.6 Mbps"));
+  expect(screen.getByTestId("overview-graph-tooltip")).toHaveTextContent("800 Kbps");
+  fireEvent.keyDown(slider, { key: "Escape" });
+  expect(screen.queryByTestId("overview-graph-tooltip")).not.toBeInTheDocument();
+  rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={63_100} />);
+  expect(graph).toHaveAttribute("data-state", "unmeasured");
+  rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={64_100} />);
+  expect(graph).toHaveAttribute("data-state", "idle");
+});
+
 it("progressively discloses jitter, uptime, and the last disconnect; only names a confirmed exit", () => {
   installTestI18nRuntime();
   const snapshot = { ...sample(0), traffic_exit_name: "Gateway", traffic_session: { state: "migrating" as const } };
@@ -66,4 +91,7 @@ it("progressively discloses jitter, uptime, and the last disconnect; only names 
   expect(exit).toHaveTextContent("Gateway");
   fireEvent.click(exit.querySelector("button")!);
   expect(props.onExitDetails).toHaveBeenCalledOnce();
+  rerender(<OverviewMetrics {...props} snapshot={{ ...snapshot, traffic_session: { state: "protected" } }} sampledAt={null} unavailable />);
+  expect(exit).not.toHaveTextContent("Gateway");
+  expect(details).not.toHaveTextContent("at 50");
 });

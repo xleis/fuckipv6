@@ -60,6 +60,7 @@ import {
 } from "react";
 import type {
   ActivityEntry,
+  ActivitySeverity,
   EffectiveAccessReason,
   EffectivePolicyLayer,
   ExitHealthEvidence,
@@ -182,12 +183,13 @@ type PageContentProps = {
   pageStatus?: ReactNode;
   footer?: ReactNode;
   onSelectNetwork(name: string): void;
-  onNavigate(pageId: string): void;
+  onNavigate(pageId: string, networkName?: string): void;
   onRequestAction(actionId: string, initialValues?: ActionValues): void;
   onRunAction(actionId: string): Promise<void>;
   manifestActions?: NodeUiAction[];
   onSubmitAction?: TopologyActionSubmit;
   overviewSampledAt?: number | null;
+  overviewUnavailable?: boolean;
   topologySignals?: TopologyPresentationSignals;
   activitySignals?: ActivityPresentationSignals;
   onExportRelayAudit?: (
@@ -821,6 +823,10 @@ function overviewIssues(snapshot: NodeSnapshot, locale: Locale): string[] {
     issues.push({ key, text });
   };
 
+  if (snapshot.last_error) {
+    add("last_error", problemTextWithRecovery(snapshot.last_error, locale));
+  }
+
   for (const network of snapshot.lifecycle.failed_networks) {
     add(
       `network:${network}`,
@@ -831,33 +837,23 @@ function overviewIssues(snapshot: NodeSnapshot, locale: Locale): string[] {
     );
   }
 
-  if (snapshot.last_error) {
-    add("last_error", problemTextWithRecovery(snapshot.last_error, locale));
-  }
-
-  for (const network of snapshot.networks) {
-    if (
-      !["connecting", "degraded", "stopping", "failed"].includes(network.status)
-    )
-      continue;
-    add(
-      `network:${network.name}`,
-      tr(locale, "overview.issue.network", {
-        network: network.name,
-        status: label(locale, `status.network.${network.status}`),
-      }),
-    );
-  }
-
-  for (const service of snapshot.embedded_services ?? []) {
-    if (service.status !== "failed") continue;
-    add(
-      `service:${service.network_name}`,
-      tr(locale, "overview.issue.service", {
-        network: service.network_name,
-        status: label(locale, "status.service.failed"),
-      }),
-    );
+  for (const state of ["failed", "degraded"] as const) {
+    for (const network of snapshot.networks) {
+      if (network.status !== state) continue;
+      add(
+        `network:${network.name}`,
+        tr(locale, "overview.issue.network", { network: network.name, status: label(locale, `status.network.${state}`) }),
+      );
+    }
+    if (state === "failed") {
+      for (const service of snapshot.embedded_services ?? []) {
+        if (service.status !== "failed") continue;
+        add(
+          `service:${service.network_name}`,
+          tr(locale, "overview.issue.service", { network: service.network_name, status: label(locale, "status.service.failed") }),
+        );
+      }
+    }
   }
 
   return issues.slice(0, 3).map((issue) => issue.text);
@@ -879,21 +875,23 @@ function recentOverviewActivity(
   id: string;
   title: string;
   detail: string;
-  command?: string;
-  auditId: string;
+  occurredAt: number;
+  severity: ActivitySeverity;
 }> {
   return orderedActivityEntries(snapshot.recent_activity)
+    .filter((entry) => activitySeverity(entry) !== "info" || OVERVIEW_ACTIVITY_ACTIONS.has(entry.action) || entry.action === "node.command")
     .slice(0, 5)
-    .map((entry) => ({
-      id: entry.audit_id,
-      title: activityTitle(entry, locale),
-      detail: tr(locale, "overview.activity.detail", {
-        outcome: label(locale, `activity.outcome.${entry.outcome}`),
-        resource: entry.resource,
-      }),
-      command: entry.details.command,
-      auditId: entry.audit_id,
-    }));
+    .map((entry) => {
+      const resource = sanitizeActivityDetail(entry.resource);
+      const outcome = label(locale, `activity.outcome.${entry.outcome}`);
+      return {
+        id: entry.audit_id,
+        title: (!OVERVIEW_ACTIVITY_ACTIONS.has(entry.action) && entry.details.command && activityCommandLabel(locale, entry.details.command)) || activityTitle(entry, locale),
+        detail: resource ? tr(locale, "overview.activity.detail", { outcome, resource }) : outcome,
+        occurredAt: entry.occurred_at_unix_ms,
+        severity: activitySeverity(entry),
+      };
+    });
 }
 
 /** Internal command identifiers never reach the screen: the user sees the
@@ -1041,12 +1039,12 @@ function Overview({
   snapshot,
   locale,
   overviewSampledAt = null,
-  onSelectNetwork,
+  overviewUnavailable = false,
   onNavigate,
   onRequestAction,
 }: Pick<
   PageContentProps,
-  "snapshot" | "locale" | "overviewSampledAt" | "onSelectNetwork" | "onNavigate" | "onRequestAction"
+  "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "onNavigate" | "onRequestAction"
 >) {
   const status = primaryStatus(snapshot, locale);
   const issues = overviewIssues(snapshot, locale);
@@ -1054,7 +1052,8 @@ function Overview({
   const nodeName = snapshot.identity?.display_name?.trim() || label(locale, "overview.node_name_fallback");
   const paths = observedPaths(snapshot.peers);
   const hasNetworks = snapshot.networks.length > 0;
-  const number = new Intl.NumberFormat(locale);
+  const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const activityTime = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const shortcutButtons = (
     <div className="overview-shortcuts" data-testid={hasNetworks ? "overview-shortcuts" : undefined}>
       {OVERVIEW_SHORTCUTS.map(([id, key, Icon]) => (
@@ -1090,8 +1089,9 @@ function Overview({
       <OverviewMetrics
         snapshot={snapshot}
         sampledAt={overviewSampledAt}
+        unavailable={overviewUnavailable}
         locale={locale}
-        onExitDetails={() => onNavigate("node_runtime")}
+        onExitDetails={() => onNavigate("routing")}
         formatDuration={(seconds) => formatDuration(locale, seconds)}
         formatTimestamp={(ms) => formatTimestamp(locale, ms)}
       />
@@ -1101,8 +1101,16 @@ function Overview({
           <h3>{label(locale, "overview.networks_title")}{hasNetworks ? <span className="overview-network-count">{number.format(snapshot.networks.length)}</span> : null}</h3>
           {hasNetworks ? shortcutButtons : null}
         </div>
+        {hasNetworks ? <div className="overview-network-columns" aria-hidden="true">
+          <span>{label(locale, "overview.columns.network")}</span>
+          <span>{label(locale, "overview.columns.devices")}</span>
+          <span>{label(locale, "overview.columns.paths")}</span>
+          <span>{label(locale, "overview.columns.status")}</span>
+        </div> : null}
         {hasNetworks ? snapshot.networks.map((network) => {
           const deviceCounts = network.devices;
+          const networkId = resolveNetworkMembershipId(snapshot.memberships, network.name);
+          const topologyAvailable = snapshot.topology?.boundaries.some((boundary) => boundary.network_id === networkId || boundary.name === network.name);
           const seen = isMeasuringNetwork(network.status) ? paths.get(network.name) : null;
           const measured = seen ? seen.direct + seen.relay : 0;
           // A positive count is evidence; zero only means none when every local peer has a path observation.
@@ -1115,25 +1123,22 @@ function Overview({
               className="overview-network-row"
               type="button"
               key={network.name}
-              onClick={() => {
-                onSelectNetwork(network.name);
-                onNavigate("networks");
-              }}
+              onClick={() => onNavigate(topologyAvailable ? "topology" : "network_management", network.name)}
             >
               <span className="overview-network-label">
-                <span className="overview-network-icon"><Network size={17} aria-hidden="true" /></span>
-                <strong>{network.name}</strong>
+                <span className="overview-network-icon"><Network size={16} aria-hidden="true" /></span>
+                <strong title={network.name}>{network.name}</strong>
               </span>
               <span className="overview-network-devices" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>
-                <Users size={15} aria-hidden="true" />
-                <span>{tr(locale, "overview.devices.online_total", {
-                  online,
-                  total: deviceCounts ? number.format(deviceCounts.total) : "—",
-                })}</span>
+                <Users size={14} aria-hidden="true" />
+                <span className="sr-only">{label(locale, "overview.columns.devices")}: </span>
+                <span>{online} / {deviceCounts ? number.format(deviceCounts.total) : "—"}</span>
               </span>
               <span className="overview-network-paths" title={label(locale, "overview.paths.scope")}>
-                <span><Link2 size={15} aria-hidden="true" />{tr(locale, "overview.paths.direct", { count: displayPath(seen?.direct) })}</span>
-                <span><RadioTower size={15} aria-hidden="true" />{tr(locale, "overview.paths.relay", { count: displayPath(seen?.relay) })}</span>
+                <span className="sr-only">{label(locale, "overview.columns.paths")}: </span>
+                <span><Link2 size={14} aria-hidden="true" />{displayPath(seen?.direct)}</span>
+                <span className="overview-path-divider" aria-hidden="true">/</span>
+                <span><RadioTower size={14} aria-hidden="true" />{displayPath(seen?.relay)}</span>
               </span>
               <span className={`status-pill overview-network-status ${statusTone(network.status)}`}>
                 {label(locale, `status.network.${network.status}`)}
@@ -1152,17 +1157,17 @@ function Overview({
 
       {activity.length ? (
         <section className="overview-panel overview-activity-card" data-testid="overview-activity">
-          <div className="overview-panel-heading"><h3>{label(locale, "overview.activity_title")}</h3><Activity size={16} aria-hidden="true" /></div>
+          <div className="overview-panel-heading">
+            <h3>{label(locale, "overview.activity_title")}</h3>
+            <button type="button" className="overview-more" onClick={() => onNavigate("activity")}>
+              {label(locale, "overview.activity.view_all")}<ChevronRight size={15} aria-hidden="true" />
+            </button>
+          </div>
           {activity.map((entry) => (
-            <div className="overview-activity-row" key={entry.id} data-activity-action={entry.title} data-audit-id={entry.auditId}>
-              <CircleDot size={14} aria-hidden="true" />
-              <span>
-                <strong>{entry.title}</strong>
-                <small>{sanitizeActivityDetail(entry.detail)}</small>
-                {entry.command && activityCommandLabel(locale, entry.command) ? (
-                  <small className="activity-command">{activityCommandLabel(locale, entry.command)}</small>
-                ) : null}
-              </span>
+            <div className={`overview-activity-row severity-${entry.severity}`} key={entry.id} data-activity-action={entry.title} data-audit-id={entry.id}>
+              <strong><CircleDot size={14} aria-hidden="true" />{entry.title}</strong>
+              <small>{entry.detail}</small>
+              <time dateTime={new Date(entry.occurredAt).toISOString()} title={formatTimestamp(locale, entry.occurredAt)}>{activityTime.format(entry.occurredAt)}</time>
             </div>
           ))}
         </section>
@@ -6068,10 +6073,10 @@ export function PageContent(props: PageContentProps) {
           topology={snapshot.topology ?? null}
           locale={locale}
           presentationSignals={props.topologySignals}
-          preferredNetworkId={resolveNetworkMembershipId(
-            snapshot.memberships,
-            selectedNetwork,
-          )}
+          preferredNetworkId={
+            snapshot.topology?.boundaries.find((boundary) => boundary.name === selectedNetwork)?.network_id ??
+            resolveNetworkMembershipId(snapshot.memberships, selectedNetwork)
+          }
           actions={(props.manifestActions ?? []).filter((action) =>
             TOPOLOGY_ACTION_IDS.has(action.id),
           )}

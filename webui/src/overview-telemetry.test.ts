@@ -67,11 +67,12 @@ describe("overview telemetry", () => {
     ]).get("home")).toEqual({ direct: 1, relay: 1, observed: 3 });
   });
 
-  it("clears unavailable and long-interrupted observations", () => {
+  it("clears stale readings and preserves lacunae without treating long gaps as zero", () => {
     const snapshot = { networks: [network("home", 500, 500)], peers: [] };
     const first = measureOverview(EMPTY_TELEMETRY, snapshot, 1_000);
     expect(measureOverview(first, snapshot, null)).toBe(EMPTY_TELEMETRY);
-    const resumed = measureOverview(first, snapshot, 20_000);
-    expect(resumed.points).toEqual([{ at: 20_000, upload: null, download: null, latency: null, loss: null, variation: null }]);
+    const moving = measureOverview(first, { networks: [network("home", 600, 600)], peers: [] }, 2_000);
+    const resumed = measureOverview(moving, snapshot, 20_000);
+    expect(resumed.points.map(({ at, upload }) => [at, upload])).toEqual([[1_000, null], [2_000, 800], [20_000, null]]);
   });
 });

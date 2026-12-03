@@ -997,9 +997,10 @@ function AppShell({
     permissionDenied: !snapshot.permissions?.permissions.includes("view_state"),
     unsupported: pageUnsupported(snapshot, activePage?.id ?? ""),
   });
+  const overviewConnected = browserOnline && !eventState.stale && !maintenance && !pageSignals.permissionDenied;
+  const overviewUnavailable = !overviewConnected || !!controlFailure;
   const measuringOverview =
-    activePage?.id === "overview" && browserOnline && !eventState.stale &&
-    !maintenance && !pageSignals.permissionDenied &&
+    activePage?.id === "overview" && overviewConnected &&
     snapshot.networks.some((network) => isMeasuringNetwork(network.status));
   useEffect(() => {
     if (!measuringOverview) return;
@@ -1635,7 +1636,8 @@ function AppShell({
                   manifestActions={manifestActions}
                   onSubmitAction={submitAction}
                   onExportRelayAudit={exportRelayAudit}
-                  overviewSampledAt={measuringOverview && !controlFailure ? lastAuthoritativeAt : null}
+                  overviewSampledAt={measuringOverview && !overviewUnavailable ? lastAuthoritativeAt : null}
+                  overviewUnavailable={overviewUnavailable}
                   topologySignals={{
                     refreshing: controlRefreshing,
                     stale: eventState.stale,

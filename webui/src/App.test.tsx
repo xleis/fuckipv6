@@ -1662,9 +1662,7 @@ describe("React WebUI shell", () => {
       expect(loadSnapshot).toHaveBeenCalledTimes(2);
       expect(loadManifest).toHaveBeenCalledTimes(2);
     });
-    expect(
-      await screen.findByText("translated:action.command-77"),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-77"]')).toBeInTheDocument());
 
     act(() =>
       reconnectSocket.emit(
@@ -2576,8 +2574,8 @@ describe("React WebUI shell", () => {
     const home = within(networks)
       .getByText("home")
       .closest(".overview-network-row");
-    expect(home).toHaveTextContent("translated:overview.devices.online_total");
-    expect(home).toHaveTextContent('"total":"—"');
+    expect(home).toHaveTextContent("translated:overview.columns.devices");
+    expect(home?.querySelector(".overview-network-devices")).toHaveTextContent("— / —");
     expect(home).not.toHaveTextContent("translated:choice.routing.bypass_mainland");
     expect(home).not.toHaveTextContent("translated:overview.exit.selected");
     expect(
@@ -2589,6 +2587,16 @@ describe("React WebUI shell", () => {
     expect(
       container.querySelector(".overview-stack canvas"),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens the network selected on the overview rather than returning to the discovery list", async () => {
+    authenticate({ ...populatedSnapshot, topology: null });
+    renderApp();
+    const networks = await screen.findByTestId("overview-networks");
+    const network = populatedSnapshot.networks[1].name;
+    await userEvent.click(within(networks).getByRole("button", { name: new RegExp(network) }));
+    await screen.findByRole("heading", { name: "translated:page.network_management", level: 1 });
+    expect(document.querySelector(".management-network-header select")).toHaveValue(network);
   });
 
   it("keeps diagnostic facts in management and daily metrics on overview", async () => {
@@ -2670,10 +2678,14 @@ describe("React WebUI shell", () => {
 
     const session = await screen.findByTestId("overview-traffic-session");
     expect(session).toHaveTextContent("translated:overview.exit.current");
+    expect(session).toHaveTextContent("translated:overview.exit.blocked");
     expect(session).toHaveTextContent("translated:traffic.session.failure.handshake_interrupted");
     expect(session).not.toHaveTextContent("exit.recovery.handshake_interrupted");
     const user = userEvent.setup();
-    await user.click(within(session).getByRole("button", { name: /translated:overview.connection_details/ }));
+    await user.click(within(session).getByRole("button", { name: /translated:overview.exit.current/ }));
+    await screen.findByRole("heading", { name: "translated:page.routing", level: 1 });
+    await user.click(screen.getByRole("button", { name: "translated:nav.overview" }));
+    await user.click(screen.getByRole("button", { name: "translated:overview.manage_runtime" }));
     const details = await screen.findByTestId("runtime-traffic-session");
     expect(details).toHaveTextContent("translated:traffic.session.validation.none");
     expect(details).toHaveTextContent("translated:traffic.session.event.failure_detected");
@@ -2713,12 +2725,14 @@ describe("React WebUI shell", () => {
     const activity = await screen.findByTestId("overview-activity");
     const rows = activity.querySelectorAll(".overview-activity-row");
     expect(rows).toHaveLength(5);
-    expect(rows[0]).toHaveTextContent("command-6");
-    expect(rows[4]).toHaveTextContent("command-2");
+    expect(rows[0].querySelector("time")).toHaveAttribute("datetime", "1970-01-01T00:00:06.000Z");
+    expect(rows[4].querySelector("time")).toHaveAttribute("datetime", "1970-01-01T00:00:02.000Z");
     expect(rows[0]).toHaveAttribute("data-audit-id", "audit-6");
     expect(rows[0]).toHaveTextContent("translated:overview.activity.detail");
     expect(activity).not.toHaveTextContent("raw-summary");
     expect(activity).not.toHaveTextContent("secret-");
+    await userEvent.click(within(activity).getByRole("button", { name: "translated:overview.activity.view_all" }));
+    await screen.findByTestId("activity-timeline");
   });
 
   it.each(["create_network", "join_network"])(

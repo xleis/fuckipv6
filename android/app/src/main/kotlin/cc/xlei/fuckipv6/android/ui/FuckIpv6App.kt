@@ -1,5 +1,6 @@
 package cc.xlei.fuckipv6.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -127,9 +129,15 @@ fun FuckIpv6App(
 ) {
     val systemLocale = LocalLocale.current.platformLocale
     val initialModule = contracts.navigation.modules.first()
-    var selectedModuleId by rememberSaveable { mutableStateOf(initialModule.id) }
-    var selectedPageId by rememberSaveable { mutableStateOf(initialModule.defaultPageId) }
-    val selectedModule = contracts.navigation.modules.first { it.id == selectedModuleId }
+    var requestedPageId by rememberSaveable { mutableStateOf(initialModule.defaultPageId) }
+    val pageModule = contracts.navigation.modules.find { module ->
+        requestedPageId in module.pageIds || requestedPageId in module.secondaryPageIds
+    }
+    val selectedModule = pageModule ?: initialModule
+    val selectedPageId = if (pageModule != null) requestedPageId else initialModule.defaultPageId
+    BackHandler(enabled = selectedPageId in selectedModule.secondaryPageIds) {
+        requestedPageId = selectedModule.defaultPageId
+    }
     val notOnThisDevice = SurfaceState(SurfaceStatus.NOT_AVAILABLE_ON_DEVICE)
 
     Scaffold(
@@ -164,11 +172,8 @@ fun FuckIpv6App(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("module-${module.id}"),
-                        selected = module.id == selectedModuleId,
-                        onClick = {
-                            selectedModuleId = module.id
-                            selectedPageId = module.defaultPageId
-                        },
+                        selected = module.id == selectedModule.id,
+                        onClick = { requestedPageId = module.defaultPageId },
                         icon = { ModuleIcon(module.id) },
                         label = { Text(label) },
                     )
@@ -181,15 +186,16 @@ fun FuckIpv6App(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (selectedModule.pageIds.size > 1) {
-                PrimaryScrollableTabRow(selectedTabIndex = selectedModule.pageIds.indexOf(selectedPageId)) {
+            val selectedTabIndex = selectedModule.pageIds.indexOf(selectedPageId)
+            if (selectedModule.pageIds.size > 1 && selectedTabIndex >= 0) {
+                PrimaryScrollableTabRow(selectedTabIndex = selectedTabIndex) {
                     selectedModule.pageIds.forEach { pageId ->
                         Tab(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("page-tab-$pageId"),
                             selected = pageId == selectedPageId,
-                            onClick = { selectedPageId = pageId },
+                            onClick = { requestedPageId = pageId },
                             text = {
                                 Text(
                                     contracts.i18n.translate(
@@ -222,6 +228,11 @@ fun FuckIpv6App(
                 onSelectNetwork = onSelectNetwork,
                 peers = peers,
                 activity = activity,
+                onViewActivity = if ("activity" in selectedModule.secondaryPageIds) {
+                    { requestedPageId = "activity" }
+                } else {
+                    null
+                },
                 traffic = traffic,
                 logs = logs,
                 identity = identity,
@@ -329,6 +340,7 @@ fun PageContent(
     onSelectNetwork: ((String) -> Unit)? = null,
     peers: cc.xlei.fuckipv6.android.bridge.PeersSnapshot? = null,
     activity: cc.xlei.fuckipv6.android.bridge.ActivityFeed? = null,
+    onViewActivity: (() -> Unit)? = null,
     traffic: cc.xlei.fuckipv6.android.bridge.TrafficView? = null,
     logs: cc.xlei.fuckipv6.android.bridge.LogsFeed? = null,
     identity: cc.xlei.fuckipv6.android.bridge.IdentityView? = null,
@@ -387,10 +399,11 @@ fun PageContent(
     onRegisterPasskey: (() -> Unit)? = null,
     onClearAuthCache: (() -> Unit)? = null,
 ) {
+    val scrollState = key(pageId) { rememberScrollState() }
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(PaddingValues(horizontal = 20.dp, vertical = 18.dp)),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -575,7 +588,7 @@ fun PageContent(
                 LogsContent(contracts = contracts, locale = locale, feed = logs)
             pageId == "identity" && identity != null ->
                 IdentityContent(contracts = contracts, locale = locale, identity = identity)
-            pageId == "overview" ->
+            pageId == "overview" -> {
                 OverviewContent(
                     contracts = contracts,
                     locale = locale,
@@ -595,6 +608,10 @@ fun PageContent(
                     devicePolicy = devicePolicy,
                     onOpenBatterySettings = onOpenBatterySettings,
                 )
+                onViewActivity?.let { viewAll ->
+                    ActivityContent(contracts = contracts, locale = locale, feed = activity, onViewAll = viewAll)
+                }
+            }
             pageId == "activity" && activity != null ->
                 ActivityContent(contracts = contracts, locale = locale, feed = activity)
             pageId == "traffic" && traffic != null ->

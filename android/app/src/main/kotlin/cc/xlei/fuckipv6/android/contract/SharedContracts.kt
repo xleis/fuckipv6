@@ -1,6 +1,7 @@
 package cc.xlei.fuckipv6.android.contract
 
 import android.content.res.AssetManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
@@ -9,6 +10,7 @@ data class NavigationModule(
     val labelKey: String,
     val defaultPageId: String,
     val pageIds: List<String>,
+    val secondaryPageIds: List<String> = emptyList(),
 )
 
 data class NavigationContract(val schemaVersion: Int, val modules: List<NavigationModule>) {
@@ -34,9 +36,9 @@ data class NavigationContract(val schemaVersion: Int, val modules: List<Navigati
                     }
                     require(moduleIds.add(id)) { "duplicate navigation module: $id" }
                     require(rawPageIds.length() > 0) { "navigation module $id has no pages" }
-                    val pages = buildList {
-                        for (pageIndex in 0 until rawPageIds.length()) {
-                            val pageId = rawPageIds.getString(pageIndex)
+                    fun parsePageIds(array: JSONArray): List<String> = buildList {
+                        for (pageIndex in 0 until array.length()) {
+                            val pageId = array.getString(pageIndex)
                             require(pageId.isNotBlank()) { "navigation module $id has a blank page id" }
                             require(pageIds.add(pageId)) {
                                 "page $pageId belongs to more than one navigation module"
@@ -44,10 +46,16 @@ data class NavigationContract(val schemaVersion: Int, val modules: List<Navigati
                             add(pageId)
                         }
                     }
+                    val pages = parsePageIds(rawPageIds)
+                    val secondaryPages = if (raw.has("secondary_page_ids")) {
+                        parsePageIds(raw.getJSONArray("secondary_page_ids"))
+                    } else {
+                        emptyList()
+                    }
                     require(defaultPageId in pages) {
                         "navigation module $id default page $defaultPageId is not in page_ids"
                     }
-                    add(NavigationModule(id, labelKey, defaultPageId, pages))
+                    add(NavigationModule(id, labelKey, defaultPageId, pages, secondaryPages))
                 }
             }
             require(pageIds.size == 14) { "navigation must contain exactly fourteen pages" }

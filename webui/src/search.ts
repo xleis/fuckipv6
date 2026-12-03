@@ -62,7 +62,7 @@ export function searchNodeSnapshot(
       {
         id: `page:${page.id}`,
         kind: "page",
-        title: t(locale, page.nav_label_key),
+        title: t(locale, module.secondaryPageIds.includes(page.id) ? page.title_key : page.nav_label_key),
         detail: t(locale, module.labelKey),
         pageId: page.id,
       },

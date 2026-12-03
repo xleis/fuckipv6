@@ -847,7 +847,8 @@ describe("React WebUI shell", () => {
 
     await expectModulePages(user, "overview", ["overview"]);
     await expectModulePages(user, "networks", ["networks", "peers"]);
-    await expectModulePages(user, "activity", ["activity", "files", "traffic"]);
+    await expectModulePages(user, "activity", ["files", "traffic"]);
+    expect(screen.getByRole("heading", { name: "translated:page.traffic" })).toBeInTheDocument();
     await expectModulePages(user, "management", ["network_management", "topology", "node_runtime", "routing", "exit_node", "relay", "logs"]);
     await expectModulePages(user, "settings", ["settings", "configuration", "identity"]);
   });
@@ -2736,6 +2737,22 @@ describe("React WebUI shell", () => {
     expect(activity).not.toHaveTextContent("secret-");
     await userEvent.click(within(activity).getByRole("button", { name: "translated:overview.activity.view_all" }));
     await screen.findByTestId("activity-timeline");
+  });
+
+  it("keeps event history reachable from the overview when there have been no events", async () => {
+    authenticate({ ...snapshot, recent_activity: [] });
+    const user = userEvent.setup();
+    renderApp();
+
+    const activity = await screen.findByTestId("overview-activity");
+    expect(activity).toHaveTextContent("translated:overview.activity.empty");
+    await user.click(within(activity).getByRole("button", { name: "translated:overview.activity.view_all" }));
+
+    expect(await screen.findByRole("heading", { name: "translated:page.activity" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "translated:nav.overview" })).toHaveAttribute("aria-current", "page");
+    expect(document.querySelector(".page-switcher")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "translated:nav.overview" }));
+    expect(await screen.findByRole("heading", { name: "translated:page.overview" })).toBeInTheDocument();
   });
 
   it.each(["create_network", "join_network"])(

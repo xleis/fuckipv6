@@ -77,15 +77,11 @@ class SurfaceCatalogTest {
         val navigation = javaClass.classLoader!!
             .getResourceAsStream("ui-navigation.json")!!
             .bufferedReader()
-            .use { JSONObject(it.readText()) }
-        val modules = navigation.getJSONArray("modules")
-        assertTrue("navigation contract has no modules", modules.length() > 0)
-        for (index in 0 until modules.length()) {
-            val module = modules.getJSONObject(index)
-            assertKey(module.getString("label_key"))
-            val pages = module.optJSONArray("page_ids") ?: continue
-            for (pageIndex in 0 until pages.length()) {
-                assertKey("page.${pages.getString(pageIndex)}")
+            .use { NavigationContract.parse(it.readText()) }
+        for (module in navigation.modules) {
+            assertKey(module.labelKey)
+            for (pageId in module.pageIds + module.secondaryPageIds) {
+                assertKey("page.$pageId")
             }
         }
     }

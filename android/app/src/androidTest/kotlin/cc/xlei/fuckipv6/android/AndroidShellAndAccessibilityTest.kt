@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cc.xlei.fuckipv6.android.bridge.ActivityFeed
 import cc.xlei.fuckipv6.android.bridge.NetworkView
 import cc.xlei.fuckipv6.android.bridge.PeersSnapshot
 import cc.xlei.fuckipv6.android.bridge.RoutingSummaryView
@@ -47,6 +49,22 @@ import org.junit.runner.RunWith
 class AndroidShellAndAccessibilityTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun eventHistoryOpensFromOverviewInsteadOfTheActivityTabs() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val contracts = SharedContractLoader.load(context.assets)
+        composeRule.setContent {
+            FuckIpv6Theme { FuckIpv6App(contracts = contracts, activity = ActivityFeed(null, emptyList())) }
+        }
+
+        composeRule.onNodeWithTag("overview-activity-view-all").performScrollTo().performClick()
+        composeRule.onNodeWithTag("activity-feed").assertIsDisplayed()
+        composeRule.onNodeWithTag("module-overview").assertIsSelected()
+        composeRule.onNodeWithTag("module-activity").performClick()
+        composeRule.onNodeWithTag("page-tab-traffic").assertIsSelected()
+        composeRule.onNodeWithTag("page-tab-activity").assertDoesNotExist()
+    }
 
     @Test
     fun allFiveModulesExposeHeadingsTouchTargetsAndW16Workflows() {

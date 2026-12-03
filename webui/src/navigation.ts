@@ -7,6 +7,7 @@ export const NAVIGATION_MODULES = navigation.map((module) => ({
   labelKey: module.label_key,
   defaultPageId: module.default_page_id,
   pageIds: module.page_ids,
+  secondaryPageIds: module.secondary_page_ids ?? [],
 }));
 
 const NETWORK_USE_ACTIONS = new Set([
@@ -57,5 +58,7 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
 }
 
 export function navigationModuleForPage(pageId: string) {
-  return NAVIGATION_MODULES.find((module) => module.pageIds.includes(pageId)) ?? NAVIGATION_MODULES[0];
+  return NAVIGATION_MODULES.find((module) =>
+    module.pageIds.includes(pageId) || module.secondaryPageIds.includes(pageId),
+  ) ?? NAVIGATION_MODULES[0];
 }

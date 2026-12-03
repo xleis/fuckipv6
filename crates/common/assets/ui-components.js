@@ -51,7 +51,8 @@
         id: module.id,
         labelKey: module.label_key,
         pageId: module.default_page_id,
-        pageIds: Object.freeze([...(module.page_ids || [])])
+        pageIds: Object.freeze([...(module.page_ids || [])]),
+        secondaryPageIds: Object.freeze([...(module.secondary_page_ids || [])])
       })
     )
   );

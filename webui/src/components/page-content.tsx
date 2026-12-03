@@ -192,6 +192,7 @@ type PageContentProps = {
   overviewUnavailable?: boolean;
   topologySignals?: TopologyPresentationSignals;
   activitySignals?: ActivityPresentationSignals;
+  canViewActivity?: boolean;
   onExportRelayAudit?: (
     request: RelayAuditExportRequest,
   ) => Promise<RelayAuditExportReceipt>;
@@ -1042,9 +1043,10 @@ function Overview({
   overviewUnavailable = false,
   onNavigate,
   onRequestAction,
+  canViewActivity = false,
 }: Pick<
   PageContentProps,
-  "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "onNavigate" | "onRequestAction"
+  "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "canViewActivity" | "onNavigate" | "onRequestAction"
 >) {
   const status = primaryStatus(snapshot, locale);
   const issues = overviewIssues(snapshot, locale);
@@ -1153,21 +1155,25 @@ function Overview({
         )}
       </section>
 
-      {activity.length ? (
+      {canViewActivity || activity.length ? (
         <section className="overview-activity" data-testid="overview-activity">
           <div className="overview-section-heading">
             <h3>{label(locale, "overview.activity_title")}</h3>
-            <button type="button" className="overview-more" onClick={() => onNavigate("activity")}>
-              {label(locale, "overview.activity.view_all")}<ChevronRight size={15} aria-hidden="true" />
-            </button>
+            {canViewActivity ? (
+              <button type="button" className="overview-more" onClick={() => onNavigate("activity")}>
+                {label(locale, "overview.activity.view_all")}<ChevronRight size={15} aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
-          {activity.map((entry) => (
+          {activity.length ? activity.map((entry) => (
             <div className={`overview-list-row overview-activity-row severity-${entry.severity}`} key={entry.id} data-activity-action={entry.title} data-audit-id={entry.id}>
               <strong className="overview-list-label"><CircleDot size={16} aria-hidden="true" /><span>{entry.title}</span></strong>
               <small>{entry.detail}</small>
               <time dateTime={new Date(entry.occurredAt).toISOString()} title={formatTimestamp(locale, entry.occurredAt)}>{activityTime.format(entry.occurredAt)}</time>
             </div>
-          ))}
+          )) : (
+            <p className="overview-list-row overview-activity-empty">{label(locale, "overview.activity.empty")}</p>
+          )}
         </section>
       ) : null}
     </div>

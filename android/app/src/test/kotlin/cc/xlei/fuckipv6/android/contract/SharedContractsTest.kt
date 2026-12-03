@@ -23,13 +23,16 @@ class SharedContractsTest {
                 "overview" to listOf("overview"),
                 "nodes" to listOf("peers", "node_runtime", "routing", "identity"),
                 "networks" to listOf("networks", "topology", "exit_node", "relay"),
-                "activity" to listOf("traffic", "activity", "logs", "files"),
+                "activity" to listOf("traffic", "logs", "files"),
                 "settings" to listOf("settings"),
             ),
             navigation.modules.associate { it.id to it.pageIds },
         )
-        assertEquals(14, navigation.modules.sumOf { it.pageIds.size })
-        assertEquals(14, navigation.modules.flatMap { it.pageIds }.toSet().size)
+        assertEquals(listOf("activity"), navigation.modules.first { it.id == "overview" }.secondaryPageIds)
+        assertEquals("traffic", navigation.modules.first { it.id == "activity" }.defaultPageId)
+        val destinations = navigation.modules.flatMap { it.pageIds + it.secondaryPageIds }
+        assertEquals(14, destinations.size)
+        assertEquals(14, destinations.toSet().size)
     }
 
     @Test
@@ -67,7 +70,7 @@ class SharedContractsTest {
                 {"id":"b","label_key":"b","default_page_id":"three","page_ids":["three","four"]},
                 {"id":"c","label_key":"c","default_page_id":"five","page_ids":["five"]},
                 {"id":"d","label_key":"d","default_page_id":"six","page_ids":["six"]},
-                {"id":"e","label_key":"e","default_page_id":"seven","page_ids":["seven","eight","nine","ten","eleven","twelve","one"]}
+                {"id":"e","label_key":"e","default_page_id":"seven","page_ids":["seven","eight","nine","ten","eleven","twelve"],"secondary_page_ids":["one"]}
               ]
             }
         """.trimIndent()

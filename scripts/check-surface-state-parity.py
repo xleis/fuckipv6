@@ -58,7 +58,11 @@ def parse_webui_states(path: Path) -> set[str]:
 
 def parse_navigation_pages(path: Path) -> set[str]:
     contract = json.loads(path.read_text(encoding="utf-8"))
-    return {page for module in contract["modules"] for page in module["page_ids"]}
+    return {
+        page
+        for module in contract["modules"]
+        for page in (*module["page_ids"], *module.get("secondary_page_ids", []))
+    }
 
 
 def parse_webui_page_cases(path: Path) -> set[str]:

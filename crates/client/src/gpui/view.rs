@@ -3997,7 +3997,19 @@ impl GpuiShell {
         selector
     }
 
-    fn page_switcher(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn page_switcher(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let module = navigation_module_for_page(&self.selected_page);
+        if let Some(page) = self.page().filter(|page| {
+            module.is_some_and(|module| module.secondary_page_ids.contains(&page.id))
+        }) {
+            return div()
+                .debug_selector(|| "visual-page-context-title".into())
+                .text_size(px(12.0))
+                .font_weight(gpui::FontWeight(600.0))
+                .text_color(rgba(COLOR_TEXT))
+                .child(t(self.locale, &page.title_key).to_string())
+                .into_any_element();
+        }
         let current_label = self
             .page()
             .map(|page| t(self.locale, &page.nav_label_key).to_string())
@@ -4006,7 +4018,7 @@ impl GpuiShell {
             .manifest
             .as_ref()
             .and_then(|manifest| {
-                navigation_module_for_page(&self.selected_page).map(|module| {
+                module.map(|module| {
                     module
                         .page_ids
                         .iter()
@@ -4162,7 +4174,7 @@ impl GpuiShell {
             );
         }
 
-        switcher
+        switcher.into_any_element()
     }
 
     fn topbar_search(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5402,6 +5414,20 @@ impl GpuiShell {
         card.into_any_element()
     }
 
+    fn open_activity_from_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page_switcher_open = false;
+        self.navigate_to_row(
+            &RowNavigation {
+                page_id: "activity".into(),
+                network_name: None,
+                object_id: None,
+                label: t(self.locale, "page.activity").to_string(),
+            },
+            cx,
+        );
+        self.content_focus_handle.focus(window, cx);
+    }
+
     fn overview_content(
         &self,
         overview: &OverviewModel,
@@ -6216,6 +6242,41 @@ impl GpuiShell {
                 })
                 .collect::<Vec<_>>()
         };
+        let activity_heading_action = if self
+            .manifest
+            .as_ref()
+            .is_some_and(|manifest| manifest.pages.iter().any(|page| page.id == "activity"))
+        {
+            button(
+                "overview-activity-view-all".into(),
+                t(self.locale, "overview.activity.view_all").to_string(),
+                ButtonVariant::Ghost,
+                false,
+            )
+            .debug_selector(|| "visual-activity-view-all".into())
+            .flex_shrink_0()
+            .on_click(cx.listener(|shell, event: &gpui::ClickEvent, window, cx| {
+                if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                    shell.open_activity_from_overview(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(
+                cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
+                    if is_unmodified_activation_key(event) {
+                        shell.open_activity_from_overview(window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .into_any_element()
+        } else {
+            lucide_icon(
+                include_bytes!("../../assets/icons/activity.svg"),
+                17.0,
+                COLOR_MUTED,
+            )
+        };
         secondary_column = secondary_column.child(
             surface_card()
                 .id("overview-activity")
@@ -6226,11 +6287,7 @@ impl GpuiShell {
                 .child(
                     card_heading(
                         t(self.locale, "overview.activity_title").to_string(),
-                        lucide_icon(
-                            include_bytes!("../../assets/icons/activity.svg"),
-                            17.0,
-                            COLOR_MUTED,
-                        ),
+                        activity_heading_action,
                     )
                     .debug_selector(|| "visual-activity-heading".into()),
                 )
@@ -25366,6 +25423,39 @@ mod tests {
         assert!(visible
             .debug_bounds("visual-coordinator-governance-frozen")
             .is_none());
+    }
+
+    #[gpui::test]
+    fn overview_opens_event_history_as_a_secondary_page(cx: &mut TestAppContext) {
+        let fixture: ProductVisualFixture = serde_json::from_str(PRODUCT_VISUAL_SNAPSHOT_FIXTURE)
+            .expect("parse shared product visual fixture");
+        let window = open_shell_window(cx, 1440.0, 900.0);
+        window
+            .update(cx, |shell, _, cx| {
+                shell.manifest = Some(crate::node::node_ui_manifest());
+                shell.snapshot = fixture.snapshot;
+                shell.snapshot.recent_activity.clear();
+                shell.selected_page = "overview".into();
+                cx.notify();
+            })
+            .expect("install overview with no recent activity");
+
+        let mut visible = VisualTestContext::from_window(window.into(), cx);
+        visible.run_until_parked();
+        let view_all = visible
+            .debug_bounds("visual-activity-view-all")
+            .expect("event history remains reachable without any events");
+        visible.simulate_click(view_all.center(), Modifiers::default());
+        visible.run_until_parked();
+        assert!(visible.debug_bounds("visual-page-context-title").is_some());
+        assert!(visible
+            .debug_bounds("visual-page-switcher-trigger")
+            .is_none());
+        window
+            .update(cx, |shell, _, _| {
+                assert_eq!(shell.selected_page, "activity")
+            })
+            .expect("open event history");
     }
 
     #[gpui::test]

@@ -1623,7 +1623,15 @@ pub fn search_node_snapshot(
             SearchResult {
                 id: format!("page:{}", page.id),
                 kind: SearchResultKind::Page,
-                title: t(locale, &page.nav_label_key).to_string(),
+                title: t(
+                    locale,
+                    if module.is_some_and(|module| module.secondary_page_ids.contains(&page.id)) {
+                        &page.title_key
+                    } else {
+                        &page.nav_label_key
+                    },
+                )
+                .to_string(),
                 detail: module
                     .map(|module| t(locale, &module.label_key).to_string())
                     .unwrap_or_else(|| t(locale, "common.unknown").to_string()),

@@ -130,6 +130,7 @@ type ModuleDefinition = {
   labelKey: string;
   defaultPageId: string;
   pages: string[];
+  secondaryPageIds: string[];
   icon: typeof Globe2;
 };
 
@@ -147,6 +148,7 @@ const MODULES: ModuleDefinition[] = NAVIGATION_MODULES.map(
     labelKey: module.labelKey,
     defaultPageId: module.defaultPageId,
     pages: module.pageIds,
+    secondaryPageIds: module.secondaryPageIds,
     icon: MODULE_ICONS[module.id] ?? Globe2,
   }),
 );
@@ -1461,12 +1463,16 @@ function AppShell({
               <Menu size={18} />
             </button>
           ) : null}
-          <PageSwitcher
-            locale={locale}
-            pages={subpages}
-            activePageId={activePage?.id}
-            onSelect={navigate}
-          />
+          {activePage && activeModule.secondaryPageIds.includes(activePage.id) ? (
+            <span className="page-context-title">{label(locale, activePage.title_key)}</span>
+          ) : (
+            <PageSwitcher
+              locale={locale}
+              pages={subpages}
+              activePageId={activePage?.id}
+              onSelect={navigate}
+            />
+          )}
           <div className="global-search global-search-topbar">
             <SearchIcon
               className="global-search-icon"
@@ -1590,6 +1596,7 @@ function AppShell({
                   page={activePage}
                   snapshot={snapshot}
                   locale={locale}
+                  canViewActivity={pages.some((page) => page.id === "activity")}
                   selectedNetwork={selectedNetwork}
                   recentDiagnostics={recentDiagnostics}
                   headingActions={

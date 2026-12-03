@@ -4052,19 +4052,15 @@ mod tests {
     }
 
     /// The shared navigation contract and the node manifest must describe the
-    /// same pages: GPUI/WebUI read one, Android reads the other, and a page that
-    /// exists in only one of them is unreachable on that surface.
+    /// same pages, including destinations reached through contextual links.
     #[test]
     fn manifest_pages_match_the_shared_navigation_contract() {
-        let navigation: serde_json::Value =
-            serde_json::from_str(include_str!("../../../common/assets/ui-navigation.json"))
-                .expect("navigation contract must be valid JSON");
-        let mut navigation_pages = std::collections::BTreeSet::new();
-        for module in navigation["modules"].as_array().expect("modules array") {
-            for page in module["page_ids"].as_array().expect("page_ids array") {
-                navigation_pages.insert(page.as_str().expect("page id").to_owned());
-            }
-        }
+        let navigation_pages: std::collections::BTreeSet<String> =
+            fuckipv6_common::ui_layout::navigation_modules()
+                .iter()
+                .flat_map(|module| module.page_ids.iter().chain(&module.secondary_page_ids))
+                .cloned()
+                .collect();
 
         let manifest = node_ui_manifest();
         let manifest_pages: std::collections::BTreeSet<String> =
@@ -4089,8 +4085,7 @@ mod tests {
              navigation-only={only_in_navigation:?}"
         );
 
-        // Every page keeps its own title key, and the manifest page id must be the
-        // one the navigation contract reaches through a module tab.
+        // Every page keeps its own title key and remains reachable.
         for page in &manifest.pages {
             assert_eq!(
                 page.title_key,

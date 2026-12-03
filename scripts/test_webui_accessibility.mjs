@@ -380,14 +380,17 @@ async function main() {
       id: module.id,
       defaultPageId: module.pageId,
       pageIds: module.pageIds,
+      secondaryPageIds: module.secondaryPageIds,
     }))`);
     assert.deepEqual(primaryNavigation.map((module) => module.id), [
       "overview", "nodes", "networks", "activity", "settings",
     ]);
     assert.deepEqual(primaryNavigation.flatMap((module) => module.pageIds), [
       "overview", "peers", "node_runtime", "routing", "identity", "networks",
-      "topology", "exit_node", "relay", "traffic", "activity", "logs", "files", "settings",
+      "topology", "exit_node", "relay", "traffic", "logs", "files", "settings",
     ]);
+    assert.deepEqual(primaryNavigation.find((module) => module.id === "overview").secondaryPageIds, ["activity"]);
+    assert.equal(primaryNavigation.find((module) => module.id === "activity").defaultPageId, "traffic");
 
     assert.match(reactActionPanel, /@radix-ui\/react-dialog/);
     assert.match(reactActionPanel, /<Dialog\.Root/);

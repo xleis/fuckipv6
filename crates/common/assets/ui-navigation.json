@@ -5,7 +5,8 @@
       "id": "overview",
       "label_key": "nav.overview",
       "default_page_id": "overview",
-      "page_ids": ["overview"]
+      "page_ids": ["overview"],
+      "secondary_page_ids": ["activity"]
     },
     {
       "id": "nodes",
@@ -22,8 +23,8 @@
     {
       "id": "activity",
       "label_key": "nav.activity",
-      "default_page_id": "activity",
-      "page_ids": ["traffic", "activity", "logs", "files"]
+      "default_page_id": "traffic",
+      "page_ids": ["traffic", "logs", "files"]
     },
     {
       "id": "settings",

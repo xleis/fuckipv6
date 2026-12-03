@@ -152,7 +152,11 @@ pub struct NavigationModule {
     pub id: String,
     pub label_key: String,
     pub default_page_id: String,
+    /// Pages shown in the module's persistent page picker.
     pub page_ids: Vec<String>,
+    /// Destinations reached through contextual links rather than the page picker.
+    #[serde(default)]
+    pub secondary_page_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -201,7 +205,7 @@ static NAVIGATION_CONTRACT: LazyLock<NavigationContract> = LazyLock::new(|| {
             module.id,
             module.default_page_id
         );
-        for page_id in &module.page_ids {
+        for page_id in module.page_ids.iter().chain(&module.secondary_page_ids) {
             assert!(
                 page_ids.insert(page_id.as_str()),
                 "page {page_id} belongs to more than one primary module"
@@ -228,9 +232,13 @@ pub fn navigation_modules() -> &'static [NavigationModule] {
 
 /// Find the primary module owning a manifest page.
 pub fn navigation_module_for_page(page_id: &str) -> Option<&'static NavigationModule> {
-    navigation_modules()
-        .iter()
-        .find(|module| module.page_ids.iter().any(|candidate| candidate == page_id))
+    navigation_modules().iter().find(|module| {
+        module
+            .page_ids
+            .iter()
+            .chain(&module.secondary_page_ids)
+            .any(|candidate| candidate == page_id)
+    })
 }
 
 /// Find one primary module by stable module id.
@@ -337,7 +345,6 @@ mod tests {
                 "exit_node",
                 "relay",
                 "traffic",
-                "activity",
                 "logs",
                 "files",
                 "settings",
@@ -345,9 +352,17 @@ mod tests {
         );
         let unique = modules
             .iter()
-            .flat_map(|module| module.page_ids.iter())
+            .flat_map(|module| module.page_ids.iter().chain(&module.secondary_page_ids))
             .collect::<HashSet<_>>();
         assert_eq!(unique.len(), 14);
+        assert_eq!(
+            navigation_module("activity").unwrap().default_page_id,
+            "traffic"
+        );
+        assert_eq!(
+            navigation_module("overview").unwrap().secondary_page_ids,
+            ["activity"]
+        );
     }
 
     #[test]
@@ -358,7 +373,7 @@ mod tests {
                 navigation_module_for_page(&module.default_page_id).map(|found| found.id.as_str()),
                 Some(module.id.as_str())
             );
-            for page_id in &module.page_ids {
+            for page_id in module.page_ids.iter().chain(&module.secondary_page_ids) {
                 assert_eq!(
                     navigation_module_for_page(page_id).map(|found| found.id.as_str()),
                     Some(module.id.as_str())

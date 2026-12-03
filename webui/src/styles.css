@@ -8754,6 +8754,14 @@ button:disabled {
   display: none;
 }
 
+.page-context-title {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .page-switcher-trigger:hover {
   border-color: var(--border-strong);
   color: var(--text);
@@ -11322,6 +11330,7 @@ th {
 .overview-stack .overview-network-status { justify-self: start; padding: 0; background: transparent; white-space: nowrap; font-size: 12px; }
 .overview-network-arrow { width: var(--overview-list-icon); }
 .overview-onboarding .overview-list-label { grid-column: 1 / -1; color: var(--text-secondary); }
+.overview-activity-empty { display: flex; color: var(--text-secondary); font-size: 12px; }
 .overview-activity-row > small { grid-column: 2 / 4; }
 .overview-activity-row > time { grid-column: 4 / -1; text-align: end; font-variant-numeric: tabular-nums; }
 .overview-activity-row.severity-warning .overview-list-label > svg { color: var(--warning); }

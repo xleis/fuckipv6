@@ -3,10 +3,12 @@ package cc.xlei.fuckipv6.android.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -30,21 +32,28 @@ fun ActivityContent(
     contracts: SharedContracts,
     locale: Locale,
     feed: ActivityFeed?,
+    onViewAll: (() -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("activity-feed"),
+            .testTag(if (onViewAll == null) "activity-feed" else "overview-activity"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                modifier = Modifier.semantics { heading() },
-                text = contracts.i18n.translate(locale, "nav.activity"),
-                style = MaterialTheme.typography.titleMedium,
-            )
+            if (onViewAll != null) {
+                Text(
+                    modifier = Modifier.semantics { heading() },
+                    text = contracts.i18n.translate(locale, "overview.activity_title"),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("overview-activity-view-all"),
+                    onClick = onViewAll,
+                ) { Text(contracts.i18n.translate(locale, "overview.activity.view_all")) }
+            }
             when {
                 feed == null -> Text(
                     modifier = Modifier.testTag("activity-unobserved"),
@@ -58,7 +67,7 @@ fun ActivityContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                else -> feed.entries.forEach { entry ->
+                else -> (if (onViewAll == null) feed.entries else feed.entries.take(3)).forEach { entry ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -13,12 +13,15 @@ describe("desktop navigation", () => {
     expect(navigationModuleForPage("identity").id).toBe("settings");
     expect(navigationModuleForPage("routing").id).toBe("management");
     expect(navigationModuleForPage("network_management").id).toBe("management");
+    expect(navigationModuleForPage("activity").id).toBe("overview");
+    expect(NAVIGATION_MODULES.find((module) => module.id === "activity")?.defaultPageId).toBe("traffic");
+    expect(NAVIGATION_MODULES.flatMap((module) => module.pageIds)).not.toContain("activity");
     expect(navigationModuleForPage("missing").id).toBe("overview");
   });
 
   it("keeps every backend action in one reachable view", () => {
     const pages = desktopPages(manifest);
-    const navigationIds = NAVIGATION_MODULES.flatMap((module) => module.pageIds);
+    const navigationIds = NAVIGATION_MODULES.flatMap((module) => [...module.pageIds, ...module.secondaryPageIds]);
     expect(new Set(navigationIds).size).toBe(pages.length);
     expect([...navigationIds].sort()).toEqual(pages.map((page) => page.id).sort());
     const actions = pages.flatMap((page) => page.actions.map((action) => action.id));

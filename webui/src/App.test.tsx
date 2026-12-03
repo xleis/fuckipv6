@@ -2565,7 +2565,7 @@ describe("React WebUI shell", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows compact network paths without generic metric cards or live charts", async () => {
+  it("shows compact network summaries without low-level routing configuration", async () => {
     if (!window.FuckIPV6I18n) throw new Error("i18n runtime is missing");
     window.FuckIPV6I18n.tr = (_locale, key, params) =>
       `translated:${key}:${JSON.stringify(params ?? {})}`;
@@ -2577,11 +2577,8 @@ describe("React WebUI shell", () => {
       .getByText("home")
       .closest(".overview-network-row");
     expect(home).toHaveTextContent("translated:overview.network.peers");
-    expect(home).toHaveTextContent("translated:overview.network.path");
-    expect(home).toHaveTextContent(
-      '"routing":"translated:choice.routing.bypass_mainland"',
-    );
-    expect(home).toHaveTextContent('"exit":"translated:overview.exit.selected');
+    expect(home).not.toHaveTextContent("translated:choice.routing.bypass_mainland");
+    expect(home).not.toHaveTextContent("translated:overview.exit.selected");
     expect(
       container.querySelector(".overview-stack .metric-card"),
     ).not.toBeInTheDocument();
@@ -2599,14 +2596,13 @@ describe("React WebUI shell", () => {
 
     const metrics = await screen.findByTestId("overview-metrics");
     expect(metrics).not.toHaveTextContent("v4242");
-    expect(metrics.querySelectorAll("dd")).toHaveLength(2);
-    expect(metrics.querySelectorAll("dd")[1]).toHaveTextContent(
-      String(populatedSnapshot.networks.reduce((sum, network) => sum + network.peer_count, 0)),
-    );
+    expect(metrics.querySelectorAll("dd")).toHaveLength(3);
+    for (const metric of ["download", "upload", "latency"]) {
+      expect(metrics).toHaveTextContent(`translated:overview.metric.${metric}`);
+    }
     expect(screen.queryByTestId("overview-environment")).not.toBeInTheDocument();
     expect(screen.queryByTitle("node-visual-01")).not.toBeInTheDocument();
-    expect(screen.getByTestId("overview-shortcuts").previousElementSibling)
-      .toHaveAttribute("data-testid", "overview-networks");
+    expect(screen.getByTestId("overview-networks")).toContainElement(screen.getByTestId("overview-shortcuts"));
     expect(screen.queryByTestId("overview-onboarding")).not.toBeInTheDocument();
   });
 
@@ -2619,7 +2615,7 @@ describe("React WebUI shell", () => {
     expect(screen.queryByTestId("overview-shortcuts")).not.toBeInTheDocument();
     expect(screen.queryByTestId("overview-environment")).not.toBeInTheDocument();
     expect(screen.getByTestId("overview-networks")).toHaveTextContent(
-      "translated:common.no_running_networks",
+      "translated:overview.onboarding.title",
     );
   });
 

@@ -1102,6 +1102,14 @@
       "overview.row.runtime_status": "运行状态",
       "overview.row.networks": "网络",
       "overview.metric.peers": "对等节点",
+      "overview.metric.title": "实时网络指标",
+      "overview.metric.download": "下载速度",
+      "overview.metric.download.scope": "已连接网络的下载速度",
+      "overview.metric.upload": "上传速度",
+      "overview.metric.upload.scope": "已连接网络的上传速度",
+      "overview.metric.latency": "网络延迟",
+      "overview.metric.latency.scope": "在线设备延迟的中位数",
+      "overview.metric.unmeasured": "暂无测量值",
       "overview.environment": "运行环境",
       "overview.onboarding.title": "还没有网络",
       "overview.onboarding.body": "创建你自己的网络，或从发现索引加入一个已有网络。加入后，这里会显示连接状态、流量保护与最近活动。",
@@ -3510,6 +3518,7 @@
       "android.topology.tab_nodes": "节点",
       "android.topology.tab_links": "连接",
       "overview.connection_details": "连接详情",
+      "overview.network.one_device": "1 台设备",
       "overview.network.peers": "{peers} 台设备"
     },
     "en": {
@@ -4612,6 +4621,14 @@
       "overview.row.runtime_status": "Runtime status",
       "overview.row.networks": "Networks",
       "overview.metric.peers": "Peers",
+      "overview.metric.title": "Live network metrics",
+      "overview.metric.download": "Download",
+      "overview.metric.download.scope": "Download rate across connected networks",
+      "overview.metric.upload": "Upload",
+      "overview.metric.upload.scope": "Upload rate across connected networks",
+      "overview.metric.latency": "Latency",
+      "overview.metric.latency.scope": "Median latency to online devices",
+      "overview.metric.unmeasured": "Not measured",
       "overview.environment": "Runtime environment",
       "overview.onboarding.title": "No networks yet",
       "overview.onboarding.body": "Create your own network, or join one from the discovery index. Connection state, traffic protection, and recent activity appear here once you join.",
@@ -7020,6 +7037,7 @@
       "android.topology.tab_nodes": "Nodes",
       "android.topology.tab_links": "Links",
       "overview.connection_details": "Connection details",
+      "overview.network.one_device": "1 device",
       "overview.network.peers": "{peers} devices"
     }
   }

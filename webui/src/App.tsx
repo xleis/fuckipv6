@@ -72,6 +72,7 @@ import {
   type RelayAuditExportRequest,
 } from "./api/owner-audit";
 import { createCoalescedTask } from "./coalesced-task";
+import { isMeasuringNetwork, OVERVIEW_IDLE_REFRESH_MS } from "./overview-telemetry";
 import {
   NAVIGATION_MODULES,
   navigationModuleForPage,
@@ -996,6 +997,28 @@ function AppShell({
     permissionDenied: !snapshot.permissions?.permissions.includes("view_state"),
     unsupported: pageUnsupported(snapshot, activePage?.id ?? ""),
   });
+  const measuringOverview =
+    activePage?.id === "overview" && browserOnline && !eventState.stale &&
+    !maintenance && !pageSignals.permissionDenied &&
+    snapshot.networks.some((network) => isMeasuringNetwork(network.status));
+  useEffect(() => {
+    if (!measuringOverview) return;
+    // Runtime events already deliver new counters when traffic changes. A
+    // quiet network may emit no events; revalidate only during those gaps so
+    // the rate settles at zero instead of retaining a previous burst.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const query = queryClient.getQueryState(SNAPSHOT_QUERY_KEY);
+      const settledAt = Math.max(query?.dataUpdatedAt ?? 0, query?.errorUpdatedAt ?? 0);
+      if (Date.now() - settledAt >= OVERVIEW_IDLE_REFRESH_MS) {
+        void queryClient.refetchQueries(
+          { queryKey: SNAPSHOT_QUERY_KEY, type: "active" },
+          { cancelRefetch: false },
+        );
+      }
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [measuringOverview, queryClient]);
   const pageState = primaryPageState(pageSignals);
   const interactionBlocked = interactionBlockReason(pageSignals);
   const syncMode = eventState.stale
@@ -1612,6 +1635,7 @@ function AppShell({
                   manifestActions={manifestActions}
                   onSubmitAction={submitAction}
                   onExportRelayAudit={exportRelayAudit}
+                  overviewSampledAt={measuringOverview && !controlFailure ? lastAuthoritativeAt : null}
                   topologySignals={{
                     refreshing: controlRefreshing,
                     stale: eventState.stale,

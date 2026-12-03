@@ -78,6 +78,27 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
   });
 }
 
+async function verifyDesktopOverview(page, record) {
+  await record("overview-instrument-shares-heading-readout-and-footer-baselines", async () => {
+    const overview = page.locator(".overview-stack");
+    await overview.waitFor();
+    const layout = await overview.evaluate(async (stack) => {
+      await stack.ownerDocument.fonts.ready;
+      const bounds = (selector) => stack.querySelector(selector).getBoundingClientRect();
+      const aligned = (one, two, edge) => Math.abs(bounds(one)[edge] - bounds(two)[edge]) <= 1;
+      return {
+        headings: aligned(".overview-bandwidth h3", ".overview-quality h3", "top"),
+        readouts: aligned(".overview-series-legend dd", ".overview-quality-readings dd", "top"),
+        footerStart: aligned(".overview-volume", ".overview-exit", "top"),
+        footerEnd: aligned(".overview-volume", ".overview-exit", "bottom"),
+        cardLeft: aligned(".overview-dashboard", ".overview-networks-card", "left"),
+        cardRight: aligned(".overview-dashboard", ".overview-networks-card", "right"),
+      };
+    });
+    for (const [region, aligned] of Object.entries(layout)) assert.ok(aligned, `${region} is not aligned`);
+  });
+}
+
 async function verifyCompactOverview(page, messages, record) {
   for (const width of [320, 390]) {
     await record(`overview-${width}px-fits-and-keeps-shortcuts`, async () => {
@@ -89,8 +110,10 @@ async function verifyCompactOverview(page, messages, record) {
       for (const key of ["action.create_network", "shortcut.discover_networks", "action.join_network"]) {
         await shortcuts.getByRole("button", { name: messages[key], exact: true }).waitFor();
       }
+      const graph = overview.getByTestId("overview-traffic-graph");
+      assert.ok((await graph.locator("svg").boundingBox())?.height >= 120, "traffic graph collapsed");
       const overflow = await overview.evaluate((stack) => {
-        const elements = [stack, ...stack.querySelectorAll(".overview-dashboard, .overview-panel, .overview-shortcut, .overview-network-row")];
+        const elements = [stack, ...stack.querySelectorAll(".overview-panel, .overview-bandwidth, .overview-quality, .overview-shortcut, .overview-network-row")];
         return elements.filter((element) => element.scrollWidth > element.clientWidth + 1)
           .map((element) => element.className);
       });
@@ -206,6 +229,7 @@ async function main() {
     await verifyShell(page, server, manifest, modules, messages.en, record);
     await verifyPreferences(page, messages.en, record);
     await page.locator('[data-ui-region="sidebar"]').getByRole("button", { name: messages.en["nav.overview"], exact: true }).click();
+    await verifyDesktopOverview(page, record);
     await verifyCompactOverview(page, messages.en, record);
   } catch (error) {
     failures.push(`harness: ${error.message}`);

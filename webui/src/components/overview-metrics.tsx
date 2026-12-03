@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Globe2, Signal } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type HTMLAttributes, useId, useMemo, useState } from "react";
 import type { NodeSnapshot, TrafficProtectionState } from "../../../contracts/typescript/node-contract-v1";
 import { i18n, label, trafficProtectionStatus } from "../contract/invariants";
 import {
@@ -37,15 +37,16 @@ function volume(value: number | undefined, number: Intl.NumberFormat) {
   return reading(value === undefined ? null : value / 1000 ** scale, VOLUME_UNITS[scale], number);
 }
 
-function TrafficGraph({ points, peak, number, locale }: {
-  points: TelemetryPoint[]; peak: number; number: Intl.NumberFormat; locale: Locale;
+function TrafficGraph({ points, peak, measured, number, locale }: {
+  points: TelemetryPoint[]; peak: number; measured: boolean; number: Intl.NumberFormat; locale: Locale;
 }) {
   const [selectedAt, setSelectedAt] = useState<number | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [focused, setFocused] = useState(false);
-  const lastAt = points.at(-1)!.at;
-  const quarter = Math.max(peak, 1) / 4;
-  const magnitude = 10 ** Math.floor(Math.log10(quarter));
+  const gradientId = useId();
+  const lastAt = points.at(-1)?.at ?? 0;
+  const quarter = peak / 4;
+  const magnitude = peak > 0 ? 10 ** Math.floor(Math.log10(quarter)) : 0;
   const top = ([1, 2, 2.5, 5, 10].find((step) => step * magnitude >= quarter) ?? 10) * magnitude * 4;
   const scale = unitFor(top, SPEED_UNITS);
   const axisNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }), [locale]);
@@ -54,12 +55,12 @@ function TrafficGraph({ points, peak, number, locale }: {
   const foundIndex = points.findIndex((point) => point.at === selectedAt);
   const index = foundIndex < 0 ? points.length - 1 : foundIndex;
   const selected = points[index];
-  const cursor = xAt(selected.at);
+  const cursor = selected ? xAt(selected.at) : 0;
   const currentReadings = DIRECTIONS.map(([direction, Icon]) => {
-    const { value, unit } = rate(selected[direction], number);
+    const { value, unit } = rate(selected?.[direction] ?? null, number);
     return { direction, Icon, name: label(locale, `overview.metric.${direction}`), reading: unit ? `${value} ${unit}` : value };
   });
-  const time = clock.format(selected.at);
+  const time = selected ? clock.format(selected.at) : "";
   const inspectAt = (clientX: number, plot: HTMLElement) => {
     const rect = plot.getBoundingClientRect();
     if (!rect.width) return;
@@ -68,41 +69,54 @@ function TrafficGraph({ points, peak, number, locale }: {
     setSelectedAt(nearest.at);
     setInspecting(true);
   };
+  const interaction: HTMLAttributes<HTMLDivElement> = measured ? {
+    role: "slider",
+    "aria-label": label(locale, "overview.graph.inspect"),
+    "aria-valuemin": 1,
+    "aria-valuemax": points.length,
+    "aria-valuenow": index + 1,
+    "aria-valuetext": [time, ...currentReadings.map((item) => `${item.name}: ${item.reading}`)].join("; "),
+    tabIndex: 0,
+    onFocus: () => { setFocused(true); setInspecting(true); },
+    onBlur: () => { setFocused(false); setInspecting(false); setSelectedAt(null); },
+    onPointerMove: (event) => {
+      if (event.pointerType !== "touch") inspectAt(event.clientX, event.currentTarget);
+    },
+    onClick: (event) => { if (event.detail > 0) inspectAt(event.clientX, event.currentTarget); },
+    onPointerLeave: (event) => {
+      if (!focused && event.pointerType !== "touch") { setInspecting(false); setSelectedAt(null); }
+    },
+    onKeyDown: (event) => {
+      if (event.key === "Escape") { setInspecting(false); setSelectedAt(null); return; }
+      const next = {
+        ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1,
+        Home: 0, End: points.length - 1,
+      }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      setSelectedAt(points[Math.max(0, Math.min(next, points.length - 1))].at);
+      setInspecting(true);
+    },
+  } : {};
+  const showInspection = measured && inspecting && selected;
   return (
     <div className="overview-graph">
       <div className="overview-graph-scale" aria-hidden="true">
-        {GRAPH_TICKS.map((tick) => <span key={tick}>{axisNumber.format(tick * top / 1000 ** scale)}</span>)}
+        {peak > 0
+          ? GRAPH_TICKS.map((tick) => <span key={tick}>{axisNumber.format(tick * top / 1000 ** scale)}</span>)
+          : measured ? <span className="overview-graph-zero">{reading(0, "bps", axisNumber)}</span> : null}
       </div>
-      <div
-        className="overview-graph-plot"
-        role="slider"
-        aria-label={label(locale, "overview.graph.inspect")}
-        aria-valuemin={1}
-        aria-valuemax={points.length}
-        aria-valuenow={index + 1}
-        aria-valuetext={[time, ...currentReadings.map((item) => `${item.name}: ${item.reading}`)].join("; ")}
-        tabIndex={0}
-        onFocus={() => { setFocused(true); setInspecting(true); }}
-        onBlur={() => { setFocused(false); setInspecting(false); setSelectedAt(null); }}
-        onPointerMove={(event) => {
-          if (event.pointerType !== "touch") inspectAt(event.clientX, event.currentTarget);
-        }}
-        onClick={(event) => { if (event.detail > 0) inspectAt(event.clientX, event.currentTarget); }}
-        onPointerLeave={(event) => { if (!focused && event.pointerType !== "touch") { setInspecting(false); setSelectedAt(null); } }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") { setInspecting(false); setSelectedAt(null); return; }
-          const next = {
-            ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1,
-            Home: 0, End: points.length - 1,
-          }[event.key];
-          if (next === undefined) return;
-          event.preventDefault();
-          setSelectedAt(points[Math.max(0, Math.min(next, points.length - 1))].at);
-          setInspecting(true);
-        }}
-      >
+      <div className="overview-graph-plot" {...interaction}>
         <svg className="overview-graph-series" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true">
-          {GRAPH_TICKS.map((tick) => <line key={tick} className="overview-graph-guide" x1="0" x2="600" y1={(1 - tick) * 160} y2={(1 - tick) * 160} vectorEffect="non-scaling-stroke" />)}
+          <defs>
+            {DIRECTIONS.map(([direction]) => (
+              <linearGradient className={`overview-series-${direction}`} id={`${gradientId}-${direction}`} key={direction} x2="0" y2="1">
+                <stop stopColor="currentColor" stopOpacity=".17" />
+                <stop offset="1" stopColor="currentColor" stopOpacity=".02" />
+              </linearGradient>
+            ))}
+          </defs>
+          {GRAPH_TICKS.map((tick) => <line key={tick} className={tick ? "overview-graph-guide" : "overview-graph-baseline"} x1="0" x2="600" y1={(1 - tick) * 160} y2={(1 - tick) * 160} vectorEffect="non-scaling-stroke" />)}
           {TIME_TICKS.slice(1, -1).map((tick) => <line key={tick} className="overview-graph-guide" x1={(60 - tick) * 10} x2={(60 - tick) * 10} y1="0" y2="160" vectorEffect="non-scaling-stroke" />)}
           {DIRECTIONS.map(([direction]) => {
             const segments: { x: number; y: number }[][] = [];
@@ -111,28 +125,33 @@ function TrafficGraph({ points, peak, number, locale }: {
               const value = point[direction];
               if (value === null) { segment = null; continue; }
               if (!segment) { segment = []; segments.push(segment); }
-              segment.push({ x: xAt(point.at) * 6, y: (1 - value / top) * 160 });
+              segment.push({ x: xAt(point.at) * 6, y: top > 0 ? (1 - value / top) * 160 : 160 });
             }
             return (
               <g className={`overview-series-${direction}`} key={direction}>
                 {segments.map((line, i) => {
                   const coordinates = line.map(({ x, y }) => `${x},${y}`).join(" ");
                   if (line.length === 1) return <circle key={i} cx={line[0].x} cy={line[0].y} r="3" fill="currentColor" />;
-                  return <polyline key={i} points={coordinates} vectorEffect="non-scaling-stroke" />;
+                  return (
+                    <g key={i}>
+                      {line.some(({ y }) => y < 160) ? <polygon points={`${line[0].x},160 ${coordinates} ${line[line.length - 1].x},160`} fill={`url(#${gradientId}-${direction})`} /> : null}
+                      <polyline points={coordinates} vectorEffect="non-scaling-stroke" />
+                    </g>
+                  );
                 })}
               </g>
             );
           })}
-          {inspecting ? <line className="overview-graph-cursor" x1={cursor * 6} x2={cursor * 6} y1="0" y2="160" vectorEffect="non-scaling-stroke" /> : null}
+          {showInspection ? <line className="overview-graph-cursor" x1={cursor * 6} x2={cursor * 6} y1="0" y2="160" vectorEffect="non-scaling-stroke" /> : null}
         </svg>
-        {inspecting ? (
+        {showInspection ? (
           <div className="overview-graph-tooltip" style={{ insetInlineStart: `clamp(0px, calc(${cursor}% - 70px), calc(100% - 140px))` }} data-testid="overview-graph-tooltip" aria-hidden="true">
             <time dateTime={new Date(selected.at).toISOString()}>{time}</time>
             {currentReadings.map(({ direction, Icon, reading }) => <span key={direction} className={`overview-series-${direction}`}><Icon size={12} />{reading}</span>)}
           </div>
         ) : null}
       </div>
-      <span className="overview-graph-unit" aria-hidden="true">{SPEED_UNITS[scale]}</span>
+      <span className="overview-graph-unit" aria-hidden="true">{peak > 0 ? SPEED_UNITS[scale] : null}</span>
       <div className="overview-graph-time" aria-hidden="true">
         {TIME_TICKS.map((offset) => <span key={offset}>{offset ? `−${offset} s` : label(locale, "overview.graph.now")}</span>)}
       </div>
@@ -168,11 +187,12 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
   const exitDetail = snapshot.traffic_session?.failure === "exit_unavailable"
     ? label(locale, "overview.exit.unavailable") : exitStatus.detail;
   const unknown = label(locale, "overview.metric.unmeasured");
-  const graphState = peak > 0 ? "history" : latest?.download === 0 && latest?.upload === 0 ? "idle" : "unmeasured";
+  const measured = points.some((point) => point.download !== null || point.upload !== null);
+  const graphState = peak > 0 ? "history" : measured ? "idle" : "unmeasured";
 
   return (
-    <div className="overview-dashboard" data-testid="overview-metrics">
-      <section className="overview-panel overview-bandwidth" aria-labelledby="overview-bandwidth-heading">
+    <div className="overview-panel overview-dashboard" data-testid="overview-metrics">
+      <section className="overview-bandwidth" aria-labelledby="overview-bandwidth-heading">
         <div className="overview-panel-heading">
           <h3 id="overview-bandwidth-heading">{label(locale, "overview.graph.title")}</h3>
           <span className="overview-window">{label(locale, "overview.graph.window")}</span>
@@ -183,13 +203,13 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
             return (
               <div className={`overview-series-${direction}`} key={direction}>
                 <dt><Icon size={15} aria-hidden="true" />{label(locale, `overview.metric.${direction}`)}</dt>
-                <dd title={display.unit ? undefined : unknown}>{display.value}{display.unit ? <small>{display.unit}</small> : null}</dd>
+                <dd title={display.unit ? undefined : unknown}>{display.value}{display.unit ? <small> {display.unit}</small> : null}</dd>
               </div>
             );
           })}
         </dl>
-        <div data-testid="overview-traffic-graph" data-state={graphState}>
-          {peak > 0 ? <TrafficGraph points={points} peak={peak} number={number} locale={locale} /> : null}
+        <div className="overview-plot-area" data-testid="overview-traffic-graph" data-state={graphState}>
+          <TrafficGraph points={points} peak={peak} measured={measured} number={number} locale={locale} />
         </div>
         <div className="overview-volume">
           <span>{label(locale, "overview.metric.session_total")}</span>
@@ -207,8 +227,29 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
           </div>
         </div>
       </section>
-      <div className="overview-side">
-        <section className="overview-panel overview-exit" data-testid="overview-traffic-session" aria-labelledby="overview-exit-heading">
+      <section className="overview-quality" aria-labelledby="overview-quality-heading">
+        <div className="overview-panel-heading">
+          <h3 id="overview-quality-heading">{label(locale, "overview.quality.title")}</h3><Signal size={16} aria-hidden="true" />
+        </div>
+        <dl className="overview-quality-readings">
+          <div>
+            <dt title={label(locale, "overview.metric.latency.scope")}>{label(locale, "overview.metric.latency")}</dt>
+            <dd title={latest?.latency == null ? unknown : undefined}>{latest?.latency == null ? "—" : <>{number.format(latest.latency)}<small> ms</small></>}</dd>
+          </div>
+          <div>
+            <dt title={label(locale, "overview.metric.loss.scope")}>{label(locale, "overview.metric.loss")}</dt>
+            <dd title={latest?.loss == null ? unknown : undefined}>{latest?.loss == null ? "—" : <>{number.format(latest.loss)}<small>%</small></>}</dd>
+          </div>
+        </dl>
+        <details className="overview-quality-details">
+          <summary>{label(locale, "overview.quality.details")}<ChevronDown size={15} aria-hidden="true" /></summary>
+          <dl data-testid="overview-quality-details">
+            <div><dt title={label(locale, "overview.metric.variation.scope")}>{label(locale, "overview.metric.variation")}</dt><dd>{reading(latest?.variation ?? null, "ms", number)}</dd></div>
+            <div><dt>{label(locale, duration.length <= 1 ? "overview.metric.uptime" : "overview.metric.longest_uptime")}</dt><dd>{uptime >= 0 && sampledAt !== null ? formatDuration(uptime) : "—"}</dd></div>
+            <div><dt>{label(locale, "overview.metric.last_disconnected")}</dt><dd>{disconnected && !unavailable ? formatTimestamp(disconnected) : "—"}</dd></div>
+          </dl>
+        </details>
+        <div className="overview-exit" data-testid="overview-traffic-session">
           <button type="button" className="overview-exit-link" onClick={onExitDetails}>
             <span className={`overview-exit-icon ${unavailable ? "neutral" : exitStatus.tone}`}><Globe2 size={20} aria-hidden="true" /></span>
             <span className="overview-exit-copy">
@@ -218,31 +259,8 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
             </span>
             <ChevronRight size={17} aria-hidden="true" className="overview-exit-arrow" />
           </button>
-        </section>
-        <section className="overview-panel overview-quality" aria-labelledby="overview-quality-heading">
-          <div className="overview-panel-heading">
-            <h3 id="overview-quality-heading">{label(locale, "overview.quality.title")}</h3><Signal size={16} aria-hidden="true" />
-          </div>
-          <dl className="overview-quality-readings">
-            <div>
-              <dt title={label(locale, "overview.metric.latency.scope")}>{label(locale, "overview.metric.latency")}</dt>
-              <dd title={latest?.latency == null ? unknown : undefined}>{reading(latest?.latency ?? null, "ms", number)}</dd>
-            </div>
-            <div>
-              <dt title={label(locale, "overview.metric.loss.scope")}>{label(locale, "overview.metric.loss")}</dt>
-              <dd title={latest?.loss == null ? unknown : undefined}>{latest?.loss == null ? "—" : `${number.format(latest.loss)}%`}</dd>
-            </div>
-          </dl>
-          <details className="overview-quality-details">
-            <summary>{label(locale, "overview.quality.details")}<ChevronDown size={15} aria-hidden="true" /></summary>
-            <dl data-testid="overview-quality-details">
-              <div><dt title={label(locale, "overview.metric.variation.scope")}>{label(locale, "overview.metric.variation")}</dt><dd>{reading(latest?.variation ?? null, "ms", number)}</dd></div>
-              <div><dt>{label(locale, duration.length <= 1 ? "overview.metric.uptime" : "overview.metric.longest_uptime")}</dt><dd>{uptime >= 0 && sampledAt !== null ? formatDuration(uptime) : "—"}</dd></div>
-              <div><dt>{label(locale, "overview.metric.last_disconnected")}</dt><dd>{disconnected && !unavailable ? formatTimestamp(disconnected) : "—"}</dd></div>
-            </dl>
-          </details>
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

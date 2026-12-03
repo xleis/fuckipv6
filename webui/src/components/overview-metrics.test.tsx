@@ -39,23 +39,32 @@ it("combines real samples in one shared plot and clears measurements when stale"
   expect(readings()).toEqual(["—", "—", "18.5 ms", "0%"]);
   expect(graph.querySelectorAll("polyline")).toHaveLength(0);
   rerender(<OverviewMetrics {...props} snapshot={sample(1_000_000)} sampledAt={2_000} />);
-  expect(readings()).toEqual(["16Mbps", "8Mbps", "18.5 ms", "0%"]);
+  expect(readings()).toEqual(["16 Mbps", "8 Mbps", "18.5 ms", "0%"]);
   rerender(<OverviewMetrics {...props} snapshot={sample(1_500_000)} sampledAt={3_000} />);
   expect(graph.querySelectorAll("svg")).toHaveLength(1);
   expect(graph.querySelectorAll("polyline")).toHaveLength(2);
+  expect(graph.querySelectorAll("polygon")).toHaveLength(2);
   rerender(<OverviewMetrics {...props} snapshot={sample(1_500_000)} sampledAt={null} />);
   expect(readings()).toEqual(["—", "—", "—", "—"]);
   expect(graph.querySelectorAll("polyline")).toHaveLength(0);
 });
 
-it("uses a compact readout for measured zero, preserving a nonzero sample until it expires", () => {
+it("keeps the chart mounted, drawing only measured zero and retaining nonzero samples until they expire", () => {
   installTestI18nRuntime();
   const { rerender } = render(<OverviewMetrics {...props} snapshot={sample(0)} sampledAt={1_000} />);
   const graph = screen.getByTestId("overview-traffic-graph");
+  const plot = graph.querySelector("svg");
   expect(graph).toHaveAttribute("data-state", "unmeasured");
+  expect(plot).toBeInTheDocument();
+  expect(graph.querySelectorAll("circle, polyline")).toHaveLength(0);
+  expect(graph.querySelector(".overview-graph-scale")).toBeEmptyDOMElement();
+  expect(screen.queryByRole("slider")).not.toBeInTheDocument();
   rerender(<OverviewMetrics {...props} snapshot={sample(0)} sampledAt={2_000} />);
   expect(graph).toHaveAttribute("data-state", "idle");
-  expect(graph.querySelector("svg")).toBeNull();
+  expect(graph.querySelector("svg")).toBe(plot);
+  expect(graph.querySelector(".overview-graph-scale")).toHaveTextContent(/^0 bps$/);
+  expect(graph.querySelectorAll('circle[cy="160"]')).toHaveLength(2);
+  expect(graph.querySelectorAll("polyline, polygon")).toHaveLength(0);
   rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={3_000} />);
   rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={4_000} />);
   expect(graph).toHaveAttribute("data-state", "history");
@@ -68,9 +77,26 @@ it("uses a compact readout for measured zero, preserving a nonzero sample until 
   fireEvent.keyDown(slider, { key: "Escape" });
   expect(screen.queryByTestId("overview-graph-tooltip")).not.toBeInTheDocument();
   rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={63_100} />);
-  expect(graph).toHaveAttribute("data-state", "unmeasured");
+  expect(graph).toHaveAttribute("data-state", "idle");
+  expect(graph.querySelectorAll('circle[cy="160"]')).toHaveLength(2);
+  expect(slider).toHaveAttribute("aria-valuetext", expect.stringContaining("—"));
   rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={64_100} />);
   expect(graph).toHaveAttribute("data-state", "idle");
+  rerender(<OverviewMetrics {...props} snapshot={sample(100_000)} sampledAt={65_100} />);
+  expect(graph.querySelectorAll("polyline")).toHaveLength(2);
+  expect(graph.querySelector("polyline")).toHaveAttribute("points", "590,160 600,160");
+  expect(graph.querySelector("polygon")).toBeNull();
+});
+
+it("does not bridge a missing interval or fill under isolated measurements", () => {
+  installTestI18nRuntime();
+  const { rerender } = render(<OverviewMetrics {...props} snapshot={sample(0)} sampledAt={1_000} />);
+  rerender(<OverviewMetrics {...props} snapshot={sample(10_000)} sampledAt={2_000} />);
+  rerender(<OverviewMetrics {...props} snapshot={sample(20_000)} sampledAt={15_000} />);
+  rerender(<OverviewMetrics {...props} snapshot={sample(30_000)} sampledAt={16_000} />);
+  const graph = screen.getByTestId("overview-traffic-graph");
+  expect(graph.querySelectorAll("circle")).toHaveLength(4);
+  expect(graph.querySelectorAll("polyline, polygon")).toHaveLength(0);
 });
 
 it("progressively discloses jitter, uptime, and the last disconnect; only names a confirmed exit", () => {

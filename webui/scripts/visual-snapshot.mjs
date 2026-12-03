@@ -516,7 +516,7 @@ async function main() {
               '[data-ui-region="action-panel"], .actions-panel, .visual-actions',
             ),
           ),
-          shortcuts: [...document.querySelectorAll('[data-testid="overview-shortcuts"] .overview-shortcuts > *')].map(
+          shortcuts: [...document.querySelectorAll('[data-testid="overview-shortcuts"] > *')].map(
             (element) => text(element.querySelector("span") ?? element),
           ),
           network_statuses: [...document.querySelectorAll('[data-testid="overview-networks"] .status-pill')].map(text),
@@ -527,11 +527,10 @@ async function main() {
               ["toolbar", ".local-toolbar"],
               ["workspace", ".workspace"],
               ["overview_stack", ".overview-stack"],
-              ["page_heading", ".page-heading"],
-              ["hero", ".hero-status"],
-              ["hero_copy", ".hero-status-copy"],
+              ["page_heading", ".overview-header"],
               ["overview_metrics", '[data-testid="overview-metrics"]'],
-              ["environment", '[data-testid="overview-environment"]'],
+              ["traffic_graph", '[data-testid="overview-traffic-graph"]'],
+              ["mesh_quality", ".overview-quality"],
               ["global_context", ".global-context"],
               ["top_status_group", ".top-status-group"],
               ["primary_status", '[data-testid="top-lifecycle-status"]'],
@@ -542,24 +541,15 @@ async function main() {
               ["language_control", ".language-control"],
               ["global_actions", ".global-actions"],
               ["traffic_session", '[data-testid="overview-traffic-session"]'],
-              ["traffic_heading", '[data-testid="overview-traffic-session"] .card-heading'],
-              ["traffic_summary", '[data-testid="overview-traffic-session"] .traffic-session-summary'],
-              ["traffic_meta", '[data-testid="overview-traffic-session"] .traffic-session-meta'],
-              ["traffic_validation_title", '[data-testid="overview-traffic-session"] h4:nth-of-type(1)'],
-              ["traffic_validation", '[data-testid="overview-traffic-session"] > .traffic-session-empty:nth-of-type(1)'],
-              ["traffic_events_title", '[data-testid="overview-traffic-session"] h4:nth-of-type(2)'],
-              ["traffic_events", '[data-testid="overview-traffic-session"] > .traffic-session-empty:nth-of-type(2)'],
+              ["traffic_heading", '[data-testid="overview-traffic-session"] #overview-exit-heading'],
               ["networks", '[data-testid="overview-networks"]'],
-              ["networks_heading", '[data-testid="overview-networks"] .card-heading'],
-              ["network_first", '[data-testid="overview-networks"] .compact-row'],
-              ["network_second", '[data-testid="overview-networks"] .compact-row:nth-of-type(2)'],
+              ["networks_heading", '[data-testid="overview-networks"] .overview-panel-heading'],
+              ["network_first", '[data-testid="overview-networks"] .overview-network-row'],
+              ["network_second", '[data-testid="overview-networks"] .overview-network-row:nth-of-type(2)'],
               ["activity", '[data-testid="overview-activity"]'],
-              ["activity_heading", '[data-testid="overview-activity"] .card-heading'],
-              ["activity_empty", '[data-testid="overview-activity"] .empty-state'],
+              ["activity_heading", '[data-testid="overview-activity"] .overview-panel-heading'],
               ["shortcuts", '[data-testid="overview-shortcuts"]'],
-              ["shortcuts_heading", '[data-testid="overview-shortcuts"] .card-heading'],
-              ["shortcuts_grid", '[data-testid="overview-shortcuts"] .overview-shortcuts'],
-              ["shortcut_first", '[data-testid="overview-shortcuts"] .overview-shortcuts > :first-child'],
+              ["shortcut_first", '[data-testid="overview-shortcuts"] > :first-child'],
             ].map(([name, selector]) => {
               const element = document.querySelector(selector);
               if (!element) return [name, null];
@@ -583,9 +573,9 @@ async function main() {
               ];
             }),
           ),
-          overview_network_rows: [...document.querySelectorAll(".compact-row")].map((element) => {
+          overview_network_rows: [...document.querySelectorAll(".overview-network-row")].map((element) => {
             const bounds = element.getBoundingClientRect();
-            const cardBounds = element.closest(".surface-card")?.getBoundingClientRect();
+            const cardBounds = element.closest(".overview-networks-card")?.getBoundingClientRect();
             const style = getComputedStyle(element);
             return {
               width: bounds.width,

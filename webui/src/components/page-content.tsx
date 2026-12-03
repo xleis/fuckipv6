@@ -151,6 +151,7 @@ import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
 import { FilesPage } from "./files-page";
 import { OverviewMetrics } from "./overview-metrics";
+import { isMeasuringNetwork, observedPaths } from "../overview-telemetry";
 import { TopologyPage } from "./topology-page";
 
 const TOPOLOGY_ACTION_IDS = new Set([
@@ -1048,13 +1049,12 @@ function Overview({
   "snapshot" | "locale" | "overviewSampledAt" | "onSelectNetwork" | "onNavigate" | "onRequestAction"
 >) {
   const status = primaryStatus(snapshot, locale);
-  const traffic = trafficProtectionStatus(snapshot, locale);
-  const trafficSession = snapshot.traffic_session;
   const issues = overviewIssues(snapshot, locale);
   const activity = recentOverviewActivity(snapshot, locale);
   const nodeName = snapshot.identity?.display_name?.trim() || label(locale, "overview.node_name_fallback");
-  const StatusIcon = status.id === "running" ? CheckCircle2 : status.id === "failed" ? AlertTriangle : Activity;
+  const paths = observedPaths(snapshot.peers);
   const hasNetworks = snapshot.networks.length > 0;
+  const number = new Intl.NumberFormat(locale);
   const shortcutButtons = (
     <div className="overview-shortcuts" data-testid={hasNetworks ? "overview-shortcuts" : undefined}>
       {OVERVIEW_SHORTCUTS.map(([id, key, Icon]) => (
@@ -1068,109 +1068,105 @@ function Overview({
 
   return (
     <div className="page-stack overview-stack">
-      <section className={`hero-status ${statusTone(status.id)}`}>
-        <div className="hero-status-icon"><StatusIcon size={25} aria-hidden="true" /></div>
-        <div className="hero-status-copy">
-          <h2>{nodeName}</h2>
-          <p className="overview-status-line">
-            <strong>{status.label}</strong>
-            {status.id !== "running" && issues.length === 0 ? <span>{status.detail}</span> : null}
-          </p>
+      <header className="overview-header">
+        <div>
+          <h1 id="page-title">{label(locale, "page.overview")}</h1>
+          <p>{nodeName}{status.id !== "running" && issues.length === 0 ? ` · ${status.detail}` : null}</p>
         </div>
-        <button className="primary-button overview-primary-action" type="button" onClick={() => onNavigate("node_runtime")}>
-          {label(locale, "overview.manage_runtime")}
+        <button className="secondary-button overview-primary-action" type="button" onClick={() => onNavigate("node_runtime")}>
+          <SettingsIcon size={16} aria-hidden="true" />{label(locale, "overview.manage_runtime")}
         </button>
-      </section>
+      </header>
 
       {issues.length > 0 ? (
         <section className="surface-card issues-card overview-issues-card" data-testid="overview-issues">
-          <div className="card-heading">
-            <h3>{label(locale, "overview.need_attention")}</h3>
-            <AlertTriangle size={17} aria-hidden="true" />
-          </div>
+          <div className="card-heading"><h3>{label(locale, "overview.need_attention")}</h3><AlertTriangle size={17} aria-hidden="true" /></div>
           {issues.map((issue) => (
             <p className="issue-row" key={issue}><span>{issue}</span></p>
           ))}
         </section>
       ) : null}
 
-      <OverviewMetrics snapshot={snapshot} sampledAt={overviewSampledAt} locale={locale} />
+      <OverviewMetrics
+        snapshot={snapshot}
+        sampledAt={overviewSampledAt}
+        locale={locale}
+        onExitDetails={() => onNavigate("node_runtime")}
+        formatDuration={(seconds) => formatDuration(locale, seconds)}
+        formatTimestamp={(ms) => formatTimestamp(locale, ms)}
+      />
 
-      <div className="overview-content-grid">
-        <div className="overview-column">
-          <section className="surface-card overview-networks-card" data-testid="overview-networks">
-            <div className="card-heading">
-              <h3>{label(locale, "overview.networks_title")}</h3>
-              {hasNetworks ? <span className="overview-network-count">{snapshot.networks.length}</span> : null}
-            </div>
-            {hasNetworks ? snapshot.networks.map((network) => (
-              <button
-                className="compact-row overview-network-row"
-                type="button"
-                key={network.name}
-                onClick={() => {
-                  onSelectNetwork(network.name);
-                  onNavigate("networks");
-                }}
-              >
+      <section className="overview-panel overview-networks-card" data-testid="overview-networks">
+        <div className="overview-panel-heading">
+          <h3>{label(locale, "overview.networks_title")}{hasNetworks ? <span className="overview-network-count">{number.format(snapshot.networks.length)}</span> : null}</h3>
+          {hasNetworks ? shortcutButtons : null}
+        </div>
+        {hasNetworks ? snapshot.networks.map((network) => {
+          const deviceCounts = network.devices;
+          const seen = isMeasuringNetwork(network.status) ? paths.get(network.name) : null;
+          const measured = seen ? seen.direct + seen.relay : 0;
+          // A positive count is evidence; zero only means none when every local peer has a path observation.
+          const hasCoverage = measured > 0 && measured === network.peer_count && measured === seen?.observed;
+          const displayPath = (count = 0) => count > 0 || hasCoverage ? number.format(count) : "—";
+          const online = deviceCounts && (deviceCounts.online > 0 || deviceCounts.unknown === 0)
+            ? `${deviceCounts.unknown ? "≥" : ""}${number.format(deviceCounts.online)}` : "—";
+          return (
+            <button
+              className="overview-network-row"
+              type="button"
+              key={network.name}
+              onClick={() => {
+                onSelectNetwork(network.name);
+                onNavigate("networks");
+              }}
+            >
+              <span className="overview-network-label">
                 <span className="overview-network-icon"><Network size={17} aria-hidden="true" /></span>
-                <span className="overview-network-label">
-                  <strong>{network.name}</strong>
-                  <small>{network.peer_count === 1
-                    ? label(locale, "overview.network.one_device")
-                    : tr(locale, "overview.network.peers", { peers: network.peer_count })}</small>
-                </span>
-                <span className={`status-pill ${statusTone(network.status)}`}>
-                  {label(locale, `status.network.${network.status}`)}
-                </span>
-                <ChevronRight className="overview-network-arrow" size={15} aria-hidden="true" />
-              </button>
-            )) : (
-              <div className="overview-onboarding" data-testid="overview-onboarding">
-                <Network size={25} aria-hidden="true" />
-                <h4>{label(locale, "overview.onboarding.title")}</h4>
-                {shortcutButtons}
-              </div>
-            )}
-            {hasNetworks ? shortcutButtons : null}
-          </section>
-        </div>
+                <strong>{network.name}</strong>
+              </span>
+              <span className="overview-network-devices" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>
+                <Users size={15} aria-hidden="true" />
+                <span>{tr(locale, "overview.devices.online_total", {
+                  online,
+                  total: deviceCounts ? number.format(deviceCounts.total) : "—",
+                })}</span>
+              </span>
+              <span className="overview-network-paths" title={label(locale, "overview.paths.scope")}>
+                <span><Link2 size={15} aria-hidden="true" />{tr(locale, "overview.paths.direct", { count: displayPath(seen?.direct) })}</span>
+                <span><RadioTower size={15} aria-hidden="true" />{tr(locale, "overview.paths.relay", { count: displayPath(seen?.relay) })}</span>
+              </span>
+              <span className={`status-pill overview-network-status ${statusTone(network.status)}`}>
+                {label(locale, `status.network.${network.status}`)}
+              </span>
+              <ChevronRight className="overview-network-arrow" size={15} aria-hidden="true" />
+            </button>
+          );
+        }) : (
+          <div className="overview-onboarding" data-testid="overview-onboarding">
+            <Network size={25} aria-hidden="true" />
+            <h4>{label(locale, "overview.onboarding.title")}</h4>
+            {shortcutButtons}
+          </div>
+        )}
+      </section>
 
-        <div className="overview-column">
-          {traffic.id !== "idle" || trafficSession?.failure ? (
-            <section className={`surface-card traffic-session-card overview-traffic-card ${traffic.tone}`} data-testid="overview-traffic-session">
-              <div className="card-heading">
-                <h3>{label(locale, "traffic.session.title")}</h3>
-                <ShieldCheck size={17} aria-hidden="true" />
-              </div>
-              <span className={`status-pill ${traffic.tone}`}>{traffic.label}</span>
-              {trafficSession?.failure ? <p>{trafficFailureLabel(locale, trafficSession.failure)}</p> : null}
-              <button className="text-button" type="button" onClick={() => onNavigate("node_runtime")}>
-                {label(locale, "overview.connection_details")} <ChevronRight size={15} aria-hidden="true" />
-              </button>
-            </section>
-          ) : null}
-
-          <section className="surface-card overview-activity-card" data-testid="overview-activity">
-            <div className="card-heading">
-              <h3>{label(locale, "overview.activity_title")}</h3>
-              <Activity size={17} aria-hidden="true" />
+      {activity.length ? (
+        <section className="overview-panel overview-activity-card" data-testid="overview-activity">
+          <div className="overview-panel-heading"><h3>{label(locale, "overview.activity_title")}</h3><Activity size={16} aria-hidden="true" /></div>
+          {activity.map((entry) => (
+            <div className="overview-activity-row" key={entry.id} data-activity-action={entry.title} data-audit-id={entry.auditId}>
+              <CircleDot size={14} aria-hidden="true" />
+              <span>
+                <strong>{entry.title}</strong>
+                <small>{sanitizeActivityDetail(entry.detail)}</small>
+                {entry.command && activityCommandLabel(locale, entry.command) ? (
+                  <small className="activity-command">{activityCommandLabel(locale, entry.command)}</small>
+                ) : null}
+              </span>
             </div>
-            {activity.length === 0 ? empty(label(locale, "overview.activity.empty")) : activity.map((entry) => (
-              <div className="overview-activity-row" key={entry.id} data-activity-action={entry.title} data-audit-id={entry.auditId}>
-                <CircleDot size={14} aria-hidden="true" />
-                <span>
-                  <strong>{entry.title}</strong>
-                  <small>{sanitizeActivityDetail(entry.detail)}</small>
-                  {entry.command && activityCommandLabel(locale, entry.command) ? (
-                    <small className="activity-command">{activityCommandLabel(locale, entry.command)}</small>
-                  ) : null}
-                </span>
-              </div>
-            ))}
-          </section>
-        </div>
-      </div>
+          ))}
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -6144,6 +6140,16 @@ export function PageContent(props: PageContentProps) {
         className="page-content page-content-topology"
         aria-labelledby="page-title"
       >
+        {content}
+        {props.footer}
+      </section>
+    );
+  }
+  if (page.id === "overview") {
+    return (
+      <section className="page-content" aria-labelledby="page-title">
+        {props.headingActions}
+        {props.pageStatus}
         {content}
         {props.footer}
       </section>

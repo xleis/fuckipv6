@@ -3254,6 +3254,8 @@ mod tests {
                 uptime_secs: 42,
                 roles: Vec::new(),
                 peer_count: 1,
+                devices: None,
+                last_disconnected_at_unix_ms: None,
                 traffic: NodeTrafficSnapshot {
                     tun_rx_bytes: 44,
                     ..NodeTrafficSnapshot::default()
@@ -3270,6 +3272,9 @@ mod tests {
                 p2p_healthy: true,
                 rtt_us: Some(9_000),
                 loss_rate: 0.5,
+                loss_probe_count: None,
+                rtt_variation_us: None,
+                last_tx_path: None,
                 traffic: NodeTrafficSnapshot {
                     p2p_rx_bytes: 45,
                     ..NodeTrafficSnapshot::default()
@@ -4615,6 +4620,8 @@ mod tests {
                     uptime_secs: 12,
                     roles: Vec::new(),
                     peer_count: 0,
+                    devices: None,
+                    last_disconnected_at_unix_ms: None,
                     traffic: NodeTrafficSnapshot::default(),
                 });
             })

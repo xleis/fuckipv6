@@ -8257,6 +8257,8 @@ mod tests {
                     vec![NodeNetworkRole::Member]
                 },
                 peer_count: 2,
+                devices: None,
+                last_disconnected_at_unix_ms: None,
                 traffic: NodeTrafficSnapshot::default(),
             }],
             local_exit: crate::node::LocalExitCapabilitySnapshot {

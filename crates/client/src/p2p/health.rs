@@ -18,6 +18,7 @@ const NO_ACTIVITY: u64 = 0;
 #[derive(Debug, Clone)]
 pub struct ConnectionHealthSnapshot {
     pub rtt_us: Option<u64>,
+    pub rtt_variation_us: Option<u64>,
     pub loss_rate: f32,
     pub bandwidth_bps: u64,
     pub probes_sent: u64,
@@ -67,7 +68,7 @@ struct TrafficWindow {
 #[derive(Debug, Clone, Copy)]
 struct ProbeSample {
     timestamp: u64,
-    acked: bool,
+    ack_rtt_us: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -113,7 +114,7 @@ impl PeerHealth {
         probes.probes_sent += 1;
         probes.samples.push_back(ProbeSample {
             timestamp,
-            acked: false,
+            ack_rtt_us: None,
         });
 
         while probes.samples.len() > probes.window_size {
@@ -142,8 +143,8 @@ impl PeerHealth {
             .rev()
             .find(|sample| sample.timestamp == timestamp)
         {
-            if !sample.acked {
-                sample.acked = true;
+            if sample.ack_rtt_us.is_none() {
+                sample.ack_rtt_us = Some(rtt_us);
                 newly_acked = true;
             }
         }
@@ -178,6 +179,7 @@ impl PeerHealth {
 
         ConnectionHealthSnapshot {
             rtt_us: probes.rtt_us,
+            rtt_variation_us: probes.rtt_variation_us(),
             loss_rate,
             bandwidth_bps: self.traffic.bandwidth_bps(now_nanos),
             probes_sent: probes.probes_sent,
@@ -243,6 +245,20 @@ impl ProbeHealth {
         }
     }
 
+    fn rtt_variation_us(&self) -> Option<u64> {
+        let mut samples = self.samples.iter().filter_map(|probe| probe.ack_rtt_us);
+        let mut previous = samples.next()?;
+        let mut total = 0u64;
+        let mut pairs = 0;
+        for next in samples {
+            total = total.saturating_add(previous.abs_diff(next));
+            previous = next;
+            pairs += 1;
+        }
+        // At least three real probe responses; an empty window isn't zero jitter.
+        (pairs >= 2).then(|| total / pairs)
+    }
+
     fn window_loss(&self, now_micros: u64, response_grace: Duration) -> (usize, usize, f32) {
         let grace_micros = response_grace.as_micros() as u64;
         let mut eligible = 0usize;
@@ -255,9 +271,9 @@ impl ProbeHealth {
                 .map(|deadline| deadline <= now_micros)
                 .unwrap_or(true);
 
-            if probe.acked || expired {
+            if probe.ack_rtt_us.is_some() || expired {
                 eligible += 1;
-                if !probe.acked {
+                if probe.ack_rtt_us.is_none() {
                     lost += 1;
                 }
             }
@@ -447,6 +463,23 @@ mod tests {
             max_loss_rate: 0.25,
             timeout_secs: 30,
         }
+    }
+
+    #[test]
+    fn overview_variation_uses_distinct_acked_probes_and_resets_with_transport() {
+        let health = PeerHealth::new(8);
+        for (timestamp, rtt) in [(1_000, 12_000), (2_000, 16_000), (3_000, 14_000)] {
+            health.record_probe_sent(timestamp);
+            health.record_probe_response(timestamp, rtt);
+        }
+        health.record_probe_response(3_000, 130_000);
+        health.record_probe_sent(4_000);
+        let report = || health.snapshot(6_000, Duration::from_millis(1), &threshold());
+        assert_eq!(report().rtt_variation_us, Some(3_000));
+        assert_eq!((report().window_probes, report().window_lost), (4, 1));
+        health.reset_probe_window();
+        assert_eq!(report().rtt_variation_us, None);
+        assert_eq!(report().window_probes, 0);
     }
 
     #[test]

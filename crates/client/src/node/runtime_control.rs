@@ -5866,6 +5866,8 @@ impl NetworkRuntimeActor {
             uptime_secs: 0,
             roles: initial_roles.clone(),
             peer_count: 0,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
         })
         .await;
@@ -5923,6 +5925,8 @@ impl NetworkRuntimeActor {
             uptime_secs: 0,
             roles: initial_roles,
             peer_count: 0,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
         })
         .await;
@@ -6125,6 +6129,8 @@ impl NetworkRuntimeActor {
                 uptime_secs: 0,
                 roles: roles_from_config(&config),
                 peer_count: 0,
+                devices: None,
+                last_disconnected_at_unix_ms: None,
                 traffic: NodeTrafficSnapshot::default(),
             })
             .await;
@@ -10338,6 +10344,9 @@ mod tests {
             p2p_healthy: true,
             rtt_us: Some(1_000),
             loss_rate: 0.0,
+            loss_probe_count: None,
+            rtt_variation_us: None,
+            last_tx_path: None,
             traffic: NodeTrafficSnapshot::default(),
         }
     }
@@ -15648,6 +15657,8 @@ mod tests {
                 uptime_secs: 1,
                 roles: vec![NodeNetworkRole::ExitNode],
                 peer_count: 0,
+                devices: None,
+                last_disconnected_at_unix_ms: None,
                 traffic: NodeTrafficSnapshot::default(),
             }],
             ..NodeSnapshot::default()

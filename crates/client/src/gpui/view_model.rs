@@ -9597,6 +9597,8 @@ mod tests {
             uptime_secs: 42,
             roles: vec![NodeNetworkRole::Member, NodeNetworkRole::ExitNode],
             peer_count: 1,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot {
                 tun_rx_bytes: 10,
                 tun_tx_bytes: 20,
@@ -9615,6 +9617,9 @@ mod tests {
             p2p_healthy: true,
             rtt_us: Some(1200),
             loss_rate: 0.0,
+            loss_probe_count: None,
+            rtt_variation_us: None,
+            last_tx_path: None,
             traffic: NodeTrafficSnapshot::default(),
         });
         snapshot
@@ -13282,6 +13287,9 @@ mod tests {
                 p2p_healthy: true,
                 rtt_us: Some(12_300),
                 loss_rate: 0.125,
+                loss_probe_count: None,
+                rtt_variation_us: None,
+                last_tx_path: None,
                 traffic: NodeTrafficSnapshot::default(),
             },
             NodePeerSnapshot {
@@ -13295,6 +13303,9 @@ mod tests {
                 p2p_healthy: true,
                 rtt_us: Some(55_500),
                 loss_rate: 0.5,
+                loss_probe_count: None,
+                rtt_variation_us: None,
+                last_tx_path: None,
                 traffic: NodeTrafficSnapshot::default(),
             },
         ]);

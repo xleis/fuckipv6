@@ -116,6 +116,18 @@ impl ExitSelectionGate {
         Ok(ExitSelectionDirectoryUpdate::Applied)
     }
 
+    pub(crate) fn current_exit_name(&self) -> Option<&str> {
+        let exit = self.current_exit.as_ref()?;
+        self.member_directory
+            .as_ref()?
+            .members
+            .iter()
+            .find(|member| &member.node_id == exit)?
+            .display_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+    }
+
     pub(crate) fn clear_member_directory(&mut self) {
         self.member_directory = None;
         self.member_directory_received_at_unix_ms = None;

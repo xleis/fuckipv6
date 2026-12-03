@@ -102,6 +102,9 @@ pub struct NodeSnapshot {
     /// migration and failure states are never inferred by UI adapters.
     #[serde(default)]
     pub traffic_session: TrafficSessionSnapshot,
+    /// Friendly name of the runtime-confirmed Exit, if the roster supplies one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traffic_exit_name: Option<String>,
     /// Owner-authored public network-profile projections. This field is an
     /// allowlisted public snapshot: it never contains member identities,
     /// addresses, topology, activity, invitation tickets or secret material.
@@ -155,6 +158,48 @@ impl NodeSnapshot {
         now_ms: u64,
     ) {
         self.topology = project_topology(self, directories, now_ms);
+    }
+
+    fn refresh_device_counts(&mut self, evidence: &DirectoryEvidence, now_ms: u64) {
+        for network in &mut self.networks {
+            network.devices = self
+                .memberships
+                .iter()
+                .find(|membership| membership.network_name == network.name)
+                .and_then(|membership| NetworkId::parse(&membership.network_id).ok())
+                .and_then(|network_id| {
+                    let directory = evidence.directories.get(&network_id)?;
+                    let received = evidence.received_at.get(&network_id).copied()?;
+                    // Use the same freshness interval as other live roster consumers.
+                    let freshness = crate::routing::EXIT_SELECTION_DIRECTORY_MAX_AGE_MS;
+                    if now_ms.saturating_sub(received) > freshness
+                        || now_ms.saturating_sub(directory.generated_at_unix_ms) > freshness
+                    {
+                        return None;
+                    }
+                    Some(directory)
+                })
+                .map(NodeNetworkDeviceCounts::from_directory);
+        }
+    }
+
+    fn record_disconnects(&mut self, previous: &[NodeNetworkSnapshot], now_ms: u64) {
+        let was_connected = |status| {
+            matches!(
+                status,
+                NodeNetworkStatus::Online | NodeNetworkStatus::Degraded
+            )
+        };
+        for network in &mut self.networks {
+            if let Some(old) = previous.iter().find(|old| old.name == network.name) {
+                network.last_disconnected_at_unix_ms =
+                    if was_connected(old.status) && !was_connected(network.status) {
+                        Some(now_ms)
+                    } else {
+                        old.last_disconnected_at_unix_ms
+                    };
+            }
+        }
     }
 
     /// Recompute the administrator Exit-selection explanation for every cached
@@ -1438,6 +1483,41 @@ pub struct NodeNetworkSnapshot {
     pub roles: Vec<NodeNetworkRole>,
     pub peer_count: usize,
     pub traffic: NodeTrafficSnapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<NodeNetworkDeviceCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_disconnected_at_unix_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeNetworkDeviceCounts {
+    pub online: usize,
+    pub unknown: usize,
+    pub total: usize,
+}
+
+impl NodeNetworkDeviceCounts {
+    fn from_directory(directory: &NetworkMemberDirectory) -> Self {
+        use fuckipv6_common::domain::NetworkMemberOnlineState;
+        let mut counts = Self {
+            online: 0,
+            unknown: 0,
+            total: 0,
+        };
+        for member in directory
+            .members
+            .iter()
+            .filter(|member| member.lifecycle_state.grants_network_access())
+        {
+            counts.total += 1;
+            match member.presence.state {
+                NetworkMemberOnlineState::Online => counts.online += 1,
+                NetworkMemberOnlineState::Unknown => counts.unknown += 1,
+                NetworkMemberOnlineState::Offline => {}
+            }
+        }
+        counts
+    }
 }
 
 /// Network roles are capabilities within a network, never product identities.
@@ -1611,6 +1691,12 @@ pub struct NodePeerSnapshot {
     pub p2p_healthy: bool,
     pub rtt_us: Option<u64>,
     pub loss_rate: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_probe_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtt_variation_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tx_path: Option<crate::stats::PeerTrafficPath>,
     pub traffic: NodeTrafficSnapshot,
 }
 
@@ -1886,11 +1972,9 @@ impl NodeStateStore {
         let evidence = self.directory_evidence().await;
         let mut snapshot = self.snapshot.read().await.clone();
         if self.local_directory_evidence_seen.load(Ordering::Acquire) {
-            snapshot.refresh_exit_selections(
-                &evidence.directories,
-                &evidence.received_at,
-                unix_time_ms(),
-            );
+            let now_ms = unix_time_ms();
+            snapshot.refresh_device_counts(&evidence, now_ms);
+            snapshot.refresh_exit_selections(&evidence.directories, &evidence.received_at, now_ms);
         }
         snapshot
     }
@@ -1965,7 +2049,12 @@ impl NodeStateStore {
         let evidence = self.directory_evidence().await;
         let now_ms = unix_time_ms();
         let mut snapshot = self.snapshot.write().await;
+        let previous_networks = snapshot.networks.clone();
         update(&mut snapshot);
+        snapshot.record_disconnects(&previous_networks, now_ms);
+        if self.local_directory_evidence_seen.load(Ordering::Acquire) {
+            snapshot.refresh_device_counts(&evidence, now_ms);
+        }
         snapshot.refresh_capability_states();
         snapshot.revision = snapshot.revision.saturating_add(1);
         snapshot.refresh_topology(&evidence.directories, now_ms);
@@ -1998,6 +2087,10 @@ impl NodeStateStore {
         let mut snapshot = self.snapshot.write().await;
         let previous = snapshot.clone();
         update(&mut snapshot);
+        snapshot.record_disconnects(&previous.networks, now_ms);
+        if self.local_directory_evidence_seen.load(Ordering::Acquire) {
+            snapshot.refresh_device_counts(&evidence, now_ms);
+        }
         if *snapshot == previous {
             return None;
         }
@@ -2065,8 +2158,19 @@ impl NodeStateStore {
     /// only render this value and must not derive protection from interfaces,
     /// route configuration or a successful CLI command.
     pub async fn set_traffic_session(&self, session: TrafficSessionSnapshot) -> NodeSnapshot {
+        self.set_traffic_session_with_exit(session, None).await
+    }
+
+    pub(crate) async fn set_traffic_session_with_exit(
+        &self,
+        session: TrafficSessionSnapshot,
+        exit_name: Option<String>,
+    ) -> NodeSnapshot {
         match self
-            .update_if_changed(|snapshot| snapshot.traffic_session = session)
+            .update_if_changed(|snapshot| {
+                snapshot.traffic_session = session;
+                snapshot.traffic_exit_name = exit_name;
+            })
             .await
         {
             Some(snapshot) => snapshot,
@@ -2118,6 +2222,7 @@ impl NodeStateStore {
 
         let previous_exit_selections = snapshot.exit_selections.clone();
         if self.local_directory_evidence_seen.load(Ordering::Acquire) {
+            snapshot.refresh_device_counts(&evidence, now_ms);
             snapshot.refresh_exit_selections(&evidence.directories, &evidence.received_at, now_ms);
         }
         if snapshot.interfaces == capture.interfaces
@@ -2314,6 +2419,8 @@ mod tests {
             uptime_secs: 0,
             roles: vec![NodeNetworkRole::Member],
             peer_count: 0,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
         }
     }
@@ -2521,6 +2628,9 @@ mod tests {
             p2p_healthy: true,
             rtt_us: Some(1_000),
             loss_rate: 0.0,
+            loss_probe_count: None,
+            rtt_variation_us: None,
+            last_tx_path: None,
             traffic: NodeTrafficSnapshot::default(),
         }
     }
@@ -2779,6 +2889,8 @@ mod tests {
                     uptime_secs: 10,
                     roles: vec![NodeNetworkRole::Member, NodeNetworkRole::ExitNode],
                     peer_count: 1,
+                    devices: None,
+                    last_disconnected_at_unix_ms: None,
                     traffic: NodeTrafficSnapshot::default(),
                 });
             })
@@ -2846,6 +2958,8 @@ mod tests {
                     uptime_secs: 1,
                     roles: vec![NodeNetworkRole::Member],
                     peer_count: 0,
+                    devices: None,
+                    last_disconnected_at_unix_ms: None,
                     traffic: NodeTrafficSnapshot::default(),
                 });
             })
@@ -3433,8 +3547,93 @@ mod tests {
             p2p_healthy: p2p_active,
             rtt_us: Some(1_000),
             loss_rate: 0.0,
+            loss_probe_count: None,
+            rtt_variation_us: None,
+            last_tx_path: None,
             traffic: NodeTrafficSnapshot::default(),
         }
+    }
+
+    #[test]
+    fn overview_devices_use_authorized_roster_and_keep_unknown_presence() {
+        use fuckipv6_common::domain::MemberLifecycleStatus;
+        let viewer = topology_node("viewer");
+        let network_id = topology_network("alpha");
+        let member = |name| {
+            directory_member(
+                &topology_node(name),
+                name,
+                MembershipRole::Member,
+                Vec::new(),
+            )
+        };
+        let online = member("online");
+        let mut unknown = member("unknown");
+        unknown.presence = NetworkMemberPresence::unknown();
+        let mut offline = member("offline");
+        offline.presence = NetworkMemberPresence::disconnected(1_500);
+        let mut pending = member("pending");
+        pending.lifecycle_state = MemberLifecycleStatus::PendingApproval;
+        let directory = NetworkMemberDirectory {
+            network_id: network_id.clone(),
+            generated_at_unix_ms: 1_500,
+            viewer_role: MembershipRole::Member,
+            can_manage_members: false,
+            exit_selection_policy: Default::default(),
+            exit_selection_policy_revision: 1,
+            network_revision: 1,
+            capability_declarations: Vec::new(),
+            members: vec![online, unknown, offline, pending],
+        };
+        let evidence = DirectoryEvidence {
+            directories: [(network_id.clone(), directory)].into(),
+            received_at: [(network_id.clone(), 1_500)].into(),
+        };
+        let mut snapshot = NodeSnapshot {
+            networks: vec![network("alpha", NodeNetworkStatus::Online)],
+            memberships: vec![membership_snapshot("alpha", &network_id, &viewer)],
+            ..NodeSnapshot::default()
+        };
+        snapshot.refresh_device_counts(&evidence, 2_000);
+        assert_eq!(
+            snapshot.networks[0].devices,
+            Some(NodeNetworkDeviceCounts {
+                online: 1,
+                unknown: 1,
+                total: 3
+            })
+        );
+        snapshot.refresh_device_counts(&evidence, 100_000);
+        assert_eq!(snapshot.networks[0].devices, None);
+    }
+
+    #[tokio::test]
+    async fn overview_retains_the_last_disconnect_through_reconnect_and_refresh() {
+        let state = NodeStateStore::default();
+        state
+            .update(|snapshot| {
+                snapshot
+                    .networks
+                    .push(network("alpha", NodeNetworkStatus::Online))
+            })
+            .await;
+        assert_eq!(
+            state.snapshot().await.networks[0].last_disconnected_at_unix_ms,
+            None
+        );
+        state
+            .update_if_changed(|snapshot| snapshot.networks[0].status = NodeNetworkStatus::Failed)
+            .await;
+        let disconnected = state.snapshot().await.networks[0].last_disconnected_at_unix_ms;
+        assert!(disconnected.is_some());
+        state
+            .update(|snapshot| snapshot.networks[0] = network("alpha", NodeNetworkStatus::Online))
+            .await;
+        assert_eq!(
+            state.snapshot().await.networks[0].last_disconnected_at_unix_ms,
+            disconnected
+        );
+        assert!(state.update_if_changed(|_| {}).await.is_none());
     }
 
     #[test]

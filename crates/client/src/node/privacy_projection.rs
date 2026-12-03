@@ -105,6 +105,8 @@ pub struct ProjectedNodeSnapshot {
     /// snapshot viewer can render it without receiving host details.
     #[serde(default)]
     pub traffic_session: TrafficSessionSnapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traffic_exit_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub network_profiles: Vec<super::state::NodeNetworkProfileSnapshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -158,6 +160,10 @@ pub struct ProjectedNodeNetworkSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer_count: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<super::state::NodeNetworkDeviceCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_disconnected_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub traffic: Option<NodeTrafficSnapshot>,
 }
 
@@ -195,6 +201,12 @@ pub struct ProjectedNodePeerSnapshot {
     pub rtt_us: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loss_rate: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_probe_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtt_variation_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tx_path: Option<crate::stats::PeerTrafficPath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub traffic: Option<NodeTrafficSnapshot>,
 }
@@ -853,6 +865,10 @@ impl<'a> SnapshotProjector<'a> {
             uptime_secs: online.then_some(network.uptime_secs),
             roles: roles.then(|| network.roles.clone()),
             peer_count: online.then_some(network.peer_count),
+            devices: viewer.local_owner.then_some(network.devices).flatten(),
+            last_disconnected_at_unix_ms: online
+                .then_some(network.last_disconnected_at_unix_ms)
+                .flatten(),
             traffic: traffic.then(|| network.traffic.clone()),
         }))
     }
@@ -923,6 +939,9 @@ impl<'a> SnapshotProjector<'a> {
             p2p_healthy: online.then_some(peer.p2p_healthy),
             rtt_us: online.then_some(peer.rtt_us).flatten(),
             loss_rate: online.then_some(peer.loss_rate),
+            loss_probe_count: online.then_some(peer.loss_probe_count).flatten(),
+            rtt_variation_us: online.then_some(peer.rtt_variation_us).flatten(),
+            last_tx_path: (traffic && online).then_some(peer.last_tx_path).flatten(),
             traffic: traffic.then(|| peer.traffic.clone()),
         }))
     }
@@ -1209,6 +1228,7 @@ pub fn project_node_snapshot(
             .then(|| snapshot.traffic_routing_page.clone())
             .flatten(),
         traffic_session: snapshot.traffic_session.clone(),
+        traffic_exit_name: owner.then(|| snapshot.traffic_exit_name.clone()).flatten(),
         network_profiles: snapshot.network_profiles.clone(),
         exit_selections,
         memberships: if owner {
@@ -1375,6 +1395,8 @@ mod tests {
             uptime_secs: 42,
             roles: vec![NodeNetworkRole::Relay],
             peer_count: 1,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot {
                 tun_rx_bytes: 11,
                 ..NodeTrafficSnapshot::default()
@@ -1394,6 +1416,9 @@ mod tests {
             p2p_healthy: true,
             rtt_us: Some(9_000),
             loss_rate: 0.5,
+            loss_probe_count: None,
+            rtt_variation_us: None,
+            last_tx_path: None,
             traffic: NodeTrafficSnapshot {
                 p2p_rx_bytes: 13,
                 ..NodeTrafficSnapshot::default()
@@ -1644,6 +1669,7 @@ mod tests {
             routing_summaries: Vec::new(),
             traffic_routing_page: None,
             traffic_session: Default::default(),
+            traffic_exit_name: None,
             network_profiles: Vec::new(),
             exit_selections: vec![exit_selection(home.clone())],
             memberships: vec![membership(

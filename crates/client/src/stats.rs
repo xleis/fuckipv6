@@ -110,7 +110,17 @@ impl GlobalCounters {
     }
 }
 
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerTrafficPath {
+    Direct,
+    Relay,
+}
+
 struct PeerCounters {
+    last_tx_path: AtomicU64,
     last_activity_micros: AtomicU64,
     tx_packets: AtomicU64,
     tx_bytes: AtomicU64,
@@ -125,6 +135,7 @@ impl PeerCounters {
 
     fn new() -> Self {
         Self {
+            last_tx_path: AtomicU64::new(0),
             last_activity_micros: AtomicU64::new(0),
             tx_packets: AtomicU64::new(0),
             tx_bytes: AtomicU64::new(0),
@@ -141,7 +152,25 @@ impl PeerCounters {
             .and_then(|start| start.checked_add(Duration::from_micros(activity_micros)))
             .unwrap_or_else(Instant::now);
         let rtt_us = self.rtt_us.load(Ordering::Relaxed);
+        let observation = self.last_tx_path.load(Ordering::Relaxed);
+        let last_tx_path = start_time
+            .filter(|start| {
+                observation != 0
+                    && start
+                        .elapsed()
+                        .as_micros()
+                        .saturating_sub(u128::from((observation >> 1) - 1))
+                        <= 30_000_000
+            })
+            .map(|_| {
+                if observation & 1 == 0 {
+                    PeerTrafficPath::Direct
+                } else {
+                    PeerTrafficPath::Relay
+                }
+            });
         PeerStats {
+            last_tx_path,
             last_activity,
             tx_packets: self.tx_packets.load(Ordering::Relaxed),
             tx_bytes: self.tx_bytes.load(Ordering::Relaxed),
@@ -193,6 +222,7 @@ pub struct GlobalStats {
 /// 单个对等节点的统计信息
 #[derive(Debug, Clone)]
 pub struct PeerStats {
+    pub last_tx_path: Option<PeerTrafficPath>,
     /// 最后活跃时间
     pub last_activity: Instant,
 
@@ -250,15 +280,30 @@ impl StatsCollector {
 
     /// 记录P2P发送数据包
     pub async fn record_p2p_tx(&self, peer_ip: impl Into<IpAddr>, bytes: usize) {
+        self.record_tx(peer_ip.into(), bytes, PeerTrafficPath::Direct)
+            .await;
+    }
+
+    pub async fn record_relay_tx(&self, peer_ip: impl Into<IpAddr>, bytes: usize) {
+        self.record_tx(peer_ip.into(), bytes, PeerTrafficPath::Relay)
+            .await;
+    }
+
+    async fn record_tx(&self, peer_ip: IpAddr, bytes: usize, path: PeerTrafficPath) {
         self.global.p2p_tx_packets.fetch_add(1, Ordering::Relaxed);
         self.global
             .p2p_tx_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
 
-        let peer = self.peer_counters(peer_ip.into()).await;
+        let peer = self.peer_counters(peer_ip).await;
         peer.tx_packets.fetch_add(1, Ordering::Relaxed);
         peer.tx_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
-        self.record_peer_activity(&peer);
+        if let Some(start) = self.global.start_time {
+            let elapsed = start.elapsed().as_micros() as u64;
+            Self::record_peer_activity_at(&peer, elapsed);
+            let packed = ((elapsed + 1) << 1) | u64::from(path == PeerTrafficPath::Relay);
+            peer.last_tx_path.fetch_max(packed, Ordering::Relaxed);
+        }
     }
 
     /// 记录TUN读取错误
@@ -363,6 +408,31 @@ impl Default for StatsCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn overview_path_requires_an_outbound_handoff_and_expires() {
+        let stats = StatsCollector::new();
+        let peer = Ipv6Addr::LOCALHOST;
+        stats.record_p2p_rx(peer, 5).await;
+        assert_eq!(stats.get_peer_stat(peer).await.unwrap().last_tx_path, None);
+        stats.record_p2p_tx(peer, 5).await;
+        assert_eq!(
+            stats.get_peer_stat(peer).await.unwrap().last_tx_path,
+            Some(PeerTrafficPath::Direct)
+        );
+        stats.record_relay_tx(peer, 7).await;
+        let sent = stats.get_peer_stat(peer).await.unwrap();
+        assert_eq!(sent.last_tx_path, Some(PeerTrafficPath::Relay));
+        assert_eq!((sent.tx_packets, sent.tx_bytes), (2, 12));
+        let counters = PeerCounters::new();
+        counters.last_tx_path.store(2, Ordering::Relaxed);
+        assert_eq!(
+            counters
+                .snapshot(Some(Instant::now() - Duration::from_secs(31)))
+                .last_tx_path,
+            None
+        );
+    }
 
     #[test]
     fn peer_activity_does_not_move_backwards_when_updates_arrive_out_of_order() {

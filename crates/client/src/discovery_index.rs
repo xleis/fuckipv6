@@ -2271,6 +2271,8 @@ mod tests {
             uptime_secs: 42,
             roles: vec![NodeNetworkRole::Member],
             peer_count: 2,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
         };
         let membership = NodeNetworkMembershipSnapshot {

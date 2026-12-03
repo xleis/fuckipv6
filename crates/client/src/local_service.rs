@@ -1299,6 +1299,8 @@ mod tests {
                     uptime_secs: 1,
                     roles: vec![crate::node::NodeNetworkRole::Member],
                     peer_count: 0,
+                    devices: None,
+                    last_disconnected_at_unix_ms: None,
                     traffic: crate::node::NodeTrafficSnapshot::default(),
                 });
             })
@@ -1349,6 +1351,8 @@ mod tests {
                     uptime_secs: 1,
                     roles: vec![crate::node::NodeNetworkRole::Member],
                     peer_count: 0,
+                    devices: None,
+                    last_disconnected_at_unix_ms: None,
                     traffic: crate::node::NodeTrafficSnapshot::default(),
                 });
             })

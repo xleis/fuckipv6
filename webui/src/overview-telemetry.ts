@@ -4,19 +4,76 @@ export function isMeasuringNetwork(status: NodeSnapshot["networks"][number]["sta
   return status === "online" || status === "degraded";
 }
 
-type NetworkCounters = { upload: number; download: number; uptime: number };
+type Traffic = { upload: number; download: number };
+type NetworkCounters = { traffic: Traffic | null; uptime: number };
 type Sample = { at: number; networks: Map<string, NetworkCounters> };
+type NetworkQuality = { latency: number | null; loss: number | null; variation: number | null };
 
-export type TelemetryPoint = {
-  at: number;
-  upload: number | null;
-  download: number | null;
-  latency: number | null;
-};
-
+export type TelemetryPoint = { at: number; upload: number | null; download: number | null } & NetworkQuality;
 export type OverviewTelemetry = { sample: Sample | null; points: TelemetryPoint[] };
 export const EMPTY_TELEMETRY: OverviewTelemetry = { sample: null, points: [] };
 export const OVERVIEW_IDLE_REFRESH_MS = 4_000;
+export const OVERVIEW_GRAPH_MS = 60_000;
+export const OVERVIEW_MAX_SAMPLE_GAP_MS = OVERVIEW_IDLE_REFRESH_MS * 3;
+
+function nonnegative(value: number | undefined | null): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  values.sort((left, right) => left - right);
+  return (values[Math.floor(values.length / 2)] + values[Math.floor((values.length - 1) / 2)]) / 2;
+}
+
+function trafficCounters(network: NodeSnapshot["networks"][number]): Traffic | null {
+  // The node reads upload bytes from the TUN and writes downloaded bytes to it.
+  const upload = network.traffic?.tun_rx_bytes;
+  const download = network.traffic?.tun_tx_bytes;
+  return nonnegative(upload) && nonnegative(download) ? { upload, download } : null;
+}
+
+export function connectionTotals(networks: NodeSnapshot["networks"]): Traffic | null {
+  const active = networks.filter((network) => isMeasuringNetwork(network.status));
+  if (!active.length) return null;
+  const totals = { upload: 0, download: 0 };
+  for (const network of active) {
+    const counts = trafficCounters(network);
+    if (!counts) return null;
+    totals.upload += counts.upload;
+    totals.download += counts.download;
+  }
+  return totals;
+}
+
+export function observedPaths(peers: NodeSnapshot["peers"]) {
+  const paths = new Map<string, { direct: number; relay: number; observed: number }>();
+  for (const peer of peers) {
+    if (peer.online !== true) continue;
+    const counts = paths.get(peer.network_name) ?? { direct: 0, relay: 0, observed: 0 };
+    if (peer.last_tx_path === "direct" || peer.last_tx_path === "relay") counts[peer.last_tx_path] += 1;
+    counts.observed += 1;
+    paths.set(peer.network_name, counts);
+  }
+  return paths;
+}
+
+function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCounters>): NetworkQuality {
+  const rtts = [];
+  const variations = [];
+  let probes = 0;
+  let lost = 0;
+  for (const peer of peers) {
+    if (peer.online !== true || !active.has(peer.network_name)) continue;
+    if (nonnegative(peer.rtt_us)) rtts.push(peer.rtt_us / 1_000);
+    if (nonnegative(peer.rtt_variation_us)) variations.push(peer.rtt_variation_us / 1_000);
+    if (nonnegative(peer.loss_probe_count) && peer.loss_probe_count > 0 && nonnegative(peer.loss_rate) && peer.loss_rate <= 1) {
+      probes += peer.loss_probe_count;
+      lost += Math.round(peer.loss_rate * peer.loss_probe_count);
+    }
+  }
+  return { latency: median(rtts), variation: median(variations), loss: probes ? lost / probes * 100 : null };
+}
 
 export function measureOverview(
   previous: OverviewTelemetry,
@@ -24,37 +81,33 @@ export function measureOverview(
   at: number | null,
 ): OverviewTelemetry {
   if (at === null) return EMPTY_TELEMETRY;
-  const baseline = previous.sample;
-  if (baseline && at - baseline.at < 900) return previous;
-
   const networks = new Map<string, NetworkCounters>();
   for (const network of snapshot.networks) {
     if (!isMeasuringNetwork(network.status)) continue;
-    networks.set(network.name, {
-      // Counters are named from the daemon's perspective: reading the TUN is
-      // outbound from the device, writing it delivers inbound traffic to it.
-      upload: network.traffic.tun_rx_bytes,
-      download: network.traffic.tun_tx_bytes,
-      uptime: network.uptime_secs,
-    });
+    networks.set(network.name, { traffic: trafficCounters(network), uptime: network.uptime_secs });
   }
-  if (networks.size === 0) return EMPTY_TELEMETRY;
+  if (!networks.size) return EMPTY_TELEMETRY;
 
+  const baseline = previous.sample;
   const elapsed = baseline ? at - baseline.at : 0;
+  const sameSet = baseline?.networks.size === networks.size && [...networks.keys()].every((name) => baseline.networks.has(name));
+  const continuous = sameSet && [...networks].every(([name, next]) => next.uptime >= baseline.networks.get(name)!.uptime);
+  if (continuous && elapsed >= 0 && elapsed < 900) return previous;
+
   let upload: number | null = null;
   let download: number | null = null;
-  if (baseline && elapsed <= OVERVIEW_IDLE_REFRESH_MS * 3 && baseline.networks.size === networks.size) {
+  if (baseline && continuous && elapsed <= OVERVIEW_MAX_SAMPLE_GAP_MS && elapsed > 0) {
     let uploaded = 0;
     let downloaded = 0;
     let comparable = true;
     for (const [name, next] of networks) {
-      const older = baseline.networks.get(name);
-      if (!older || next.uptime < older.uptime || next.upload < older.upload || next.download < older.download) {
+      const older = baseline.networks.get(name)?.traffic;
+      if (!older || !next.traffic || next.traffic.upload < older.upload || next.traffic.download < older.download) {
         comparable = false;
         break;
       }
-      uploaded += next.upload - older.upload;
-      downloaded += next.download - older.download;
+      uploaded += next.traffic.upload - older.upload;
+      downloaded += next.traffic.download - older.download;
     }
     if (comparable) {
       upload = (uploaded * 8_000) / elapsed;
@@ -62,18 +115,9 @@ export function measureOverview(
     }
   }
 
-  const rtts = snapshot.peers.flatMap((peer) =>
-    peer.online && networks.has(peer.network_name) && peer.rtt_us != null && peer.rtt_us >= 0
-      ? [peer.rtt_us]
-      : [],
-  ).sort((left, right) => left - right);
-  const middle = Math.floor(rtts.length / 2);
-  const latency = rtts.length === 0 ? null :
-    (rtts[middle] + rtts[Math.floor((rtts.length - 1) / 2)]) / 2_000;
-
-  const history = elapsed > OVERVIEW_IDLE_REFRESH_MS * 3 ? [] : previous.points;
+  const history = continuous && elapsed >= 0 && elapsed <= OVERVIEW_MAX_SAMPLE_GAP_MS ? previous.points : [];
   return {
     sample: { at, networks },
-    points: [...history.slice(-19), { at, upload, download, latency }],
+    points: [...history.filter((point) => point.at >= at - OVERVIEW_GRAPH_MS), { at, upload, download, ...meshQuality(snapshot.peers, networks) }],
   };
 }

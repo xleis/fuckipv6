@@ -1599,6 +1599,8 @@ mod tests {
             uptime_secs: 90,
             roles: vec![NodeNetworkRole::Member, NodeNetworkRole::ExitNode],
             peer_count: 2,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot {
                 tun_rx_packets: 20,
                 tun_rx_bytes: 2_000,
@@ -1625,6 +1627,9 @@ mod tests {
             p2p_healthy: true,
             rtt_us: Some(23_000),
             loss_rate: 0.0,
+            loss_probe_count: None,
+            rtt_variation_us: None,
+            last_tx_path: None,
             traffic: NodeTrafficSnapshot::default(),
         }
     }

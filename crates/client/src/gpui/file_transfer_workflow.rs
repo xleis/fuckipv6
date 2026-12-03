@@ -794,6 +794,9 @@ mod tests {
             p2p_healthy: online,
             rtt_us: None,
             loss_rate: 0.0,
+            loss_probe_count: None,
+            rtt_variation_us: None,
+            last_tx_path: None,
             traffic: NodeTrafficSnapshot::default(),
         }
     }

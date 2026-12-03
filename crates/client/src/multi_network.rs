@@ -517,6 +517,9 @@ fn node_peer_snapshot(peer: &ipc::PeerSnapshot) -> NodePeerSnapshot {
         p2p_healthy: peer.p2p_healthy,
         rtt_us: peer.rtt_us,
         loss_rate: peer.loss_rate,
+        loss_probe_count: Some(peer.health_window_probes).filter(|count| *count > 0),
+        rtt_variation_us: peer.rtt_variation_us,
+        last_tx_path: peer.last_tx_path,
         traffic: NodeTrafficSnapshot {
             p2p_rx_packets: peer.rx_packets,
             p2p_rx_bytes: peer.rx_bytes,
@@ -712,6 +715,8 @@ mod tests {
             health_probes_sent: 10,
             health_probes_acked: 9,
             health_window_probes: 10,
+            rtt_variation_us: None,
+            last_tx_path: None,
             health_window_lost: 1,
             probe_success_rate: 0.9,
             idle_secs: Some(0),
@@ -753,6 +758,8 @@ mod tests {
             uptime_secs: 0,
             roles: vec![NodeNetworkRole::Member],
             peer_count: 0,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
         };
         let runtime = ipc::NetworkSessionSnapshot {

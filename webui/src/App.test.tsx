@@ -2576,7 +2576,8 @@ describe("React WebUI shell", () => {
     const home = within(networks)
       .getByText("home")
       .closest(".overview-network-row");
-    expect(home).toHaveTextContent("translated:overview.network.peers");
+    expect(home).toHaveTextContent("translated:overview.devices.online_total");
+    expect(home).toHaveTextContent('"total":"—"');
     expect(home).not.toHaveTextContent("translated:choice.routing.bypass_mainland");
     expect(home).not.toHaveTextContent("translated:overview.exit.selected");
     expect(
@@ -2596,7 +2597,8 @@ describe("React WebUI shell", () => {
 
     const metrics = await screen.findByTestId("overview-metrics");
     expect(metrics).not.toHaveTextContent("v4242");
-    expect(metrics.querySelectorAll("dd")).toHaveLength(3);
+    expect(metrics.querySelectorAll(".overview-series-legend dd")).toHaveLength(2);
+    expect(metrics.querySelectorAll(".overview-quality-readings dd")).toHaveLength(2);
     for (const metric of ["download", "upload", "latency"]) {
       expect(metrics).toHaveTextContent(`translated:overview.metric.${metric}`);
     }
@@ -2667,7 +2669,7 @@ describe("React WebUI shell", () => {
     expect(traffic).not.toHaveTextContent("exit.recovery.handshake_interrupted");
 
     const session = await screen.findByTestId("overview-traffic-session");
-    expect(session).toHaveTextContent("translated:traffic.session.title");
+    expect(session).toHaveTextContent("translated:overview.exit.current");
     expect(session).toHaveTextContent("translated:traffic.session.failure.handshake_interrupted");
     expect(session).not.toHaveTextContent("exit.recovery.handshake_interrupted");
     const user = userEvent.setup();

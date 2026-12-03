@@ -90,7 +90,7 @@ async function verifyCompactOverview(page, messages, record) {
         await shortcuts.getByRole("button", { name: messages[key], exact: true }).waitFor();
       }
       const overflow = await overview.evaluate((stack) => {
-        const elements = [stack, ...stack.querySelectorAll(".overview-column, .overview-shortcut, .overview-metrics")];
+        const elements = [stack, ...stack.querySelectorAll(".overview-dashboard, .overview-panel, .overview-shortcut, .overview-network-row")];
         return elements.filter((element) => element.scrollWidth > element.clientWidth + 1)
           .map((element) => element.className);
       });

@@ -926,8 +926,12 @@ impl ClientRuntime {
         let Some(state) = self.node_state.as_ref() else {
             return;
         };
+        let exit_name = (self.traffic_session.state == TrafficProtectionState::Protected)
+            .then(|| self.exit_selection_gate.current_exit_name())
+            .flatten()
+            .map(str::to_owned);
         state
-            .set_traffic_session(self.traffic_session.clone())
+            .set_traffic_session_with_exit(self.traffic_session.clone(), exit_name)
             .await;
     }
 
@@ -7991,7 +7995,7 @@ async fn forward_sealed_payload(
     if let (IpAddr::V6(src_v6), IpAddr::V6(dst_v6)) = (src_ip, dst_ip) {
         match fallback.relay(src_v6, dst_v6, encrypted.clone()).await {
             RelayForwardOutcome::Sent => {
-                stats.record_p2p_tx(stats_peer_ip, plaintext_len).await;
+                stats.record_relay_tx(stats_peer_ip, plaintext_len).await;
                 return Ok(());
             }
             RelayForwardOutcome::Failed(error) => {
@@ -8005,7 +8009,7 @@ async fn forward_sealed_payload(
     match fallback.signaling(src_ip, dst_ip, encrypted) {
         Ok(()) => {
             stats.record_signaling_sent().await;
-            stats.record_p2p_tx(stats_peer_ip, plaintext_len).await;
+            stats.record_relay_tx(stats_peer_ip, plaintext_len).await;
             Ok(())
         }
         Err(error) => {
@@ -13726,6 +13730,8 @@ utun4 1380  <Link#21>                       10     0      2048     8     0      
             uptime_secs: 0,
             roles: vec![NodeNetworkRole::Member],
             peer_count: 0,
+            devices: None,
+            last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
         };
         let snapshot = NodeSnapshot {
@@ -13744,6 +13750,9 @@ utun4 1380  <Link#21>                       10     0      2048     8     0      
                 p2p_healthy: true,
                 rtt_us: Some(1_000),
                 loss_rate: 0.0,
+                loss_probe_count: None,
+                rtt_variation_us: None,
+                last_tx_path: None,
                 traffic: NodeTrafficSnapshot::default(),
             }],
             ..NodeSnapshot::default()

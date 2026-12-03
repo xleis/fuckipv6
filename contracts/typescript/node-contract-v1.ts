@@ -2258,6 +2258,12 @@ export type NodeNetworkConfigSnapshot = {
 
 export type NodeNetworkCreationNextStep = "invite_members" | "configure_policy" | "contribute_capabilities";
 
+export type NodeNetworkDeviceCounts = {
+  "online": number;
+  "total": number;
+  "unknown": number;
+};
+
 export type NodeNetworkDiscoveryCommand = {
   "index_url": string;
   "network_name": string;
@@ -2385,6 +2391,8 @@ export type NodeNetworkSelection = "default" | "all" | "none" | {
 export type NodeNetworkSnapshot = {
   "assigned_ipv4"?: string | null;
   "assigned_ipv6"?: string | null;
+  "devices"?: NodeNetworkDeviceCounts | null;
+  "last_disconnected_at_unix_ms"?: number | null;
   "name": string;
   "p2p_listen_addr"?: string | null;
   "peer_count": number;
@@ -2426,6 +2434,8 @@ export type NodePeerProbeSnapshot = {
 
 export type NodePeerSnapshot = {
   "endpoints": Array<string>;
+  "last_tx_path"?: PeerTrafficPath | null;
+  "loss_probe_count"?: number | null;
   "loss_rate": number;
   "network_name": string;
   "online": boolean;
@@ -2433,6 +2443,7 @@ export type NodePeerSnapshot = {
   "p2p_healthy": boolean;
   "peer_id": string;
   "rtt_us"?: number | null;
+  "rtt_variation_us"?: number | null;
   "traffic": NodeTrafficSnapshot;
   "virtual_ipv4"?: string | null;
   "virtual_ipv6": string;
@@ -2665,6 +2676,7 @@ export type NodeSnapshot = {
   "revision": number;
   "routing_summaries"?: Array<NodeRoutingSummarySnapshot>;
   "topology"?: TopologySnapshot | null;
+  "traffic_exit_name"?: string | null;
   "traffic_routing_page"?: TrafficRoutingPageModel | null;
   "traffic_session"?: TrafficSessionSnapshot;
   "tun_capabilities"?: TunCapabilities;
@@ -2852,6 +2864,8 @@ export type OperationRecovery = {
 };
 
 export type OperationState = "queued" | "running" | "waiting_for_reauth" | "succeeded" | "failed" | "cancelled" | "timed_out";
+
+export type PeerTrafficPath = "direct" | "relay";
 
 export type PermissionCondition = {
   "kind": "membership_active";
@@ -3353,6 +3367,8 @@ export type ProjectedNodeNetworkLeaveResult = {
 export type ProjectedNodeNetworkSnapshot = {
   "assigned_ipv4"?: string | null;
   "assigned_ipv6"?: string | null;
+  "devices"?: NodeNetworkDeviceCounts | null;
+  "last_disconnected_at_unix_ms"?: number | null;
   "name": string;
   "p2p_listen_addr"?: string | null;
   "peer_count"?: number | null;
@@ -3365,6 +3381,8 @@ export type ProjectedNodeNetworkSnapshot = {
 
 export type ProjectedNodePeerSnapshot = {
   "endpoints"?: Array<string> | null;
+  "last_tx_path"?: PeerTrafficPath | null;
+  "loss_probe_count"?: number | null;
   "loss_rate"?: number | null;
   "network_name": string;
   "online"?: boolean | null;
@@ -3372,6 +3390,7 @@ export type ProjectedNodePeerSnapshot = {
   "p2p_healthy"?: boolean | null;
   "peer_id": string;
   "rtt_us"?: number | null;
+  "rtt_variation_us"?: number | null;
   "traffic"?: NodeTrafficSnapshot | null;
   "virtual_ipv4"?: string | null;
   "virtual_ipv6"?: string | null;
@@ -3402,6 +3421,7 @@ export type ProjectedNodeSnapshot = {
   "revision": number;
   "routing_summaries"?: Array<NodeRoutingSummarySnapshot>;
   "topology"?: TopologySnapshot | null;
+  "traffic_exit_name"?: string | null;
   "traffic_routing_page"?: TrafficRoutingPageModel | null;
   "traffic_session"?: TrafficSessionSnapshot;
   "tun_capabilities"?: TunCapabilities | null;
@@ -4153,6 +4173,7 @@ export const NODE_WS_RESYNC_REASON_VALUES = ["lagged", "revision_gap"] as const;
 export const OBJECT_KIND_VALUES = ["node", "network", "membership", "group", "security_policy", "traffic_policy", "capability", "exit_grant", "coordinator_term", "file_share", "operation", "audit"] as const;
 export const OPERATION_KIND_VALUES = ["node_start", "node_stop", "node_restart", "node_cleanup", "diagnostics", "network_create", "network_profile_update", "discovery_index_update", "network_apply", "tun_rebuild", "network_leave", "membership_approve", "membership_reject", "membership_remove", "membership_invite", "membership_suspend", "membership_resume", "membership_exit", "membership_undo_remove", "configuration_history", "policy_test", "policy_apply", "policy_rollback", "traffic_rules_apply", "network_role_update", "identity_update", "client_blacklist_update", "network_allocation_update", "capability_enable", "capability_disable", "exit_select", "exit_revoke", "coordinator_candidates_update", "coordinator_recover", "file_share_update", "file_upload_start", "file_download_start", "owner_passkey_register", "owner_passkey_revoke", "certificate_reload"] as const;
 export const OPERATION_STATE_VALUES = ["queued", "running", "waiting_for_reauth", "succeeded", "failed", "cancelled", "timed_out"] as const;
+export const PEER_TRAFFIC_PATH_VALUES = ["direct", "relay"] as const;
 export const PERMISSION_EFFECT_VALUES = ["allow", "deny"] as const;
 export const PERMISSION_INTENT_VALUES = ["read_only", "mutating", "governance_write"] as const;
 export const POLICY_ACTION_VALUES = ["read", "create", "update", "delete", "approve", "reject", "remove", "enable", "disable", "use", "recover", "export", "test"] as const;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../contracts/typescript/fixtures/product-visual-snapshot.json";
 import type { NodeNetworkSnapshot, NodePeerSnapshot } from "../../contracts/typescript/node-contract-v1";
-import { EMPTY_TELEMETRY, measureOverview } from "./overview-telemetry";
+import { connectionTotals, EMPTY_TELEMETRY, measureOverview, observedPaths } from "./overview-telemetry";
 
 const network = (name: string, upload: number, download: number, uptime = 100): NodeNetworkSnapshot => ({
   ...fixture.snapshot.networks[0] as NodeNetworkSnapshot,
@@ -40,11 +40,38 @@ describe("overview telemetry", () => {
     expect(measureOverview(joined, { networks: [], peers: [] }, 4_000)).toBe(EMPTY_TELEMETRY);
   });
 
+  it("ignores unknown quality, pools completed probes and keeps a real zero variation", () => {
+    const snapshot = { networks: [network("home", 1, 2)], peers: [
+      { ...peer("home", true, null), loss_rate: 0, loss_probe_count: 0 },
+      { ...peer("home", true, 18_000), loss_rate: 0.5, loss_probe_count: 2, rtt_variation_us: 0 },
+      { ...peer("home", true, 22_000), loss_rate: 0, loss_probe_count: 8, rtt_variation_us: 2_000 },
+      { ...peer("home", false, 1_000), loss_rate: 1, loss_probe_count: 100, rtt_variation_us: 90_000 },
+    ] };
+    expect(measureOverview(EMPTY_TELEMETRY, snapshot, 1_000).points[0]).toMatchObject({
+      latency: 20, loss: 10, variation: 1,
+    });
+    expect(measureOverview(EMPTY_TELEMETRY, { ...snapshot, peers: snapshot.peers.slice(0, 1) }, 1_000).points[0]).toMatchObject({
+      latency: null, loss: null, variation: null,
+    });
+  });
+
+  it("counts only observed paths and live network counters", () => {
+    const networks = [network("home", 100, 200), { ...network("old", 10, 20), status: "offline" as const }];
+    expect(connectionTotals(networks)).toEqual({ upload: 100, download: 200 });
+    expect(connectionTotals(networks.slice(1))).toBeNull();
+    expect(observedPaths([
+      { ...peer("home", true, null), last_tx_path: "direct" },
+      { ...peer("home", true, null), last_tx_path: "relay" },
+      { ...peer("home", true, null), p2p_active: false },
+      { ...peer("home", false, null), last_tx_path: "relay" },
+    ]).get("home")).toEqual({ direct: 1, relay: 1, observed: 3 });
+  });
+
   it("clears unavailable and long-interrupted observations", () => {
     const snapshot = { networks: [network("home", 500, 500)], peers: [] };
     const first = measureOverview(EMPTY_TELEMETRY, snapshot, 1_000);
     expect(measureOverview(first, snapshot, null)).toBe(EMPTY_TELEMETRY);
     const resumed = measureOverview(first, snapshot, 20_000);
-    expect(resumed.points).toEqual([{ at: 20_000, upload: null, download: null, latency: null }]);
+    expect(resumed.points).toEqual([{ at: 20_000, upload: null, download: null, latency: null, loss: null, variation: null }]);
   });
 });

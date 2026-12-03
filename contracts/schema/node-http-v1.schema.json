@@ -9345,6 +9345,31 @@
       ],
       "type": "string"
     },
+    "NodeNetworkDeviceCounts": {
+      "properties": {
+        "online": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unknown": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "online",
+        "unknown",
+        "total"
+      ],
+      "type": "object"
+    },
     "NodeNetworkDiscoveryCommand": {
       "properties": {
         "index_url": {
@@ -11930,6 +11955,13 @@
       ],
       "type": "string"
     },
+    "PeerTrafficPath": {
+      "enum": [
+        "direct",
+        "relay"
+      ],
+      "type": "string"
+    },
     "PermissionCondition": {
       "oneOf": [
         {
@@ -14456,6 +14488,24 @@
             "null"
           ]
         },
+        "devices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeNetworkDeviceCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_disconnected_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -14533,6 +14583,24 @@
             "null"
           ]
         },
+        "last_tx_path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerTrafficPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "loss_probe_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "loss_rate": {
           "format": "float",
           "type": [
@@ -14565,6 +14633,14 @@
           "type": "string"
         },
         "rtt_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rtt_variation_us": {
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -14789,6 +14865,12 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "traffic_exit_name": {
+          "type": [
+            "string",
+            "null"
           ]
         },
         "traffic_routing_page": {

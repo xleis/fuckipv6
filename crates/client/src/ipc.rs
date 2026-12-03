@@ -328,6 +328,10 @@ pub struct PeerSnapshot {
     pub rx_bytes: u64,
     pub rtt_us: Option<u64>,
     pub loss_rate: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtt_variation_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tx_path: Option<crate::stats::PeerTrafficPath>,
     pub bandwidth_bps: u64,
     pub health_probes_sent: u64,
     pub health_probes_acked: u64,
@@ -1519,6 +1523,8 @@ async fn peer_snapshot(stats: &StatsCollector, p2p: &P2pEngine, peer: PeerInfo) 
             .as_ref()
             .and_then(|health| health.rtt_us)
             .or_else(|| stat.as_ref().and_then(|s| s.rtt_us)),
+        rtt_variation_us: health.as_ref().and_then(|health| health.rtt_variation_us),
+        last_tx_path: stat.as_ref().and_then(|stats| stats.last_tx_path),
         loss_rate: health
             .as_ref()
             .map(|health| health.loss_rate)

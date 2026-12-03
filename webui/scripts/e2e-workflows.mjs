@@ -93,6 +93,16 @@ async function verifyDesktopOverview(page, record) {
     });
     assert.deepEqual(painted, []);
   });
+  await record("overview-keeps-rules-between-sections-not-between-rows", async () => {
+    const overview = page.locator(".overview-stack");
+    const rules = await overview.evaluate((stack) => {
+      const view = stack.ownerDocument.defaultView;
+      return [...stack.querySelectorAll(".overview-networks, .overview-activity, .overview-list-row")]
+        .filter((node) => view.getComputedStyle(node).borderBlockStartWidth !== "0px")
+        .map((node) => node.className);
+    });
+    assert.deepEqual(rules, ["overview-networks", "overview-activity"]);
+  });
   await record("overview-lists-share-columns-and-insets", async () => {
     const overview = page.locator(".overview-stack");
     await overview.getByTestId("overview-activity").waitFor();

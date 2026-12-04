@@ -4,6 +4,7 @@ export type OwnerSession = {
   authenticated: boolean;
   password_configured?: boolean;
   passwordless_login?: boolean;
+  desktop_os_owner?: boolean;
 };
 
 export const SESSION_QUERY_KEY = ["owner-session"] as const;

@@ -825,6 +825,46 @@ describe("React WebUI shell", () => {
     expect(loadSnapshot).not.toHaveBeenCalled();
   });
 
+  it("never shows an owner login in the desktop OS-owner surface", async () => {
+    authenticate();
+    vi.mocked(loadOwnerSession).mockResolvedValue({
+      authenticated: true,
+      password_configured: true,
+      desktop_os_owner: true,
+    });
+    renderApp();
+
+    expect(
+      await screen.findByRole("heading", { name: "translated:page.overview" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "translated:owner_auth.login.title" }),
+    ).not.toBeInTheDocument();
+    expect(loadManifest).toHaveBeenCalledOnce();
+  });
+
+  it("renews an expired desktop owner session without showing owner login", async () => {
+    authenticate();
+    const desktopSession = {
+      authenticated: true,
+      password_configured: true,
+      desktop_os_owner: true,
+    };
+    vi.mocked(loadOwnerSession).mockResolvedValue(desktopSession);
+    vi.mocked(loadSnapshot)
+      .mockRejectedValueOnce(new AuthenticationError())
+      .mockResolvedValue(snapshot);
+    renderApp();
+
+    expect(
+      await screen.findByRole("heading", { name: "translated:page.overview" }),
+    ).toBeInTheDocument();
+    expect(loadOwnerSession).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByRole("heading", { name: "translated:owner_auth.login.title" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("keeps local endpoint errors out of the authentication screen", async () => {
     vi.mocked(loadOwnerSession).mockRejectedValue(
       new Error("request failed at http://127.0.0.1:8080/internal"),

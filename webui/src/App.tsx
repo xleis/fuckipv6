@@ -939,7 +939,8 @@ function AppShell({
   const [reauthenticationFailure, setReauthenticationFailure] = useState("");
   const [reauthenticationPassword, setReauthenticationPassword] = useState("");
   const ownerSession = queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY);
-  const passwordConfigured = ownerSession?.password_configured !== false;
+  const desktopOsOwner = ownerSession?.desktop_os_owner === true;
+  const passwordConfigured = !desktopOsOwner && ownerSession?.password_configured !== false;
   const requestedActionSequence = useRef(0);
   const setPageId = (value: string) => onUiSessionChange({ pageId: value });
   const setSelectedNetworkState = (value: string) =>
@@ -1094,6 +1095,14 @@ function AppShell({
       queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY }),
   });
 
+  async function refreshDesktopOwnerSession(): Promise<void> {
+    const session = await loadOwnerSession();
+    if (!session.authenticated || !session.desktop_os_owner) {
+      throw new AuthenticationError("desktop owner session is unavailable");
+    }
+    queryClient.setQueryData(SESSION_QUERY_KEY, session);
+  }
+
   async function refresh(): Promise<void> {
     if (manualRefreshPending || refreshing) return;
     setManualRefreshPending(true);
@@ -1103,6 +1112,16 @@ function AppShell({
       queryClient.setQueryData(SNAPSHOT_QUERY_KEY, latest);
     } catch (error) {
       if (error instanceof AuthenticationError) {
+        if (desktopOsOwner) {
+          try {
+            await refreshDesktopOwnerSession();
+            const latest = await loadSnapshot();
+            queryClient.setQueryData(SNAPSHOT_QUERY_KEY, latest);
+          } catch (recoveryError) {
+            setRefreshFailure(recoveryError);
+          }
+          return;
+        }
         queryClient.setQueryData<OwnerSession>(SESSION_QUERY_KEY, (current) => ({ ...current, authenticated: false }));
         return;
       }
@@ -1143,6 +1162,10 @@ function AppShell({
       return await operation();
     } catch (error) {
       if (!(error instanceof ReauthenticationRequiredError)) throw error;
+      if (queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY)?.desktop_os_owner) {
+        await refreshDesktopOwnerSession();
+        return operation();
+      }
       if (queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY)?.passwordless_login) {
         const session = await reauthenticateWithPassword();
         queryClient.setQueryData(SESSION_QUERY_KEY, session);
@@ -1628,14 +1651,14 @@ function AppShell({
                   }
                 />
                 <PageContent
-                  ownerPasswordConfigured={ownerSession?.password_configured}
+                  ownerPasswordConfigured={desktopOsOwner ? undefined : ownerSession?.password_configured}
                   languageSettings={{
                     preference: languagePreference,
                     pending: languageMutation.isPending,
                     failed: languageMutation.isError,
                     onChange: (preference) => languageMutation.mutate(preference),
                   }}
-                  onLogout={passwordConfigured ? () => logoutMutation.mutate() : undefined}
+                  onLogout={!desktopOsOwner && passwordConfigured ? () => logoutMutation.mutate() : undefined}
                   logoutPending={logoutMutation.isPending}
                   logoutFailed={logoutMutation.isError}
                   pendingAction={pendingAction}
@@ -1867,6 +1890,8 @@ export function App(): JSX.Element {
     queryFn: loadOwnerSession,
     retry: false,
     staleTime: 30_000,
+    refetchInterval: (query) =>
+      query.state.data?.desktop_os_owner ? 4 * 60 * 1000 : false,
   });
   const authenticated = sessionQuery.data?.authenticated === true;
   const languageQuery = useQuery({
@@ -1891,6 +1916,43 @@ export function App(): JSX.Element {
   });
   const eventState = useNodeEvents(authenticated, queryClient);
   const browserOnline = useBrowserOnline();
+  const desktopOsOwner = sessionQuery.data?.desktop_os_owner === true;
+  const refetchOwnerSession = sessionQuery.refetch;
+  const hasDesktopAuthenticationError = desktopOsOwner && (
+    sessionQuery.error instanceof AuthenticationError ||
+    sessionQuery.data?.authenticated === false ||
+    manifestQuery.error instanceof AuthenticationError ||
+    snapshotQuery.error instanceof AuthenticationError
+  );
+  const [desktopRecoveryError, setDesktopRecoveryError] = useState<unknown>(null);
+  const desktopRecoveryInFlight = useRef(false);
+  const recoverDesktopSession = useCallback(async () => {
+    const result = await refetchOwnerSession();
+    if (
+      result.error ||
+      !result.data?.authenticated ||
+      !result.data.desktop_os_owner
+    ) {
+      throw result.error ?? new AuthenticationError("desktop owner session is unavailable");
+    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
+    ]);
+  }, [queryClient, refetchOwnerSession]);
+  const startDesktopSessionRecovery = useCallback(() => {
+    if (desktopRecoveryInFlight.current) return;
+    desktopRecoveryInFlight.current = true;
+    setDesktopRecoveryError(null);
+    void recoverDesktopSession()
+      .catch(setDesktopRecoveryError)
+      .finally(() => {
+        desktopRecoveryInFlight.current = false;
+      });
+  }, [recoverDesktopSession]);
+  useEffect(() => {
+    if (hasDesktopAuthenticationError) startDesktopSessionRecovery();
+  }, [hasDesktopAuthenticationError, startDesktopSessionRecovery]);
   const [uiSession, setUiSession] = useState<UiSessionMemo>(EMPTY_UI_SESSION);
   const updateUiSession = useCallback((patch: Partial<UiSessionMemo>) => {
     setUiSession((current) => ({ ...current, ...patch }));
@@ -1903,6 +1965,19 @@ export function App(): JSX.Element {
     window.FuckIPV6I18n?.applyDocument(document, locale);
   }, [locale]);
   if (sessionQuery.isPending) return <LoadingScreen locale={locale} />;
+  if (hasDesktopAuthenticationError) {
+    if (desktopRecoveryError) {
+      return (
+        <FatalScreen
+          locale={locale}
+          title={label(locale, "owner_auth.session.auth_failed")}
+          detail={errorMessage(locale)}
+          onRetry={startDesktopSessionRecovery}
+        />
+      );
+    }
+    return <LoadingScreen locale={locale} />;
+  }
   if (
     sessionQuery.error instanceof AuthenticationError ||
     sessionQuery.data?.authenticated === false

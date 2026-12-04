@@ -892,6 +892,11 @@ async fn handle_i18n_js() -> impl IntoResponse {
     )
 }
 
+const DESKTOP_SHELL_USER_AGENT: &str = "fuckipv6-desktop-shell/1";
+
+#[derive(Clone, Copy)]
+struct DesktopOsOwner(bool);
+
 #[derive(Clone)]
 struct OwnerAccessState {
     owner: Arc<OwnerSecurityService>,
@@ -1104,7 +1109,14 @@ async fn authorize_owner_access(
         (OwnerBootstrapChannel::Public, client_ip)
     };
 
+    let desktop_shell = request
+        .headers()
+        .get(header::USER_AGENT)
+        .is_some_and(|value| value.as_bytes() == DESKTOP_SHELL_USER_AGENT.as_bytes());
     request.extensions_mut().insert(channel);
+    request.extensions_mut().insert(DesktopOsOwner(
+        desktop_shell && channel == OwnerBootstrapChannel::Local,
+    ));
     let response = next.run(request).await;
     finish_owner_response(
         &access,
@@ -1405,7 +1417,7 @@ async fn handle_bootstrap_recovery_confirm(
 ) -> Response {
     match owner.confirm_recovery_for(channel, request.confirmed, request.recovery_code.as_deref()) {
         Ok(Some(issued)) => match owner.origin_for(channel) {
-            Ok(origin) => issued_owner_session_response(channel, issued, origin, false),
+            Ok(origin) => issued_owner_session_response(channel, issued, origin, false, false),
             Err(error) => owner_service_error(error),
         },
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
@@ -1437,6 +1449,7 @@ struct OwnerSessionStatusResponse {
     authenticated: bool,
     password_configured: bool,
     passwordless_login: bool,
+    desktop_os_owner: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     expected_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1479,6 +1492,7 @@ fn owner_session_status(
             authenticated: true,
             password_configured,
             passwordless_login: channel == OwnerBootstrapChannel::Local && !password_configured,
+            desktop_os_owner: false,
             expected_origin: expected_origin.map(ToString::to_string),
             credential_id: session
                 .credential_id
@@ -1492,6 +1506,7 @@ fn owner_session_status(
             authenticated: false,
             password_configured,
             passwordless_login: channel == OwnerBootstrapChannel::Local && !password_configured,
+            desktop_os_owner: false,
             expected_origin: expected_origin.map(ToString::to_string),
             credential_id: None,
             channel: None,
@@ -1506,14 +1521,16 @@ fn issued_owner_session_response(
     issued: IssuedOwnerSession,
     expected_origin: &str,
     password_configured: bool,
+    desktop_os_owner: bool,
 ) -> Response {
     let cookie = owner_session_cookie_header(issued.token.as_str(), channel);
-    let body = owner_session_status(
+    let mut body = owner_session_status(
         Some(&issued.session),
         Some(expected_origin),
         channel,
         password_configured,
     );
+    body.desktop_os_owner = desktop_os_owner;
     let mut response = (StatusCode::OK, Json(body)).into_response();
     response.headers_mut().insert(header::SET_COOKIE, cookie);
     response
@@ -1568,6 +1585,7 @@ async fn owner_password_authenticate(
             issued,
             owner.origin_for(channel)?,
             owner.password_configured()?,
+            false,
         ))
     })
     .await
@@ -1596,7 +1614,7 @@ async fn handle_owner_password_change(
         )?;
         if let Some(issued) = issued {
             Ok(issued_owner_session_response(
-                channel, issued, origin, configured,
+                channel, issued, origin, configured, false,
             ))
         } else {
             let mut response =
@@ -1651,7 +1669,9 @@ async fn handle_owner_authentication_finish(
         Err(error) => return owner_service_error(error),
     };
     match owner.finish_authentication(channel, &request.credential) {
-        Ok(issued) => issued_owner_session_response(channel, issued, &expected_origin, false),
+        Ok(issued) => {
+            issued_owner_session_response(channel, issued, &expected_origin, false, false)
+        }
         Err(error) => owner_service_error(error),
     }
 }
@@ -1689,7 +1709,9 @@ async fn handle_owner_reauthentication_finish(
         Err(error) => return owner_service_error(error),
     };
     match owner.finish_authentication(channel, &request.credential) {
-        Ok(issued) => issued_owner_session_response(channel, issued, &expected_origin, false),
+        Ok(issued) => {
+            issued_owner_session_response(channel, issued, &expected_origin, false, false)
+        }
         Err(error) => owner_service_error(error),
     }
 }
@@ -1735,12 +1757,13 @@ async fn handle_owner_audit_export(
 async fn handle_owner_session_status(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    Extension(DesktopOsOwner(local_os_owner)): Extension<DesktopOsOwner>,
     headers: HeaderMap,
 ) -> Response {
     let session = owner_session_cookie(&headers)
         .and_then(|token| owner.authenticate_session(channel, token).ok());
     let expected_origin = match owner.origin_for(channel) {
-        Ok(origin) => Some(origin),
+        Ok(origin) => origin,
         Err(error) => return owner_service_error(error),
     };
     let configured = match owner.password_configured() {
@@ -1748,16 +1771,38 @@ async fn handle_owner_session_status(
         Err(OwnerSecurityError::NotInitialized) => false,
         Err(error) => return owner_service_error(error),
     };
-    (
-        StatusCode::OK,
-        Json(owner_session_status(
-            session.as_ref(),
-            expected_origin,
-            channel,
-            configured,
-        )),
-    )
-        .into_response()
+    if local_os_owner && channel == OwnerBootstrapChannel::Local {
+        let desktop_session_is_fresh = session
+            .as_ref()
+            .is_some_and(|session| session.recently_authenticated(unix_time_ms()));
+        if !desktop_session_is_fresh {
+            let previous_token = session
+                .as_ref()
+                .and_then(|_| owner_session_cookie(&headers));
+            let issued = match owner.issue_local_os_owner_session(previous_token) {
+                Ok(issued) => issued,
+                Err(error) => return owner_service_error(error),
+            };
+            return issued_owner_session_response(
+                channel,
+                issued,
+                expected_origin,
+                configured,
+                true,
+            );
+        }
+        let mut status =
+            owner_session_status(session.as_ref(), Some(expected_origin), channel, configured);
+        status.desktop_os_owner = true;
+        return Json(status).into_response();
+    }
+    Json(owner_session_status(
+        session.as_ref(),
+        Some(expected_origin),
+        channel,
+        configured,
+    ))
+    .into_response()
 }
 
 async fn handle_owner_logout(
@@ -2477,11 +2522,14 @@ mod tests {
         let (service, code) =
             OwnerSecurityService::from_config(&config, port).expect("owner service");
         let service = Arc::new(service);
-        let app = create_app_web_router_with_auth_node_and_owner(
+        let app = create_app_web_router_with_mutation_limiter(
             Arc::new(AppController::new()),
             WebUiAuth::disabled(),
             node_adapter,
             Some(service.clone()),
+            None,
+            Arc::new(MutationRateLimiter::default()),
+            None,
         );
         OwnerAppFixture {
             app,
@@ -4707,6 +4755,169 @@ mod tests {
             .await
             .expect("authenticated status response");
         assert_eq!(authenticated.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn desktop_shell_uses_local_os_owner_without_login_even_with_password_configured() {
+        let (adapter, command_count) = node_adapter_fixture(node_ui_manifest());
+        let fixture = owner_node_app_fixture(8080, Some(adapter));
+        initialize_owner(&fixture);
+        let initial = fixture
+            .service
+            .issue_session_for_test(OwnerBootstrapChannel::Local)
+            .expect("initial local owner session");
+        fixture
+            .service
+            .set_password(
+                OwnerBootstrapChannel::Local,
+                initial.token.as_str(),
+                None,
+                Some("configured owner password"),
+            )
+            .expect("configure owner password");
+
+        // An ordinary browser on the same local service must still see the
+        // configured owner-password gate. Only the native shell carries the
+        // dedicated user-agent marker.
+        let browser_status = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                Request::builder()
+                    .uri("/api/v1/auth/session")
+                    .body(Body::empty())
+                    .expect("browser owner session request"),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("browser owner session response");
+        assert!(!browser_status.headers().contains_key(header::SET_COOKIE));
+        let browser_payload = response_json(browser_status).await;
+        assert_eq!(browser_payload["authenticated"], false);
+        assert_eq!(browser_payload["desktop_os_owner"], false);
+
+        let status = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                Request::builder()
+                    .uri("/api/v1/auth/session")
+                    .header(header::USER_AGENT, DESKTOP_SHELL_USER_AGENT)
+                    .body(Body::empty())
+                    .expect("desktop owner session request"),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("desktop owner session response");
+        assert_eq!(status.status(), StatusCode::OK);
+        let mut cookie = status
+            .headers()
+            .get(header::SET_COOKIE)
+            .expect("desktop session cookie")
+            .to_str()
+            .expect("desktop session cookie header")
+            .split(';')
+            .next()
+            .expect("desktop session cookie pair")
+            .to_string();
+        let payload = response_json(status).await;
+        assert_eq!(payload["authenticated"], true);
+        assert_eq!(payload["desktop_os_owner"], true);
+        assert_eq!(payload["password_configured"], true);
+
+        let previous_token = cookie
+            .split_once('=')
+            .expect("desktop cookie pair")
+            .1;
+        fixture
+            .service
+            .age_session_for_test(previous_token, Duration::from_secs(301))
+            .expect("age desktop owner session");
+        let refreshed = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                Request::builder()
+                    .uri("/api/v1/auth/session")
+                    .header(header::USER_AGENT, DESKTOP_SHELL_USER_AGENT)
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .expect("stale desktop owner session request"),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("stale desktop owner session response");
+        let refreshed_cookie = refreshed
+            .headers()
+            .get(header::SET_COOKIE)
+            .expect("refreshed desktop session cookie")
+            .to_str()
+            .expect("refreshed desktop cookie header")
+            .split(';')
+            .next()
+            .expect("refreshed desktop cookie pair")
+            .to_string();
+        assert_ne!(cookie, refreshed_cookie);
+        assert_eq!(response_json(refreshed).await["desktop_os_owner"], true);
+        cookie = refreshed_cookie;
+
+        let snapshot = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                Request::builder()
+                    .uri("/api/node/snapshot?schema_version=1")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .expect("desktop node snapshot request"),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("desktop node snapshot response");
+        assert_eq!(snapshot.status(), StatusCode::OK);
+
+        let command = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                local_browser_mutation_request(
+                    "/api/v1/commands",
+                    r#"{"schema_version":1,"idempotency_key":"idem_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","request":{"request_id":41,"command":{"command":"shutdown"}}}"#,
+                    Some(&cookie),
+                    Some("http://localhost:8080"),
+                    Some("same-origin"),
+                ),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("desktop node command response");
+        assert_eq!(command.status(), StatusCode::ACCEPTED);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while command_count.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("desktop owner operation must reach the handler");
+        assert_eq!(command_count.load(Ordering::SeqCst), 1);
+
+        let cross_origin = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                local_browser_mutation_request(
+                    "/api/v1/commands",
+                    r#"{"schema_version":1,"idempotency_key":"idem_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ","request":{"request_id":42,"command":{"command":"shutdown"}}}"#,
+                    Some(&cookie),
+                    Some("https://attacker.example"),
+                    Some("cross-site"),
+                ),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("cross-origin desktop command response");
+        assert_eq!(cross_origin.status(), StatusCode::FORBIDDEN);
+        assert_eq!(command_count.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

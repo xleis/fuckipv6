@@ -2,7 +2,7 @@
 //!
 //! The node keeps its privileged runtime in `fuckipv6 --webview-shell`; this
 //! process only owns the native window and renders the same WebUI bundle the
-//! browser uses, including its local sign-in.
+//! browser uses, with an OS-owned local session instead of a sign-in page.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -164,6 +164,7 @@ fn run() -> Result<(), &'static str> {
         .manage(ShellBackend(Mutex::new(backend)))
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
+                .user_agent("fuckipv6-desktop-shell/1")
                 .title("fuckipv6")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 640.0)

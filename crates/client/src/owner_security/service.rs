@@ -687,6 +687,40 @@ impl OwnerSecurityService {
         Ok(self.load_complete()?.password_hash.is_some())
     }
 
+    /// Issue a local owner session for the embedded desktop shell, which trusts
+    /// the current OS user instead of prompting for the WebUI owner password.
+    pub(crate) fn issue_local_os_owner_session(
+        &self,
+        previous_token: Option<&str>,
+    ) -> ServiceResult<IssuedOwnerSession> {
+        self.load_complete()?;
+        let previous = previous_token
+            .map(|token| self.authenticate_session(OwnerBootstrapChannel::Local, token))
+            .transpose()?;
+        let now = unix_time_ms()?;
+        let (token, stored) = self.new_password_session(
+            OwnerBootstrapChannel::Local,
+            now,
+            previous.as_ref().map(|session| session.expires_at_unix_ms),
+        )?;
+        self.persistence
+            .update(|store| {
+                if let Some(previous) = &previous {
+                    if now >= previous.expires_at_unix_ms
+                        || !store.remove_session(&previous.reference)
+                    {
+                        return Err(OwnerSecurityError::InvalidSession.into());
+                    }
+                }
+                store.prune_expired_sessions(now);
+                store.insert_session(stored.clone())?;
+                Ok(())
+            })
+            .map_err(map_owner_update_error)?;
+        let session = authenticated_session(stored);
+        Ok(IssuedOwnerSession { token, session })
+    }
+
     fn new_password_session(
         &self,
         channel: OwnerBootstrapChannel,

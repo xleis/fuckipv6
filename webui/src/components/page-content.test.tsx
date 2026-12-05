@@ -111,7 +111,6 @@ function renderNetworks(snapshot: NodeSnapshot, onRequestAction = vi.fn()) {
       onSelectNetwork={() => {}}
       onNavigate={() => {}}
       onRequestAction={onRequestAction}
-      onRunAction={async () => {}}
     />,
   );
   return onRequestAction;
@@ -131,7 +130,6 @@ function renderSettings(
       onSelectNetwork={() => {}}
       onNavigate={() => {}}
       onRequestAction={() => {}}
-      onRunAction={async () => {}}
       manifestActions={settingsPage.actions}
       {...overrides}
     />,
@@ -149,7 +147,6 @@ function renderRuntime(snapshot: NodeSnapshot) {
       onSelectNetwork={() => {}}
       onNavigate={() => {}}
       onRequestAction={() => {}}
-      onRunAction={async () => {}}
     />,
   );
 }
@@ -248,7 +245,6 @@ function activityElement(
       onSelectNetwork={() => {}}
       onNavigate={() => {}}
       onRequestAction={() => {}}
-      onRunAction={async () => {}}
       activitySignals={activitySignals}
     />
   );
@@ -269,7 +265,6 @@ function exitElement(
       onSelectNetwork={() => {}}
       onNavigate={() => {}}
       onRequestAction={onRequestAction}
-      onRunAction={async () => {}}
     />
   );
 }
@@ -399,7 +394,6 @@ function relayElement(
       onSelectNetwork={() => {}}
       onNavigate={() => {}}
       onRequestAction={() => {}}
-      onRunAction={async () => {}}
       onExportRelayAudit={onExportRelayAudit}
     />
   );
@@ -515,7 +509,6 @@ describe("File page wiring", () => {
         onSelectNetwork={() => {}}
         onNavigate={() => {}}
         onRequestAction={() => {}}
-        onRunAction={async () => {}}
       />,
     );
 

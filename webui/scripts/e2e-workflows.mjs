@@ -94,6 +94,59 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
   });
 }
 
+async function verifyRuntimeActions(page, server, fixture, messages, record) {
+  const runningSnapshot = fixture.snapshot;
+  const commands = [];
+  function recordCommand(request) {
+    if (request.method() === "POST" && request.url().endsWith("/api/v1/commands")) {
+      commands.push(request.postDataJSON().request.command.command);
+    }
+  }
+  page.on("request", recordCommand);
+  fixture.snapshot = { ...runningSnapshot, lifecycle: { ...runningSnapshot.lifecycle, phase: "failed" } };
+  try {
+    await page.goto(server.origin);
+    await page.locator('[data-ui-region="sidebar"]').getByRole("button", { name: messages["nav.nodes"], exact: true }).click();
+    const toolbar = page.getByRole("toolbar");
+    const commandFeedback = page.getByTestId("page-command-surface").getByRole("status");
+    await record("failed-node-start-runs-once-without-opening-a-dialog", async () => {
+      await toolbar.getByRole("button", { name: messages["action.start_node"], exact: true }).click();
+      await commandFeedback.waitFor();
+      assert.deepEqual(commands, ["start_node"]);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+    });
+    await record("runtime-diagnostics-load-on-the-first-click", async () => {
+      await toolbar.getByRole("button", { name: messages["action.get_node_diagnostics"], exact: true }).click();
+      await page.getByTestId("runtime-diagnostics").getByText("diagnostic-runtime-e2e", { exact: true }).waitFor();
+      assert.deepEqual(commands, ["start_node", "get_node_diagnostics"]);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+    });
+    await record("refresh-updates-the-runtime-page-on-the-first-click", async () => {
+      // Only the explicit command returns the running snapshot at this point.
+      await toolbar.getByRole("button", { name: messages["action.refresh_snapshot"], exact: true }).click();
+      await toolbar.getByRole("button", { name: messages["action.restart_node"], exact: true }).waitFor();
+      assert.deepEqual(commands, ["start_node", "get_node_diagnostics", "get_snapshot"]);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.equal(await page.getByTestId("runtime-state").locator("time[datetime]").count(), 1);
+      assert.equal(await page.getByText(messages["runtime.row.revision"], { exact: true }).count(), 0);
+    });
+    await record("restart-opens-the-consequence-confirmation-directly", async () => {
+      const restart = toolbar.getByRole("button", { name: messages["action.restart_node"], exact: true });
+      await restart.click();
+      const dialog = page.getByRole("dialog", { name: messages["confirm.restart_node.title"] });
+      await dialog.getByText(messages["confirm.restart_node.consequence"], { exact: true }).waitFor();
+      assert.equal(await page.locator(".action-workspace").count(), 0);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await page.locator(".page-command-primary:focus").waitFor();
+      assert.equal(commands.filter((command) => command === "restart_node").length, 0);
+    });
+  } finally {
+    fixture.snapshot = runningSnapshot;
+    page.off("request", recordCommand);
+  }
+}
+
 async function verifyDesktopOverview(page, record) {
   await record("overview-uses-only-the-page-background", async () => {
     const overview = page.locator(".overview-stack");
@@ -267,6 +320,21 @@ async function main() {
     server = await startFixtureServer({
       manifest, fixture, distRoot: DIST_ROOT, sharedAssets: SHARED_ROOT,
       commandOutcomes: {
+        start_node: { status: "completed", data: {} },
+        get_snapshot: { status: "snapshot", data: fixture.snapshot },
+        get_node_diagnostics: {
+          status: "diagnostics",
+          data: {
+            diagnostic_id: "diagnostic-runtime-e2e", lifecycle: fixture.snapshot.lifecycle,
+            started_at_unix_ms: 1_700_000_000_000, completed_at_unix_ms: 1_700_000_000_500,
+            timed_out: false, checks: [], cleanup_candidate_networks: [], retained_owner_networks: [],
+            recovery_actions: [], sanitized_report: "Fixture diagnostics",
+            residue: {
+              sessions_remaining: 0, listeners_remaining: 0, peers_remaining: 0, embedded_services_remaining: 0,
+              configuration_retained: true, residual_networks: [], cleanup_steps: [], issues: [],
+            },
+          },
+        },
         get_configuration: {
           status: "configuration",
           data: {
@@ -319,6 +387,7 @@ async function main() {
       }
     });
     await verifyShell(page, server, manifest, modules, messages.en, record);
+    await verifyRuntimeActions(page, server, fixture, messages.en, record);
     await verifyPreferences(page, messages.en, record);
     await verifyGroupPreview(page, groupNetworkId, messages.en, record);
     await page.locator('[data-ui-region="sidebar"]').getByRole("button", { name: messages.en["nav.overview"], exact: true }).click();

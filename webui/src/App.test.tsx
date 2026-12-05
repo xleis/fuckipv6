@@ -66,13 +66,11 @@ function actionSubmitButton(
     .find((button) => !button.hasAttribute("aria-expanded"))!;
 }
 
-async function openPageAction(
+async function clickPageAction(
   user: ReturnType<typeof userEvent.setup>,
   actionId: string,
-): Promise<HTMLElement> {
+): Promise<void> {
   const actionName = `translated:action.${actionId}`;
-  const existing = screen.queryByTestId(`action-card-${actionId}`);
-  if (existing) return existing;
   const surface = await screen.findByTestId("page-command-surface");
   const direct = within(surface)
     .getAllByRole("button")
@@ -83,7 +81,7 @@ async function openPageAction(
     });
   if (direct) {
     await user.click(direct);
-    return screen.findByTestId(`action-card-${actionId}`);
+    return;
   }
   const menuButton = within(surface).getByRole("button", {
     name: "translated:common.more_actions",
@@ -102,6 +100,14 @@ async function openPageAction(
     return item;
   });
   await user.click(menuItem);
+}
+async function openPageAction(
+  user: ReturnType<typeof userEvent.setup>,
+  actionId: string,
+): Promise<HTMLElement> {
+  const existing = screen.queryByTestId(`action-card-${actionId}`);
+  if (existing) return existing;
+  await clickPageAction(user, actionId);
   return screen.findByTestId(`action-card-${actionId}`);
 }
 
@@ -1194,8 +1200,8 @@ describe("React WebUI shell", () => {
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
     await selectModulePage(user, "nodes", "node_runtime");
-    const actionCard = await openPageAction(user, "get_node_diagnostics");
-    await user.click(actionSubmitButton(actionCard, "get_node_diagnostics"));
+    await clickPageAction(user, "get_node_diagnostics");
+    expect(screen.queryByTestId("action-card-get_node_diagnostics")).not.toBeInTheDocument();
     const diagnosticsPanel = await screen.findByTestId("runtime-diagnostics");
     await waitFor(() =>
       expect(diagnosticsPanel).toHaveTextContent("diagnostic-w7-05"),
@@ -1353,8 +1359,8 @@ describe("React WebUI shell", () => {
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
     await selectModulePage(user, "nodes", "node_runtime");
-    const actionCard = await openPageAction(user, "get_node_diagnostics");
-    await user.click(actionSubmitButton(actionCard, "get_node_diagnostics"));
+    await clickPageAction(user, "get_node_diagnostics");
+    expect(screen.queryByTestId("action-card-get_node_diagnostics")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(waitForOperation).toHaveBeenCalledWith(
         "op-cancel-diagnostics",
@@ -2302,8 +2308,15 @@ describe("React WebUI shell", () => {
       ).not.toBeInTheDocument();
       await user.click(primaryAction);
 
-      const actionCard = await screen.findByTestId(`action-card-${action}`);
-      expect(actionCard.querySelector(".action-form")).toBeInTheDocument();
+      expect(screen.queryByTestId(`action-card-${action}`)).not.toBeInTheDocument();
+      if (action === "restart_node") {
+        expect(await screen.findByTestId("action-confirmation")).toBeInTheDocument();
+        expect(sendCommand).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() => expect(sendCommand).toHaveBeenCalledOnce());
+        expect(vi.mocked(sendCommand).mock.calls[0][0].request.command).toEqual({ command: "start_node" });
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      }
     },
   );
 
@@ -2358,8 +2371,7 @@ describe("React WebUI shell", () => {
     expect(primaryAction).toHaveTextContent("translated:action.restart_node");
     await user.click(primaryAction);
 
-    const actionCard = await openPageAction(user, "restart_node");
-    await user.click(actionSubmitButton(actionCard, "restart_node"));
+    expect(screen.queryByTestId("action-card-restart_node")).not.toBeInTheDocument();
     const dialog = await screen.findByTestId("action-confirmation");
     await user.click(
       within(dialog).getByRole("button", {
@@ -2367,7 +2379,7 @@ describe("React WebUI shell", () => {
       }),
     );
     await waitFor(() => {
-      expect(actionCard.querySelector(".form-error")).toHaveTextContent(
+      expect(within(screen.getByTestId("page-command-surface")).getByRole("alert")).toHaveTextContent(
         "translated:error.node_restart_failed",
       );
     });
@@ -2431,8 +2443,7 @@ describe("React WebUI shell", () => {
     });
     await user.click(primaryAction);
 
-    const actionCard = await openPageAction(user, "restart_node");
-    await user.click(actionSubmitButton(actionCard, "restart_node"));
+    expect(screen.queryByTestId("action-card-restart_node")).not.toBeInTheDocument();
     const confirmation = await screen.findByTestId("action-confirmation");
     await user.click(
       within(confirmation).getByRole("button", {
@@ -2580,8 +2591,7 @@ describe("React WebUI shell", () => {
     });
     await user.click(primaryAction);
 
-    const actionCard = await openPageAction(user, "restart_node");
-    await user.click(actionSubmitButton(actionCard, "restart_node"));
+    expect(screen.queryByTestId("action-card-restart_node")).not.toBeInTheDocument();
     const confirmation = await screen.findByTestId("action-confirmation");
     await user.click(
       within(confirmation).getByRole("button", {
@@ -2601,7 +2611,7 @@ describe("React WebUI shell", () => {
     );
 
     await waitFor(() =>
-      expect(actionCard.querySelector(".form-error")).toHaveTextContent(
+      expect(within(screen.getByTestId("page-command-surface")).getByRole("alert")).toHaveTextContent(
         "translated:owner_auth.reauth.cancelled",
       ),
     );
@@ -2957,9 +2967,8 @@ describe("React WebUI shell", () => {
     expect(
       within(results).getByText("translated:discovery.search.private_note"),
     ).toBeInTheDocument();
-    expect(
-      await screen.findByTestId("action-card-refresh_discovery_index"),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "translated:action.refresh_discovery_index" })).toBeEnabled();
+    expect(screen.queryByTestId("action-card-refresh_discovery_index")).not.toBeInTheDocument();
     expect(within(results).getByText("family")).toBeInTheDocument();
     expect(within(results).getByText("studio")).toBeInTheDocument();
 
@@ -3110,12 +3119,10 @@ describe("React WebUI shell", () => {
       }),
     );
 
-    const leaveAction = await screen.findByTestId("action-card-leave_network");
-    expect(screen.getByRole("heading", { name: "home", level: 1 })).toBeInTheDocument();
-    expect(within(leaveAction).queryByLabelText("translated:field.network_name")).not.toBeInTheDocument();
-
-    await user.click(actionSubmitButton(leaveAction, "leave_network"));
     const dialog = await screen.findByTestId("action-confirmation");
+    expect(screen.getByRole("heading", { name: "home", level: 1, hidden: true })).toBeInTheDocument();
+    expect(screen.queryByTestId("action-card-leave_network")).not.toBeInTheDocument();
+    expect(sendCommand).not.toHaveBeenCalled();
     expect(dialog).toHaveTextContent("translated:network.action_target");
     await user.click(
       within(dialog).getByRole("button", {

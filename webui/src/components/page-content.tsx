@@ -21,7 +21,6 @@ import {
   Compass,
   ChevronRight,
   Copy,
-  Cpu,
   Database,
   DoorOpen,
   Ellipsis,
@@ -192,7 +191,7 @@ type PageContentProps = {
   onSelectNetwork(name: string): void;
   onNavigate(pageId: string, networkName?: string): void;
   onRequestAction(actionId: string, initialValues?: ActionValues): void;
-  onRunAction(actionId: string): Promise<void>;
+  lastSnapshotReceivedAt?: number | null;
   manifestActions?: NodeUiAction[];
   onSubmitAction?: TopologyActionSubmit;
   overviewSampledAt?: number | null;
@@ -920,7 +919,7 @@ function activityCommandLabel(locale: Locale, command: string): string {
 
 const OVERVIEW_SHORTCUTS = [
   ["create_network", "action.create_network", Plus],
-  ["refresh_discovery_index", "shortcut.discover_networks", Search],
+  ["network_discovery", "shortcut.discover_networks", Search],
   ["join_network", "action.join_network", UserPlus],
 ] as const;
 
@@ -1065,7 +1064,8 @@ function Overview({
   const shortcutButtons = (
     <div className="overview-shortcuts" data-testid="overview-shortcuts">
       {OVERVIEW_SHORTCUTS.map(([id, key, Icon]) => (
-        <button className="overview-shortcut" type="button" key={id} onClick={() => onRequestAction(id)}>
+        <button className="overview-shortcut" type="button" key={id}
+          onClick={() => id === "network_discovery" ? onNavigate(id) : onRequestAction(id)}>
           <Icon size={16} aria-hidden="true" />
           <span>{label(locale, key)}</span>
         </button>
@@ -1993,6 +1993,7 @@ function NodeRuntime({
   snapshot,
   locale,
   recentDiagnostics,
+  lastSnapshotReceivedAt,
   onSelectNetwork,
   onNavigate,
 }: PageContentProps) {
@@ -2063,9 +2064,9 @@ function NodeRuntime({
           <strong>{phase}</strong>
         </div>
         <div className="metric-card">
-          <Cpu size={20} />
-          <span>{label(locale, "runtime.metric.revision")}</span>
-          <strong>{snapshot.revision}</strong>
+          <ShieldCheck size={20} />
+          <span>{label(locale, "runtime.row.control_health")}</span>
+          <strong>{controlHealth}</strong>
         </div>
         <div className="metric-card">
           <Network size={20} />
@@ -2100,12 +2101,14 @@ function NodeRuntime({
             <dd>{phase}</dd>
           </div>
           <div>
-            <dt>{label(locale, "runtime.row.control_health")}</dt>
-            <dd>{controlHealth}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.revision")}</dt>
-            <dd>{snapshot.revision}</dd>
+            <dt>{label(locale, "runtime.row.last_snapshot_received")}</dt>
+            <dd>
+              {lastSnapshotReceivedAt ? (
+                <time dateTime={new Date(lastSnapshotReceivedAt).toISOString()}>
+                  {formatTimestamp(locale, lastSnapshotReceivedAt)}
+                </time>
+              ) : label(locale, "common.not_available")}
+            </dd>
           </div>
           <div>
             <dt>{label(locale, "runtime.row.failed_networks")}</dt>
@@ -2787,7 +2790,7 @@ function JoinedNetworks({
   );
 }
 
-function NetworkDiscovery({ snapshot, locale, onRequestAction, onRunAction }: PageContentProps) {
+function NetworkDiscovery({ snapshot, locale, onRequestAction }: PageContentProps) {
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [filters, setFilters] = useState<DiscoveryFilters>({ ...EMPTY_DISCOVERY_FILTERS });
@@ -3031,7 +3034,7 @@ function NetworkDiscovery({ snapshot, locale, onRequestAction, onRunAction }: Pa
                 className="secondary-button"
                 type="button"
                 disabled={discoveryActionPending}
-                onClick={() => void onRunAction("retry_discovery_index")}
+                onClick={() => onRequestAction("retry_discovery_index")}
               >
                 {label(locale, "discovery.action.retry")}
               </button>

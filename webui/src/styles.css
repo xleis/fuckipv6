@@ -3409,6 +3409,17 @@ button:disabled {
   justify-content: flex-end;
   gap: var(--space-2);
 }
+.page-command-feedback {
+  display: flex;
+  align-items: center;
+  max-width: min(24rem, 100%);
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.page-command-feedback .icon-button {
+  flex-shrink: 0;
+}
 .page-command-primary {
   gap: var(--space-2);
   min-height: 36px;

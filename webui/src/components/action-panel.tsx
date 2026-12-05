@@ -3013,6 +3013,111 @@ const NETWORK_LIST_ACTIONS = new Set([
   "list_join_requests",
 ]);
 
+function ActionConfirmation({
+  action,
+  locale,
+  targetName,
+  blockedReason,
+  onClose,
+  onConfirm,
+  returnFocus,
+}: {
+  action: NodeUiAction;
+  locale: Locale;
+  targetName?: string;
+  blockedReason: string;
+  onClose(): void;
+  onConfirm(): void;
+  returnFocus?(): void;
+}) {
+  const actionLabel = label(locale, action.label_key);
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content
+          onCloseAutoFocus={(event) => {
+            if (!returnFocus) return;
+            event.preventDefault();
+            returnFocus();
+          }}
+          className="dialog-content confirm-dialog"
+          data-testid="action-confirmation"
+        >
+          <div className="dialog-heading">
+            <div
+              className={
+                action.confirmation?.destructive
+                  ? "dialog-icon danger"
+                  : "dialog-icon"
+              }
+            >
+              <AlertTriangle size={20} />
+            </div>
+            <div>
+              <Dialog.Title>
+                {label(
+                  locale,
+                  action.confirmation?.title_key ??
+                    "common.confirm_action_again",
+                )}
+              </Dialog.Title>
+              <Dialog.Description>
+                {label(
+                  locale,
+                  action.confirmation?.consequence_key ??
+                    "common.confirmation_required",
+                )}
+              </Dialog.Description>
+              {action.confirmation?.recent_authentication_required ? (
+                <p className="dialog-secondary-copy">
+                  {label(locale, "confirm.reauthentication_required")}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          {targetName ? <p className="dialog-secondary-copy">{tr(locale, "network.action_target", { network: targetName })}</p> : null}
+          {blockedReason ? (
+            <small className="control-reason" role="status">
+              {blockedReason}
+            </small>
+          ) : null}
+          <div className="dialog-actions">
+            <Dialog.Close asChild>
+              <button className="secondary-button" type="button">
+                {label(locale, "common.cancel")}
+              </button>
+            </Dialog.Close>
+            <button
+              className={
+                action.confirmation?.destructive
+                  ? "danger-button"
+                  : "primary-button"
+              }
+              type="button"
+              disabled={Boolean(blockedReason)}
+              onClick={onConfirm}
+            >
+              {tr(locale, "common.confirm_action", {
+                action: actionLabel,
+              })}
+            </button>
+          </div>
+          <Dialog.Close asChild>
+            <button
+              className="icon-button dialog-close"
+              type="button"
+              aria-label={label(locale, "common.close")}
+            >
+              <X size={17} />
+            </button>
+          </Dialog.Close>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 function ActionCard({
   action,
   snapshot,
@@ -3088,6 +3193,7 @@ function ActionCard({
     else onClose();
   };
   const [confirming, setConfirming] = useState(false);
+  const formSubmitRef = useRef<HTMLButtonElement>(null);
   const [values, setValues] = useState<ActionValues>(() => ({
     ...initialActionValues(action, snapshot, selectedNetwork),
     ...requestedValues,
@@ -4062,6 +4168,7 @@ function ActionCard({
           ) : null}
           <button
             className="primary-button"
+            ref={formSubmitRef}
             type="submit"
             disabled={blocked || pending}
           >
@@ -4074,87 +4181,20 @@ function ActionCard({
         </form>
       ) : null}
 
-      <Dialog.Root open={confirming} onOpenChange={setConfirming}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content confirm-dialog"
-            data-testid="action-confirmation"
-          >
-            <div className="dialog-heading">
-              <div
-                className={
-                  action.confirmation?.destructive
-                    ? "dialog-icon danger"
-                    : "dialog-icon"
-                }
-              >
-                <AlertTriangle size={20} />
-              </div>
-              <div>
-                <Dialog.Title>
-                  {label(
-                    locale,
-                    action.confirmation?.title_key ??
-                      "common.confirm_action_again",
-                  )}
-                </Dialog.Title>
-                <Dialog.Description>
-                  {label(
-                    locale,
-                    action.confirmation?.consequence_key ??
-                      "common.confirmation_required",
-                  )}
-                </Dialog.Description>
-                {action.confirmation?.recent_authentication_required ? (
-                  <p className="dialog-secondary-copy">
-                    {label(locale, "confirm.reauthentication_required")}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-            {lockedValues && selectedNetwork ? <p className="dialog-secondary-copy">{tr(locale, "network.action_target", { network: selectedNetwork })}</p> : null}
-            {confirmBlockedReason ? (
-              <small className="control-reason" role="status">
-                {confirmBlockedReason}
-              </small>
-            ) : null}
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <button className="secondary-button" type="button">
-                  {label(locale, "common.cancel")}
-                </button>
-              </Dialog.Close>
-              <button
-                className={
-                  action.confirmation?.destructive
-                    ? "danger-button"
-                    : "primary-button"
-                }
-                type="button"
-                disabled={Boolean(confirmBlockedReason)}
-                onClick={() => {
-                  setConfirming(false);
-                  void submit();
-                }}
-              >
-                {tr(locale, "common.confirm_action", {
-                  action: actionLabel,
-                })}
-              </button>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                className="icon-button dialog-close"
-                type="button"
-                aria-label={label(locale, "common.close")}
-              >
-                <X size={17} />
-              </button>
-            </Dialog.Close>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      {confirming ? (
+        <ActionConfirmation
+          action={action}
+          locale={locale}
+          targetName={lockedValues ? selectedNetwork : undefined}
+          blockedReason={confirmBlockedReason}
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            void submit();
+          }}
+          returnFocus={() => formSubmitRef.current?.focus()}
+        />
+      ) : null}
     </article>
   );
 }
@@ -4189,6 +4229,14 @@ export function ActionPanel(props: ActionPanelProps) {
   const [requestedCardKeys, setRequestedCardKeys] = useState<
     Record<string, number>
   >({});
+  const [confirmation, setConfirmation] = useState<{
+    actionId: string;
+    values: ActionValues;
+    opener: HTMLElement | null;
+  } | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string; failed: boolean } | null>(null);
+  const directInFlight = useRef(false);
+  const handledRequest = useRef<ActionPanelProps["requestedAction"]>(null);
   const commandSurfaceRef = useRef<HTMLDivElement>(null);
   const groupHeadingId = useId();
   const workspaceTitleId = useId();
@@ -4228,17 +4276,31 @@ export function ActionPanel(props: ActionPanelProps) {
       return action && !actionBlockReason(action) ? [action] : [];
     },
   );
-  const requestedAction =
-    props.requestedAction &&
-    renderedActions.some(
-      (action) => action.id === props.requestedAction?.actionId,
-    )
-      ? props.requestedAction
-      : null;
+  const requested = props.requestedAction;
+  const requestedEntry = renderedActions.find((action) => action.id === requested?.actionId);
+  const requestedAction = requestedEntry && actionMode(requestedEntry) === "workspace"
+    ? requested : null;
   const effectiveOpenActionId = requestedAction?.actionId ?? openActionId;
   const openAction = effectiveOpenActionId
     ? renderedActions.find((action) => action.id === effectiveOpenActionId)
     : undefined;
+  const confirmAction = renderedActions.find((action) => action.id === confirmation?.actionId);
+
+  function lockedActionValues(action: NodeUiAction): ActionValues | undefined {
+    return props.networkTarget ? networkActionTarget(action, props.networkTarget) : undefined;
+  }
+
+  function actionMode(action: NodeUiAction): "workspace" | "confirm" | "direct" {
+    if (action.id === "refresh_discovery_index" && props.snapshot.discovery_index?.index_url) {
+      return "direct";
+    }
+    const locked = lockedActionValues(action);
+    if (
+      NETWORK_LIST_ACTIONS.has(action.id) || action.id === "preview_invitation" ||
+      action.fields.some((field) => !Object.hasOwn(locked ?? {}, field.id))
+    ) return "workspace";
+    return action.confirmation ? "confirm" : "direct";
+  }
 
   function actionBlockReason(action: NodeUiAction): string {
     if (props.interactionBlocked) {
@@ -4273,6 +4335,61 @@ export function ActionPanel(props: ActionPanelProps) {
     setQuery("");
   }
 
+  function busyReason(action: NodeUiAction): string {
+    return actionBlockReason(action) || (pendingAction
+      ? label(locale, "common.control_pending") : "");
+  }
+
+  async function execute(action: NodeUiAction, values: ActionValues): Promise<void> {
+    if (busyReason(action) || directInFlight.current) return;
+    directInFlight.current = true;
+    setFeedback(null);
+    try {
+      const { outcome, operation } = await onSubmit(action, values, () => {});
+      const message = outcome ? outcomeSummary(outcome, locale) : operation
+        ? operationFailureSummary(operation, locale)
+        : label(locale, "common.operation_failed_generic");
+      setFeedback({ message, failed: !outcome || outcome.status === "rejected" });
+    } catch (error) {
+      setFeedback({ message: actionFailureMessage(error, locale), failed: true });
+    } finally {
+      directInFlight.current = false;
+    }
+  }
+
+  function activate(action: NodeUiAction, requestedValues?: ActionValues, opener?: HTMLElement): void {
+    if (actionMode(action) === "workspace") {
+      openWorkspace(action);
+      return;
+    }
+    setMenuOpen(false);
+    setQuery("");
+    closeWorkspace();
+    const blocked = busyReason(action);
+    if (blocked) {
+      setFeedback({ message: blocked, failed: true });
+      return;
+    }
+    const values = { ...requestedValues, ...lockedActionValues(action) };
+    if (actionMode(action) === "confirm") {
+      setConfirmation({ actionId: action.id, values, opener: opener ?? null });
+    } else {
+      void execute(action, values);
+    }
+  }
+
+  // A shortcut may navigate first. Apply the destination's permission and scope checks.
+  const activateRequest = useEffectEvent((request: NonNullable<typeof requested>, action: NodeUiAction) => {
+    props.onRequestedActionOpened();
+    const opener = document.activeElement;
+    activate(action, request.values, opener instanceof HTMLElement ? opener : undefined);
+  });
+  useEffect(() => {
+    if (!requested || !requestedEntry || requestedAction || handledRequest.current === requested) return;
+    handledRequest.current = requested;
+    activateRequest(requested, requestedEntry);
+  }, [requested, requestedAction, requestedEntry]);
+
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -4288,6 +4405,7 @@ export function ActionPanel(props: ActionPanelProps) {
     if (!menuOpen && !openAction) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (event.defaultPrevented) return;
       if (menuOpen) {
         setMenuOpen(false);
       } else {
@@ -4321,7 +4439,7 @@ export function ActionPanel(props: ActionPanelProps) {
         governanceBlockedReason={governanceBlockedReason}
         requested={props.requestedAction?.actionId === action.id}
         requestedValues={networkId ? { ...requestedValues, network_id: networkId } : requestedValues}
-        lockedValues={props.networkTarget ? networkActionTarget(action, props.networkTarget) : undefined}
+        lockedValues={lockedActionValues(action)}
         open={effectiveOpenActionId === action.id}
         showHeader={false}
         onOpen={() => setOpenActionId(action.id)}
@@ -4417,45 +4535,56 @@ export function ActionPanel(props: ActionPanelProps) {
     iconOnly = false,
   ): JSX.Element {
     const blockedReason = actionBlockReason(action);
+    const mode = actionMode(action);
     return (
       <button
         key={action.id}
         type="button"
         className={className}
-        disabled={Boolean(blockedReason)}
-        title={blockedReason || undefined}
+        disabled={Boolean(blockedReason || pendingAction)}
+        title={blockedReason || (iconOnly ? label(locale, action.label_key) : undefined)}
         aria-label={iconOnly ? label(locale, action.label_key) : undefined}
-        onClick={() => openWorkspace(action)}
+        aria-haspopup={mode === "direct" ? undefined : "dialog"}
+        aria-busy={pendingAction === action.id || undefined}
+        onClick={(event) => activate(action, undefined, event.currentTarget)}
       >
         {iconOnly ? commandActionIcon(action.id) : null}
         {iconOnly ? null : <span>{label(locale, action.label_key)}</span>}
-        {iconOnly ? null : <ChevronRight size={15} aria-hidden="true" />}
+        {!iconOnly && mode === "workspace" ? <ChevronRight size={15} aria-hidden="true" /> : null}
       </button>
     );
   }
 
-  function menuItem(action: NodeUiAction): JSX.Element {
+  function menuItem(action: NodeUiAction, editIndex = false): JSX.Element {
     const blockedReason = actionBlockReason(action);
+    const disabled = Boolean(blockedReason || pendingAction);
+    const opensDialog = editIndex || actionMode(action) !== "direct";
     return (
       <button
         type="button"
         role="menuitem"
         className="page-command-menu-item"
-        key={action.id}
-        disabled={Boolean(blockedReason)}
-        aria-disabled={Boolean(blockedReason)}
+        key={editIndex ? `${action.id}-edit` : action.id}
+        disabled={disabled}
+        aria-disabled={disabled}
+        aria-haspopup={opensDialog ? "dialog" : undefined}
         title={blockedReason || undefined}
-        onClick={() => openWorkspace(action)}
+        onClick={(event) => editIndex ? openWorkspace(action) : activate(action, undefined, event.currentTarget)}
       >
         <span className="page-command-menu-icon">
           {commandActionIcon(action.id)}
         </span>
         <span className="page-command-menu-copy">
-          <strong>{label(locale, action.label_key)}</strong>
+          <strong>{label(locale, editIndex ? "discovery.action.refresh_custom" : action.label_key)}</strong>
           {blockedReason ? <small>{blockedReason}</small> : null}
         </span>
       </button>
     );
+  }
+
+  function menuItems(action: NodeUiAction): JSX.Element[] {
+    return action.id === "refresh_discovery_index" && actionMode(action) === "direct"
+      ? [menuItem(action), menuItem(action, true)] : [menuItem(action)];
   }
 
   const surface = (
@@ -4491,6 +4620,14 @@ export function ActionPanel(props: ActionPanelProps) {
         </div>
       ) : null}
       {visibleGovernanceFreezeNotice}
+      {feedback ? (
+        <div className={`page-command-feedback ${feedback.failed ? "form-error" : "form-success"}`} role={feedback.failed ? "alert" : "status"}>
+          <span>{feedback.message}</span>
+          <button type="button" className="icon-button" aria-label={label(locale, "common.close")} onClick={() => setFeedback(null)}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
       {props.operation ? (
         <OperationStatusCard
           operation={props.operation}
@@ -4541,7 +4678,7 @@ export function ActionPanel(props: ActionPanelProps) {
                   <h2 id={`${groupHeadingId}-${group.group}`}>
                     {group.heading}
                   </h2>
-                  {group.actions.map(menuItem)}
+                  {group.actions.flatMap(menuItems)}
                 </section>
               ))}
               {uncategorized.length ? (
@@ -4552,7 +4689,7 @@ export function ActionPanel(props: ActionPanelProps) {
                   <h2 id={`${groupHeadingId}-other`}>
                     {label(locale, "common.actions_unavailable_heading")}
                   </h2>
-                  {uncategorized.map(menuItem)}
+                  {uncategorized.flatMap(menuItems)}
                 </section>
               ) : null}
             </div>
@@ -4565,6 +4702,23 @@ export function ActionPanel(props: ActionPanelProps) {
   return (
     <>
       {surface}
+      {confirmAction && confirmation ? (
+        <ActionConfirmation
+          action={confirmAction}
+          locale={locale}
+          targetName={props.networkTarget?.name}
+          blockedReason={busyReason(confirmAction)}
+          onClose={() => setConfirmation(null)}
+          onConfirm={() => {
+            setConfirmation(null);
+            void execute(confirmAction, confirmation.values);
+          }}
+          returnFocus={() => {
+            if (confirmation.opener?.isConnected) confirmation.opener.focus();
+            else commandSurfaceRef.current?.querySelector<HTMLButtonElement>(".page-command-more")?.focus();
+          }}
+        />
+      ) : null}
       {openAction && typeof document !== "undefined"
         ? createPortal(
             <div

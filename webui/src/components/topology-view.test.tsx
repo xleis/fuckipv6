@@ -1092,7 +1092,6 @@ describe("Topology page integration", () => {
         onSelectNetwork={() => {}}
         onNavigate={() => {}}
         onRequestAction={() => {}}
-        onRunAction={async () => {}}
       />,
     );
 

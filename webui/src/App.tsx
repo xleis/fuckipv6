@@ -1380,21 +1380,6 @@ function AppShell({
     await submitAction(last.action, last.values, () => {});
   }
 
-  async function runDirectAction(actionId: string): Promise<void> {
-    const action = activePage?.actions.find(
-      (candidate) => candidate.id === actionId,
-    );
-    if (!action || pendingAction) return;
-    try {
-      const submission = await submitAction(action, {}, () => {});
-      if (submission.outcome?.status === "rejected") {
-        setRefreshFailure(new Error(submission.outcome.data.message));
-      }
-    } catch (error) {
-      setRefreshFailure(error);
-    }
-  }
-
   async function submitConfigurationAction(
     action: NodeUiAction,
     values: ActionValues,
@@ -1670,6 +1655,7 @@ function AppShell({
                   selectedNetwork={selectedNetwork}
                   networkTabs={networkTabs}
                   recentDiagnostics={recentDiagnostics}
+                  lastSnapshotReceivedAt={lastAuthoritativeAt ?? eventState.lastAuthoritativeAt}
                   headingActions={
                     <ActionPanel
                       key={`${activePage.id}:${detailContext?.id ?? detailContext?.name ?? ""}`}
@@ -1802,7 +1788,6 @@ function AppShell({
                   onSelectNetwork={setSelectedNetworkState}
                   onNavigate={navigate}
                   onRequestAction={requestAction}
-                  onRunAction={runDirectAction}
                 />
               </div>
             </>

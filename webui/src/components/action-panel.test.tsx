@@ -819,8 +819,8 @@ describe("action panel interaction gate", () => {
     const user = userEvent.setup();
     const view = renderPanel(null);
 
-    await openAction(user, manifestAction("restart_node"));
-    await user.click(actionSubmitButton(restart));
+    await user.click(await commandMenuItem(user, restart));
+    expect(screen.queryByTestId("action-card-restart_node")).not.toBeInTheDocument();
 
     const dialog = await screen.findByTestId("action-confirmation");
     const confirm = within(dialog).getByRole("button", {

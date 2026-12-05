@@ -1751,7 +1751,7 @@ function AppShell({
                         activeActions.some((action) => POLICY_ACTION_IDS.has(action.id)) && detailContext.id ? (
                           <PolicyWorkflow
                             key={detailContext.id}
-                            actions={activeActions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
+                            actions={activeActions}
                             snapshot={actionSnapshot}
                             selectedNetwork={selectedNetwork}
                             networkScopeId={detailContext.id}

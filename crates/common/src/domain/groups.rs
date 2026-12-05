@@ -230,6 +230,193 @@ pub struct GroupChange {
     pub deletes: Vec<GroupDelete>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NetworkGroupEdit {
+    Change {
+        upserts: Vec<NetworkGroup>,
+        deletes: Vec<GroupDelete>,
+    },
+    Rollback,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkGroupChange {
+    pub network_id: NetworkId,
+    pub expected_revision: u64,
+    pub edit: NetworkGroupEdit,
+}
+
+impl NetworkGroupChange {
+    pub fn validate(&self) -> DomainResult<()> {
+        if self.expected_revision == 0 {
+            return Err(DomainError::invalid_value("missing group catalog revision"));
+        }
+        if let NetworkGroupEdit::Change { upserts, deletes } = &self.edit {
+            if upserts.len() + deletes.len() == 0
+                || upserts.len() + deletes.len() > MAX_GROUPS_PER_NETWORK * 2
+            {
+                return Err(DomainError::invalid_value("invalid group change size"));
+            }
+            for group in upserts {
+                if group.network_id != self.network_id {
+                    return Err(DomainError::invariant("group belongs to another network"));
+                }
+                group.validate()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NetworkGroupState {
+    pub catalog: GroupCatalog,
+    pub evaluations: Vec<GroupEvaluation>,
+    pub available_members: Vec<GroupRosterEntry>,
+    pub can_rollback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct GroupRosterEntry {
+    pub node_id: NodeId,
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NetworkGroupPreview {
+    pub network_id: NetworkId,
+    pub changes: GroupChangePreview,
+    pub affected_rule_ids: Vec<SecurityRuleId>,
+    pub acl_impact: Vec<NetworkGroupAclImpact>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NetworkGroupAclImpact {
+    pub node_id: NodeId,
+    pub resource: super::ResourceKind,
+    pub action: super::PolicyAction,
+    pub before: AccessDecisionView,
+    pub after: AccessDecisionView,
+}
+
+// These JSON-encoded values ride in appended postcard signaling variants, so
+// the tagged edit/rule types never change the existing member-directory wire format.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NetworkGroupOperation {
+    Read,
+    Resolve {
+        subject: NodeId,
+        group_ids: BTreeSet<GroupId>,
+    },
+    Preview {
+        change: NetworkGroupChange,
+        acl: Option<Box<super::NetworkAcl>>,
+        local_rules: Vec<PermissionRule>,
+    },
+    Apply {
+        change: NetworkGroupChange,
+        acl: Option<Box<super::NetworkAcl>>,
+        local_rules: Vec<PermissionRule>,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "status", content = "data", rename_all = "snake_case")]
+pub enum NetworkGroupReply {
+    State(Box<NetworkGroupState>),
+    Preview(Box<NetworkGroupPreview>),
+    Resolved(ResolvedNetworkGroups),
+    Rejected(NetworkGroupError),
+}
+
+/// Membership evidence for one authenticated request and its requested IDs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedNetworkGroups {
+    pub network_id: NetworkId,
+    pub subject: NodeId,
+    pub revision: u64,
+    pub access_epoch: u64,
+    pub memberships: BTreeMap<GroupId, bool>,
+}
+
+impl ResolvedNetworkGroups {
+    pub fn groups_for(
+        &self,
+        network_id: &NetworkId,
+        subject: &NodeId,
+        required: &BTreeSet<GroupId>,
+    ) -> Option<BTreeSet<GroupId>> {
+        if self.network_id != *network_id
+            || self.subject != *subject
+            || self.revision == 0
+            || self.access_epoch == 0
+            || !required.iter().all(|id| self.memberships.contains_key(id))
+        {
+            return None;
+        }
+        Some(
+            required
+                .iter()
+                .filter(|id| self.memberships[*id])
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
+pub fn referenced_groups<'a>(
+    subjects: impl IntoIterator<Item = &'a SubjectSelector>,
+) -> BTreeSet<GroupId> {
+    subjects
+        .into_iter()
+        .filter_map(|subject| match subject {
+            SubjectSelector::Group(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Groups whose membership can affect this request in either policy layer.
+pub fn permission_group_references<'a>(
+    rules: impl IntoIterator<Item = &'a PermissionRule>,
+    grants: impl IntoIterator<Item = &'a super::NetworkAclGrant>,
+    action: super::PolicyAction,
+    resource: super::ResourceKind,
+    now_unix_ms: u64,
+) -> BTreeSet<GroupId> {
+    let rule_subjects = rules
+        .into_iter()
+        .filter(|rule| rule.actions.contains(&action) && rule.resources.contains(&resource))
+        .flat_map(|rule| &rule.subjects);
+    let grant_subjects = grants
+        .into_iter()
+        .filter(|grant| {
+            grant.is_active(now_unix_ms)
+                && grant.actions.contains(&action)
+                && grant.resources.contains(&resource)
+        })
+        .flat_map(|grant| &grant.subjects);
+    referenced_groups(rule_subjects.chain(grant_subjects))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkGroupError {
+    Forbidden,
+    Frozen,
+    StaleRevision,
+    Referenced,
+    Unavailable,
+    Invalid,
+    Cycle,
+    DepthLimit,
+    UnknownGroup,
+}
+
 /// Preview of a prospective group change. Nothing is applied here.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct GroupChangePreview {
@@ -518,6 +705,37 @@ impl GroupCatalog {
         roster: &MemberRoster,
         request: &PermissionRequest,
     ) -> DomainResult<GroupChangePreview> {
+        let mut preview = self.preview_membership(change, rules, roster)?;
+        if !preview.applicable {
+            return Ok(preview);
+        }
+        let candidate = self.candidate(change)?;
+        for member in roster.iter() {
+            let before =
+                evaluate_network_permissions(rules, request, &self.access_context(roster, member));
+            let after = evaluate_network_permissions(
+                rules,
+                request,
+                &candidate.access_context(roster, member),
+            );
+            if before != after {
+                preview.permission_impact.push(MemberAccessChange {
+                    node_id: member.node_id.clone(),
+                    before: AccessDecisionView::from_decision(&before),
+                    after: AccessDecisionView::from_decision(&after),
+                });
+            }
+        }
+        Ok(preview)
+    }
+
+    pub fn preview_membership(
+        &self,
+        change: &GroupChange,
+        rules: &[PermissionRule],
+        roster: &MemberRoster,
+    ) -> DomainResult<GroupChangePreview> {
+        self.next_revision(change.expected_revision)?;
         // Deletion is refused before anything else: a group that is still
         // referenced must never leave a dangling nested or policy reference
         // behind, so the preview reports the blocking references instead of a
@@ -573,31 +791,10 @@ impl GroupCatalog {
                     removed_nodes: before_members.difference(&after_members).cloned().collect(),
                 });
             }
-            let definitions_differ = match (self.group(group_id), candidate.group(group_id)) {
-                (Some(before), Some(after)) => before.definition != after.definition,
-                (None, Some(_)) | (Some(_), None) => true,
-                (None, None) => false,
-            };
-            if definitions_differ && !removed_group_ids.contains(group_id) {
+            if matches!((self.group(group_id), candidate.group(group_id)),
+                (Some(before), Some(after)) if before != after)
+            {
                 updated_group_ids.push(group_id.clone());
-            }
-        }
-
-        let mut permission_impact = Vec::new();
-        for member in roster.iter() {
-            let before =
-                evaluate_network_permissions(rules, request, &self.access_context(roster, member));
-            let after = evaluate_network_permissions(
-                rules,
-                request,
-                &candidate.access_context(roster, member),
-            );
-            if before != after {
-                permission_impact.push(MemberAccessChange {
-                    node_id: member.node_id.clone(),
-                    before: AccessDecisionView::from_decision(&before),
-                    after: AccessDecisionView::from_decision(&after),
-                });
             }
         }
 
@@ -608,7 +805,7 @@ impl GroupCatalog {
             removed_group_ids,
             updated_group_ids,
             member_changes,
-            permission_impact,
+            permission_impact: Vec::new(),
             identity_changes: 0,
             blocking_references: Vec::new(),
             applicable: true,
@@ -676,13 +873,20 @@ impl GroupCatalog {
         }
     }
 
-    fn candidate(&self, change: &GroupChange) -> DomainResult<GroupCatalog> {
-        if change.expected_revision != self.revision {
+    fn next_revision(&self, expected_revision: u64) -> DomainResult<u64> {
+        if expected_revision != self.revision {
             return Err(DomainError::new(
                 "domain.group_stale_revision",
                 "group catalog revision changed before the request was applied",
             ));
         }
+        self.revision
+            .checked_add(1)
+            .ok_or_else(|| DomainError::invariant("group revision overflow"))
+    }
+
+    pub fn candidate(&self, change: &GroupChange) -> DomainResult<GroupCatalog> {
+        let revision = self.next_revision(change.expected_revision)?;
         let mut by_id: BTreeMap<GroupId, NetworkGroup> = self
             .groups
             .iter()
@@ -731,7 +935,12 @@ impl GroupCatalog {
             })
             .collect();
         for delete in &change.deletes {
-            by_id.remove(&delete.group_id);
+            if by_id.remove(&delete.group_id).is_none() {
+                return Err(DomainError::new(
+                    "domain.group_unknown_reference",
+                    "group to delete does not exist",
+                ));
+            }
         }
         for group in by_id.values_mut() {
             if let GroupDefinition::Nested { members } = &mut group.definition {
@@ -746,7 +955,7 @@ impl GroupCatalog {
             by_id.insert(group.group_id.clone(), group.clone());
         }
         let groups: Vec<NetworkGroup> = by_id.into_values().collect();
-        GroupCatalog::new(self.network_id.clone(), self.revision + 1, groups)
+        GroupCatalog::new(self.network_id.clone(), revision, groups)
     }
 
     /// Every reference that would dangle if the deletion were applied as-is.
@@ -766,12 +975,17 @@ impl GroupCatalog {
         let mut references = Vec::new();
         for delete in &change.deletes {
             if delete.replacement.is_none() {
-                let sources: Vec<&NetworkGroup> = self
+                let sources = self
                     .groups
                     .iter()
+                    .filter(|group| {
+                        !change
+                            .upserts
+                            .iter()
+                            .any(|next| next.group_id == group.group_id)
+                    })
                     .chain(change.upserts.iter())
-                    .filter(|group| !deleted.contains(&group.group_id))
-                    .collect();
+                    .filter(|group| !deleted.contains(&group.group_id));
                 for group in sources {
                     if let GroupDefinition::Nested { members } = &group.definition {
                         if members.contains(&delete.group_id) {

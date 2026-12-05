@@ -406,6 +406,9 @@ pub enum ActionBinding {
     SubmitJoinRequest,
     ListJoinRequests,
     ListNetworkMembers,
+    ListNetworkGroups,
+    PreviewNetworkGroups,
+    ApplyNetworkGroups,
     PreviewMemberRemoval,
     ChangeMemberLifecycle,
     ReviewJoinRequest,
@@ -471,7 +474,7 @@ pub enum ActionBinding {
 }
 
 impl ActionBinding {
-    pub const ALL: [Self; 77] = [
+    pub const ALL: [Self; 80] = [
         Self::RefreshSnapshot,
         Self::GetDiagnostics,
         Self::CreateNetwork,
@@ -487,6 +490,9 @@ impl ActionBinding {
         Self::SubmitJoinRequest,
         Self::ListJoinRequests,
         Self::ListNetworkMembers,
+        Self::ListNetworkGroups,
+        Self::PreviewNetworkGroups,
+        Self::ApplyNetworkGroups,
         Self::PreviewMemberRemoval,
         Self::ChangeMemberLifecycle,
         Self::ReviewJoinRequest,
@@ -568,6 +574,9 @@ impl ActionBinding {
             Self::SubmitJoinRequest => "submit_join_request",
             Self::ListJoinRequests => "list_join_requests",
             Self::ListNetworkMembers => "list_network_members",
+            Self::ListNetworkGroups => "list_network_groups",
+            Self::PreviewNetworkGroups => "preview_network_groups",
+            Self::ApplyNetworkGroups => "apply_network_groups",
             Self::PreviewMemberRemoval => "preview_member_removal",
             Self::ChangeMemberLifecycle => "change_member_lifecycle",
             Self::ReviewJoinRequest => "review_join_request",
@@ -1987,6 +1996,18 @@ pub fn bind_action(action: &NodeUiAction) -> Result<ActionBinding, ModelError> {
             ActionBinding::ListNetworkMembers,
             NodeCommandKind::ListNetworkMembers,
         ),
+        "list_network_groups" => (
+            ActionBinding::ListNetworkGroups,
+            NodeCommandKind::ListNetworkGroups,
+        ),
+        "preview_network_groups" => (
+            ActionBinding::PreviewNetworkGroups,
+            NodeCommandKind::PreviewNetworkGroups,
+        ),
+        "apply_network_groups" => (
+            ActionBinding::ApplyNetworkGroups,
+            NodeCommandKind::ApplyNetworkGroups,
+        ),
         "preview_member_removal" => (
             ActionBinding::PreviewMemberRemoval,
             NodeCommandKind::PreviewMemberRemoval,
@@ -2699,6 +2720,32 @@ pub fn build_command(
             Ok(NodeCommand::ListNetworkMembers(NodeNetworkMembersCommand {
                 network_id: field("network_id"),
             }))
+        }
+        Ok(ActionBinding::ListNetworkGroups) => Ok(NodeCommand::ListNetworkGroups {
+            network_id: parse_network_id(action, "network_id", &required("network_id")?)?,
+        }),
+        Ok(binding @ (ActionBinding::PreviewNetworkGroups | ActionBinding::ApplyNetworkGroups)) => {
+            let edit_json = required("edit_json")?;
+            let change = fuckipv6_common::domain::NetworkGroupChange {
+                network_id: parse_network_id(action, "network_id", &required("network_id")?)?,
+                expected_revision: parse_number(
+                    action,
+                    "expected_revision",
+                    &required("expected_revision")?,
+                )?,
+                edit: serde_json::from_str(&edit_json).map_err(|_| {
+                    CommandBuildError::InvalidField {
+                        action_id: action.id.clone(),
+                        field_id: "edit_json".into(),
+                        value: edit_json,
+                    }
+                })?,
+            };
+            Ok(if binding == ActionBinding::PreviewNetworkGroups {
+                NodeCommand::PreviewNetworkGroups(change)
+            } else {
+                NodeCommand::ApplyNetworkGroups(change)
+            })
         }
         Ok(ActionBinding::PreviewMemberRemoval) => Ok(NodeCommand::PreviewMemberRemoval(
             NodeMemberRemovalPreviewCommand {
@@ -3421,7 +3468,10 @@ pub fn validate_form_contract(action: &NodeUiAction) -> Result<(), String> {
         "join_network" => HashSet::from(["target", "network_name", "start"]),
         "submit_join_request" => HashSet::from(["network_id", "reason"]),
         "list_join_requests" => HashSet::from(["network_id"]),
-        "list_network_members" => HashSet::from(["network_id"]),
+        "list_network_members" | "list_network_groups" => HashSet::from(["network_id"]),
+        "preview_network_groups" | "apply_network_groups" => {
+            HashSet::from(["network_id", "expected_revision", "edit_json"])
+        }
         "preview_member_removal" => HashSet::from(["network_id", "target_node_id"]),
         "change_member_lifecycle" => HashSet::from([
             "network_id",
@@ -11948,7 +11998,7 @@ mod tests {
 
     #[test]
     fn every_manifest_action_has_an_explicit_binding() {
-        assert_eq!(ActionBinding::ALL.len(), 77);
+        assert_eq!(ActionBinding::ALL.len(), 80);
         let manifest = node_ui_manifest();
         let actual = manifest
             .pages
@@ -12190,6 +12240,17 @@ mod tests {
                             .as_str()
                             .to_string(),
                     );
+                }
+                if matches!(
+                    action.id.as_str(),
+                    "list_network_groups" | "preview_network_groups" | "apply_network_groups"
+                ) {
+                    values.insert(
+                        "network_id".into(),
+                        NetworkId::from_public_key(b"group-network").to_string(),
+                    );
+                    values.insert("expected_revision".into(), "2".into());
+                    values.insert("edit_json".into(), r#"{"kind":"rollback"}"#.into());
                 }
                 if action.id == "test_policy" {
                     values.insert("policy_json".into(), policy_test_fixture_json());

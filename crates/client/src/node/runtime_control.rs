@@ -18,9 +18,10 @@ use fuckipv6_common::domain::{
     LeakDetectionEvidenceState, LeakDetectionIsolationAction, LeakDetectionProtocol,
     LeakDetectionSnapshot, LeakDetectionSource, LeakDetectionTarget, MemberLifecycleAction,
     MemberLifecycleChange, MemberLifecycleChangeRequest, MemberRemovalPreview,
-    MemberRemovalPreviewRequest, MembershipRole, NetworkId, NetworkMemberDirectory, NodeId,
-    RelayAuthorizationAuditSnapshot, RelayGovernanceAuditSnapshot, RelayHealthSnapshot,
-    TrafficPolicy, TrafficProtectionState, TrafficRoutingObservation,
+    MemberRemovalPreviewRequest, MembershipRole, NetworkGroupOperation, NetworkGroupReply,
+    NetworkId, NetworkMemberDirectory, NodeId, RelayAuthorizationAuditSnapshot,
+    RelayGovernanceAuditSnapshot, RelayHealthSnapshot, TrafficPolicy, TrafficProtectionState,
+    TrafficRoutingObservation,
 };
 use fuckipv6_common::{
     ClientConfig, ExitNodeCapabilities, ExitNodeUnsupportedReason, JoinRequestBatchReviewItem,
@@ -2317,6 +2318,12 @@ enum JoinRequestRuntimeCommand {
         network_id: NetworkId,
         coordinator_url: Option<String>,
     },
+    NetworkGroups {
+        network_id: NetworkId,
+        actor: String,
+        coordinator_url: Option<String>,
+        operation: NetworkGroupOperation,
+    },
     PreviewRemoval {
         request: MemberRemovalPreviewRequest,
         coordinator_url: Option<String>,
@@ -2352,6 +2359,7 @@ enum JoinRequestExecutionResult {
     Status(JoinRequestStatusSnapshot),
     List(Vec<JoinRequest>),
     Members(NetworkMemberDirectory),
+    Groups(NetworkGroupReply),
     RemovalPreview(MemberRemovalPreview),
     LifecycleChanged(MemberLifecycleChange),
     LifecycleBatch(NodeMemberLifecycleBatchResult),
@@ -2938,6 +2946,29 @@ impl NetworkRuntimeManager {
                 message_key: "join_request.error.unavailable",
                 message: "审批控制返回了不匹配的成员目录响应".into(),
             }),
+        }
+    }
+
+    pub(crate) async fn network_groups(
+        &self,
+        network_id: NetworkId,
+        actor: String,
+        coordinator_url: Option<String>,
+        operation: NetworkGroupOperation,
+    ) -> Result<NetworkGroupReply, RuntimeControlError> {
+        match self
+            .execute_join_request(JoinRequestRuntimeCommand::NetworkGroups {
+                network_id,
+                actor,
+                coordinator_url,
+                operation,
+            })
+            .await?
+        {
+            JoinRequestExecutionResult::Groups(reply) => Ok(reply),
+            _ => Err(join_request_unavailable(
+                "unexpected group operation response",
+            )),
         }
     }
 
@@ -4371,6 +4402,31 @@ impl NetworkRuntimeActor {
                     .await;
                 result
                     .map(JoinRequestExecutionResult::Members)
+                    .map_err(map_join_request_error)
+            }
+            JoinRequestRuntimeCommand::NetworkGroups {
+                network_id,
+                actor,
+                coordinator_url,
+                operation,
+            } => {
+                let (signaling, ephemeral) = self
+                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
+                    .await?;
+                if signaling.registered_node_id().as_str() != actor {
+                    self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
+                        .await;
+                    return Ok(JoinRequestExecutionResult::Groups(
+                        NetworkGroupReply::Rejected(
+                            fuckipv6_common::domain::NetworkGroupError::Forbidden,
+                        ),
+                    ));
+                }
+                let result = signaling.network_groups(network_id, operation).await;
+                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
+                    .await;
+                result
+                    .map(JoinRequestExecutionResult::Groups)
                     .map_err(map_join_request_error)
             }
             JoinRequestRuntimeCommand::PreviewRemoval {

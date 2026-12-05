@@ -632,6 +632,23 @@ impl InvitationStore {
         })
     }
 
+    pub(super) fn with_group_redemptions<T>(
+        &self,
+        network_id: &NetworkId,
+        read: impl FnOnce(Vec<InvitationRedemption>) -> Result<T>,
+    ) -> Result<T> {
+        self.with_file_lock(|file| {
+            read(
+                file.redemptions
+                    .values()
+                    .flat_map(|entries| entries.values())
+                    .filter(|redemption| redemption.network_id == *network_id)
+                    .cloned()
+                    .collect(),
+            )
+        })
+    }
+
     pub fn notification_recipients(
         &self,
         network_id: &NetworkId,

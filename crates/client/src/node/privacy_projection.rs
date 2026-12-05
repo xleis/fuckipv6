@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use fuckipv6_common::domain::{
     field_is_visible, project_activity_entry, project_member_directory, project_topology_snapshot,
     ActivityEntry, AdminRecoveryStatusView, CoordinatorCandidateStatus, FieldPrivacyPolicy,
-    InvitationPreview, InvitationRedemption, InvitationStatusView, IssuedInvitation, JoinRequest,
-    MemberLifecycleChange, MemberRemovalPreview, MembershipState, NetworkId,
-    NetworkMemberDirectory, NetworkProfileApplyResult, NetworkProfilePreview, NodeId,
+    GroupDefinition, InvitationPreview, InvitationRedemption, InvitationStatusView,
+    IssuedInvitation, JoinRequest, MemberLifecycleChange, MemberRemovalPreview, MembershipState,
+    NetworkId, NetworkMemberDirectory, NetworkProfileApplyResult, NetworkProfilePreview, NodeId,
     PolicyTestResult, PrivacyField, PrivacyObjectState, PrivacyViewer, ProjectedActivityEntry,
     RelayAuthorizationAuditSnapshot, RelayGovernanceAuditSnapshot, RelayHealthSnapshot,
     TopologyConnection, TopologyNode, TopologySnapshot, TrafficPolicyTestComparison,
@@ -279,6 +279,8 @@ pub enum ProjectedNodeCommandOutcome {
     JoinRequestSubmitted(Box<JoinRequest>),
     JoinRequests(Box<NodeJoinRequestListResult>),
     NetworkMembers(Box<ProjectedNetworkMemberDirectory>),
+    NetworkGroups(Box<fuckipv6_common::domain::NetworkGroupState>),
+    NetworkGroupPreview(Box<fuckipv6_common::domain::NetworkGroupPreview>),
     MemberRemovalPreview(Box<MemberRemovalPreview>),
     MemberLifecycleChanged(Box<MemberLifecycleChange>),
     MemberLifecycleBatch(Box<NodeMemberLifecycleBatchResult>),
@@ -390,6 +392,28 @@ pub enum ProjectedNodeEventKind {
     },
 }
 
+fn group_member_visible(
+    policy: Option<&FieldPrivacyPolicy>,
+    viewer: &PrivacyViewer,
+    state: PrivacyObjectState,
+    node: &NodeId,
+    now: u64,
+) -> bool {
+    [PrivacyField::MemberNodeId, PrivacyField::MemberGroups]
+        .into_iter()
+        .all(|field| field_is_visible(policy, field, viewer, state, Some(node), now))
+}
+
+fn hidden_group_result() -> ProjectedNodeCommandOutcome {
+    ProjectedNodeCommandOutcome::Rejected(
+        NodeProblem::new(
+            super::state::NodeProblemCode::PermissionDenied,
+            "Group definitions are restricted by member privacy policy",
+        )
+        .with_message_key("groups.error.private"),
+    )
+}
+
 /// Project a command result immediately before it crosses a transport
 /// boundary. The canonical result remains unchanged for local execution and
 /// audit code.
@@ -444,6 +468,96 @@ pub fn project_node_command_result(
         }
         NodeCommandOutcome::JoinRequests(requests) => {
             ProjectedNodeCommandOutcome::JoinRequests(requests.clone())
+        }
+        NodeCommandOutcome::NetworkGroups(groups) if !context.is_local_owner() => {
+            let network_id = &groups.catalog.network_id;
+            let viewer = context.privacy_viewer_for(Some(network_id));
+            let policy = context
+                .field_privacy_policy_for(Some(network_id))
+                .map_err(|_| NodeSnapshotProjectionError::InvalidFieldPolicy)?;
+            let active: BTreeSet<_> = groups
+                .available_members
+                .iter()
+                .map(|entry| &entry.node_id)
+                .collect();
+            let accessible = |id: &NodeId| {
+                let state = if active.contains(id) {
+                    PrivacyObjectState::Active
+                } else {
+                    PrivacyObjectState::Removed
+                };
+                group_member_visible(policy, &viewer, state, id, now_unix_ms)
+            };
+            let restricted_definition = groups.catalog.groups.iter().any(|group| {
+                let nodes = match &group.definition {
+                    GroupDefinition::Manual { members } => members,
+                    GroupDefinition::Dynamic { selector } => &selector.nodes,
+                    GroupDefinition::Nested { .. } => return false,
+                };
+                nodes.iter().any(|id| !accessible(id))
+            });
+            if !viewer.principal.is_network_manager() || restricted_definition {
+                hidden_group_result()
+            } else {
+                let mut projected = groups.clone();
+                projected
+                    .available_members
+                    .retain(|entry| accessible(&entry.node_id));
+                for entry in &mut projected.available_members {
+                    if !field_is_visible(
+                        policy,
+                        PrivacyField::MemberDisplayName,
+                        &viewer,
+                        PrivacyObjectState::Active,
+                        Some(&entry.node_id),
+                        now_unix_ms,
+                    ) {
+                        entry.display_name = None;
+                    }
+                }
+                for evaluation in &mut projected.evaluations {
+                    evaluation.direct_members.retain(|id| accessible(id));
+                    evaluation.resolved_members.retain(|id| accessible(id));
+                    evaluation.via.retain(|id, _| accessible(id));
+                }
+                ProjectedNodeCommandOutcome::NetworkGroups(projected)
+            }
+        }
+        NodeCommandOutcome::NetworkGroups(groups) => {
+            ProjectedNodeCommandOutcome::NetworkGroups(groups.clone())
+        }
+        NodeCommandOutcome::NetworkGroupPreview(preview) if !context.is_local_owner() => {
+            let viewer = context.privacy_viewer_for(Some(&preview.network_id));
+            let policy = context
+                .field_privacy_policy_for(Some(&preview.network_id))
+                .map_err(|_| NodeSnapshotProjectionError::InvalidFieldPolicy)?;
+            if viewer.principal.is_network_manager() {
+                let visible = |id: &NodeId| {
+                    group_member_visible(
+                        policy,
+                        &viewer,
+                        PrivacyObjectState::Active,
+                        id,
+                        now_unix_ms,
+                    )
+                };
+                let mut projected = preview.clone();
+                for change in &mut projected.changes.member_changes {
+                    change.added_nodes.retain(&visible);
+                    change.removed_nodes.retain(&visible);
+                }
+                projected
+                    .changes
+                    .permission_impact
+                    .retain(|entry| visible(&entry.node_id));
+                projected.acl_impact.retain(|entry| visible(&entry.node_id));
+                ProjectedNodeCommandOutcome::NetworkGroupPreview(projected)
+            } else {
+                hidden_group_result()
+            }
+        }
+        NodeCommandOutcome::NetworkGroupPreview(preview) => {
+            ProjectedNodeCommandOutcome::NetworkGroupPreview(preview.clone())
         }
         NodeCommandOutcome::NetworkMembers(directory) => {
             if context.privacy_viewer_for(None).local_owner {

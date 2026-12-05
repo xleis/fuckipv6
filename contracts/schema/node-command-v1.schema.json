@@ -412,6 +412,33 @@
       "description": "Canonical DNS suffix. A bare domain matches itself and descendant labels;\na leading `*.` is accepted only as an explicit spelling of that same\ncomplete-label boundary rule. It never performs substring matching.",
       "type": "string"
     },
+    "DynamicGroupSelector": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CapabilityKind"
+          },
+          "type": "array"
+        },
+        "nodes": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NodeId"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NetworkRole"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ExitContributionMemberScope": {
       "description": "Owner-selected members that may use this node's Exit. The default allows all\nactive network members; an explicit selection requires at least one subject.",
       "oneOf": [
@@ -770,6 +797,111 @@
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
+    },
+    "GroupDefinition": {
+      "oneOf": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "members": {
+                  "items": {
+                    "$ref": "#/$defs/NodeId"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "members"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "manual",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "selector": {
+                  "$ref": "#/$defs/DynamicGroupSelector"
+                }
+              },
+              "required": [
+                "selector"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "dynamic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nested groups resolve to the union of their child groups. References\nare checked by `GroupCatalog` for existence, cycles and depth.",
+          "properties": {
+            "data": {
+              "properties": {
+                "members": {
+                  "items": {
+                    "$ref": "#/$defs/GroupId"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "members"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "nested",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GroupDelete": {
+      "description": "A single group deletion. A replacement is only honoured for nested group\nreferences; permission rules must be updated first so no policy can keep a\ndangling grant.",
+      "properties": {
+        "group_id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "replacement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "group_id"
+      ],
+      "type": "object"
     },
     "GroupId": {
       "type": "string"
@@ -1184,6 +1316,95 @@
         "port"
       ],
       "type": "object"
+    },
+    "NetworkGroup": {
+      "properties": {
+        "definition": {
+          "$ref": "#/$defs/GroupDefinition"
+        },
+        "group_id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        }
+      },
+      "required": [
+        "group_id",
+        "network_id",
+        "name",
+        "definition"
+      ],
+      "type": "object"
+    },
+    "NetworkGroupChange": {
+      "additionalProperties": false,
+      "properties": {
+        "edit": {
+          "$ref": "#/$defs/NetworkGroupEdit"
+        },
+        "expected_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        }
+      },
+      "required": [
+        "network_id",
+        "expected_revision",
+        "edit"
+      ],
+      "type": "object"
+    },
+    "NetworkGroupEdit": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "deletes": {
+              "items": {
+                "$ref": "#/$defs/GroupDelete"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "change",
+              "type": "string"
+            },
+            "upserts": {
+              "items": {
+                "$ref": "#/$defs/NetworkGroup"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "upserts",
+            "deletes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "rollback",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "NetworkId": {
       "type": "string"
@@ -4090,6 +4311,62 @@
         },
         "payload": {
           "$ref": "#/$defs/NodeNetworkMembersCommand"
+        }
+      },
+      "required": [
+        "command",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "list_network_groups",
+          "type": "string"
+        },
+        "payload": {
+          "properties": {
+            "network_id": {
+              "$ref": "#/$defs/NetworkId"
+            }
+          },
+          "required": [
+            "network_id"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "command",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "preview_network_groups",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/NetworkGroupChange"
+        }
+      },
+      "required": [
+        "command",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "apply_network_groups",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/NetworkGroupChange"
         }
       },
       "required": [

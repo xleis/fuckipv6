@@ -15,6 +15,9 @@ import type {
   CoordinatorEmergencyState,
   NodeNetworkSelection,
   ExitSelectionPolicy,
+  NetworkGroupEdit,
+  NetworkGroupPreview,
+  NetworkGroupState,
   NetworkProfileApplyResult,
   NetworkProfilePreview,
   NodeOperationSnapshot,
@@ -186,6 +189,9 @@ const EXPECTED_ACTIONS: Record<string, string> = {
   submit_join_request: "submit_join_request",
   list_join_requests: "list_join_requests",
   list_network_members: "list_network_members",
+  list_network_groups: "list_network_groups",
+  preview_network_groups: "preview_network_groups",
+  apply_network_groups: "apply_network_groups",
   preview_member_removal: "preview_member_removal",
   change_member_lifecycle: "change_member_lifecycle",
   review_join_request: "review_join_request",
@@ -275,6 +281,8 @@ const OUTCOME_STATUSES = new Set([
   "join_request_submitted",
   "join_requests",
   "network_members",
+  "network_groups",
+  "network_group_preview",
   "member_removal_preview",
   "member_lifecycle_changed",
   "member_lifecycle_batch",
@@ -2177,6 +2185,159 @@ function stringArray(value: unknown, message: string): string[] {
   return items as string[];
 }
 
+function networkGroupIdArray(value: unknown, message: string): string[] {
+  const ids = stringArray(value, message);
+  unique(ids, message);
+  return ids;
+}
+
+const GROUP_KINDS = new Set(["manual", "dynamic", "nested"]);
+
+function networkGroupCatalog(value: unknown): string[] {
+  if (!record(value)) fail("network group catalog invalid");
+  const catalogNetworkId = stringValue(value.network_id, "network group catalog network id invalid", true);
+  const revision = nonNegativeInteger(value.revision, "network group catalog revision invalid");
+  if (revision <= 0) fail("network group catalog revision invalid");
+  const groups = arrayValue(value.groups ?? [], "network group definitions invalid");
+  const groupIds: string[] = [];
+  const names = new Set<string>();
+  for (const [index, group] of groups.entries()) {
+    if (!record(group)) fail(`network group ${index} invalid`);
+    const groupId = stringValue(group.group_id, `network group ${index} id invalid`, true);
+    const groupScope = stringValue(group.network_id, `network group ${index} network id invalid`, true);
+    if (groupScope !== catalogNetworkId) fail(`network group ${index} scope invalid`);
+    groupIds.push(groupId);
+    const normalizedName = stringValue(group.name, `network group ${index} name invalid`, true).trim().toLowerCase();
+    if (names.has(normalizedName)) fail(`network group ${index} name duplicated`);
+    names.add(normalizedName);
+    const definition = group.definition;
+    if (!record(definition)) fail(`network group ${index} definition invalid`);
+    const kind = stringValue(definition.kind, `network group ${index} kind invalid`, true);
+    if (!GROUP_KINDS.has(kind)) fail(`network group ${index} kind invalid`);
+    const data = definition.data;
+    if (!record(data)) fail(`network group ${index} data invalid`);
+    if (kind === "dynamic") {
+      if (!record(data.selector)) fail(`network group ${index} selector invalid`);
+      const roles = stringArray(data.selector.roles ?? [], `network group ${index} roles invalid`);
+      roles.forEach((role) => { if (!MEMBERSHIP_ROLES.has(role)) fail(`network group ${index} role invalid`); });
+      unique(roles, `network group ${index} role`);
+      networkGroupIdArray(data.selector.nodes ?? [], `network group ${index} nodes invalid`);
+      const capabilities = stringArray(data.selector.capabilities ?? [], `network group ${index} capabilities invalid`);
+      capabilities.forEach((capability) => { if (!CAPABILITY_KINDS.has(capability as CapabilityKind)) fail(`network group ${index} capability invalid`); });
+      unique(capabilities, `network group ${index} capability`);
+    } else {
+      networkGroupIdArray(data.members, `network group ${index} members invalid`);
+    }
+  }
+  unique(groupIds, "network group id");
+  const groupIdSet = new Set(groupIds);
+  for (const [index, group] of groups.entries()) {
+    const groupRecord = group as Record<string, unknown>;
+    const definition = groupRecord.definition as Record<string, unknown>;
+    if (definition.kind === "nested") {
+      const data = definition.data as Record<string, unknown>;
+      for (const child of data.members as string[]) {
+        if (!groupIdSet.has(child)) fail(`network group ${index} references unknown group`);
+      }
+    }
+  }
+  return groupIds;
+}
+
+function networkGroupEvaluation(value: unknown, index: number): string {
+  if (!record(value)) fail(`network group evaluation ${index} invalid`);
+  const groupId = stringValue(value.group_id, `network group evaluation ${index} id invalid`, true);
+  const kind = stringValue(value.kind, `network group evaluation ${index} kind invalid`, true);
+  if (!GROUP_KINDS.has(kind)) fail(`network group evaluation ${index} kind invalid`);
+  networkGroupIdArray(value.direct_members, `network group evaluation ${index} direct members invalid`);
+  networkGroupIdArray(value.resolved_members, `network group evaluation ${index} resolved members invalid`);
+  if (!record(value.via)) fail(`network group evaluation ${index} provenance invalid`);
+  for (const [nodeId, groups] of Object.entries(value.via)) {
+    stringValue(nodeId, `network group evaluation ${index} provenance node invalid`, true);
+    networkGroupIdArray(groups, `network group evaluation ${index} provenance groups invalid`);
+  }
+  return groupId;
+}
+
+function networkGroupState(value: unknown): NetworkGroupState {
+  if (!record(value)) fail("network group state invalid");
+  const groupIds = networkGroupCatalog(value.catalog);
+  const evaluations = arrayValue(value.evaluations, "network group evaluations invalid").map(networkGroupEvaluation);
+  const evaluatedIds = new Set(evaluations);
+  if (evaluations.length !== groupIds.length || groupIds.some((id) => !evaluatedIds.has(id)))
+    fail("network group evaluations do not match the catalog");
+  const available = arrayValue(value.available_members, "network group roster invalid");
+  const seen = new Set<string>();
+  for (const [index, member] of available.entries()) {
+    if (!record(member)) fail(`network group roster entry ${index} invalid`);
+    const nodeId = stringValue(member.node_id, `network group roster entry ${index} id invalid`, true);
+    if (seen.has(nodeId)) fail("network group roster contains duplicate node");
+    seen.add(nodeId);
+    if (member.display_name !== undefined && member.display_name !== null)
+      stringValue(member.display_name, `network group roster entry ${index} name invalid`, true);
+  }
+  booleanValueRaw(value.can_rollback, "network group rollback flag invalid");
+  return value as NetworkGroupState;
+}
+
+function networkGroupPreview(value: unknown): NetworkGroupPreview {
+  if (!record(value)) fail("network group preview invalid");
+  stringValue(value.network_id, "network group preview network id invalid", true);
+  if (!record(value.changes)) fail("network group change preview invalid");
+  const changes = value.changes;
+  const base = nonNegativeInteger(changes.base_revision, "network group preview base revision invalid");
+  const candidate = nonNegativeInteger(changes.candidate_revision, "network group preview candidate revision invalid");
+  if (base <= 0 || candidate !== base + 1) fail("network group preview revision invalid");
+  for (const key of ["added_group_ids", "removed_group_ids", "updated_group_ids"] as const)
+    networkGroupIdArray(changes[key], `network group preview ${key} invalid`);
+  const memberChanges = arrayValue(changes.member_changes, "network group member changes invalid");
+  for (const [index, change] of memberChanges.entries()) {
+    if (!record(change)) fail(`network group member change ${index} invalid`);
+    stringValue(change.group_id, `network group member change ${index} group invalid`, true);
+    networkGroupIdArray(change.added_nodes, `network group member change ${index} additions invalid`);
+    networkGroupIdArray(change.removed_nodes, `network group member change ${index} removals invalid`);
+  }
+  const impactIds: string[] = [];
+  const impacts = arrayValue(changes.permission_impact, "network group permission impact invalid");
+  const aclImpacts = arrayValue(value.acl_impact, "network group ACL impact invalid");
+  for (const [index, impact] of [...impacts, ...aclImpacts].entries()) {
+    if (!record(impact)) fail(`network group permission impact ${index} invalid`);
+    stringValue(impact.node_id, `network group permission impact ${index} node invalid`, true);
+    if (index >= impacts.length) {
+      stringValue(impact.resource, `network group ACL impact ${index} resource invalid`, true);
+      stringValue(impact.action, `network group ACL impact ${index} action invalid`, true);
+      impactIds.push(JSON.stringify([impact.node_id, impact.resource, impact.action]));
+    }
+    for (const side of ["before", "after"] as const) {
+      if (!record(impact[side]) || typeof impact[side].allowed !== "boolean") fail(`network group permission impact ${index} ${side} invalid`);
+      if (impact[side].code !== undefined && impact[side].code !== null) stringValue(impact[side].code, `network group permission impact ${index} code invalid`, true);
+    }
+  }
+  unique(impactIds, "network group ACL impact");
+  nonNegativeInteger(changes.identity_changes, "network group identity change count invalid");
+  if (changes.identity_changes !== 0) fail("network group preview changes member identity");
+  const refs = arrayValue(changes.blocking_references, "network group references invalid");
+  for (const [index, reference] of refs.entries()) {
+    if (!record(reference)) fail(`network group reference ${index} invalid`);
+    stringValue(reference.group_id, `network group reference ${index} group invalid`, true);
+    if (!record(reference.source)) fail(`network group reference ${index} source invalid`);
+    const source = reference.source;
+    if (source.nested_group !== undefined) {
+      if (!record(source.nested_group)) fail(`network group reference ${index} nested source invalid`);
+      stringValue(source.nested_group.group_id, `network group reference ${index} nested group invalid`, true);
+    } else if (source.permission_rule !== undefined) {
+      if (!record(source.permission_rule)) fail(`network group reference ${index} permission source invalid`);
+      stringValue(source.permission_rule.rule_id, `network group reference ${index} rule invalid`, true);
+    } else fail(`network group reference ${index} source invalid`);
+  }
+  const applicable = booleanValueRaw(changes.applicable, "network group preview applicability invalid");
+  if (applicable !== (refs.length === 0)) fail("network group preview references are not blocking");
+  const affected = arrayValue(value.affected_rule_ids, "network group affected rules invalid");
+  affected.forEach((id) => stringValue(id, "network group affected rule invalid", true));
+  unique(affected as string[], "network group affected rule");
+  return value as NetworkGroupPreview;
+}
+
 function networkProfileDocument(value: unknown): void {
   if (!record(value)) fail("network profile document invalid");
   stringValue(value.network_id, "network profile id invalid", true);
@@ -3243,6 +3404,26 @@ export function buildCommand(
         command: "list_network_members",
         payload: { network_id: requiredString("network_id") },
       };
+    case "list_network_groups":
+      return { command: "list_network_groups", payload: { network_id: requiredString("network_id") } };
+    case "preview_network_groups":
+    case "apply_network_groups": {
+      let edit: NetworkGroupEdit;
+      try {
+        edit = JSON.parse(requiredString("edit_json")) as NetworkGroupEdit;
+        if (edit.kind !== "rollback" && (edit.kind !== "change" || !Array.isArray(edit.upserts) || !Array.isArray(edit.deletes))) {
+          throw new Error();
+        }
+      } catch {
+        throw new Error(label(locale, "groups.error.invalid"));
+      }
+      const expectedRevision = revisionValue(requireValue("expected_revision"), "expected_revision", locale);
+      if (!expectedRevision) throw new Error(label(locale, "groups.error.invalid"));
+      return {
+        command: action.id,
+        payload: { network_id: requiredString("network_id"), expected_revision: expectedRevision, edit },
+      };
+    }
     case "preview_member_removal":
       return {
         command: "preview_member_removal",
@@ -4336,6 +4517,8 @@ export function validateCommandOutcome(value: unknown): NodeCommandOutcome {
   const outcome = value as NodeCommandOutcome;
   if (outcome.status === "snapshot") validateSnapshot(outcome.data);
   if (outcome.status === "network_members") memberDirectory(outcome.data);
+  if (outcome.status === "network_groups") networkGroupState(outcome.data);
+  if (outcome.status === "network_group_preview") networkGroupPreview(outcome.data);
   if (outcome.status === "admin_recovery_status")
     adminRecoveryStatus(outcome.data);
   if (outcome.status === "admin_recoveries") {

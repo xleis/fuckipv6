@@ -446,6 +446,39 @@ mod tests {
                 )
                 .to_string(),
             }),
+            NodeCommand::ListNetworkGroups {
+                network_id: fuckipv6_common::domain::NetworkId::from_public_key(
+                    b"join-request-network",
+                ),
+            },
+            NodeCommand::PreviewNetworkGroups(fuckipv6_common::domain::NetworkGroupChange {
+                network_id: fuckipv6_common::domain::NetworkId::from_public_key(
+                    b"join-request-network",
+                ),
+                expected_revision: 1,
+                edit: fuckipv6_common::domain::NetworkGroupEdit::Change {
+                    upserts: vec![fuckipv6_common::domain::NetworkGroup {
+                        group_id: fuckipv6_common::domain::GroupId::from_public_key(
+                            b"contract-group",
+                        ),
+                        network_id: fuckipv6_common::domain::NetworkId::from_public_key(
+                            b"join-request-network",
+                        ),
+                        name: "Contract group".into(),
+                        definition: fuckipv6_common::domain::GroupDefinition::Manual {
+                            members: vec![],
+                        },
+                    }],
+                    deletes: vec![],
+                },
+            }),
+            NodeCommand::ApplyNetworkGroups(fuckipv6_common::domain::NetworkGroupChange {
+                network_id: fuckipv6_common::domain::NetworkId::from_public_key(
+                    b"join-request-network",
+                ),
+                expected_revision: 1,
+                edit: fuckipv6_common::domain::NetworkGroupEdit::Rollback,
+            }),
             NodeCommand::PreviewMemberRemoval(NodeMemberRemovalPreviewCommand {
                 network_id: NetworkId::from_public_key(b"join-request-network").to_string(),
                 target_node_id: NodeId::from_public_key(b"member-removal-target").to_string(),

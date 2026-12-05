@@ -520,6 +520,16 @@ pub enum SignalingMessage {
     AdminRecoveryExecuteAck {
         status: AdminRecoveryStatusView,
     },
+    NetworkGroups {
+        network_id: NetworkId,
+        request_nonce: [u8; 16],
+        payload: Vec<u8>,
+    },
+    NetworkGroupsAck {
+        network_id: NetworkId,
+        request_nonce: [u8; 16],
+        payload: Vec<u8>,
+    },
 }
 
 /// One CAS-protected item in an atomic batch approval transaction.

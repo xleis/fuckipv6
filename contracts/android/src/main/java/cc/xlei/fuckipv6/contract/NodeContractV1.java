@@ -9,7 +9,7 @@ import java.util.Map;
 public final class NodeContractV1 {
     public static final int SCHEMA_VERSION = 1;
     public static final String[] DTO_CLASS_NAMES = {
-        "ActivityEntry", "AdminRecoveryApproval", "AdminRecoveryImpact", "AdminRecoveryProposal", "AdminRecoveryRequest", "AdminRecoveryRevocationPlan", "AdminRecoverySnapshot", "AdminRecoveryStatusView", "AdminRecoveryTarget", "ConfigurationApplyResult", "ConfigurationDiffEntry", "ConfigurationDocument", "ConfigurationHistoryEntry", "ConfigurationPreview", "ConfigurationValidationIssue", "ConfirmedTrafficDirectFallback", "CoordinatorCandidate", "CoordinatorCandidateConfig", "CoordinatorCandidateDeclaration", "CoordinatorCandidateResources", "CoordinatorCandidateStatus", "CoordinatorCandidateStatusEntry", "CoordinatorControlPlaneStatus", "CoordinatorElectionProposal", "CoordinatorElectionSession", "CoordinatorElectionVote", "CoordinatorEmergencyLeaderStatus", "CoordinatorLeaseStatus", "CoordinatorPublicReachability", "CoordinatorQuorumStatus", "CoordinatorTerm", "CoordinatorWriteCredential", "DomainActorRef", "DomainObjectRef", "EffectiveAccess", "ExitContributionAvailability", "ExitContributionRestrictions", "ExitContributionTimeWindow", "ExitContributionTrafficQuota", "ExitHealthAssessment", "ExitHealthEvidence", "ExitHealthRetest", "ExitHealthSnapshot", "ExitNodeCapabilities", "ExitSelectionCandidate", "ExitSelectionGroupRule", "ExitSelectionMemberRule", "ExitSelectionPolicy", "ExitSelectionResolution", "FieldPrivacyPolicy", "FieldVisibilityRule", "InvitationPreview", "InvitationRecord", "InvitationRedeemRequest", "InvitationRedemption", "InvitationStatusView", "IssuedInvitation", "JoinApplicantProfile", "JoinRequest", "JoinRequestGrantPreview", "LeakDetectionAssessment", "LeakDetectionEnvironment", "LeakDetectionEvidence", "LeakDetectionSnapshot", "LocalExitCapabilitySnapshot", "MemberLifecycleChange", "MemberRemovalPreview", "MembershipTerms", "NetworkAcl", "NetworkAclGrant", "NetworkAdminProfileProjection", "NetworkDiscoveryDocument", "NetworkDiscoveryRecord", "NetworkEndpoint", "NetworkJoinPreview", "NetworkJoinTerms", "NetworkLocalSecretProjection", "NetworkMember", "NetworkMemberDirectory", "NetworkMemberPresence", "NetworkMemberProfileProjection", "NetworkProfileApplyResult", "NetworkProfileDiffEntry", "NetworkProfilePreview", "NetworkProfileProjections", "NetworkProfileUpdate", "NetworkProfileWarning", "NetworkPublicProfileDocument", "NetworkPublicProfileProjection", "NetworkPublicProfileRecord", "NodeAccessControlSnapshot", "NodeAcknowledgeMembershipPolicyCommand", "NodeAdminRecoveryListCommand", "NodeAdminRecoveryStatusCommand", "NodeApiCommandResponse", "NodeApiErrorResponse", "NodeApiManifestResponse", "NodeApiObjectResponse", "NodeApiOperationResponse", "NodeApiSnapshotResponse", "NodeApplyConfigurationCommand", "NodeApplyPolicyCommand", "NodeApplyTrafficPolicyCommand", "NodeBatchReviewJoinRequestsCommand", "NodeBlacklistSnapshot", "NodeCapabilityRegistrySnapshot", "NodeCapabilitySnapshot", "NodeChangeMemberLifecycleBatchCommand", "NodeChangeMemberLifecycleCommand", "NodeCleanupFailureSnapshot", "NodeCleanupStepSnapshot", "NodeClientBlacklistCommand", "NodeCommandHttpRequest", "NodeCommandHttpResponse", "NodeCommandRequest", "NodeCommandResult", "NodeConfigurationSnapshot", "NodeContributionVeto", "NodeCoordinatorCandidateStatusCommand", "NodeCreateInvitationCommand", "NodeCreateNetworkCommand", "NodeCreatedNetwork", "NodeDiagnosticCheck", "NodeDiagnosticRecoveryAction", "NodeDiagnosticsSnapshot", "NodeDiscoveryIndexError", "NodeDiscoveryIndexMetrics", "NodeDiscoveryIndexRecordSnapshot", "NodeDiscoveryIndexSnapshot", "NodeEmbeddedServiceSnapshot", "NodeEvent", "NodeEventCursor", "NodeExecuteAdminRecoveryCommand", "NodeExitSelectionSnapshot", "NodeFileCapabilitySnapshot", "NodeGetInvitationStatusCommand", "NodeHttpContract", "NodeHttpErrorResponse", "NodeIdentityRotationSnapshot", "NodeIdentitySnapshot", "NodeInterfaceAddress", "NodeInterfaceSnapshot", "NodeJoinNetworkCommand", "NodeJoinRequestListResult", "NodeJoinRequestReviewAck", "NodeJoinRequestReviewItem", "NodeJoinRequestReviewOutcome", "NodeLeaveNetworkCommand", "NodeLifecycleSnapshot", "NodeListInvitationsCommand", "NodeListJoinRequestsCommand", "NodeLocalAccessPolicy", "NodeLogEntry", "NodeManifestResponse", "NodeMemberLifecycleBatchItem", "NodeMemberLifecycleBatchResult", "NodeMemberLifecycleBatchTarget", "NodeMemberRemovalPreviewCommand", "NodeNetworkAllocation", "NodeNetworkAllocationSnapshot", "NodeNetworkConfigSnapshot", "NodeNetworkDeviceCounts", "NodeNetworkDiscoveryCommand", "NodeNetworkJoinPreview", "NodeNetworkJoinResult", "NodeNetworkLeaveResult", "NodeNetworkMembersCommand", "NodeNetworkMembershipSnapshot", "NodeNetworkProfileCommand", "NodeNetworkProfileSnapshot", "NodeNetworkSnapshot", "NodeOperationSnapshot", "NodePeerProbeSnapshot", "NodePeerSnapshot", "NodePermissionSnapshot", "NodePreviewConfigurationCommand", "NodePreviewInvitationCommand", "NodePreviewJoinNetworkCommand", "NodePreviewPolicyCommand", "NodePreviewPolicyRollbackCommand", "NodePreviewTrafficPolicyCommand", "NodePreviewTrafficPolicyRollbackCommand", "NodeProbePeerCommand", "NodeProblem", "NodeProblemDetails", "NodePublishCoordinatorCandidateDeclarationCommand", "NodeRedeemInvitationCommand", "NodeResidualCleanupResult", "NodeResubmitJoinRequestCommand", "NodeReviewJoinRequestCommand", "NodeRevokeAdminRecoveryCommand", "NodeRevokeInvitationCommand", "NodeRollbackConfigurationCommand", "NodeRollbackPolicyCommand", "NodeRollbackTrafficPolicyCommand", "NodeRotateNodeIdentityCommand", "NodeRoutingSummarySnapshot", "NodeRuntimeResidueSnapshot", "NodeSetLocalExitCapabilityCommand", "NodeSetNetworkRoleCommand", "NodeSetNodeDisplayNameCommand", "NodeSignedNetworkProfileSnapshot", "NodeSnapshot", "NodeSnapshotResponse", "NodeSubmitAdminRecoveryCommand", "NodeSubmitJoinRequestCommand", "NodeTestTrafficPolicyCommand", "NodeTrafficSnapshot", "NodeUiAction", "NodeUiAudit", "NodeUiConfirmation", "NodeUiField", "NodeUiManifest", "NodeUiPage", "NodeUpdateCoordinatorCandidatesCommand", "NodeUpdateNetworkAllocationCommand", "NodeUpdateRoutingCommand", "NodeValidationIssue", "NodeWithdrawJoinRequestCommand", "OperationError", "OperationRecovery", "PermissionRule", "PolicyAffectedObject", "PolicyApplyResult", "PolicyCurrent", "PolicyDiffEntry", "PolicyHistoryEntry", "PolicyHistorySnapshot", "PolicyPrecedenceExplanation", "PolicyPreview", "PolicyRiskSummary", "PolicyRollbackResult", "PolicyRuleExplanation", "PolicySnapshot", "PolicyTestInput", "PolicyTestRequest", "PolicyTestResult", "PolicyValidationIssue", "PortRange", "ProjectedActivityEntry", "ProjectedNodeCommandResult", "ProjectedNodeEmbeddedServiceSnapshot", "ProjectedNodeEvent", "ProjectedNodeIdentitySnapshot", "ProjectedNodeInterfaceSnapshot", "ProjectedNodeNetworkJoinResult", "ProjectedNodeNetworkLeaveResult", "ProjectedNodeNetworkSnapshot", "ProjectedNodePeerSnapshot", "ProjectedNodeSnapshot", "RelayAuthorizationAuditSnapshot", "RelayAuthorizationDiagnostic", "RelayAuthorizationSourceDiagnostic", "RelayGovernanceAuditSnapshot", "RelayGovernanceEvent", "RelayHealthSnapshot", "RelayLimitPolicy", "RelayUsageSnapshot", "TopologyBoundary", "TopologyCluster", "TopologyConnection", "TopologyNode", "TopologyNodeNetwork", "TopologySnapshot", "TrafficDefaultPolicy", "TrafficFailureDecision", "TrafficFailurePolicy", "TrafficFlow", "TrafficMatch", "TrafficPolicy", "TrafficPolicyAffectedObject", "TrafficPolicyApplyResult", "TrafficPolicyCurrent", "TrafficPolicyDiffEntry", "TrafficPolicyDraft", "TrafficPolicyHistoryEntry", "TrafficPolicyHistorySnapshot", "TrafficPolicyPreview", "TrafficPolicyRollbackResult", "TrafficPolicyTestComparison", "TrafficPolicyTestDelta", "TrafficPolicyTestInput", "TrafficRoutingDefaultPolicyView", "TrafficRoutingHardConstraints", "TrafficRoutingHitSample", "TrafficRoutingMoveAction", "TrafficRoutingNavigation", "TrafficRoutingObservedHit", "TrafficRoutingPageModel", "TrafficRoutingRuleImpact", "TrafficRoutingRuleView", "TrafficRoutingTarget", "TrafficRoutingTargetRef", "TrafficRule", "TrafficRuleRisk", "TrafficSessionEvent", "TrafficSessionSnapshot", "TrafficSessionValidation", "TunCapabilities", "UiModeResolution", "ApplicationIdentity", "ExitContributionMemberScope", "ExitHealthTarget", "ExitSelectionMode", "ExitSelectionSource", "NodeApiEvent", "NodeApiObject", "NodeCommand", "NodeCommandOutcome", "NodeEventKind", "NodeMemberLifecycleBatchOutcome", "NodeNetworkScope", "NodeNetworkSelection", "NodeRoutingDefaultAction", "NodeRoutingTargetSnapshot", "NodeWsMessage", "PermissionCondition", "ProjectedNodeCommandOutcome", "ProjectedNodeEventKind", "SubjectSelector", "TrafficAction", "TrafficMatchRisk", "TrafficPolicyTestContextSource", "TrafficPolicyTestDecision", "TrafficRoutingObservation", "TrafficRoutingRuleActivityEffect", "TrafficRoutingRuleImpactView", "TrafficRoutingWorkflowState"
+        "AccessDecisionView", "ActivityEntry", "AdminRecoveryApproval", "AdminRecoveryImpact", "AdminRecoveryProposal", "AdminRecoveryRequest", "AdminRecoveryRevocationPlan", "AdminRecoverySnapshot", "AdminRecoveryStatusView", "AdminRecoveryTarget", "ConfigurationApplyResult", "ConfigurationDiffEntry", "ConfigurationDocument", "ConfigurationHistoryEntry", "ConfigurationPreview", "ConfigurationValidationIssue", "ConfirmedTrafficDirectFallback", "CoordinatorCandidate", "CoordinatorCandidateConfig", "CoordinatorCandidateDeclaration", "CoordinatorCandidateResources", "CoordinatorCandidateStatus", "CoordinatorCandidateStatusEntry", "CoordinatorControlPlaneStatus", "CoordinatorElectionProposal", "CoordinatorElectionSession", "CoordinatorElectionVote", "CoordinatorEmergencyLeaderStatus", "CoordinatorLeaseStatus", "CoordinatorPublicReachability", "CoordinatorQuorumStatus", "CoordinatorTerm", "CoordinatorWriteCredential", "DomainActorRef", "DomainObjectRef", "DynamicGroupSelector", "EffectiveAccess", "ExitContributionAvailability", "ExitContributionRestrictions", "ExitContributionTimeWindow", "ExitContributionTrafficQuota", "ExitHealthAssessment", "ExitHealthEvidence", "ExitHealthRetest", "ExitHealthSnapshot", "ExitNodeCapabilities", "ExitSelectionCandidate", "ExitSelectionGroupRule", "ExitSelectionMemberRule", "ExitSelectionPolicy", "ExitSelectionResolution", "FieldPrivacyPolicy", "FieldVisibilityRule", "GroupCatalog", "GroupChangePreview", "GroupDelete", "GroupEvaluation", "GroupMemberChange", "GroupReference", "GroupRosterEntry", "InvitationPreview", "InvitationRecord", "InvitationRedeemRequest", "InvitationRedemption", "InvitationStatusView", "IssuedInvitation", "JoinApplicantProfile", "JoinRequest", "JoinRequestGrantPreview", "LeakDetectionAssessment", "LeakDetectionEnvironment", "LeakDetectionEvidence", "LeakDetectionSnapshot", "LocalExitCapabilitySnapshot", "MemberAccessChange", "MemberLifecycleChange", "MemberRemovalPreview", "MembershipTerms", "NetworkAcl", "NetworkAclGrant", "NetworkAdminProfileProjection", "NetworkDiscoveryDocument", "NetworkDiscoveryRecord", "NetworkEndpoint", "NetworkGroup", "NetworkGroupAclImpact", "NetworkGroupChange", "NetworkGroupPreview", "NetworkGroupState", "NetworkJoinPreview", "NetworkJoinTerms", "NetworkLocalSecretProjection", "NetworkMember", "NetworkMemberDirectory", "NetworkMemberPresence", "NetworkMemberProfileProjection", "NetworkProfileApplyResult", "NetworkProfileDiffEntry", "NetworkProfilePreview", "NetworkProfileProjections", "NetworkProfileUpdate", "NetworkProfileWarning", "NetworkPublicProfileDocument", "NetworkPublicProfileProjection", "NetworkPublicProfileRecord", "NodeAccessControlSnapshot", "NodeAcknowledgeMembershipPolicyCommand", "NodeAdminRecoveryListCommand", "NodeAdminRecoveryStatusCommand", "NodeApiCommandResponse", "NodeApiErrorResponse", "NodeApiManifestResponse", "NodeApiObjectResponse", "NodeApiOperationResponse", "NodeApiSnapshotResponse", "NodeApplyConfigurationCommand", "NodeApplyPolicyCommand", "NodeApplyTrafficPolicyCommand", "NodeBatchReviewJoinRequestsCommand", "NodeBlacklistSnapshot", "NodeCapabilityRegistrySnapshot", "NodeCapabilitySnapshot", "NodeChangeMemberLifecycleBatchCommand", "NodeChangeMemberLifecycleCommand", "NodeCleanupFailureSnapshot", "NodeCleanupStepSnapshot", "NodeClientBlacklistCommand", "NodeCommandHttpRequest", "NodeCommandHttpResponse", "NodeCommandRequest", "NodeCommandResult", "NodeConfigurationSnapshot", "NodeContributionVeto", "NodeCoordinatorCandidateStatusCommand", "NodeCreateInvitationCommand", "NodeCreateNetworkCommand", "NodeCreatedNetwork", "NodeDiagnosticCheck", "NodeDiagnosticRecoveryAction", "NodeDiagnosticsSnapshot", "NodeDiscoveryIndexError", "NodeDiscoveryIndexMetrics", "NodeDiscoveryIndexRecordSnapshot", "NodeDiscoveryIndexSnapshot", "NodeEmbeddedServiceSnapshot", "NodeEvent", "NodeEventCursor", "NodeExecuteAdminRecoveryCommand", "NodeExitSelectionSnapshot", "NodeFileCapabilitySnapshot", "NodeGetInvitationStatusCommand", "NodeHttpContract", "NodeHttpErrorResponse", "NodeIdentityRotationSnapshot", "NodeIdentitySnapshot", "NodeInterfaceAddress", "NodeInterfaceSnapshot", "NodeJoinNetworkCommand", "NodeJoinRequestListResult", "NodeJoinRequestReviewAck", "NodeJoinRequestReviewItem", "NodeJoinRequestReviewOutcome", "NodeLeaveNetworkCommand", "NodeLifecycleSnapshot", "NodeListInvitationsCommand", "NodeListJoinRequestsCommand", "NodeLocalAccessPolicy", "NodeLogEntry", "NodeManifestResponse", "NodeMemberLifecycleBatchItem", "NodeMemberLifecycleBatchResult", "NodeMemberLifecycleBatchTarget", "NodeMemberRemovalPreviewCommand", "NodeNetworkAllocation", "NodeNetworkAllocationSnapshot", "NodeNetworkConfigSnapshot", "NodeNetworkDeviceCounts", "NodeNetworkDiscoveryCommand", "NodeNetworkJoinPreview", "NodeNetworkJoinResult", "NodeNetworkLeaveResult", "NodeNetworkMembersCommand", "NodeNetworkMembershipSnapshot", "NodeNetworkProfileCommand", "NodeNetworkProfileSnapshot", "NodeNetworkSnapshot", "NodeOperationSnapshot", "NodePeerProbeSnapshot", "NodePeerSnapshot", "NodePermissionSnapshot", "NodePreviewConfigurationCommand", "NodePreviewInvitationCommand", "NodePreviewJoinNetworkCommand", "NodePreviewPolicyCommand", "NodePreviewPolicyRollbackCommand", "NodePreviewTrafficPolicyCommand", "NodePreviewTrafficPolicyRollbackCommand", "NodeProbePeerCommand", "NodeProblem", "NodeProblemDetails", "NodePublishCoordinatorCandidateDeclarationCommand", "NodeRedeemInvitationCommand", "NodeResidualCleanupResult", "NodeResubmitJoinRequestCommand", "NodeReviewJoinRequestCommand", "NodeRevokeAdminRecoveryCommand", "NodeRevokeInvitationCommand", "NodeRollbackConfigurationCommand", "NodeRollbackPolicyCommand", "NodeRollbackTrafficPolicyCommand", "NodeRotateNodeIdentityCommand", "NodeRoutingSummarySnapshot", "NodeRuntimeResidueSnapshot", "NodeSetLocalExitCapabilityCommand", "NodeSetNetworkRoleCommand", "NodeSetNodeDisplayNameCommand", "NodeSignedNetworkProfileSnapshot", "NodeSnapshot", "NodeSnapshotResponse", "NodeSubmitAdminRecoveryCommand", "NodeSubmitJoinRequestCommand", "NodeTestTrafficPolicyCommand", "NodeTrafficSnapshot", "NodeUiAction", "NodeUiAudit", "NodeUiConfirmation", "NodeUiField", "NodeUiManifest", "NodeUiPage", "NodeUpdateCoordinatorCandidatesCommand", "NodeUpdateNetworkAllocationCommand", "NodeUpdateRoutingCommand", "NodeValidationIssue", "NodeWithdrawJoinRequestCommand", "OperationError", "OperationRecovery", "PermissionRule", "PolicyAffectedObject", "PolicyApplyResult", "PolicyCurrent", "PolicyDiffEntry", "PolicyHistoryEntry", "PolicyHistorySnapshot", "PolicyPrecedenceExplanation", "PolicyPreview", "PolicyRiskSummary", "PolicyRollbackResult", "PolicyRuleExplanation", "PolicySnapshot", "PolicyTestInput", "PolicyTestRequest", "PolicyTestResult", "PolicyValidationIssue", "PortRange", "ProjectedActivityEntry", "ProjectedNodeCommandResult", "ProjectedNodeEmbeddedServiceSnapshot", "ProjectedNodeEvent", "ProjectedNodeIdentitySnapshot", "ProjectedNodeInterfaceSnapshot", "ProjectedNodeNetworkJoinResult", "ProjectedNodeNetworkLeaveResult", "ProjectedNodeNetworkSnapshot", "ProjectedNodePeerSnapshot", "ProjectedNodeSnapshot", "RelayAuthorizationAuditSnapshot", "RelayAuthorizationDiagnostic", "RelayAuthorizationSourceDiagnostic", "RelayGovernanceAuditSnapshot", "RelayGovernanceEvent", "RelayHealthSnapshot", "RelayLimitPolicy", "RelayUsageSnapshot", "TopologyBoundary", "TopologyCluster", "TopologyConnection", "TopologyNode", "TopologyNodeNetwork", "TopologySnapshot", "TrafficDefaultPolicy", "TrafficFailureDecision", "TrafficFailurePolicy", "TrafficFlow", "TrafficMatch", "TrafficPolicy", "TrafficPolicyAffectedObject", "TrafficPolicyApplyResult", "TrafficPolicyCurrent", "TrafficPolicyDiffEntry", "TrafficPolicyDraft", "TrafficPolicyHistoryEntry", "TrafficPolicyHistorySnapshot", "TrafficPolicyPreview", "TrafficPolicyRollbackResult", "TrafficPolicyTestComparison", "TrafficPolicyTestDelta", "TrafficPolicyTestInput", "TrafficRoutingDefaultPolicyView", "TrafficRoutingHardConstraints", "TrafficRoutingHitSample", "TrafficRoutingMoveAction", "TrafficRoutingNavigation", "TrafficRoutingObservedHit", "TrafficRoutingPageModel", "TrafficRoutingRuleImpact", "TrafficRoutingRuleView", "TrafficRoutingTarget", "TrafficRoutingTargetRef", "TrafficRule", "TrafficRuleRisk", "TrafficSessionEvent", "TrafficSessionSnapshot", "TrafficSessionValidation", "TunCapabilities", "UiModeResolution", "ApplicationIdentity", "ExitContributionMemberScope", "ExitHealthTarget", "ExitSelectionMode", "ExitSelectionSource", "GroupDefinition", "GroupReferenceSource", "NetworkGroupEdit", "NodeApiEvent", "NodeApiObject", "NodeCommand", "NodeCommandOutcome", "NodeEventKind", "NodeMemberLifecycleBatchOutcome", "NodeNetworkScope", "NodeNetworkSelection", "NodeRoutingDefaultAction", "NodeRoutingTargetSnapshot", "NodeWsMessage", "PermissionCondition", "ProjectedNodeCommandOutcome", "ProjectedNodeEventKind", "SubjectSelector", "TrafficAction", "TrafficMatchRisk", "TrafficPolicyTestContextSource", "TrafficPolicyTestDecision", "TrafficRoutingObservation", "TrafficRoutingRuleActivityEffect", "TrafficRoutingRuleImpactView", "TrafficRoutingWorkflowState"
     };
 
     public enum AclAction {
@@ -1154,6 +1154,31 @@ public final class NodeContractV1 {
         }
     }
 
+    public enum GroupKind {
+        MANUAL("manual"),
+        DYNAMIC("dynamic"),
+        NESTED("nested");
+
+        private final String wireName;
+
+        GroupKind(String wireName) {
+            this.wireName = wireName;
+        }
+
+        public String wireName() {
+            return wireName;
+        }
+
+        public static GroupKind fromWireName(String value) {
+            for (GroupKind candidate : values()) {
+                if (candidate.wireName.equals(value)) {
+                    return candidate;
+                }
+            }
+            throw new IllegalArgumentException("unknown GroupKind wire value: " + value);
+        }
+    }
+
     public enum InvitationState {
         ACTIVE("active"),
         EXHAUSTED("exhausted"),
@@ -1940,6 +1965,7 @@ public final class NodeContractV1 {
     public enum NodeCommandKind {
         ACKNOWLEDGE_MEMBERSHIP_POLICY("acknowledge_membership_policy"),
         APPLY_CONFIGURATION("apply_configuration"),
+        APPLY_NETWORK_GROUPS("apply_network_groups"),
         APPLY_POLICY("apply_policy"),
         APPLY_TRAFFIC_POLICY("apply_traffic_policy"),
         BAN_CLIENT("ban_client"),
@@ -1969,11 +1995,13 @@ public final class NodeContractV1 {
         LIST_ADMIN_RECOVERIES("list_admin_recoveries"),
         LIST_INVITATIONS("list_invitations"),
         LIST_JOIN_REQUESTS("list_join_requests"),
+        LIST_NETWORK_GROUPS("list_network_groups"),
         LIST_NETWORK_MEMBERS("list_network_members"),
         PREVIEW_CONFIGURATION("preview_configuration"),
         PREVIEW_INVITATION("preview_invitation"),
         PREVIEW_JOIN_NETWORK("preview_join_network"),
         PREVIEW_MEMBER_REMOVAL("preview_member_removal"),
+        PREVIEW_NETWORK_GROUPS("preview_network_groups"),
         PREVIEW_NETWORK_PROFILE("preview_network_profile"),
         PREVIEW_POLICY("preview_policy"),
         PREVIEW_POLICY_ROLLBACK("preview_policy_rollback"),
@@ -4362,6 +4390,17 @@ public final class NodeContractV1 {
         }
     }
 
+    /** DTO for AccessDecisionView. */
+    public static final class AccessDecisionView {
+        public final Boolean allowed;
+        public final String code;
+
+        public AccessDecisionView(Boolean allowed, String code) {
+            this.allowed = allowed;
+            this.code = code;
+        }
+    }
+
     /** DTO for ActivityEntry. */
     public static final class ActivityEntry {
         public final String action;
@@ -5054,6 +5093,19 @@ public final class NodeContractV1 {
         }
     }
 
+    /** DTO for DynamicGroupSelector. */
+    public static final class DynamicGroupSelector {
+        public final List<CapabilityKind> capabilities;
+        public final List<String> nodes;
+        public final List<NetworkRole> roles;
+
+        public DynamicGroupSelector(List<CapabilityKind> capabilities, List<String> nodes, List<NetworkRole> roles) {
+            this.capabilities = capabilities;
+            this.nodes = nodes;
+            this.roles = roles;
+        }
+    }
+
     /** DTO for EffectiveAccess. */
     public static final class EffectiveAccess {
         public final Boolean allowed;
@@ -5362,6 +5414,109 @@ public final class NodeContractV1 {
         public FieldVisibilityRule(PrivacyField field, FieldVisibility visibility) {
             this.field = field;
             this.visibility = visibility;
+        }
+    }
+
+    /** DTO for GroupCatalog. */
+    public static final class GroupCatalog {
+        public final List<NetworkGroup> groups;
+        public final String network_id;
+        public final Long revision;
+
+        public GroupCatalog(List<NetworkGroup> groups, String network_id, Long revision) {
+            this.groups = groups;
+            this.network_id = network_id;
+            this.revision = revision;
+        }
+    }
+
+    /** DTO for GroupChangePreview. */
+    public static final class GroupChangePreview {
+        public final List<String> added_group_ids;
+        public final Boolean applicable;
+        public final Long base_revision;
+        public final List<GroupReference> blocking_references;
+        public final Long candidate_revision;
+        public final Long identity_changes;
+        public final List<GroupMemberChange> member_changes;
+        public final List<MemberAccessChange> permission_impact;
+        public final List<String> removed_group_ids;
+        public final List<String> updated_group_ids;
+
+        public GroupChangePreview(List<String> added_group_ids, Boolean applicable, Long base_revision, List<GroupReference> blocking_references, Long candidate_revision, Long identity_changes, List<GroupMemberChange> member_changes, List<MemberAccessChange> permission_impact, List<String> removed_group_ids, List<String> updated_group_ids) {
+            this.added_group_ids = added_group_ids;
+            this.applicable = applicable;
+            this.base_revision = base_revision;
+            this.blocking_references = blocking_references;
+            this.candidate_revision = candidate_revision;
+            this.identity_changes = identity_changes;
+            this.member_changes = member_changes;
+            this.permission_impact = permission_impact;
+            this.removed_group_ids = removed_group_ids;
+            this.updated_group_ids = updated_group_ids;
+        }
+    }
+
+    /** DTO for GroupDelete. */
+    public static final class GroupDelete {
+        public final String group_id;
+        public final String replacement;
+
+        public GroupDelete(String group_id, String replacement) {
+            this.group_id = group_id;
+            this.replacement = replacement;
+        }
+    }
+
+    /** DTO for GroupEvaluation. */
+    public static final class GroupEvaluation {
+        public final List<String> direct_members;
+        public final String group_id;
+        public final GroupKind kind;
+        public final List<String> resolved_members;
+        public final Map<String, Object> via;
+
+        public GroupEvaluation(List<String> direct_members, String group_id, GroupKind kind, List<String> resolved_members, Map<String, Object> via) {
+            this.direct_members = direct_members;
+            this.group_id = group_id;
+            this.kind = kind;
+            this.resolved_members = resolved_members;
+            this.via = via;
+        }
+    }
+
+    /** DTO for GroupMemberChange. */
+    public static final class GroupMemberChange {
+        public final List<String> added_nodes;
+        public final String group_id;
+        public final List<String> removed_nodes;
+
+        public GroupMemberChange(List<String> added_nodes, String group_id, List<String> removed_nodes) {
+            this.added_nodes = added_nodes;
+            this.group_id = group_id;
+            this.removed_nodes = removed_nodes;
+        }
+    }
+
+    /** DTO for GroupReference. */
+    public static final class GroupReference {
+        public final String group_id;
+        public final GroupReferenceSource source;
+
+        public GroupReference(String group_id, GroupReferenceSource source) {
+            this.group_id = group_id;
+            this.source = source;
+        }
+    }
+
+    /** DTO for GroupRosterEntry. */
+    public static final class GroupRosterEntry {
+        public final String display_name;
+        public final String node_id;
+
+        public GroupRosterEntry(String display_name, String node_id) {
+            this.display_name = display_name;
+            this.node_id = node_id;
         }
     }
 
@@ -5685,6 +5840,19 @@ public final class NodeContractV1 {
         }
     }
 
+    /** DTO for MemberAccessChange. */
+    public static final class MemberAccessChange {
+        public final AccessDecisionView after;
+        public final AccessDecisionView before;
+        public final String node_id;
+
+        public MemberAccessChange(AccessDecisionView after, AccessDecisionView before, String node_id) {
+            this.after = after;
+            this.before = before;
+            this.node_id = node_id;
+        }
+    }
+
     /** DTO for MemberLifecycleChange. */
     public static final class MemberLifecycleChange {
         public final Long access_epoch;
@@ -5929,6 +6097,81 @@ public final class NodeContractV1 {
             this.host = host;
             this.port = port;
             this.transport = transport;
+        }
+    }
+
+    /** DTO for NetworkGroup. */
+    public static final class NetworkGroup {
+        public final GroupDefinition definition;
+        public final String group_id;
+        public final String name;
+        public final String network_id;
+
+        public NetworkGroup(GroupDefinition definition, String group_id, String name, String network_id) {
+            this.definition = definition;
+            this.group_id = group_id;
+            this.name = name;
+            this.network_id = network_id;
+        }
+    }
+
+    /** DTO for NetworkGroupAclImpact. */
+    public static final class NetworkGroupAclImpact {
+        public final PolicyAction action;
+        public final AccessDecisionView after;
+        public final AccessDecisionView before;
+        public final String node_id;
+        public final ResourceKind resource;
+
+        public NetworkGroupAclImpact(PolicyAction action, AccessDecisionView after, AccessDecisionView before, String node_id, ResourceKind resource) {
+            this.action = action;
+            this.after = after;
+            this.before = before;
+            this.node_id = node_id;
+            this.resource = resource;
+        }
+    }
+
+    /** DTO for NetworkGroupChange. */
+    public static final class NetworkGroupChange {
+        public final NetworkGroupEdit edit;
+        public final Long expected_revision;
+        public final String network_id;
+
+        public NetworkGroupChange(NetworkGroupEdit edit, Long expected_revision, String network_id) {
+            this.edit = edit;
+            this.expected_revision = expected_revision;
+            this.network_id = network_id;
+        }
+    }
+
+    /** DTO for NetworkGroupPreview. */
+    public static final class NetworkGroupPreview {
+        public final List<NetworkGroupAclImpact> acl_impact;
+        public final List<String> affected_rule_ids;
+        public final GroupChangePreview changes;
+        public final String network_id;
+
+        public NetworkGroupPreview(List<NetworkGroupAclImpact> acl_impact, List<String> affected_rule_ids, GroupChangePreview changes, String network_id) {
+            this.acl_impact = acl_impact;
+            this.affected_rule_ids = affected_rule_ids;
+            this.changes = changes;
+            this.network_id = network_id;
+        }
+    }
+
+    /** DTO for NetworkGroupState. */
+    public static final class NetworkGroupState {
+        public final List<GroupRosterEntry> available_members;
+        public final Boolean can_rollback;
+        public final GroupCatalog catalog;
+        public final List<GroupEvaluation> evaluations;
+
+        public NetworkGroupState(List<GroupRosterEntry> available_members, Boolean can_rollback, GroupCatalog catalog, List<GroupEvaluation> evaluations) {
+            this.available_members = available_members;
+            this.can_rollback = can_rollback;
+            this.catalog = catalog;
+            this.evaluations = evaluations;
         }
     }
 
@@ -10313,6 +10556,135 @@ public final class NodeContractV1 {
         }
     }
 
+    /** Tagged union DTO for GroupDefinition. */
+    public abstract static class GroupDefinition {
+        public final String kind;
+
+        private GroupDefinition(String kind) {
+            this.kind = kind;
+        }
+
+        public static final class Manual extends GroupDefinition {
+            public final ManualData data;
+
+            public Manual(ManualData data) {
+                super("manual");
+                this.data = data;
+            }
+            /** DTO for ManualData. */
+            public static final class ManualData {
+                public final List<String> members;
+
+                public ManualData(List<String> members) {
+                    this.members = members;
+                }
+            }
+        }
+
+        public static final class Dynamic extends GroupDefinition {
+            public final DynamicData data;
+
+            public Dynamic(DynamicData data) {
+                super("dynamic");
+                this.data = data;
+            }
+            /** DTO for DynamicData. */
+            public static final class DynamicData {
+                public final DynamicGroupSelector selector;
+
+                public DynamicData(DynamicGroupSelector selector) {
+                    this.selector = selector;
+                }
+            }
+        }
+
+        public static final class Nested extends GroupDefinition {
+            public final NestedData data;
+
+            public Nested(NestedData data) {
+                super("nested");
+                this.data = data;
+            }
+            /** DTO for NestedData. */
+            public static final class NestedData {
+                public final List<String> members;
+
+                public NestedData(List<String> members) {
+                    this.members = members;
+                }
+            }
+        }
+    }
+
+    /** Tagged union DTO for GroupReferenceSource. */
+    public abstract static class GroupReferenceSource {
+        public final String kind;
+
+        private GroupReferenceSource(String kind) {
+            this.kind = kind;
+        }
+
+        public static final class NestedGroup extends GroupReferenceSource {
+            public final NestedGroupNestedGroup nested_group;
+
+            public NestedGroup(NestedGroupNestedGroup nested_group) {
+                super("nested_group");
+                this.nested_group = nested_group;
+            }
+            /** DTO for NestedGroupNestedGroup. */
+            public static final class NestedGroupNestedGroup {
+                public final String group_id;
+
+                public NestedGroupNestedGroup(String group_id) {
+                    this.group_id = group_id;
+                }
+            }
+        }
+
+        public static final class PermissionRule extends GroupReferenceSource {
+            public final PermissionRulePermissionRule permission_rule;
+
+            public PermissionRule(PermissionRulePermissionRule permission_rule) {
+                super("permission_rule");
+                this.permission_rule = permission_rule;
+            }
+            /** DTO for PermissionRulePermissionRule. */
+            public static final class PermissionRulePermissionRule {
+                public final String rule_id;
+
+                public PermissionRulePermissionRule(String rule_id) {
+                    this.rule_id = rule_id;
+                }
+            }
+        }
+    }
+
+    /** Tagged union DTO for NetworkGroupEdit. */
+    public abstract static class NetworkGroupEdit {
+        public final String kind;
+
+        private NetworkGroupEdit(String kind) {
+            this.kind = kind;
+        }
+
+        public static final class Change extends NetworkGroupEdit {
+            public final List<GroupDelete> deletes;
+            public final List<NetworkGroup> upserts;
+
+            public Change(List<GroupDelete> deletes, List<NetworkGroup> upserts) {
+                super("change");
+                this.deletes = deletes;
+                this.upserts = upserts;
+            }
+        }
+
+        public static final class Rollback extends NetworkGroupEdit {
+            public Rollback() {
+                super("rollback");
+            }
+        }
+    }
+
     /** Tagged union DTO for NodeApiEvent. */
     public abstract static class NodeApiEvent {
         public final String type;
@@ -10653,6 +11025,41 @@ public final class NodeContractV1 {
 
             public ListNetworkMembers(NodeNetworkMembersCommand payload) {
                 super(NodeCommandKind.LIST_NETWORK_MEMBERS);
+                this.payload = payload;
+            }
+        }
+
+        public static final class ListNetworkGroups extends NodeCommand {
+            public final ListNetworkGroupsPayload payload;
+
+            public ListNetworkGroups(ListNetworkGroupsPayload payload) {
+                super(NodeCommandKind.LIST_NETWORK_GROUPS);
+                this.payload = payload;
+            }
+            /** DTO for ListNetworkGroupsPayload. */
+            public static final class ListNetworkGroupsPayload {
+                public final String network_id;
+
+                public ListNetworkGroupsPayload(String network_id) {
+                    this.network_id = network_id;
+                }
+            }
+        }
+
+        public static final class PreviewNetworkGroups extends NodeCommand {
+            public final NetworkGroupChange payload;
+
+            public PreviewNetworkGroups(NetworkGroupChange payload) {
+                super(NodeCommandKind.PREVIEW_NETWORK_GROUPS);
+                this.payload = payload;
+            }
+        }
+
+        public static final class ApplyNetworkGroups extends NodeCommand {
+            public final NetworkGroupChange payload;
+
+            public ApplyNetworkGroups(NetworkGroupChange payload) {
+                super(NodeCommandKind.APPLY_NETWORK_GROUPS);
                 this.payload = payload;
             }
         }
@@ -11315,6 +11722,24 @@ public final class NodeContractV1 {
 
             public NetworkMembers(NetworkMemberDirectory data) {
                 super("network_members");
+                this.data = data;
+            }
+        }
+
+        public static final class NetworkGroups extends NodeCommandOutcome {
+            public final NetworkGroupState data;
+
+            public NetworkGroups(NetworkGroupState data) {
+                super("network_groups");
+                this.data = data;
+            }
+        }
+
+        public static final class NetworkGroupPreview extends NodeCommandOutcome {
+            public final NetworkGroupPreview data;
+
+            public NetworkGroupPreview(NetworkGroupPreview data) {
+                super("network_group_preview");
                 this.data = data;
             }
         }
@@ -12272,6 +12697,24 @@ public final class NodeContractV1 {
             }
         }
 
+        public static final class NetworkGroups extends ProjectedNodeCommandOutcome {
+            public final NetworkGroupState data;
+
+            public NetworkGroups(NetworkGroupState data) {
+                super("network_groups");
+                this.data = data;
+            }
+        }
+
+        public static final class NetworkGroupPreview extends ProjectedNodeCommandOutcome {
+            public final NetworkGroupPreview data;
+
+            public NetworkGroupPreview(NetworkGroupPreview data) {
+                super("network_group_preview");
+                this.data = data;
+            }
+        }
+
         public static final class MemberRemovalPreview extends ProjectedNodeCommandOutcome {
             public final MemberRemovalPreview data;
 
@@ -13209,6 +13652,7 @@ public final class NodeContractV1 {
     public static boolean isManifestAction(NodeCommandKind command) {
         return             command == NodeCommandKind.ACKNOWLEDGE_MEMBERSHIP_POLICY ||
             command == NodeCommandKind.APPLY_CONFIGURATION ||
+            command == NodeCommandKind.APPLY_NETWORK_GROUPS ||
             command == NodeCommandKind.APPLY_POLICY ||
             command == NodeCommandKind.APPLY_TRAFFIC_POLICY ||
             command == NodeCommandKind.BAN_CLIENT ||
@@ -13236,11 +13680,13 @@ public final class NodeContractV1 {
             command == NodeCommandKind.LIST_ADMIN_RECOVERIES ||
             command == NodeCommandKind.LIST_INVITATIONS ||
             command == NodeCommandKind.LIST_JOIN_REQUESTS ||
+            command == NodeCommandKind.LIST_NETWORK_GROUPS ||
             command == NodeCommandKind.LIST_NETWORK_MEMBERS ||
             command == NodeCommandKind.PREVIEW_CONFIGURATION ||
             command == NodeCommandKind.PREVIEW_INVITATION ||
             command == NodeCommandKind.PREVIEW_JOIN_NETWORK ||
             command == NodeCommandKind.PREVIEW_MEMBER_REMOVAL ||
+            command == NodeCommandKind.PREVIEW_NETWORK_GROUPS ||
             command == NodeCommandKind.PREVIEW_NETWORK_PROFILE ||
             command == NodeCommandKind.PREVIEW_POLICY ||
             command == NodeCommandKind.PREVIEW_POLICY_ROLLBACK ||

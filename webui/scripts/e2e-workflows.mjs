@@ -239,6 +239,7 @@ async function main() {
     role: "owner", state: "active", local_policy_revision: 1,
     created_at_unix_ms: Date.UTC(2026, 0, 1), updated_at_unix_ms: Date.UTC(2026, 0, 1),
   }));
+  const groupNetworkId = fixture.snapshot.memberships[0].network_id;
   fixture.snapshot.recent_activity = [{
     audit_id: "overview-layout-audit", actor: "node-owner", action: "network.create",
     resource: fixture.snapshot.networks[0].name, outcome: "succeeded",
@@ -283,6 +284,25 @@ async function main() {
           status: "policy_history",
           data: { current_revision: POLICY_REVISION, entries: [] },
         },
+        list_network_groups: {
+          status: "network_groups",
+          data: {
+            catalog: { network_id: groupNetworkId, revision: 1, groups: [] },
+            evaluations: [], available_members: [], can_rollback: false,
+          },
+        },
+        preview_network_groups: (payload) => ({
+          status: "network_group_preview",
+          data: {
+            network_id: groupNetworkId,
+            changes: {
+              base_revision: 1, candidate_revision: 2, applicable: true, identity_changes: 0,
+              added_group_ids: [payload.edit.upserts[0].group_id], updated_group_ids: [], removed_group_ids: [],
+              member_changes: [], permission_impact: [], blocking_references: [],
+            },
+            affected_rule_ids: [], acl_impact: [],
+          },
+        }),
       },
     });
     browser = await chromium.launch(process.env.CHROME_BIN
@@ -300,6 +320,7 @@ async function main() {
     });
     await verifyShell(page, server, manifest, modules, messages.en, record);
     await verifyPreferences(page, messages.en, record);
+    await verifyGroupPreview(page, groupNetworkId, messages.en, record);
     await page.locator('[data-ui-region="sidebar"]').getByRole("button", { name: messages.en["nav.overview"], exact: true }).click();
     await verifyDesktopOverview(page, record);
     await verifyCompactOverview(page, messages.en, record);
@@ -325,6 +346,38 @@ async function main() {
   for (const failure of failures) console.error(`[e2e] ${failure}`);
   console.log(`e2e-workflows: ${report.status} (${checks.length} checks, ${failures.length} failures)`);
   process.exitCode = failures.length ? 1 : 0;
+}
+
+async function verifyGroupPreview(page, networkId, messages, record) {
+  await record("network-topology-previews-a-dynamic-group-in-the-selected-network", async () => {
+    const sidebar = page.locator('[data-ui-region="sidebar"]');
+    await sidebar.getByRole("button", { name: messages["nav.overview"], exact: true }).click();
+    await page.locator(".overview-network-row").first().click();
+    const tab = page.locator('.app-main[data-page="network_details"]');
+    await tab.getByText(messages["network.tab.members"], { exact: true }).click();
+    const groups = page.getByTestId("network-groups");
+    await groups.getByRole("button", { name: messages["action.list_network_groups"], exact: true }).click();
+    await groups.getByRole("button", { name: messages["groups.create"], exact: true }).click();
+    await groups.getByRole("textbox", { name: messages["groups.name"], exact: true }).fill("File operators");
+    await groups.getByRole("combobox", { name: messages["groups.kind"], exact: true }).selectOption("dynamic");
+    await groups.getByRole("checkbox", { name: messages["capability.file"], exact: true }).check();
+    const [previewCommand] = await Promise.all([
+      page.waitForRequest((request) => request.method() === "POST" &&
+        request.url().endsWith("/api/v1/commands") &&
+        request.postDataJSON()?.request?.command?.command === "preview_network_groups"),
+      groups.getByRole("button", { name: messages["groups.preview"], exact: true }).click(),
+    ]);
+    const { payload } = previewCommand.postDataJSON().request.command;
+    assert.equal(payload.network_id, networkId);
+    assert.equal(payload.expected_revision, 1);
+    assert.equal(payload.edit.upserts[0].name, "File operators");
+    assert.equal(payload.edit.upserts[0].definition.kind, "dynamic");
+    assert.deepEqual(payload.edit.upserts[0].definition.data.selector.capabilities, ["file"]);
+    const preview = groups.getByRole("region", { name: messages["groups.preview"], exact: true });
+    await preview.getByText(messages["groups.preview.group_added"].replace("{name}", "File operators"), { exact: true }).waitFor();
+    assert.equal(await groups.getByRole("button", { name: messages["groups.apply"], exact: true }).isEnabled(), true);
+    await page.screenshot({ path: join(OUTPUT_ROOT, "network-groups-preview-1440.png"), fullPage: true });
+  });
 }
 
 await main();

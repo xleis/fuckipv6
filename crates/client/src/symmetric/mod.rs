@@ -353,6 +353,11 @@ impl EmbeddedCoordinator {
             .await
             .context("无法加载节点持久黑名单")?;
 
+        let group_roster = fuckipv6_coordinator::signaling::GroupRosterSource {
+            join_requests: join_request_store.clone(),
+            invitations: Some(invitation_store.clone()),
+            lifecycle: member_lifecycle_store.clone(),
+        };
         let signaling_bind = format!("0.0.0.0:{}", request.signaling_port);
         let mut signaling_server =
             SignalingServer::new_with_manager(signaling_bind, session_manager.clone())
@@ -408,11 +413,14 @@ impl EmbeddedCoordinator {
             tokio::spawn(async move { signaling_server.run_with_shutdown(shutdown).await });
 
         let signaling_addr = actual_signaling_addr;
-        let relay_policy_authority = Arc::new(DurableRelayPolicyAuthority::new(
-            config_manager.clone(),
-            network_name,
-            PolicySnapshot::default(),
-        ));
+        let relay_policy_authority = Arc::new(
+            DurableRelayPolicyAuthority::new(
+                config_manager.clone(),
+                network_name,
+                PolicySnapshot::default(),
+            )
+            .with_group_roster(group_roster),
+        );
         let mut coordinator = Self {
             ticket,
             signaling_addr,

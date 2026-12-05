@@ -16,9 +16,10 @@ use fuckipv6_common::domain::{
     IssuedInvitation, JoinRequest, JoinRequestReviewAction, JoinRequestState,
     LeakDetectionAssessment, LeakDetectionSnapshot, MemberLifecycleAction, MemberLifecycleChange,
     MemberRemovalPreview, MembershipRole, NetworkCreateProfile, NetworkDiscoveryRecord,
-    NetworkEndpoint, NetworkId, NetworkJoinMode, NetworkJoinPreview, NetworkMemberDirectory,
-    NetworkProfileApplyResult, NetworkProfilePreview, NetworkProfileUpdate, NetworkVisibility,
-    PermissionDenialCode, PolicyTestInput, PolicyTestResult, RelayGovernanceAction, TrafficPolicy,
+    NetworkEndpoint, NetworkGroupChange, NetworkGroupPreview, NetworkGroupState, NetworkId,
+    NetworkJoinMode, NetworkJoinPreview, NetworkMemberDirectory, NetworkProfileApplyResult,
+    NetworkProfilePreview, NetworkProfileUpdate, NetworkVisibility, PermissionDenialCode,
+    PolicyTestInput, PolicyTestResult, RelayGovernanceAction, TrafficPolicy,
     TrafficPolicyTestComparison, TrafficPolicyTestInput, TrafficPolicyTestVisibility,
     JOIN_REQUEST_MAX_INFORMATION_REQUEST_CHARS, JOIN_REQUEST_MAX_REASON_CHARS,
     NETWORK_PROFILE_MAX_TAG_CHARS,
@@ -54,7 +55,7 @@ use crate::traffic_policy_transaction::{
     TrafficPolicyHistorySnapshot, TrafficPolicyPreview, TrafficPolicyRollbackResult,
 };
 
-use fuckipv6_common::domain::NodeId;
+use fuckipv6_common::domain::{GroupId, NodeId, ResolvedNetworkGroups};
 
 /// One request accepted by the node command layer from CLI, IPC, WebUI or GPUI.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
@@ -103,6 +104,9 @@ pub enum NodeCommandKind {
     SubmitJoinRequest,
     ListJoinRequests,
     ListNetworkMembers,
+    ListNetworkGroups,
+    PreviewNetworkGroups,
+    ApplyNetworkGroups,
     PreviewMemberRemoval,
     ChangeMemberLifecycle,
     ChangeMemberLifecycleBatch,
@@ -165,7 +169,7 @@ pub enum NodeCommandKind {
 }
 
 impl NodeCommandKind {
-    pub const ALL: [Self; 78] = [
+    pub const ALL: [Self; 81] = [
         Self::GetSnapshot,
         Self::GetUiManifest,
         Self::GetDiagnostics,
@@ -186,6 +190,9 @@ impl NodeCommandKind {
         Self::SubmitJoinRequest,
         Self::ListJoinRequests,
         Self::ListNetworkMembers,
+        Self::ListNetworkGroups,
+        Self::PreviewNetworkGroups,
+        Self::ApplyNetworkGroups,
         Self::PreviewMemberRemoval,
         Self::ChangeMemberLifecycle,
         Self::ChangeMemberLifecycleBatch,
@@ -248,7 +255,7 @@ impl NodeCommandKind {
 
     /// Commands that must be reachable through a user-visible manifest action.
     /// The manifest bootstrap command is deliberately excluded.
-    pub const ACTIONS: [Self; 76] = [
+    pub const ACTIONS: [Self; 79] = [
         Self::GetSnapshot,
         Self::GetDiagnostics,
         Self::StartNetworks,
@@ -268,6 +275,9 @@ impl NodeCommandKind {
         Self::SubmitJoinRequest,
         Self::ListJoinRequests,
         Self::ListNetworkMembers,
+        Self::ListNetworkGroups,
+        Self::PreviewNetworkGroups,
+        Self::ApplyNetworkGroups,
         Self::PreviewMemberRemoval,
         Self::ChangeMemberLifecycle,
         Self::ReviewJoinRequest,
@@ -348,6 +358,7 @@ impl NodeCommandKind {
                 | Self::CleanupResiduals
                 | Self::ChangeMemberLifecycle
                 | Self::ChangeMemberLifecycleBatch
+                | Self::ApplyNetworkGroups
                 | Self::CreateInvitation
                 | Self::RevokeInvitation
                 | Self::PreviewInvitation
@@ -380,6 +391,9 @@ impl NodeCommandKind {
             Self::JoinNetwork => "join_network",
             Self::SubmitJoinRequest => "submit_join_request",
             Self::ListJoinRequests => "list_join_requests",
+            Self::ListNetworkGroups => "list_network_groups",
+            Self::PreviewNetworkGroups => "preview_network_groups",
+            Self::ApplyNetworkGroups => "apply_network_groups",
             Self::ListNetworkMembers => "list_network_members",
             Self::PreviewMemberRemoval => "preview_member_removal",
             Self::ChangeMemberLifecycle => "change_member_lifecycle",
@@ -470,6 +484,7 @@ impl NodeCommandKind {
                 | Self::ResubmitJoinRequest
                 | Self::ChangeMemberLifecycle
                 | Self::ChangeMemberLifecycleBatch
+                | Self::ApplyNetworkGroups
                 | Self::CreateInvitation
                 | Self::RevokeInvitation
                 | Self::RedeemInvitation
@@ -614,6 +629,11 @@ pub enum NodeCommand {
     ListJoinRequests(NodeListJoinRequestsCommand),
     /// Read the Coordinator-authoritative, privacy-filtered member directory.
     ListNetworkMembers(NodeNetworkMembersCommand),
+    ListNetworkGroups {
+        network_id: NetworkId,
+    },
+    PreviewNetworkGroups(NetworkGroupChange),
+    ApplyNetworkGroups(NetworkGroupChange),
     /// Disclose the exact access, File and data impact before member removal.
     PreviewMemberRemoval(NodeMemberRemovalPreviewCommand),
     /// Apply one revision-checked member lifecycle governance action.
@@ -760,6 +780,9 @@ impl NodeCommand {
             Self::JoinNetwork(_) => NodeCommandKind::JoinNetwork,
             Self::SubmitJoinRequest(_) => NodeCommandKind::SubmitJoinRequest,
             Self::ListJoinRequests(_) => NodeCommandKind::ListJoinRequests,
+            Self::ListNetworkGroups { .. } => NodeCommandKind::ListNetworkGroups,
+            Self::PreviewNetworkGroups(_) => NodeCommandKind::PreviewNetworkGroups,
+            Self::ApplyNetworkGroups(_) => NodeCommandKind::ApplyNetworkGroups,
             Self::ListNetworkMembers(_) => NodeCommandKind::ListNetworkMembers,
             Self::PreviewMemberRemoval(_) => NodeCommandKind::PreviewMemberRemoval,
             Self::ChangeMemberLifecycle(_) => NodeCommandKind::ChangeMemberLifecycle,
@@ -908,6 +931,10 @@ impl NodeCommand {
             Self::SubmitJoinRequest(command) => command.validate(),
             Self::ListJoinRequests(command) => command.validate(),
             Self::ListNetworkMembers(command) => command.validate(),
+            Self::ListNetworkGroups { .. } => Ok(()),
+            Self::PreviewNetworkGroups(command) | Self::ApplyNetworkGroups(command) => command
+                .validate()
+                .map_err(|error| invalid(error.message()).with_message_key("groups.error.invalid")),
             Self::PreviewMemberRemoval(command) => command.validate(),
             Self::ChangeMemberLifecycle(command) => command.validate(),
             Self::ChangeMemberLifecycleBatch(command) => command.validate(),
@@ -3121,6 +3148,8 @@ pub enum NodeCommandOutcome {
     JoinRequestSubmitted(Box<JoinRequest>),
     JoinRequests(Box<NodeJoinRequestListResult>),
     NetworkMembers(Box<NetworkMemberDirectory>),
+    NetworkGroups(Box<NetworkGroupState>),
+    NetworkGroupPreview(Box<NetworkGroupPreview>),
     MemberRemovalPreview(Box<MemberRemovalPreview>),
     MemberLifecycleChanged(Box<MemberLifecycleChange>),
     MemberLifecycleBatch(Box<NodeMemberLifecycleBatchResult>),
@@ -3165,6 +3194,16 @@ pub type NodeCommandFuture = Pin<Box<dyn Future<Output = NodeCommandResult> + Se
 /// UI adapters implement no business logic; they only submit commands here.
 pub trait NodeCommandHandler: Send + Sync + 'static {
     fn handle(&self, request: NodeCommandRequest) -> NodeCommandFuture;
+
+    #[doc(hidden)]
+    fn resolve_command_groups(
+        &self,
+        _network_id: NetworkId,
+        _actor: NodeId,
+        _group_ids: BTreeSet<GroupId>,
+    ) -> Pin<Box<dyn Future<Output = Option<ResolvedNetworkGroups>> + Send + '_>> {
+        Box::pin(async { None })
+    }
 
     /// Trusted execution context supplied by the command bus. Handlers that
     /// need the authenticated actor/source override this method; adapters that
@@ -3473,6 +3512,10 @@ fn activity_network_id(
         NodeCommand::SubmitJoinRequest(command) => Some(command.network_id.as_str()),
         NodeCommand::ListJoinRequests(command) => Some(command.network_id.as_str()),
         NodeCommand::ListNetworkMembers(command) => Some(command.network_id.as_str()),
+        NodeCommand::ListNetworkGroups { network_id } => Some(network_id.as_str()),
+        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => {
+            Some(command.network_id.as_str())
+        }
         NodeCommand::PreviewMemberRemoval(command) => Some(command.network_id.as_str()),
         NodeCommand::ChangeMemberLifecycle(command) => Some(command.network_id.as_str()),
         NodeCommand::ChangeMemberLifecycleBatch(command) => Some(command.network_id.as_str()),
@@ -3675,6 +3718,14 @@ fn activity_object_identity(
         NodeCommand::ApplyConfiguration(_) | NodeCommand::RollbackConfiguration(_) => {
             ("configuration".into(), None)
         }
+        NodeCommand::ListNetworkGroups { network_id } => (
+            format!("network/{network_id}/groups"),
+            Some(network_id.to_string()),
+        ),
+        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => (
+            format!("network/{}/groups", command.network_id),
+            Some(command.network_id.to_string()),
+        ),
         NodeCommand::ApplyPolicy(_) | NodeCommand::RollbackPolicy(_) => ("policy".into(), None),
         _ => network(),
     }
@@ -4001,6 +4052,7 @@ fn insert_membership_policy_audit_details(
 /// Asynchronous command bus shared by CLI, IPC, WebUI and GPUI.
 #[derive(Clone)]
 pub struct NodeCommandBus {
+    handler: Arc<dyn NodeCommandHandler>,
     sender: mpsc::Sender<CommandEnvelope>,
     events: NodeEventBus,
     audit: Arc<CommandAuditTrail>,
@@ -4078,6 +4130,7 @@ impl NodeCommandBus {
         let (sender, mut receiver) = mpsc::channel::<CommandEnvelope>(capacity.max(1));
         let (shutdown, mut shutdown_rx) = watch::channel(false);
         let bus_events = events.clone();
+        let execution_handler = handler.clone();
         let task = tokio::spawn(async move {
             let mut in_flight = tokio::task::JoinSet::new();
             let mut stopping = false;
@@ -4091,7 +4144,7 @@ impl NodeCommandBus {
                         let Some(envelope) = envelope else {
                             break;
                         };
-                        let handler = handler.clone();
+                        let handler = execution_handler.clone();
                         let events = events.clone();
                         in_flight.spawn(async move {
                             let request_id = envelope.request.request_id;
@@ -4116,6 +4169,7 @@ impl NodeCommandBus {
         });
 
         Self {
+            handler,
             sender,
             events: bus_events,
             audit: Arc::new(CommandAuditTrail::new(durable_audit)),
@@ -4155,13 +4209,31 @@ impl NodeCommandBus {
     /// terminal until the handler has released child processes and temp state.
     pub async fn execute_cancellable(
         &self,
-        context: NodeCommandContext,
+        mut context: NodeCommandContext,
         request: NodeCommandRequest,
         cancel: watch::Receiver<bool>,
     ) -> Result<NodeCommandResult, NodeCommandBusError> {
         request.validate().map_err(NodeCommandBusError::Invalid)?;
         let request_id = request.request_id;
-        if let Err(denial) = authorize_command(&context, &request.command).map(|_| ()) {
+        let authorization = loop {
+            let Err(mut denial) = authorize_command(&context, &request.command) else {
+                break Ok(());
+            };
+            let Some((network_id, required)) = denial.unresolved_groups.take() else {
+                break Err(denial);
+            };
+            let actor = context.actor();
+            let Some(groups) = self
+                .handler
+                .resolve_command_groups(network_id.clone(), actor.clone(), required.clone())
+                .await
+                .and_then(|evidence| evidence.groups_for(&network_id, actor, &required))
+            else {
+                break Err(denial);
+            };
+            context.attach_verified_groups(&network_id, groups);
+        };
+        if let Err(denial) = authorization {
             let result = denied(request_id, &denial);
             self.events.publish(NodeEventKind::CommandCompleted {
                 request_id,
@@ -4321,7 +4393,10 @@ pub(crate) fn denied(request_id: u64, denial: &CommandDenial) -> NodeCommandResu
         )
         .with_message_key("permission.recent_authentication_required")
     } else {
-        NodeProblem::new(NodeProblemCode::PermissionDenied, "执行此节点命令需要更高权限")
+        NodeProblem::new(
+            NodeProblemCode::PermissionDenied,
+            "执行此节点命令需要更高权限",
+        )
     };
     NodeCommandResult::rejected(
         request_id,
@@ -4594,7 +4669,18 @@ mod tests {
     }
 
     fn valid_commands() -> Vec<NodeCommand> {
+        let group_network = fuckipv6_common::domain::NetworkId::from_public_key(b"group-network");
+        let group_change = NetworkGroupChange {
+            network_id: group_network.clone(),
+            expected_revision: 2,
+            edit: fuckipv6_common::domain::NetworkGroupEdit::Rollback,
+        };
         vec![
+            NodeCommand::ListNetworkGroups {
+                network_id: group_network,
+            },
+            NodeCommand::PreviewNetworkGroups(group_change.clone()),
+            NodeCommand::ApplyNetworkGroups(group_change),
             NodeCommand::GetSnapshot,
             NodeCommand::GetUiManifest,
             NodeCommand::GetDiagnostics,
@@ -5099,8 +5185,8 @@ mod tests {
 
     #[test]
     fn command_kind_inventory_and_sensitive_reauth_contract_are_complete() {
-        assert_eq!(NodeCommandKind::ALL.len(), 78);
-        assert_eq!(NodeCommandKind::ACTIONS.len(), 76);
+        assert_eq!(NodeCommandKind::ALL.len(), 81);
+        assert_eq!(NodeCommandKind::ACTIONS.len(), 79);
         for kind in [
             NodeCommandKind::CreateInvitation,
             NodeCommandKind::RevokeInvitation,
@@ -5110,6 +5196,7 @@ mod tests {
             NodeCommandKind::ChangeMemberLifecycleBatch,
             NodeCommandKind::ApplyTrafficPolicy,
             NodeCommandKind::RollbackTrafficPolicy,
+            NodeCommandKind::ApplyNetworkGroups,
             NodeCommandKind::RevokeAdminRecovery,
             NodeCommandKind::ExecuteAdminRecovery,
         ] {
@@ -6042,6 +6129,8 @@ mod tests {
             NodeCommandKind::PreviewNetworkProfile,
             NodeCommandKind::PreviewJoinNetwork,
             NodeCommandKind::ListJoinRequests,
+            NodeCommandKind::ListNetworkGroups,
+            NodeCommandKind::PreviewNetworkGroups,
             NodeCommandKind::ListNetworkMembers,
             NodeCommandKind::PreviewMemberRemoval,
             NodeCommandKind::ListInvitations,
@@ -6078,6 +6167,8 @@ mod tests {
                     | NodeCommandKind::PreviewNetworkProfile
                     | NodeCommandKind::PreviewJoinNetwork
                     | NodeCommandKind::ListJoinRequests
+                    | NodeCommandKind::ListNetworkGroups
+                    | NodeCommandKind::PreviewNetworkGroups
                     | NodeCommandKind::ListNetworkMembers
                     | NodeCommandKind::PreviewMemberRemoval
                     | NodeCommandKind::ListInvitations

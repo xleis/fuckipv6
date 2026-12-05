@@ -1,5 +1,23 @@
 {
   "$defs": {
+    "AccessDecisionView": {
+      "description": "Serializable projection of a [`PermissionDecision`]. The decision code is\nkept so a preview can explain why access changed, while the internal layer\ntag stays out of the wire format.",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "allowed"
+      ],
+      "type": "object"
+    },
     "AclAction": {
       "description": "访问控制规则动作",
       "enum": [
@@ -1771,6 +1789,33 @@
       "description": "Canonical DNS suffix. A bare domain matches itself and descendant labels;\na leading `*.` is accepted only as an explicit spelling of that same\ncomplete-label boundary rule. It never performs substring matching.",
       "type": "string"
     },
+    "DynamicGroupSelector": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CapabilityKind"
+          },
+          "type": "array"
+        },
+        "nodes": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NodeId"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NetworkRole"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "EffectiveAccess": {
       "properties": {
         "allowed": {
@@ -2965,8 +3010,366 @@
       ],
       "type": "object"
     },
+    "GroupCatalog": {
+      "description": "Versioned, immutable-per-revision group catalog.",
+      "properties": {
+        "groups": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NetworkGroup"
+          },
+          "type": "array"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "network_id",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "GroupChangePreview": {
+      "description": "Preview of a prospective group change. Nothing is applied here.",
+      "properties": {
+        "added_group_ids": {
+          "items": {
+            "$ref": "#/$defs/GroupId"
+          },
+          "type": "array"
+        },
+        "applicable": {
+          "type": "boolean"
+        },
+        "base_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "blocking_references": {
+          "description": "References that must be resolved before the change can be applied.",
+          "items": {
+            "$ref": "#/$defs/GroupReference"
+          },
+          "type": "array"
+        },
+        "candidate_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "identity_changes": {
+          "description": "Groups change authorization inputs only. Membership identity is never\nrewritten, so this is always zero.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "member_changes": {
+          "items": {
+            "$ref": "#/$defs/GroupMemberChange"
+          },
+          "type": "array"
+        },
+        "permission_impact": {
+          "items": {
+            "$ref": "#/$defs/MemberAccessChange"
+          },
+          "type": "array"
+        },
+        "removed_group_ids": {
+          "items": {
+            "$ref": "#/$defs/GroupId"
+          },
+          "type": "array"
+        },
+        "updated_group_ids": {
+          "items": {
+            "$ref": "#/$defs/GroupId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "base_revision",
+        "candidate_revision",
+        "added_group_ids",
+        "removed_group_ids",
+        "updated_group_ids",
+        "member_changes",
+        "permission_impact",
+        "identity_changes",
+        "blocking_references",
+        "applicable"
+      ],
+      "type": "object"
+    },
+    "GroupDefinition": {
+      "oneOf": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "members": {
+                  "items": {
+                    "$ref": "#/$defs/NodeId"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "members"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "manual",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "selector": {
+                  "$ref": "#/$defs/DynamicGroupSelector"
+                }
+              },
+              "required": [
+                "selector"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "dynamic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nested groups resolve to the union of their child groups. References\nare checked by `GroupCatalog` for existence, cycles and depth.",
+          "properties": {
+            "data": {
+              "properties": {
+                "members": {
+                  "items": {
+                    "$ref": "#/$defs/GroupId"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "members"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "nested",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GroupDelete": {
+      "description": "A single group deletion. A replacement is only honoured for nested group\nreferences; permission rules must be updated first so no policy can keep a\ndangling grant.",
+      "properties": {
+        "group_id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "replacement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "group_id"
+      ],
+      "type": "object"
+    },
+    "GroupEvaluation": {
+      "description": "Deterministic, explainable resolution of a single group.",
+      "properties": {
+        "direct_members": {
+          "description": "Members matched directly by the group's own definition.",
+          "items": {
+            "$ref": "#/$defs/NodeId"
+          },
+          "type": "array"
+        },
+        "group_id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "kind": {
+          "$ref": "#/$defs/GroupKind"
+        },
+        "resolved_members": {
+          "description": "Sorted union of direct and nested members that exist in the roster.",
+          "items": {
+            "$ref": "#/$defs/NodeId"
+          },
+          "type": "array"
+        },
+        "via": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/GroupId"
+            },
+            "type": "array"
+          },
+          "description": "For nested members, the child groups that contributed the node.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "group_id",
+        "kind",
+        "direct_members",
+        "resolved_members",
+        "via"
+      ],
+      "type": "object"
+    },
     "GroupId": {
       "type": "string"
+    },
+    "GroupKind": {
+      "enum": [
+        "manual",
+        "dynamic",
+        "nested"
+      ],
+      "type": "string"
+    },
+    "GroupMemberChange": {
+      "description": "Per-group member diff produced by a preview.",
+      "properties": {
+        "added_nodes": {
+          "items": {
+            "$ref": "#/$defs/NodeId"
+          },
+          "type": "array"
+        },
+        "group_id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "removed_nodes": {
+          "items": {
+            "$ref": "#/$defs/NodeId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "group_id",
+        "added_nodes",
+        "removed_nodes"
+      ],
+      "type": "object"
+    },
+    "GroupReference": {
+      "description": "A reference that blocks deletion of a group.",
+      "properties": {
+        "group_id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "source": {
+          "$ref": "#/$defs/GroupReferenceSource"
+        }
+      },
+      "required": [
+        "group_id",
+        "source"
+      ],
+      "type": "object"
+    },
+    "GroupReferenceSource": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "nested_group": {
+              "properties": {
+                "group_id": {
+                  "$ref": "#/$defs/GroupId"
+                }
+              },
+              "required": [
+                "group_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "nested_group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "permission_rule": {
+              "properties": {
+                "rule_id": {
+                  "$ref": "#/$defs/SecurityRuleId"
+                }
+              },
+              "required": [
+                "rule_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "permission_rule"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GroupRosterEntry": {
+      "properties": {
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node_id": {
+          "$ref": "#/$defs/NodeId"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "type": "object"
     },
     "IdempotencyKey": {
       "type": "string"
@@ -3822,6 +4225,26 @@
       ],
       "type": "string"
     },
+    "MemberAccessChange": {
+      "description": "Access change for one roster member between two catalog revisions.",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/AccessDecisionView"
+        },
+        "before": {
+          "$ref": "#/$defs/AccessDecisionView"
+        },
+        "node_id": {
+          "$ref": "#/$defs/NodeId"
+        }
+      },
+      "required": [
+        "node_id",
+        "before",
+        "after"
+      ],
+      "type": "object"
+    },
     "MemberLifecycleAction": {
       "description": "Every durable governance action uses this vocabulary. Runtime connection\nstates stay in `MembershipState`; this enum is the operation semantics shared\nby the Coordinator, command bus, audit/activity projections and UI adapters.",
       "enum": [
@@ -4444,6 +4867,180 @@
         "transport",
         "host",
         "port"
+      ],
+      "type": "object"
+    },
+    "NetworkGroup": {
+      "properties": {
+        "definition": {
+          "$ref": "#/$defs/GroupDefinition"
+        },
+        "group_id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        }
+      },
+      "required": [
+        "group_id",
+        "network_id",
+        "name",
+        "definition"
+      ],
+      "type": "object"
+    },
+    "NetworkGroupAclImpact": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/PolicyAction"
+        },
+        "after": {
+          "$ref": "#/$defs/AccessDecisionView"
+        },
+        "before": {
+          "$ref": "#/$defs/AccessDecisionView"
+        },
+        "node_id": {
+          "$ref": "#/$defs/NodeId"
+        },
+        "resource": {
+          "$ref": "#/$defs/ResourceKind"
+        }
+      },
+      "required": [
+        "node_id",
+        "resource",
+        "action",
+        "before",
+        "after"
+      ],
+      "type": "object"
+    },
+    "NetworkGroupChange": {
+      "additionalProperties": false,
+      "properties": {
+        "edit": {
+          "$ref": "#/$defs/NetworkGroupEdit"
+        },
+        "expected_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        }
+      },
+      "required": [
+        "network_id",
+        "expected_revision",
+        "edit"
+      ],
+      "type": "object"
+    },
+    "NetworkGroupEdit": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "deletes": {
+              "items": {
+                "$ref": "#/$defs/GroupDelete"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "change",
+              "type": "string"
+            },
+            "upserts": {
+              "items": {
+                "$ref": "#/$defs/NetworkGroup"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "upserts",
+            "deletes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "rollback",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NetworkGroupPreview": {
+      "properties": {
+        "acl_impact": {
+          "items": {
+            "$ref": "#/$defs/NetworkGroupAclImpact"
+          },
+          "type": "array"
+        },
+        "affected_rule_ids": {
+          "items": {
+            "$ref": "#/$defs/SecurityRuleId"
+          },
+          "type": "array"
+        },
+        "changes": {
+          "$ref": "#/$defs/GroupChangePreview"
+        },
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        }
+      },
+      "required": [
+        "network_id",
+        "changes",
+        "affected_rule_ids",
+        "acl_impact"
+      ],
+      "type": "object"
+    },
+    "NetworkGroupState": {
+      "properties": {
+        "available_members": {
+          "items": {
+            "$ref": "#/$defs/GroupRosterEntry"
+          },
+          "type": "array"
+        },
+        "can_rollback": {
+          "type": "boolean"
+        },
+        "catalog": {
+          "$ref": "#/$defs/GroupCatalog"
+        },
+        "evaluations": {
+          "items": {
+            "$ref": "#/$defs/GroupEvaluation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "catalog",
+        "evaluations",
+        "available_members",
+        "can_rollback"
       ],
       "type": "object"
     },
@@ -6556,6 +7153,62 @@
             },
             "payload": {
               "$ref": "#/$defs/NodeNetworkMembersCommand"
+            }
+          },
+          "required": [
+            "command",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "command": {
+              "const": "list_network_groups",
+              "type": "string"
+            },
+            "payload": {
+              "properties": {
+                "network_id": {
+                  "$ref": "#/$defs/NetworkId"
+                }
+              },
+              "required": [
+                "network_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "command",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "command": {
+              "const": "preview_network_groups",
+              "type": "string"
+            },
+            "payload": {
+              "$ref": "#/$defs/NetworkGroupChange"
+            }
+          },
+          "required": [
+            "command",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "command": {
+              "const": "apply_network_groups",
+              "type": "string"
+            },
+            "payload": {
+              "$ref": "#/$defs/NetworkGroupChange"
             }
           },
           "required": [
@@ -11082,6 +11735,9 @@
             "submit_join_request",
             "list_join_requests",
             "list_network_members",
+            "list_network_groups",
+            "preview_network_groups",
+            "apply_network_groups",
             "preview_member_removal",
             "change_member_lifecycle",
             "review_join_request",
@@ -13310,6 +13966,38 @@
             },
             "status": {
               "const": "network_members",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/NetworkGroupState"
+            },
+            "status": {
+              "const": "network_groups",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/NetworkGroupPreview"
+            },
+            "status": {
+              "const": "network_group_preview",
               "type": "string"
             }
           },

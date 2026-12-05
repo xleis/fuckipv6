@@ -57,7 +57,7 @@ public final class NodeContractV1Test {
 
     public static void main(String[] args) throws Exception {
         assertTrue(
-                NodeContractV1.DTO_CLASS_NAMES.length == 327,
+                NodeContractV1.DTO_CLASS_NAMES.length == 346,
                 "generated DTO inventory changed without updating the contract test");
         for (String name : NodeContractV1.DTO_CLASS_NAMES) {
             Class.forName("cc.xlei.fuckipv6.contract.NodeContractV1$" + name);
@@ -65,6 +65,15 @@ public final class NodeContractV1Test {
         assertSame(NodeCommandKind.CHANGE_MEMBER_LIFECYCLE_BATCH,
                 NodeCommandKind.fromWireName("change_member_lifecycle_batch"),
                 "member lifecycle batch command wire name");
+        assertSame(NodeCommandKind.LIST_NETWORK_GROUPS,
+                NodeCommandKind.fromWireName("list_network_groups"),
+                "network group list command wire name");
+        assertSame(NodeCommandKind.PREVIEW_NETWORK_GROUPS,
+                NodeCommandKind.fromWireName("preview_network_groups"),
+                "network group preview command wire name");
+        assertSame(NodeCommandKind.APPLY_NETWORK_GROUPS,
+                NodeCommandKind.fromWireName("apply_network_groups"),
+                "network group apply command wire name");
         assertSame(Long.class, NodeContractV1.NodeUiAction.class
                 .getDeclaredField("member_lifecycle_batch_limit").getType(),
                 "legacy manifests may omit the batch limit");

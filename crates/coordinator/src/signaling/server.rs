@@ -6,8 +6,8 @@ use fuckipv6_common::domain::{
     CoordinatorWriteCredential, ExitContributionRequest, ExitContributionRequestId,
     ExitContributionReviewAction, InvitationId, InvitationState, JoinRequest, JoinRequestId,
     JoinRequestState, MemberLifecycleChange, MemberLifecycleChangeRequest,
-    MemberRemovalPreviewRequest, NetworkId, NetworkJoinPreview, NetworkMemberPresence,
-    NetworkRecord, NodeId,
+    MemberRemovalPreviewRequest, NetworkGroupError, NetworkGroupOperation, NetworkGroupReply,
+    NetworkId, NetworkJoinPreview, NetworkMemberPresence, NetworkRecord, NodeId,
 };
 use fuckipv6_common::{
     codec, validate_signaling_message_len, validate_signaling_relay_payload_len, CoordinatorConfig,
@@ -1025,6 +1025,52 @@ async fn handle_signaling_message(
             )
             .await?;
         }
+        SignalingMessage::NetworkGroups {
+            network_id,
+            request_nonce,
+            payload,
+        } => {
+            let Some((actor, _)) = authenticated_join_actor(session_manager, tx, client_id).await?
+            else {
+                return Ok(());
+            };
+            let operation = serde_json::from_slice::<NetworkGroupOperation>(&payload);
+            let reply = match (
+                operation,
+                network_record_path,
+                join_request_store,
+                member_lifecycle_store,
+            ) {
+                (Ok(operation), Some(path), Some(join_requests), Some(lifecycle)) => {
+                    super::groups::execute(
+                        path,
+                        &network_id,
+                        &actor,
+                        operation,
+                        unix_time_ms(),
+                        (join_requests, invitation_store, lifecycle),
+                        coordinator_candidate_store,
+                    )
+                }
+                (Err(_), ..) => NetworkGroupReply::Rejected(NetworkGroupError::Invalid),
+                _ => NetworkGroupReply::Rejected(NetworkGroupError::Unavailable),
+            };
+            let mut payload = serde_json::to_vec(&reply)?;
+            if payload.len() > MAX_SIGNALING_MESSAGE_SIZE - 256 {
+                payload = serde_json::to_vec(&NetworkGroupReply::Rejected(
+                    NetworkGroupError::Unavailable,
+                ))?;
+            }
+            send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::NetworkGroupsAck {
+                    network_id,
+                    request_nonce,
+                    payload,
+                },
+            )?;
+        }
         SignalingMessage::MemberRemovalPreview { request } => {
             handle_member_removal_preview(
                 request,
@@ -1402,6 +1448,7 @@ fn is_server_originated_response(message: &SignalingMessage) -> bool {
             | SignalingMessage::InvitationRedeemAck { .. }
             | SignalingMessage::InvitationChanged { .. }
             | SignalingMessage::MemberDirectoryListAck { .. }
+            | SignalingMessage::NetworkGroupsAck { .. }
             | SignalingMessage::MemberRemovalPreviewAck { .. }
             | SignalingMessage::MemberLifecycleChangeAck { .. }
             | SignalingMessage::MemberLifecycleChanged { .. }

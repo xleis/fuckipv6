@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use fuckipv6_common::domain::{
     ExitContributionMode, ExitContributionObligation, ExitContributionScope, NetworkCreateProfile,
-    NetworkJoinMode, NetworkJoinPreviewRequest, NetworkRecord, NetworkVisibility, NodeId,
-    PublicKey,
+    NetworkGroupError, NetworkGroupOperation, NetworkGroupReply, NetworkId, NetworkJoinMode,
+    NetworkJoinPreviewRequest, NetworkRecord, NetworkVisibility, NodeId, PublicKey,
 };
 use fuckipv6_common::{codec, CoordinatorConfig, ErrorCode, Identity, NatType, SignalingMessage};
 use fuckipv6_coordinator::signaling::blacklist::CoordinatorConfigBlacklistStore;
@@ -314,6 +314,89 @@ async fn websocket_join_preview_is_signed_and_rejects_ticket_mismatch() -> Resul
 }
 
 static TEST_CONFIG_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[tokio::test]
+async fn websocket_network_groups_echo_nonce_and_enforce_network_scope() -> Result<()> {
+    let bind_addr = free_loopback_addr().await?;
+    let (server, config_dir) = test_signaling_server(bind_addr).await?;
+    let identity = Identity::generate()?;
+    let network = NetworkRecord::create_owned(
+        NetworkCreateProfile {
+            name: "group-network".into(),
+            purpose: "Exercise the group directory signaling scope".into(),
+            icon: "home".into(),
+            language: "en".into(),
+            region: "US".into(),
+            tags: Vec::new(),
+            capability_declarations: Vec::new(),
+            visibility: NetworkVisibility::Private,
+            join_mode: NetworkJoinMode::ApprovalRequired,
+            exit_contribution: Default::default(),
+            exit_contribution_scope: Default::default(),
+            exit_contribution_mode: Default::default(),
+            exit_selection_policy: Default::default(),
+        },
+        PublicKey::from_bytes([53; 32]),
+        NodeId::from_public_key(&identity.public_key()),
+        1,
+    )?;
+    let record_path = config_dir.join("network.json");
+    std::fs::write(&record_path, serde_json::to_vec(&network)?)?;
+    let config = CoordinatorConfig {
+        network_record_path: Some(record_path),
+        ..Default::default()
+    };
+    let server = server.with_join_request_store_from_config(&config_dir, &config)?;
+    let server_task = tokio::spawn(server.run());
+    let mut ws = connect_with_retry(&format!("ws://{bind_addr}")).await?;
+    send_msg(&mut ws, register_message(&identity, 18107)).await?;
+    assert!(matches!(
+        recv_msg(&mut ws).await?,
+        SignalingMessage::RegisterAck { .. }
+    ));
+
+    for (scope, nonce) in [
+        (network.network_id.clone(), [123; 16]),
+        (
+            NetworkId::from_public_key(b"unrelated-group-network"),
+            [234; 16],
+        ),
+    ] {
+        send_msg(
+            &mut ws,
+            SignalingMessage::NetworkGroups {
+                network_id: scope.clone(),
+                request_nonce: nonce,
+                payload: serde_json::to_vec(&NetworkGroupOperation::Read)?,
+            },
+        )
+        .await?;
+        let SignalingMessage::NetworkGroupsAck {
+            network_id,
+            request_nonce,
+            payload,
+        } = recv_msg(&mut ws).await?
+        else {
+            anyhow::bail!("expected a scoped group acknowledgement");
+        };
+        assert_eq!((network_id, request_nonce), (scope.clone(), nonce));
+        let reply = serde_json::from_slice::<NetworkGroupReply>(&payload)?;
+        if scope == network.network_id {
+            assert!(
+                matches!(reply, NetworkGroupReply::State(state) if state.catalog.network_id == scope && state.catalog.revision == 1)
+            );
+        } else {
+            assert!(matches!(
+                reply,
+                NetworkGroupReply::Rejected(NetworkGroupError::Unavailable)
+            ));
+        }
+    }
+
+    server_task.abort();
+    std::fs::remove_dir_all(config_dir)?;
+    Ok(())
+}
 
 async fn test_signaling_server(bind_addr: SocketAddr) -> Result<(SignalingServer, PathBuf)> {
     let unique = SystemTime::now()

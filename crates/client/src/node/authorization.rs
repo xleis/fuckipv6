@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fuckipv6_common::domain::{
-    evaluate_effective_access, resolve_field_privacy_policy, role_baseline_policy, AccessContext,
-    CoordinatorEmergencyLeaderState, FieldPrivacyPolicy, FieldPrivacyPolicyError, GroupId,
-    MembershipRole, MembershipState, NetworkAcl, NetworkId, NetworkRole, NodeLocalAccessPolicy,
-    OperationId, PermissionDenialCode, PermissionIntent, PermissionRequest, PermissionRule,
-    PolicyAction, PrivacyViewer, ResourceKind, ResourceRef, TrafficAction,
+    evaluate_effective_access, permission_group_references, resolve_field_privacy_policy,
+    role_baseline_policy, AccessContext, CoordinatorEmergencyLeaderState, FieldPrivacyPolicy,
+    FieldPrivacyPolicyError, GroupId, MembershipRole, MembershipState, NetworkAcl, NetworkId,
+    NetworkRole, NodeLocalAccessPolicy, OperationId, PermissionDenialCode, PermissionIntent,
+    PermissionRequest, PermissionRule, PolicyAction, PrivacyViewer, ResourceKind, ResourceRef,
+    TrafficAction,
 };
 
 use super::command::{NodeCommand, NodeCommandKind};
@@ -48,7 +49,7 @@ pub struct NetworkCommandScope {
     network_id: NetworkId,
     role: NetworkRole,
     membership_state: MembershipState,
-    groups: BTreeSet<GroupId>,
+    groups: Option<BTreeSet<GroupId>>,
     policy: Vec<PermissionRule>,
     network_acl: Option<NetworkAcl>,
 }
@@ -64,14 +65,14 @@ impl NetworkCommandScope {
             network_id,
             role,
             membership_state,
-            groups: BTreeSet::new(),
+            groups: None,
             policy,
             network_acl: None,
         }
     }
 
     pub fn with_groups(mut self, groups: impl IntoIterator<Item = GroupId>) -> Self {
-        self.groups = groups.into_iter().collect();
+        self.groups = Some(groups.into_iter().collect());
         self
     }
 
@@ -192,6 +193,20 @@ impl NodeCommandContext {
             insert_network_scope(&mut self.network_scopes, label, scope);
         }
         self
+    }
+
+    pub(crate) fn attach_verified_groups(
+        &mut self,
+        network_id: &NetworkId,
+        groups: BTreeSet<GroupId>,
+    ) {
+        for scope in self
+            .network_scopes
+            .values_mut()
+            .filter(|scope| &scope.network_id == network_id)
+        {
+            scope.groups = Some(groups.clone());
+        }
     }
 
     /// Attach the Coordinator control-plane observations used by the command
@@ -436,6 +451,7 @@ impl NodeCommandContext {
 pub(crate) struct CommandDenial {
     pub(crate) code: String,
     pub(crate) reason: String,
+    pub(crate) unresolved_groups: Option<(NetworkId, BTreeSet<GroupId>)>,
 }
 
 impl CommandDenial {
@@ -443,6 +459,7 @@ impl CommandDenial {
         Self {
             code: code.into(),
             reason: reason.into(),
+            unresolved_groups: None,
         }
     }
 }
@@ -562,11 +579,39 @@ pub(crate) fn authorize_command(
                 PermissionIntent::ReadOnly
             },
         };
+        let now = unix_time_ms();
+        if scope.groups.is_none() {
+            let acl = scope.network_acl.as_ref();
+            let local = context
+                .local_access_policy
+                .as_ref()
+                .filter(|policy| policy.network_scope.allows(&scope.network_id));
+            let groups = permission_group_references(
+                context
+                    .local_policy
+                    .iter()
+                    .chain(&scope.policy)
+                    .chain(acl.into_iter().flat_map(|acl| &acl.rules))
+                    .chain(local.into_iter().flat_map(|policy| &policy.rules)),
+                acl.into_iter().flat_map(|acl| &acl.grants),
+                action,
+                resource,
+                now,
+            );
+            if !groups.is_empty() {
+                let mut denial = CommandDenial::new(
+                    PermissionDenialCode::PolicyDenied.as_str(),
+                    "authoritative group membership is unavailable",
+                );
+                denial.unresolved_groups = Some((scope.network_id.clone(), groups));
+                return Err(denial);
+            }
+        }
         let access = AccessContext {
             network_id: scope.network_id.clone(),
             actor: context.actor.clone(),
             role: scope.role,
-            groups: scope.groups.clone(),
+            groups: scope.groups.clone().unwrap_or_default(),
             membership_active: true,
             recent_reauthentication: context.recent_reauthentication,
             emergency_coordinator: scope.role == NetworkRole::TemporaryCoordinator,
@@ -578,7 +623,7 @@ pub(crate) fn authorize_command(
             context.local_access_policy.as_ref(),
             &request,
             &access,
-            unix_time_ms(),
+            now,
         );
         if !decision.allowed {
             let code = decision
@@ -620,6 +665,9 @@ fn is_network_governance(kind: NodeCommandKind) -> bool {
             | NodeCommandKind::BatchReviewJoinRequests
             | NodeCommandKind::ChangeMemberLifecycle
             | NodeCommandKind::ChangeMemberLifecycleBatch
+            | NodeCommandKind::ListNetworkGroups
+            | NodeCommandKind::PreviewNetworkGroups
+            | NodeCommandKind::ApplyNetworkGroups
             | NodeCommandKind::CreateInvitation
             | NodeCommandKind::RevokeInvitation
             | NodeCommandKind::SetNetworkRole
@@ -815,6 +863,8 @@ fn required_permission(kind: NodeCommandKind) -> NodePermission {
         | NodeCommandKind::PreviewJoinNetwork
         | NodeCommandKind::ListJoinRequests
         | NodeCommandKind::ListNetworkMembers
+        | NodeCommandKind::ListNetworkGroups
+        | NodeCommandKind::PreviewNetworkGroups
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ListInvitations
         | NodeCommandKind::GetInvitationStatus
@@ -837,6 +887,7 @@ fn required_permission(kind: NodeCommandKind) -> NodePermission {
         | NodeCommandKind::TestTrafficPolicy => NodePermission::ChangeRouting,
         NodeCommandKind::UpdateRouting => NodePermission::ChangeRouting,
         NodeCommandKind::SetNetworkRole => NodePermission::ManageRoles,
+        NodeCommandKind::ApplyNetworkGroups => NodePermission::ManageNetworks,
         NodeCommandKind::ProbePeer => NodePermission::ProbePeers,
         NodeCommandKind::StopNode | NodeCommandKind::Shutdown => NodePermission::StopNode,
         NodeCommandKind::StartNetworks
@@ -942,6 +993,10 @@ fn is_local_owner_only(kind: NodeCommandKind) -> bool {
 
 fn policy_target_kind(kind: NodeCommandKind) -> (PolicyAction, ResourceKind) {
     match kind {
+        NodeCommandKind::ListNetworkGroups => (PolicyAction::Read, ResourceKind::Group),
+        NodeCommandKind::PreviewNetworkGroups | NodeCommandKind::ApplyNetworkGroups => {
+            (PolicyAction::Update, ResourceKind::Group)
+        }
         NodeCommandKind::GetSnapshot
         | NodeCommandKind::GetUiManifest
         | NodeCommandKind::GetDiagnostics
@@ -1119,6 +1174,12 @@ fn command_network_targets(command: &NodeCommand) -> NetworkTargets {
         }
         NodeCommand::ListJoinRequests(command) => {
             NetworkTargets::Named(vec![command.network_id.clone()])
+        }
+        NodeCommand::ListNetworkGroups { network_id } => {
+            NetworkTargets::Named(vec![network_id.to_string()])
+        }
+        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => {
+            NetworkTargets::Named(vec![command.network_id.to_string()])
         }
         NodeCommand::ListNetworkMembers(command) => {
             NetworkTargets::Named(vec![command.network_id.clone()])
@@ -2899,6 +2960,41 @@ mod tests {
             ),
             start_home(),
             "permission.default_denied",
+        );
+    }
+
+    #[test]
+    fn command_group_policy_denies_without_authoritative_group_evidence() {
+        let group = GroupId::from_public_key(b"missing-command-group-evidence");
+        let grouped_rule = rule(
+            b"group-required-network-start",
+            PermissionEffect::Allow,
+            SubjectSelector::Group(group.clone()),
+            PolicyAction::Enable,
+            ResourceKind::Network,
+            vec![PermissionCondition::MembershipActive],
+        );
+        let context = NodeCommandContext::network_session(
+            actor(),
+            "authorization-test",
+            [NodePermission::ManageNetworks],
+            [(
+                "home".into(),
+                NetworkCommandScope::new(
+                    network_id("home"),
+                    NetworkRole::Administrator,
+                    MembershipState::Active,
+                    vec![grouped_rule],
+                ),
+            )],
+            true,
+        );
+        let denial = authorize_command(&context, &start_home())
+            .expect_err("a matching group rule must not bypass authoritative evidence");
+        assert_eq!(denial.code, PermissionDenialCode::PolicyDenied.as_str());
+        assert_eq!(
+            denial.unresolved_groups,
+            Some((network_id("home"), BTreeSet::from([group]))),
         );
     }
 

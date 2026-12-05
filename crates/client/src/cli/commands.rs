@@ -2503,7 +2503,15 @@ async fn connect_quic_relay(
     let now_unix_ms = unix_time_ms();
     let grants = match (network_id, node_snapshot) {
         (Some(network_id), Some(snapshot)) => {
-            issue_relay_member_grants(&endpoints, identity, network_id, snapshot, now_unix_ms)
+            issue_relay_member_grants(
+                signaling,
+                &endpoints,
+                identity,
+                network_id,
+                snapshot,
+                now_unix_ms,
+            )
+            .await
         }
         _ => {
             tracing::warn!(
@@ -2676,7 +2684,8 @@ struct RelayGrantAuthorization {
     revision: u64,
 }
 
-fn relay_grant_authorization(
+async fn relay_grant_authorization(
+    signaling: &SignalingClient,
     snapshot: &NodeSnapshot,
     identity: &Identity,
     network_id: &NetworkId,
@@ -2728,6 +2737,24 @@ fn relay_grant_authorization(
         },
         intent: PermissionIntent::Mutating,
     };
+    let required = fuckipv6_common::domain::permission_group_references(
+        &local_policy.rules,
+        [],
+        PolicyAction::Use,
+        ResourceKind::Relay,
+        now_unix_ms,
+    );
+    let groups = if required.is_empty() {
+        Default::default()
+    } else {
+        if signaling.registered_node_id() != &node_id {
+            return None;
+        }
+        let evidence = signaling
+            .resolve_network_groups(network_id, &node_id, &required)
+            .await?;
+        evidence.groups_for(network_id, &node_id, &required)?
+    };
     let context = AccessContext {
         network_id: network_id.clone(),
         actor: node_id,
@@ -2736,7 +2763,7 @@ fn relay_grant_authorization(
             MembershipRole::Administrator => NetworkRole::Administrator,
             MembershipRole::Member => NetworkRole::Member,
         },
-        groups: Default::default(),
+        groups,
         membership_active: true,
         recent_reauthentication: false,
         emergency_coordinator: false,
@@ -2769,7 +2796,8 @@ fn relay_grant_authorization(
     })
 }
 
-fn issue_relay_member_grants(
+async fn issue_relay_member_grants(
+    signaling: &SignalingClient,
     endpoints: &[RelayEndpoint],
     identity: &Identity,
     network_id: &NetworkId,
@@ -2777,7 +2805,7 @@ fn issue_relay_member_grants(
     now_unix_ms: u64,
 ) -> Vec<RelayMemberGrant> {
     let Some(authorization) =
-        relay_grant_authorization(snapshot, identity, network_id, now_unix_ms)
+        relay_grant_authorization(signaling, snapshot, identity, network_id, now_unix_ms).await
     else {
         return Vec::new();
     };
@@ -3976,19 +4004,37 @@ async fn drive_pending_file_downloads(runtime: &mut ClientRuntime) {
             );
             continue;
         }
-        let authorized = trusted_file_request_member(runtime, &download.actor, now_unix_ms).await;
+        let access = runtime
+            .file_network
+            .as_ref()
+            .and_then(|file| file.transfer_access(&download.transfer_id, &download.operation_id));
+        let authorized = trusted_file_owner_request_member(
+            runtime,
+            &download.actor,
+            access.as_ref(),
+            now_unix_ms,
+            true,
+        )
+        .await;
         let frame = match authorized {
-            Ok((member, _)) if member.member_access_epoch == download.member_access_epoch => {
+            Ok((member, _, epoch))
+                if member.member_access_epoch == download.member_access_epoch =>
+            {
                 let Some(file_network) = runtime.file_network.as_mut() else {
                     return;
                 };
-                match file_network.next_download_frame(
-                    &download.actor,
-                    member.member_access_epoch,
-                    &download.transfer_id,
-                    &download.operation_id,
-                    now_unix_ms,
-                ) {
+                let frame = file_network
+                    .at_configuration_epoch(epoch, |file_network| {
+                        file_network.next_download_frame(
+                            &download.actor,
+                            member.member_access_epoch,
+                            &download.transfer_id,
+                            &download.operation_id,
+                            now_unix_ms,
+                        )
+                    })
+                    .unwrap_or_else(|| Err(file_network_error("file_transfer_access_revoked")));
+                match frame {
                     Ok(frame) => frame,
                     Err(FileNetworkResponse::Error {
                         code,
@@ -5652,7 +5698,7 @@ async fn handle_exit_readiness_frame(
         }
         ExitReadinessFrame::Request { nonce, targets } => {
             let now_unix_ms = unix_time_ms();
-            if !exit_readiness_request_authorized(runtime, &peer, now_unix_ms) {
+            if !exit_readiness_request_authorized(runtime, &peer, now_unix_ms).await {
                 return;
             }
 
@@ -5947,7 +5993,7 @@ async fn handle_exit_data_path_probe_result(runtime: &mut ClientRuntime, result:
 }
 
 #[cfg(target_os = "linux")]
-fn exit_readiness_request_authorized(
+async fn exit_readiness_request_authorized(
     runtime: &ClientRuntime,
     peer: &PeerRouteInfo,
     now_unix_ms: u64,
@@ -5976,7 +6022,8 @@ fn exit_readiness_request_authorized(
     }
     if let Err(denial) = runtime
         .exit_contribution_gate
-        .authorize(&peer.node_id, now_unix_ms)
+        .authorize_with_signaling(&runtime.signaling, &peer.node_id, now_unix_ms, true)
+        .await
     {
         tracing::warn!(
             client = %peer.node_id,
@@ -6131,34 +6178,50 @@ async fn handle_file_network_frame(
             let resume = file_network_resume_diagnostics(&request);
             let request_ids = file_network_request_ids(&request);
             let now_unix_ms = unix_time_ms();
-            let response =
-                match trusted_file_request_member(runtime, &peer.node_id, now_unix_ms).await {
-                    Ok((member, network_enabled)) => match runtime.file_network.as_mut() {
-                        Some(file_network) => file_network.handle_request(
-                            &peer.node_id,
-                            &member.context,
-                            network_enabled,
-                            member.member_access_epoch,
-                            peer.virtual_ip,
-                            request,
-                            now_unix_ms,
-                        ),
-                        None => file_network_error("file_runtime_unavailable"),
-                    },
-                    Err(response) => {
-                        let reason_code = file_network_error_code(&response);
-                        if let Some((transfer_id, operation_id)) = &request_ids {
-                            cancel_file_network_session(
-                                runtime,
-                                transfer_id,
-                                operation_id,
-                                reason_code,
+            let access = runtime
+                .file_network
+                .as_ref()
+                .and_then(|file| file.request_access(&request));
+            let recheck = matches!(request, FileNetworkRequest::Finish { .. });
+            let response = match trusted_file_owner_request_member(
+                runtime,
+                &peer.node_id,
+                access.as_ref(),
+                now_unix_ms,
+                recheck,
+            )
+            .await
+            {
+                Ok((member, network_enabled, epoch)) => match runtime.file_network.as_mut() {
+                    Some(file_network) => file_network
+                        .at_configuration_epoch(epoch, |file_network| {
+                            file_network.handle_request(
+                                &peer.node_id,
+                                &member.context,
+                                network_enabled,
+                                member.member_access_epoch,
+                                peer.virtual_ip,
+                                request,
                                 now_unix_ms,
-                            );
-                        }
-                        response
+                            )
+                        })
+                        .unwrap_or_else(|| file_network_error("file_transfer_access_revoked")),
+                    None => file_network_error("file_runtime_unavailable"),
+                },
+                Err(response) => {
+                    let reason_code = file_network_error_code(&response);
+                    if let Some((transfer_id, operation_id)) = &request_ids {
+                        cancel_file_network_session(
+                            runtime,
+                            transfer_id,
+                            operation_id,
+                            reason_code,
+                            now_unix_ms,
+                        );
                     }
-                };
+                    response
+                }
+            };
             let response_error_code = matches!(response, FileNetworkResponse::Error { .. })
                 .then(|| file_network_error_code(&response));
             match &request_ids {
@@ -6201,8 +6264,22 @@ async fn handle_file_network_frame(
                 runtime
                     .file_origin
                     .owns_download(&peer.node_id, &transfer_id, &operation_id);
-            let (member, _) = match trusted_file_request_member(runtime, &peer.node_id, now_unix_ms)
-                .await
+            let access = (!owns_download)
+                .then(|| {
+                    runtime
+                        .file_network
+                        .as_ref()
+                        .and_then(|file| file.transfer_access(&transfer_id, &operation_id))
+                })
+                .flatten();
+            let (member, _, epoch) = match trusted_file_owner_request_member(
+                runtime,
+                &peer.node_id,
+                access.as_ref(),
+                now_unix_ms,
+                true,
+            )
+            .await
             {
                 Ok(authorized) => authorized,
                 Err(response) => {
@@ -6274,24 +6351,28 @@ async fn handle_file_network_frame(
             }
 
             let response = match runtime.file_network.as_mut() {
-                Some(file_network) => match file_network.handle_chunk(
-                    &peer.node_id,
-                    member.member_access_epoch,
-                    &transfer_id,
-                    &operation_id,
-                    resume_generation,
-                    chunk_index,
-                    offset,
-                    &data,
-                    now_unix_ms,
-                ) {
-                    Ok((chunk_complete, progress)) => FileNetworkResponse::ChunkAccepted {
-                        chunk_index,
-                        chunk_complete,
-                        progress,
-                    },
-                    Err(response) => response,
-                },
+                Some(file_network) => file_network
+                    .at_configuration_epoch(epoch, |file_network| {
+                        match file_network.handle_chunk(
+                            &peer.node_id,
+                            member.member_access_epoch,
+                            &transfer_id,
+                            &operation_id,
+                            resume_generation,
+                            chunk_index,
+                            offset,
+                            &data,
+                            now_unix_ms,
+                        ) {
+                            Ok((chunk_complete, progress)) => FileNetworkResponse::ChunkAccepted {
+                                chunk_index,
+                                chunk_complete,
+                                progress,
+                            },
+                            Err(response) => response,
+                        }
+                    })
+                    .unwrap_or_else(|| file_network_error("file_transfer_access_revoked")),
                 None => file_network_error("file_runtime_unavailable"),
             };
             tracing::debug!(
@@ -6430,6 +6511,41 @@ fn file_network_resume_diagnostics(request: &FileNetworkRequest) -> Option<Strin
         request.resume_chunk_index,
         request.resume_offset
     ))
+}
+
+async fn trusted_file_owner_request_member(
+    runtime: &ClientRuntime,
+    actor: &NodeId,
+    access: Option<&fuckipv6_common::domain::FileAccessRequest>,
+    now_unix_ms: u64,
+    recheck: bool,
+) -> Result<(crate::file_share::TrustedFileMember, bool, Option<u64>), FileNetworkResponse> {
+    let (mut member, network_enabled) =
+        trusted_file_request_member(runtime, actor, now_unix_ms).await?;
+    let epoch = if let (Some(file), Some(access)) = (runtime.file_network.as_ref(), access) {
+        let (epoch, required) = file.groups_for_access(access);
+        member.context.groups = runtime
+            .signaling
+            .service_group_memberships(
+                &member.context.network_id,
+                actor,
+                member.member_access_epoch,
+                &required,
+                !recheck,
+            )
+            .await
+            .ok_or_else(|| file_network_error("file_transfer_access_revoked"))?;
+        file.recheck_group_access(
+            epoch,
+            access,
+            &member.context,
+            recheck && !required.is_empty(),
+        )?;
+        Some(epoch)
+    } else {
+        None
+    };
+    Ok((member, network_enabled, epoch))
 }
 
 async fn trusted_file_request_member(
@@ -6801,7 +6917,8 @@ async fn admit_inbound_packet(
         }
         if let Err(denial) = runtime
             .exit_contribution_gate
-            .authorize(&peer.node_id, now_unix_ms)
+            .authorize_with_signaling(&runtime.signaling, &peer.node_id, now_unix_ms, false)
+            .await
         {
             tracing::warn!(
                 client = %peer.node_id,
@@ -8848,8 +8965,15 @@ fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
         };
 
         let endpoints = signaling.relay_endpoints().await;
-        let grants =
-            issue_relay_member_grants(&endpoints, &identity, network_id, snapshot, unix_time_ms());
+        let grants = issue_relay_member_grants(
+            &signaling,
+            &endpoints,
+            &identity,
+            network_id,
+            snapshot,
+            unix_time_ms(),
+        )
+        .await;
         let Some(renewed) = renewed_relay_grant(&grants, &current).cloned() else {
             tracing::warn!(
                 diagnostic_id = "relay.grant.renewal_denied",

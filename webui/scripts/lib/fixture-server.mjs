@@ -112,7 +112,8 @@ export async function startFixtureServer({ manifest, fixture, distRoot, sharedAs
             return;
           }
           const id = envelope?.request?.request_id;
-          const command = envelope?.request?.command?.command;
+          const requestCommand = envelope?.request?.command;
+          const command = requestCommand?.command;
           if (envelope?.schema_version !== 1 || !Number.isSafeInteger(id) || typeof command !== "string") {
             jsonResponse(response, { error: "invalid fixture command envelope" }, 400);
             return;
@@ -121,11 +122,15 @@ export async function startFixtureServer({ manifest, fixture, distRoot, sharedAs
             jsonResponse(response, { error: `unsupported fixture command: ${command}` }, 404);
             return;
           }
+          const fixtureOutcome = commandOutcomes[command];
+          const outcome = typeof fixtureOutcome === "function"
+            ? fixtureOutcome(requestCommand.payload)
+            : fixtureOutcome;
           jsonResponse(response, {
             schema_version: 1,
             request_id: id,
             server_time: FIXED_SERVER_TIME,
-            result: { request_id: id, outcome: commandOutcomes[command] },
+            result: { request_id: id, outcome },
           });
         });
         return;

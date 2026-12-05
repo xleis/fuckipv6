@@ -23,7 +23,10 @@ const NETWORK_DISCOVERY_ACTIONS = new Set([
   "resubmit_join_request",
 ]);
 
+export const GROUP_ACTION_IDS = new Set(["list_network_groups", "preview_network_groups", "apply_network_groups"]);
+
 const MEMBER_ACTIONS = new Set([
+  ...GROUP_ACTION_IDS,
   "list_network_members", "preview_member_removal", "change_member_lifecycle",
 ]);
 const COORDINATOR_ACTIONS = new Set([
@@ -68,7 +71,10 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
         ...networks.filter(({id}) => id !== "create_network" && !NETWORK_DISCOVERY_ACTIONS.has(id) && !MEMBER_ACTIONS.has(id) && !isCoordinatorAction(id)),
         ...settings.filter(({id}) => id === "get_network_allocation" || id === "update_network_allocation"),
       ]),
-      scoped("network_security", "network.tab.security", settings.filter(({id}) => POLICY_ACTION_IDS.has(id))),
+      scoped("network_security", "network.tab.security", [
+        ...settings.filter(({id}) => POLICY_ACTION_IDS.has(id)),
+        ...networks.filter(({id}) => id === "list_network_groups"),
+      ]),
       ...(available("activity") ? [scoped("network_activity", "network.tab.activity")] : []),
       scoped("network_exit", "network.exit.title", [...actions("routing").filter(({id}) => id === "update_routing"), ...actions("exit_node").filter(({id}) => id === "set_exit_node_role")]),
       scoped("network_relay", "capability.relay", actions("relay")),

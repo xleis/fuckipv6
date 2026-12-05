@@ -394,6 +394,7 @@ function renderWorkflow(
   overrides: {
     actions?: NodeUiAction[];
     snapshot?: NodeSnapshot;
+    networkScopeId?: string;
     draft?: PolicyDraftMemo | null;
     onDraftChange?: (draft: PolicyDraftMemo) => void;
   } = {},
@@ -403,6 +404,7 @@ function renderWorkflow(
       actions={overrides.actions ?? policyActions}
       snapshot={overrides.snapshot ?? snapshot}
       selectedNetwork="home"
+      networkScopeId={overrides.networkScopeId}
       locale="zh-CN"
       pendingAction={null}
       interactionBlocked={null}
@@ -422,6 +424,36 @@ afterEach(() => {
 });
 
 describe("explainable policy workflow", () => {
+  it("loads the scoped catalog and uses the selected actor’s resolved groups in the simulator", async () => {
+    const user = userEvent.setup();
+    const groupAction = manifest.pages.flatMap(({ actions }) => actions)
+      .find(({ id }) => id === "list_network_groups")!;
+    const respond = policyResponder();
+    const submit = vi.fn((action: NodeUiAction, values: ActionValues): Promise<NodeCommandOutcome> => {
+      if (action.id !== groupAction.id) return respond(action, values);
+      return Promise.resolve({ status: "network_groups", data: {
+        catalog: { network_id: networkId, revision: 2, groups: [{
+          group_id: groupId, name: "Operators", network_id: networkId,
+          definition: { kind: "manual", data: { members: [nodeId] } },
+        }] },
+        evaluations: [{ group_id: groupId, kind: "manual", direct_members: [nodeId],
+          resolved_members: [nodeId], via: { [nodeId]: [groupId] } }],
+        available_members: [{ node_id: nodeId, display_name: "Owner" }],
+        can_rollback: false,
+      } });
+    });
+    renderWorkflow(submit, {
+      snapshot: snapshotWithContext, networkScopeId: networkId,
+      actions: [...policyActions, groupAction],
+    });
+    await user.click(await screen.findByRole("button", { name: "translated:action.list_network_groups" }));
+    expect(submit).toHaveBeenCalledWith(groupAction, { network_id: networkId });
+    await user.click(await screen.findByRole("button", { name: "translated:policy.groups.use_actor_groups" }));
+    await user.click(screen.getByRole("button", { name: "translated:policy.run" }));
+    await waitFor(() => expect(callsFor(submit, "test_policy")).toHaveLength(1));
+    expect(JSON.parse(String(callsFor(submit, "test_policy")[0][1].policy_json)).groups).toEqual([groupId]);
+  });
+
   it("builds test_policy from structured fields without requiring JSON", async () => {
     const user = userEvent.setup();
     const onSubmit = policyResponder();

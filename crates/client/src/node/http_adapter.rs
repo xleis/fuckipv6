@@ -1343,6 +1343,8 @@ fn status_for_command_result(result: &NodeCommandResult) -> StatusCode {
         | NodeCommandOutcome::JoinRequestSubmitted(_)
         | NodeCommandOutcome::JoinRequests(_)
         | NodeCommandOutcome::NetworkMembers(_)
+        | NodeCommandOutcome::NetworkGroups(_)
+        | NodeCommandOutcome::NetworkGroupPreview(_)
         | NodeCommandOutcome::JoinRequestsReviewed(_)
         | NodeCommandOutcome::JoinRequestUpdated(_)
         | NodeCommandOutcome::InvitationCreated(_)
@@ -1479,6 +1481,7 @@ fn operation_kind(command: &NodeCommand) -> OperationKind {
             OperationKind::ClientBlacklistUpdate
         }
         NodeCommand::UpdateNetworkAllocation(_) => OperationKind::NetworkAllocationUpdate,
+        NodeCommand::ApplyNetworkGroups(_) => OperationKind::PolicyApply,
         NodeCommand::ApplyConfiguration(_) | NodeCommand::ApplyPolicy(_) => {
             OperationKind::PolicyApply
         }
@@ -1500,6 +1503,8 @@ fn operation_kind(command: &NodeCommand) -> OperationKind {
         | NodeCommand::PreviewJoinNetwork(_)
         | NodeCommand::ListJoinRequests(_)
         | NodeCommand::ListNetworkMembers(_)
+        | NodeCommand::ListNetworkGroups { .. }
+        | NodeCommand::PreviewNetworkGroups(_)
         | NodeCommand::PreviewMemberRemoval(_)
         | NodeCommand::ListInvitations(_)
         | NodeCommand::GetInvitationStatus(_)
@@ -1542,6 +1547,10 @@ fn operation_target(command: &NodeCommand, local_node_id: &NodeId) -> DomainObje
         NodeCommand::PreviewJoinNetwork(command) => network_target(&command.network_id),
         NodeCommand::ListJoinRequests(command) => network_target(&command.network_id),
         NodeCommand::ListNetworkMembers(command) => network_target(&command.network_id),
+        NodeCommand::ListNetworkGroups { network_id } => network_target(network_id.as_str()),
+        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => {
+            network_target(command.network_id.as_str())
+        }
         NodeCommand::PreviewMemberRemoval(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycle(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycleBatch(command) => {
@@ -4356,7 +4365,10 @@ mod tests {
             panic!("expected sensitive command rejection");
         };
         assert_eq!(problem.code, NodeProblemCode::AuthenticationRequired);
-        assert_eq!(problem.message_key, "permission.recent_authentication_required");
+        assert_eq!(
+            problem.message_key,
+            "permission.recent_authentication_required"
+        );
         assert!(problem.params.is_empty());
         assert!(problem.network_name.is_none());
         assert!(problem.details.is_none());

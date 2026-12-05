@@ -52,6 +52,7 @@ export function networkDetailPages(pages: NodeUiPage[], context: NetworkContext)
 }
 
 const MANAGER_ACTIONS = new Set([
+  "list_network_groups", "preview_network_groups", "apply_network_groups",
   "preview_network_profile", "update_network_profile", "publish_network_discovery", "update_network_discovery", "unpublish_network_discovery",
   "list_join_requests", "review_join_request", "batch_review_join_requests", "create_invitation", "list_invitations", "get_invitation_status", "revoke_invitation",
   "preview_member_removal", "change_member_lifecycle", "get_blacklist", "ban_client", "unban_client", "update_network_allocation", "get_network_allocation",

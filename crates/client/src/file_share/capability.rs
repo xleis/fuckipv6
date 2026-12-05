@@ -27,6 +27,7 @@ pub struct FileShareCapability {
 
 struct Inner {
     state: RwLock<Option<EnabledFileShare>>,
+    configuration: RwLock<()>,
     last_network_id: RwLock<Option<NetworkId>>,
     epoch_tx: watch::Sender<u64>,
     audit: Mutex<CapabilityAuditLog>,
@@ -60,6 +61,7 @@ impl FileShareCapability {
         Self {
             inner: Arc::new(Inner {
                 state: RwLock::new(None),
+                configuration: RwLock::new(()),
                 last_network_id: RwLock::new(None),
                 epoch_tx,
                 audit: Mutex::new(CapabilityAuditLog::default()),
@@ -80,11 +82,15 @@ impl FileShareCapability {
     ) -> Result<FileCapabilitySnapshot, FileCapabilityError> {
         let Inner {
             state,
+            configuration,
             epoch_tx,
             audit,
             audit_sequence,
             ..
         } = &*self.inner;
+        let _configuration = configuration
+            .write()
+            .map_err(|_| FileCapabilityError::Unavailable)?;
         let mut state = state
             .write()
             .map_err(|_| FileCapabilityError::Unavailable)?;
@@ -159,7 +165,7 @@ impl FileShareCapability {
             )?;
             return Err(FileCapabilityError::Filesystem(error));
         }
-        let access_epoch = next_epoch(state.as_ref().map_or(0, |enabled| enabled.access_epoch));
+        let access_epoch = next_epoch(*epoch_tx.borrow());
         record_audit(
             audit,
             audit_sequence,
@@ -200,11 +206,15 @@ impl FileShareCapability {
     ) -> Result<FileCapabilitySnapshot, FileCapabilityError> {
         let Inner {
             state,
+            configuration,
             epoch_tx,
             audit,
             audit_sequence,
             ..
         } = &*self.inner;
+        let _configuration = configuration
+            .write()
+            .map_err(|_| FileCapabilityError::Unavailable)?;
         let mut state = state
             .write()
             .map_err(|_| FileCapabilityError::Unavailable)?;
@@ -325,11 +335,24 @@ impl FileShareCapability {
     /// Metadata is returned only while the local owner keeps the capability
     /// enabled. This is the single metadata gate for command and UI adapters.
     pub fn current_share(&self) -> Option<FileShare> {
-        self.inner
-            .state
-            .read()
-            .ok()
-            .and_then(|state| state.as_ref().map(|enabled| enabled.share.clone()))
+        self.with_current_share(Clone::clone)
+    }
+
+    pub(crate) fn with_current_share<T>(&self, read: impl FnOnce(&FileShare) -> T) -> Option<T> {
+        let state = self.inner.state.read().ok()?;
+        state.as_ref().map(|enabled| read(&enabled.share))
+    }
+
+    /// Hold the configuration fixed from the group-evidence epoch check
+    /// through an owner request. No capability locks are held on the wire.
+    pub(crate) fn at_configuration_epoch<T>(
+        &self,
+        expected: u64,
+        use_configuration: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let _configuration = self.inner.configuration.read().ok()?;
+        let current = *self.inner.epoch_tx.borrow();
+        (current == expected).then(use_configuration)
     }
 
     /// Authorize one metadata or transfer operation against the current share
@@ -912,6 +935,24 @@ mod tests {
             permit.ensure_current(),
             Err(FileCapabilityError::Revoked)
         ));
+    }
+
+    #[test]
+    fn disabling_and_reenabling_a_share_does_not_reuse_its_epoch() {
+        let temporary = tempfile::tempdir().expect("tempdir");
+        let capability = FileShareCapability::new();
+        let share = authorized_share();
+        enable(&capability, &temporary, &share, 10);
+        let old_epoch = *capability.subscribe_epoch().borrow();
+        capability.disable(&owner(), 11).expect("disable");
+        enable(&capability, &temporary, &share, 12);
+        let new_epoch = *capability.subscribe_epoch().borrow();
+        assert!(new_epoch > old_epoch);
+        assert_eq!(capability.at_configuration_epoch(old_epoch, || ()), None);
+        assert_eq!(
+            capability.at_configuration_epoch(new_epoch, || ()),
+            Some(())
+        );
     }
 
     #[test]

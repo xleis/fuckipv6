@@ -808,6 +808,7 @@ pub(crate) fn operation_kind(command: &NodeCommand) -> OperationKind {
             OperationKind::ClientBlacklistUpdate
         }
         NodeCommand::UpdateNetworkAllocation(_) => OperationKind::NetworkAllocationUpdate,
+        NodeCommand::ApplyNetworkGroups(_) => OperationKind::PolicyApply,
         NodeCommand::ApplyConfiguration(_) | NodeCommand::ApplyPolicy(_) => {
             OperationKind::PolicyApply
         }
@@ -837,6 +838,8 @@ pub(crate) fn operation_kind(command: &NodeCommand) -> OperationKind {
         | NodeCommand::PreviewJoinNetwork(_)
         | NodeCommand::ListJoinRequests(_)
         | NodeCommand::ListNetworkMembers(_)
+        | NodeCommand::ListNetworkGroups { .. }
+        | NodeCommand::PreviewNetworkGroups(_)
         | NodeCommand::PreviewMemberRemoval(_)
         | NodeCommand::ListInvitations(_)
         | NodeCommand::GetInvitationStatus(_)
@@ -867,6 +870,10 @@ pub(crate) fn operation_target(command: &NodeCommand, local_node_id: &NodeId) ->
         NodeCommand::PreviewJoinNetwork(command) => network_target(&command.network_id),
         NodeCommand::ListJoinRequests(command) => network_target(&command.network_id),
         NodeCommand::ListNetworkMembers(command) => network_target(&command.network_id),
+        NodeCommand::ListNetworkGroups { network_id } => network_target(network_id.as_str()),
+        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => {
+            network_target(command.network_id.as_str())
+        }
         NodeCommand::PreviewMemberRemoval(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycle(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycleBatch(command) => {

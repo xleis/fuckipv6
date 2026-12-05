@@ -595,11 +595,20 @@ impl MemberLifecycleStore {
     }
 
     pub fn records(&self, network_id: &NetworkId) -> Result<Vec<MemberLifecycleRecord>> {
-        self.ensure_parent()?;
         let _process_guard = self
             .process_lock
             .lock()
             .map_err(|_| anyhow::anyhow!("成员生命周期存储锁已损坏"))?;
+        self.records_under_profile(network_id)
+    }
+
+    // When called without the process lock, the caller already holds the
+    // profile lock. Lifecycle writers acquire that lock before the file lock.
+    pub(super) fn records_under_profile(
+        &self,
+        network_id: &NetworkId,
+    ) -> Result<Vec<MemberLifecycleRecord>> {
+        self.ensure_parent()?;
         let _file_lock = lock_lifecycle_file(&self.path)?;
         let file = self.load_unlocked()?;
         Ok(file
@@ -1117,7 +1126,10 @@ fn append_audit(
     Ok(())
 }
 
-fn read_network_record(path: &Path, expected_network_id: &NetworkId) -> Result<NetworkRecord> {
+pub(super) fn read_network_record(
+    path: &Path,
+    expected_network_id: &NetworkId,
+) -> Result<NetworkRecord> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("无法读取成员生命周期网络资料: {}", path.display()))?;
     let record: NetworkRecord = serde_json::from_str(&content)
@@ -1135,7 +1147,7 @@ fn persist_network_record(path: &Path, record: &NetworkRecord) -> Result<()> {
     persist_bytes_atomic(path, &bytes)
 }
 
-fn lock_profile(path: &Path, exclusive: bool) -> Result<File> {
+pub(super) fn lock_profile(path: &Path, exclusive: bool) -> Result<File> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("无法创建网络资料目录: {}", parent.display()))?;
@@ -1172,7 +1184,7 @@ fn lock_lifecycle_file(path: &Path) -> Result<File> {
     Ok(lock)
 }
 
-fn persist_bytes_atomic(path: &Path, content: &[u8]) -> Result<()> {
+pub(super) fn persist_bytes_atomic(path: &Path, content: &[u8]) -> Result<()> {
     let parent = path.parent().context("持久化路径没有父目录")?;
     std::fs::create_dir_all(parent)
         .with_context(|| format!("无法创建持久化目录: {}", parent.display()))?;

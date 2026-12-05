@@ -27,6 +27,7 @@ pub use capability::{
     FileCapabilityError, FileCapabilityLease, FileCapabilityPermit, FileCapabilitySnapshot,
     FileCapabilityState, FileShareCapability,
 };
+pub(crate) use config::FileShareConfigStore;
 pub use error::{FileShareError, FileShareErrorCode, FileShareResult};
 pub(crate) use network::{
     decode_file_network_frame, encode_file_network_frame, is_file_network_frame,

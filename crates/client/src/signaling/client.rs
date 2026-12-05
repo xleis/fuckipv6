@@ -5,12 +5,13 @@ use fuckipv6_common::domain::{
     CoordinatorCandidateConfig, CoordinatorCandidateDeclaration, CoordinatorCandidateStatus,
     CoordinatorElectionProposal, CoordinatorElectionVote, CoordinatorEmergencyLeaderResponse,
     CoordinatorEmergencyWriteCredential, CoordinatorRecoveryReport, CoordinatorRecoveryResponse,
-    CoordinatorTerm, CoordinatorWriteCredential, InvitationCode, InvitationCreateRequest,
+    CoordinatorTerm, CoordinatorWriteCredential, GroupId, InvitationCode, InvitationCreateRequest,
     InvitationId, InvitationPreview, InvitationRedeemRequest, InvitationRedemption,
     InvitationState, InvitationStatusView, IssuedInvitation, JoinRequest, JoinRequestId,
     JoinRequestState, MemberLifecycleChange, MemberLifecycleChangeRequest, MemberRemovalPreview,
-    MemberRemovalPreviewRequest, NetworkId, NetworkJoinPreview, NetworkJoinPreviewRequest,
-    NetworkMemberDirectory, NodeId,
+    MemberRemovalPreviewRequest, NetworkGroupOperation, NetworkGroupReply, NetworkId,
+    NetworkJoinPreview, NetworkJoinPreviewRequest, NetworkMemberDirectory, NodeId,
+    ResolvedNetworkGroups,
 };
 use fuckipv6_common::{
     codec, validate_signaling_message_len, Identity, JoinRequestBatchReviewItem,
@@ -18,6 +19,7 @@ use fuckipv6_common::{
     MAX_SIGNALING_MESSAGE_SIZE,
 };
 use futures::{SinkExt, StreamExt};
+use std::collections::{BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -33,6 +35,9 @@ const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const JOIN_REQUEST_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
+const SERVICE_GROUP_CACHE_TTL: Duration = Duration::from_secs(1);
+const SERVICE_GROUP_REQUEST_TIMEOUT: Duration = Duration::from_millis(750);
+const MAX_SERVICE_GROUP_CACHE_ENTRIES: usize = 128;
 const INVITATION_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const NETWORK_JOIN_PREVIEW_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const COORDINATOR_CANDIDATE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -60,6 +65,8 @@ fn signaling_websocket_config() -> WebSocketConfig {
 
 /// 信令客户端
 pub struct SignalingClient {
+    registered_node_id: NodeId,
+    service_groups: Arc<StdMutex<ServiceGroupCache>>,
     tx: mpsc::UnboundedSender<OutboundMessage>,
     event_rx: Arc<RwLock<mpsc::UnboundedReceiver<SignalingEvent>>>,
     assigned_ip_rx: watch::Receiver<Option<Ipv6Addr>>,
@@ -80,6 +87,30 @@ pub struct SignalingClient {
     coordinator_candidate_gate: Arc<Mutex<()>>,
     admin_recoveries: Arc<AdminRecoveryResponseHub>,
     admin_recovery_gate: Arc<Mutex<()>>,
+}
+
+#[derive(Default)]
+struct ServiceGroupCache {
+    registered: bool,
+    generation: u64,
+    entries: VecDeque<ServiceGroupCacheEntry>,
+}
+
+impl ServiceGroupCache {
+    fn disconnect(&mut self) {
+        self.registered = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.entries.clear();
+    }
+}
+
+struct ServiceGroupCacheEntry {
+    network_id: NetworkId,
+    subject: NodeId,
+    access_epoch: u64,
+    required: BTreeSet<GroupId>,
+    groups: Option<BTreeSet<GroupId>>,
+    expires: Instant,
 }
 
 struct OutboundMessage {
@@ -127,6 +158,7 @@ pub(crate) enum JoinRequestResponse {
     Status(JoinRequestStatusSnapshot),
     List(Vec<JoinRequest>),
     MemberDirectory(NetworkMemberDirectory),
+    Groups(Vec<u8>),
     Review {
         network_id: NetworkId,
         reviews: Vec<JoinRequestReviewResult>,
@@ -172,6 +204,7 @@ enum PendingJoinRequest {
     Status(JoinRequestId),
     List(NetworkId),
     MemberDirectory(NetworkId),
+    Groups(NetworkId, [u8; 16]),
     Review {
         network_id: NetworkId,
         request_ids: Vec<JoinRequestId>,
@@ -254,6 +287,9 @@ impl JoinRequestResponseHub {
                         if *network_id == directory.network_id
                 )
             }),
+            SignalingMessage::NetworkGroupsAck { network_id, request_nonce, .. } => self.matches(|expected| {
+                matches!(expected, PendingJoinRequest::Groups(id, nonce) if id == network_id && nonce == request_nonce)
+            }),
             SignalingMessage::JoinRequestReviewAck {
                 network_id,
                 reviews,
@@ -293,6 +329,7 @@ impl JoinRequestResponseHub {
             SignalingMessage::JoinRequestStatus { .. }
                 | SignalingMessage::JoinRequestListResponse { .. }
                 | SignalingMessage::MemberDirectoryListAck { .. }
+                | SignalingMessage::NetworkGroupsAck { .. }
                 | SignalingMessage::JoinRequestReviewAck { .. }
                 | SignalingMessage::MemberRemovalPreviewAck { .. }
                 | SignalingMessage::MemberLifecycleChangeAck { .. }
@@ -318,6 +355,9 @@ impl JoinRequestResponseHub {
             }
             SignalingMessage::MemberDirectoryListAck { directory } => {
                 JoinRequestResponse::MemberDirectory(directory.clone())
+            }
+            SignalingMessage::NetworkGroupsAck { payload, .. } => {
+                JoinRequestResponse::Groups(payload.clone())
             }
             SignalingMessage::JoinRequestReviewAck {
                 network_id,
@@ -1421,6 +1461,7 @@ struct ConnectionRuntime<'a> {
 
 #[derive(Clone, Copy)]
 struct ConnectionChannels<'a> {
+    service_groups: &'a StdMutex<ServiceGroupCache>,
     event_tx: &'a mpsc::UnboundedSender<SignalingEvent>,
     assigned_ip_tx: &'a watch::Sender<Option<Ipv6Addr>>,
     assigned_virtual_ips_tx: &'a watch::Sender<Option<VirtualIps>>,
@@ -1490,6 +1531,7 @@ impl SignalingClient {
             private_identity: Arc::new(identity),
         };
 
+        let registered_node_id = NodeId::from_public_key(&registration.public_key);
         let connection_config = ConnectionConfig {
             reconnect: Arc::new(tokio::sync::Notify::new()),
             url: normalize_ws_url(url),
@@ -1502,9 +1544,11 @@ impl SignalingClient {
         };
 
         let reconnect = connection_config.reconnect.clone();
+        let service_groups = Arc::new(StdMutex::new(ServiceGroupCache::default()));
         let task = tokio::spawn(connection_manager(
             connection_config,
             outbound_rx,
+            service_groups.clone(),
             event_tx,
             assigned_ip_tx,
             assigned_virtual_ips_tx,
@@ -1520,6 +1564,8 @@ impl SignalingClient {
         ));
 
         let client = Self {
+            registered_node_id,
+            service_groups,
             tx: outbound_tx,
             event_rx: Arc::new(RwLock::new(event_rx)),
             assigned_ip_rx,
@@ -1563,6 +1609,11 @@ impl SignalingClient {
         let join_requests = Arc::new(JoinRequestResponseHub::default());
         (
             Self {
+                registered_node_id: NodeId::from_public_key(b"test-signaling"),
+                service_groups: Arc::new(StdMutex::new(ServiceGroupCache {
+                    registered: true,
+                    ..Default::default()
+                })),
                 tx,
                 event_rx: Arc::new(RwLock::new(event_rx)),
                 assigned_ip_rx,
@@ -1691,6 +1742,185 @@ impl SignalingClient {
         network_id: NetworkId,
     ) -> std::result::Result<NetworkMemberDirectory, JoinRequestControlError> {
         self.list_network_members_until(network_id, None).await
+    }
+
+    pub(crate) fn registered_node_id(&self) -> &NodeId {
+        &self.registered_node_id
+    }
+
+    pub(crate) async fn network_groups(
+        &self,
+        network_id: NetworkId,
+        operation: NetworkGroupOperation,
+    ) -> std::result::Result<NetworkGroupReply, JoinRequestControlError> {
+        self.network_groups_until(network_id, operation, None).await
+    }
+
+    async fn network_groups_until(
+        &self,
+        network_id: NetworkId,
+        operation: NetworkGroupOperation,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<NetworkGroupReply, JoinRequestControlError> {
+        let mut request_nonce = [0; 16];
+        getrandom::fill(&mut request_nonce).map_err(|_| JoinRequestControlError::Unavailable)?;
+        let payload =
+            serde_json::to_vec(&operation).map_err(|_| JoinRequestControlError::Unavailable)?;
+        if payload.len() > MAX_SIGNALING_MESSAGE_SIZE - 256 {
+            return Err(JoinRequestControlError::Unavailable);
+        }
+        let response = self
+            .send_join_request_operation_until(
+                SignalingMessage::NetworkGroups {
+                    network_id: network_id.clone(),
+                    request_nonce,
+                    payload,
+                },
+                PendingJoinRequest::Groups(network_id.clone(), request_nonce),
+                deadline,
+            )
+            .await?;
+        let JoinRequestResponse::Groups(payload) = response else {
+            return Err(JoinRequestControlError::InvalidResponse);
+        };
+        let reply = serde_json::from_slice::<NetworkGroupReply>(&payload)
+            .map_err(|_| JoinRequestControlError::InvalidResponse)?;
+        let valid = match (&operation, &reply) {
+            (_, NetworkGroupReply::Rejected(_)) => true,
+            (NetworkGroupOperation::Read, NetworkGroupReply::State(state)) => {
+                state.catalog.network_id == network_id && state.catalog.validate().is_ok()
+            }
+            (NetworkGroupOperation::Apply { change, .. }, NetworkGroupReply::State(state)) => {
+                state.catalog.network_id == network_id
+                    && state.catalog.validate().is_ok()
+                    && Some(state.catalog.revision) == change.expected_revision.checked_add(1)
+            }
+            (
+                NetworkGroupOperation::Preview { change, .. },
+                NetworkGroupReply::Preview(preview),
+            ) => {
+                preview.network_id == network_id
+                    && preview.changes.base_revision == change.expected_revision
+                    && Some(preview.changes.candidate_revision)
+                        == change.expected_revision.checked_add(1)
+            }
+            (
+                NetworkGroupOperation::Resolve { subject, group_ids },
+                NetworkGroupReply::Resolved(resolved),
+            ) => {
+                resolved.memberships.len() == group_ids.len()
+                    && resolved
+                        .groups_for(&network_id, subject, group_ids)
+                        .is_some()
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(JoinRequestControlError::InvalidResponse);
+        }
+        if matches!(
+            (&operation, &reply),
+            (
+                NetworkGroupOperation::Apply { .. },
+                NetworkGroupReply::State(_)
+            )
+        ) {
+            let mut cache = self
+                .service_groups
+                .lock()
+                .expect("service group cache lock");
+            cache.generation = cache.generation.wrapping_add(1);
+            cache.entries.retain(|entry| entry.network_id != network_id);
+        }
+        Ok(reply)
+    }
+
+    pub(crate) async fn resolve_network_groups(
+        &self,
+        network_id: &NetworkId,
+        subject: &NodeId,
+        group_ids: &BTreeSet<GroupId>,
+    ) -> Option<ResolvedNetworkGroups> {
+        match self
+            .network_groups_until(
+                network_id.clone(),
+                NetworkGroupOperation::Resolve {
+                    subject: subject.clone(),
+                    group_ids: group_ids.clone(),
+                },
+                Some(Instant::now() + SERVICE_GROUP_REQUEST_TIMEOUT),
+            )
+            .await
+            .ok()?
+        {
+            NetworkGroupReply::Resolved(resolved) => Some(resolved),
+            _ => None,
+        }
+    }
+
+    /// Bound rechecks on the data path without deriving custom groups from the
+    /// member directory. Both negative and positive observations expire.
+    pub(crate) async fn service_group_memberships(
+        &self,
+        network_id: &NetworkId,
+        subject: &NodeId,
+        access_epoch: u64,
+        required: &BTreeSet<GroupId>,
+        fresh: bool,
+    ) -> Option<BTreeSet<GroupId>> {
+        if required.is_empty() {
+            return Some(BTreeSet::new());
+        }
+        if access_epoch == 0 {
+            return None;
+        }
+        let now = Instant::now();
+        let matches = |entry: &ServiceGroupCacheEntry| {
+            entry.network_id == *network_id
+                && entry.subject == *subject
+                && entry.access_epoch == access_epoch
+                && entry.required == *required
+        };
+        let generation = {
+            let cache = self.service_groups.lock().ok()?;
+            if !cache.registered || *self.shutdown_tx.borrow() {
+                return None;
+            }
+            if !fresh {
+                if let Some(entry) = cache
+                    .entries
+                    .iter()
+                    .find(|entry| entry.expires > now && matches(entry))
+                {
+                    return entry.groups.clone();
+                }
+            }
+            cache.generation
+        };
+        let groups = self
+            .resolve_network_groups(network_id, subject, required)
+            .await
+            .filter(|evidence| evidence.access_epoch == access_epoch)
+            .and_then(|evidence| evidence.groups_for(network_id, subject, required));
+        let mut cache = self.service_groups.lock().ok()?;
+        if !cache.registered || cache.generation != generation || *self.shutdown_tx.borrow() {
+            return None;
+        }
+        cache
+            .entries
+            .retain(|entry| entry.expires > now && !matches(entry));
+        if cache.entries.len() >= MAX_SERVICE_GROUP_CACHE_ENTRIES {
+            cache.entries.pop_front();
+        }
+        cache.entries.push_back(ServiceGroupCacheEntry {
+            network_id: network_id.clone(),
+            subject: subject.clone(),
+            access_epoch,
+            required: required.clone(),
+            groups: groups.clone(),
+            expires: now + SERVICE_GROUP_CACHE_TTL,
+        });
+        groups
     }
 
     pub(crate) async fn list_network_members_until(
@@ -2556,6 +2786,7 @@ impl Drop for SignalingClient {
 async fn connection_manager(
     config: ConnectionConfig,
     mut outbound_rx: mpsc::UnboundedReceiver<OutboundMessage>,
+    service_groups: Arc<StdMutex<ServiceGroupCache>>,
     event_tx: mpsc::UnboundedSender<SignalingEvent>,
     assigned_ip_tx: watch::Sender<Option<Ipv6Addr>>,
     assigned_virtual_ips_tx: watch::Sender<Option<VirtualIps>>,
@@ -2570,6 +2801,7 @@ async fn connection_manager(
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let channels = ConnectionChannels {
+        service_groups: &service_groups,
         event_tx: &event_tx,
         assigned_ip_tx: &assigned_ip_tx,
         assigned_virtual_ips_tx: &assigned_virtual_ips_tx,
@@ -2650,6 +2882,10 @@ async fn connection_manager(
 
         state.reconnect_delay = (state.reconnect_delay * 2).min(config.max_reconnect_delay);
     }
+    service_groups
+        .lock()
+        .expect("service group cache lock")
+        .disconnect();
 }
 
 async fn handle_connected_signaling<S>(
@@ -2695,6 +2931,11 @@ async fn handle_connected_signaling<S>(
 }
 
 fn notify_disconnected(channels: ConnectionChannels<'_>, reason: String) {
+    channels
+        .service_groups
+        .lock()
+        .expect("service group cache lock")
+        .disconnect();
     channels
         .join_requests
         .fail_pending(JoinRequestControlError::Disconnected);
@@ -2907,6 +3148,11 @@ fn handle_incoming_message(
     update_known_peers(&msg, channels.known_peers_tx);
 
     if let Some((assigned_ip, ips)) = registered {
+        channels
+            .service_groups
+            .lock()
+            .expect("service group cache lock")
+            .registered = true;
         let _ = channels.assigned_virtual_ips_tx.send(Some(ips));
         // `assigned_ip` is the public completion signal used by
         // `wait_for_initial_registration`; publish every other registration
@@ -3491,6 +3737,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn service_group_cache_rejects_disconnected_and_obsolete_evidence() -> Result<()> {
+        let (client, mut server) = SignalingClient::test_channel();
+        let network_id = NetworkId::from_public_key(b"service-groups-cache");
+        let subject = client.registered_node_id.clone();
+        let group_id = GroupId::from_public_key(b"service-groups-cache-test-group");
+        let required = BTreeSet::from([group_id.clone()]);
+        let membership =
+            || client.service_group_memberships(&network_id, &subject, 1, &required, false);
+        let respond = |message| -> Result<()> {
+            let Some(SignalingMessage::NetworkGroups { request_nonce, .. }) = message else {
+                anyhow::bail!("expected a group resolution request");
+            };
+            let proof = ResolvedNetworkGroups {
+                network_id: network_id.clone(),
+                subject: subject.clone(),
+                revision: 1,
+                access_epoch: 1,
+                memberships: std::collections::BTreeMap::from([(group_id.clone(), true)]),
+            };
+            assert!(
+                client.route_join_request_test_response(&SignalingMessage::NetworkGroupsAck {
+                    network_id: network_id.clone(),
+                    request_nonce,
+                    payload: serde_json::to_vec(&NetworkGroupReply::Resolved(proof))?,
+                })
+            );
+            Ok(())
+        };
+        let (groups, response) = tokio::join!(membership(), async { respond(server.recv().await) });
+        response?;
+        assert_eq!(groups.as_ref(), Some(&required));
+        assert_eq!(membership().await.as_ref(), Some(&required));
+
+        client.service_groups.lock().unwrap().disconnect();
+        assert_eq!(membership().await, None);
+
+        client.service_groups.lock().unwrap().registered = true;
+        let (obsolete, response) = tokio::join!(membership(), async {
+            let message = server.recv().await;
+            {
+                let mut cache = client.service_groups.lock().unwrap();
+                cache.disconnect();
+                cache.registered = true;
+            }
+            respond(message)
+        });
+        response?;
+        assert_eq!(obsolete, None);
+        assert!(client.service_groups.lock().unwrap().entries.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn close_timeout_preserves_task_owner_and_retry_succeeds() -> Result<()> {
         let (tx, _) = mpsc::unbounded_channel();
         let (_, event_rx) = mpsc::unbounded_channel::<SignalingEvent>();
@@ -3509,6 +3808,8 @@ mod tests {
             }
         });
         let client = SignalingClient {
+            registered_node_id: NodeId::from_public_key(b"test-signaling"),
+            service_groups: Arc::default(),
             reconnect: Arc::new(tokio::sync::Notify::new()),
             tx,
             event_rx: Arc::new(RwLock::new(event_rx)),
@@ -4420,6 +4721,7 @@ mod tests {
         let manager_task = tokio::spawn(connection_manager(
             connection_config,
             outbound_rx,
+            Arc::default(),
             event_tx,
             assigned_ip_tx,
             assigned_virtual_ips_tx,

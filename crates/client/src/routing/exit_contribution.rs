@@ -8,11 +8,13 @@ use fuckipv6_common::domain::{
     authorize_exit_contribution, evaluate_exit_contribution_access, ContentHash,
     ExitContributionAccessDecision, ExitContributionAccessReason,
     ExitContributionAuthorizationInput, ExitContributionAuthorizationReason,
-    ExitContributionAuthorizationSnapshot, ExitContributionMode, ExitContributionQuotaPeriod,
-    ExitContributionRestrictions, ExitContributionUsage, NetworkId, NetworkMemberDirectory, NodeId,
-    NodeLocalAccessPolicy,
+    ExitContributionAuthorizationSnapshot, ExitContributionMemberScope, ExitContributionMode,
+    ExitContributionQuotaPeriod, ExitContributionRestrictions, ExitContributionUsage, GroupId,
+    NetworkId, NetworkMemberDirectory, NodeId, NodeLocalAccessPolicy,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::signaling::client::SignalingClient;
 
 /// A roster older than this is not safe evidence for an owner restriction.
 pub(crate) const EXIT_MEMBER_DIRECTORY_MAX_AGE_MS: u64 = 90_000;
@@ -225,10 +227,52 @@ impl ExitContributionGate {
     /// Check one authenticated Exit request without consuming quota. Call
     /// [`record_forwarded`](Self::record_forwarded) only after every remaining
     /// forwarding authorization succeeds.
-    pub(crate) fn authorize(
+    pub(crate) async fn authorize_with_signaling(
+        &self,
+        signaling: &SignalingClient,
+        requester: &NodeId,
+        now: u64,
+        fresh: bool,
+    ) -> Result<ExitContributionAccessDecision, ExitContributionRuntimeDenial> {
+        let baseline = self.authorize(requester, now, &[]);
+        if !matches!(
+            &baseline,
+            Err(ExitContributionRuntimeDenial::AccessDenied(
+                ExitContributionAccessReason::MemberNotAllowed,
+            ))
+        ) {
+            return baseline;
+        }
+        let selection = self
+            .policy
+            .as_ref()
+            .and_then(|policy| policy.exit_contribution.as_ref());
+        let group_ids = match selection.map(|selection| &selection.members) {
+            Some(ExitContributionMemberScope::Selected { groups, .. }) if !groups.is_empty() => {
+                groups
+            }
+            _ => return baseline,
+        };
+        let network_id = self
+            .network_id
+            .as_ref()
+            .ok_or(ExitContributionRuntimeDenial::MissingNetworkContext)?;
+        let member = self.authoritative_member(requester, now)?;
+        let required: BTreeSet<_> = group_ids.iter().cloned().collect();
+        let groups = signaling
+            .service_group_memberships(network_id, requester, member.access_epoch, &required, fresh)
+            .await
+            .ok_or(ExitContributionRuntimeDenial::AccessDenied(
+                ExitContributionAccessReason::MemberNotAllowed,
+            ))?;
+        self.authorize(requester, now, &groups.into_iter().collect::<Vec<_>>())
+    }
+
+    fn authorize(
         &self,
         requester_node_id: &NodeId,
         now_unix_ms: u64,
+        groups: &[GroupId],
     ) -> Result<ExitContributionAccessDecision, ExitContributionRuntimeDenial> {
         let network_id = self
             .network_id
@@ -254,15 +298,12 @@ impl ExitContributionGate {
 
         let member = self.authoritative_member(requester_node_id, now_unix_ms)?;
 
-        // Custom-group catalogues are not part of the authoritative runtime
-        // roster yet. Passing no GroupId makes group-only selectors fail closed
-        // while explicit node and role selectors remain fully enforceable.
         let usage = self.usage_for(now_unix_ms, policy.exit_contribution.as_ref());
         let decision = evaluate_exit_contribution_access(
             policy,
             requester_node_id,
             member.role,
-            &[],
+            groups,
             network_id,
             usage,
             now_unix_ms,
@@ -571,9 +612,9 @@ mod tests {
             selected_nodes(vec![member_node()]),
             ExitContributionMode::Autonomous,
         );
-        assert!(gate.authorize(&member_node(), NOW).is_ok());
+        assert!(gate.authorize(&member_node(), NOW, &[]).is_ok());
         assert_eq!(
-            gate.authorize(&NodeId::from_public_key(b"unlisted"), NOW),
+            gate.authorize(&NodeId::from_public_key(b"unlisted"), NOW, &[]),
             Err(ExitContributionRuntimeDenial::RequesterNotInRoster)
         );
     }
@@ -583,13 +624,13 @@ mod tests {
         let mut gate = ExitContributionGate::new(owner(), Some(network()));
         gate.replace_policy(Some(policy(ExitContributionRestrictions::default())));
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::NetworkContextUnavailable)
         );
 
         gate.replace_network_context(context(ExitContributionMode::Autonomous));
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::MemberDirectoryUnavailable)
         );
 
@@ -603,7 +644,7 @@ mod tests {
         .unwrap();
         gate.replace_policy(None);
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::PolicyUnavailable)
         );
 
@@ -612,7 +653,7 @@ mod tests {
         unconfirmed.policy_confirmation_required = true;
         gate.replace_network_context(unconfirmed);
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::PolicyConfirmationRequired)
         );
     }
@@ -633,7 +674,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::AccessDenied(
                 ExitContributionAccessReason::NetworkNotAllowed
             ))
@@ -657,7 +698,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::AccessDenied(
                 ExitContributionAccessReason::LocalVeto
             ))
@@ -671,7 +712,7 @@ mod tests {
             roles.push(MembershipRole::Member);
         }
         let role_gate = gate(role_policy, ExitContributionMode::Autonomous);
-        assert!(role_gate.authorize(&member_node(), NOW).is_ok());
+        assert!(role_gate.authorize(&member_node(), NOW, &[]).is_ok());
 
         let group_only = ExitContributionRestrictions {
             members: ExitContributionMemberScope::Selected {
@@ -685,7 +726,7 @@ mod tests {
         };
         let gate = gate(group_only, ExitContributionMode::Autonomous);
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::AccessDenied(
                 ExitContributionAccessReason::MemberNotAllowed
             ))
@@ -699,7 +740,7 @@ mod tests {
         gate.replace_policy(Some(policy(restrictions)));
         gate.replace_network_context(context(ExitContributionMode::Autonomous));
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::MemberDirectoryUnavailable)
         );
 
@@ -712,7 +753,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::RequesterNotActive)
         );
 
@@ -725,7 +766,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::MemberDirectoryUnavailable)
         );
 
@@ -758,7 +799,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::PolicyOwnerMismatch)
         );
 
@@ -766,7 +807,7 @@ mod tests {
             b"different-member",
         )]))));
         assert_eq!(
-            gate.authorize(&member_node(), NOW),
+            gate.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::AccessDenied(
                 ExitContributionAccessReason::MemberNotAllowed
             ))
@@ -799,7 +840,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gate.authorize(&member_node(), outside_window),
+            gate.authorize(&member_node(), outside_window, &[]),
             Err(ExitContributionRuntimeDenial::AccessDenied(
                 ExitContributionAccessReason::OutsideAllowedTime
             ))
@@ -815,7 +856,7 @@ mod tests {
         .unwrap();
         gate.record_forwarded(100_000, NOW);
         assert_eq!(
-            gate.authorize(&member_node(), NOW + 500),
+            gate.authorize(&member_node(), NOW + 500, &[]),
             Err(ExitContributionRuntimeDenial::AccessDenied(
                 ExitContributionAccessReason::BandwidthLimitExceeded
             ))
@@ -823,7 +864,7 @@ mod tests {
 
         gate.record_forwarded(100_000, NOW + 501);
         assert_eq!(
-            gate.authorize(&member_node(), NOW + 4_000),
+            gate.authorize(&member_node(), NOW + 4_000, &[]),
             Err(ExitContributionRuntimeDenial::AccessDenied(
                 ExitContributionAccessReason::TrafficQuotaExceeded
             ))
@@ -836,13 +877,13 @@ mod tests {
             ExitContributionRestrictions::default(),
             ExitContributionMode::Autonomous
         )
-        .authorize(&member_node(), NOW)
+        .authorize(&member_node(), NOW, &[])
         .is_ok());
         assert!(gate(
             ExitContributionRestrictions::default(),
             ExitContributionMode::RequiredOnJoin
         )
-        .authorize(&member_node(), NOW)
+        .authorize(&member_node(), NOW, &[])
         .is_ok());
 
         let disabled = gate(
@@ -850,7 +891,7 @@ mod tests {
             ExitContributionMode::Disabled,
         );
         assert_eq!(
-            disabled.authorize(&member_node(), NOW),
+            disabled.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::NetworkDisabled
             ))
@@ -861,7 +902,7 @@ mod tests {
             ExitContributionMode::ApprovalRequired,
         );
         assert_eq!(
-            approval.authorize(&member_node(), NOW),
+            approval.authorize(&member_node(), NOW, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::AuthorizationRequired
             ))
@@ -869,20 +910,20 @@ mod tests {
 
         approval.replace_authorization_snapshot(pending_request().authorization_snapshot());
         assert_eq!(
-            approval.authorize(&member_node(), NOW + 2),
+            approval.authorize(&member_node(), NOW + 2, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::AuthorizationPending
             ))
         );
 
         approval.replace_authorization_snapshot(approved_request().authorization_snapshot());
-        assert!(approval.authorize(&member_node(), NOW + 2).is_ok());
+        assert!(approval.authorize(&member_node(), NOW + 2, &[]).is_ok());
 
         let mut rejected = rejected_request();
         rejected.revision = 3;
         approval.replace_authorization_snapshot(rejected.authorization_snapshot());
         assert_eq!(
-            approval.authorize(&member_node(), NOW + 2),
+            approval.authorize(&member_node(), NOW + 2, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::AuthorizationRejected
             ))
@@ -893,7 +934,7 @@ mod tests {
         expired.revision = 4;
         approval.replace_authorization_snapshot(expired.authorization_snapshot());
         assert_eq!(
-            approval.authorize(&member_node(), NOW + 4),
+            approval.authorize(&member_node(), NOW + 4, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::AuthorizationExpired
             ))
@@ -906,7 +947,7 @@ mod tests {
         stale_approval.revision = 5;
         approval.replace_authorization_snapshot(stale_approval.authorization_snapshot());
         assert_eq!(
-            approval.authorize(&member_node(), NOW + 2),
+            approval.authorize(&member_node(), NOW + 2, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::AuthorizationSuperseded
             ))
@@ -923,19 +964,19 @@ mod tests {
         foreign.network_id = other_network();
         approval.replace_authorization_snapshot(foreign.authorization_snapshot());
         assert_eq!(
-            approval.authorize(&member_node(), NOW + 2),
+            approval.authorize(&member_node(), NOW + 2, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::AuthorizationRequired
             ))
         );
 
         approval.replace_authorization_snapshot(approved_request().authorization_snapshot());
-        assert!(approval.authorize(&member_node(), NOW + 2).is_ok());
+        assert!(approval.authorize(&member_node(), NOW + 2, &[]).is_ok());
         approval.replace_authorization_snapshot(pending_request().authorization_snapshot());
-        assert!(approval.authorize(&member_node(), NOW + 2).is_ok());
+        assert!(approval.authorize(&member_node(), NOW + 2, &[]).is_ok());
         approval.clear_authorization_request(&member_node());
         assert_eq!(
-            approval.authorize(&member_node(), NOW + 2),
+            approval.authorize(&member_node(), NOW + 2, &[]),
             Err(ExitContributionRuntimeDenial::AuthorizationDenied(
                 ExitContributionAuthorizationReason::AuthorizationRequired
             ))

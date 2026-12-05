@@ -1560,8 +1560,25 @@ WebUI `npm test -- --run`（155 passed）、`npm run typecheck`、`npm run lint`
 `cargo clippy --workspace --all-targets --all-features -- -D warnings`、
 `cargo fmt --all -- --check` 和 `git diff --check`。
 
-**范围说明**：本项交付领域层的组目录、求值与变更契约；Coordinator 存储、节点契约动作与 WebUI 组管理界面
-尚未接线，后续拓扑/批量操作项复用同一 `GroupCatalog`，不会引入第二套状态机。
+**产品接线补充（2026-12-05）**：组目录现已完整接入 Coordinator、节点命令、信令数据路径与网络详情 UI，不再只是领域契约。
+`crates/coordinator/src/signaling/groups.rs` 按网络持久化目录、成员花名册与生命周期世代，管理写入只允许有效 Owner/Administrator，
+并以目录 revision 做 CAS；Apply 在 Coordinator 治理冻结门内完成，预览不写盘，变更有审计和单步回滚。组解析请求绑定认证主体、
+目录 revision、成员 access epoch 与完整请求组 ID 集。跨主体查询允许有效的网络管理者和经 Coordinator 持久授予 File 或 Exit 能力的活跃服务节点。
+File／Exit 数据面证据缓存最长 1 秒；信令断开时丢弃缓存，上一连接的请求结果不能回填。未知组、超时与证据不匹配均拒绝授权。
+
+节点命令 `list_network_groups` / `preview_network_groups` / `apply_network_groups` 及追加式信令枚举已接线，命令授权在组证据缺失时先向 Coordinator
+解析，不接受 UI 或命令载荷自报组成员。网络详情的「成员与拓扑」页现可显式加载目录，编辑静态、动态、嵌套组，查看成员差异、网络 ACL 权限影响、
+引用阻塞，再应用或回滚；应用继续经过现有二次认证，失败保留草稿并要求刷新，切换网络隔离草稿。File 数据面按资源/动作读取 File ACL 组引用并在配置 epoch
+锁内处理请求及推送下载分片；Exit 按既有成员/角色基线优先、仅在组规则相关时取证；Relay 提供方与消费者、续签及实际连接/数据通道授权重用同一组解析权威。
+File ACL 和本机 Exit 组引用也进入本机管理流程的删除阻塞检查；其他节点的本机配置不被伪装成 Coordinator 的权威目录，未知组仍拒绝授权。
+
+非本机 Owner 的组目录/预览继续套用成员隐私投影：管理者身份不足或定义引用了不可见节点时不暴露可编辑目录，预览仅返回可见成员。
+动态组角色选项只包含持久花名册角色 Owner/Administrator/Member；临时 Coordinator 不属于持久成员花名册，因此不作为可选动态角色。
+`webui/src/components/network-groups.test.tsx` 覆盖预览后只应用同一草稿/版本、修改草稿使旧预览失效、应用冲突保留草稿和切网隔离；
+`policy-workflow.test.tsx` 覆盖加载网络目录、使用所选主体的组成员模拟权限；`crates/client/src/node/authorization.rs` 覆盖缺少权威组证据时拒绝命令；
+`crates/client/src/node/runtime_handler.rs` 覆盖 File/Exit 本地组引用投影；`crates/coordinator/src/signaling/groups.rs` 覆盖读写角色门、预览无副作用、持久化、CAS、
+解析、服务节点跨主体查询、无授权或失活成员拒绝、引用阻止回滚、未知组失败关闭与冻结门。
+`crates/client/src/signaling/client.rs` 覆盖断连时缓存失效及旧连接的响应不能回填。此后拓扑及批量操作继续复用同一 `GroupCatalog` 与 Coordinator 状态机。
 
 ### W9-04 拓扑数据与聚合 `[x]`
 

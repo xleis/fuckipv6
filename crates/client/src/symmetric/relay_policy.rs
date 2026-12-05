@@ -9,12 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use fuckipv6_common::domain::{permission_group_references, GroupId, PolicyAction, ResourceKind};
 use fuckipv6_common::domain::{
     NetworkAcl, NetworkRecord, NetworkRole, NodeId, NodeLocalAccessPolicy, RelayAccessPolicy,
     RelayAuthorizationDecision, RelayLimitPolicy, RelayLimitSource, RelayMemberGrant,
     RelayMemberPolicyContext,
 };
-use fuckipv6_coordinator::relay::server::RelayPolicyAuthority;
+use fuckipv6_coordinator::{relay::server::RelayPolicyAuthority, signaling::GroupRosterSource};
 
 use crate::config_manager::ConfigManager;
 use crate::policy_transaction::{PolicySnapshot, PolicyTransactionStore};
@@ -41,6 +42,7 @@ pub(crate) struct DurableRelayPolicyAuthority {
     configs: ConfigManager,
     network_name: String,
     fallback_snapshot: PolicySnapshot,
+    group_roster: Option<GroupRosterSource>,
 }
 
 impl DurableRelayPolicyAuthority {
@@ -53,7 +55,59 @@ impl DurableRelayPolicyAuthority {
             configs,
             network_name: network_name.into(),
             fallback_snapshot,
+            group_roster: None,
         }
+    }
+
+    pub(crate) fn with_group_roster(mut self, group_roster: GroupRosterSource) -> Self {
+        self.group_roster = Some(group_roster);
+        self
+    }
+
+    fn resolve_policy_groups(
+        &self,
+        policy: &mut RelayAccessPolicy,
+        consumer: &NodeId,
+        now: u64,
+    ) -> Result<Option<(BTreeSet<GroupId>, NetworkRole)>> {
+        let acl = policy.network_acl.as_ref();
+        let local = policy.provider.local_access_policy.as_ref();
+        let required = permission_group_references(
+            policy
+                .provider
+                .local_rules
+                .iter()
+                .chain(&policy.network_rules)
+                .chain(acl.into_iter().flat_map(|acl| &acl.rules))
+                .chain(local.into_iter().flat_map(|local| &local.rules)),
+            acl.into_iter().flat_map(|acl| &acl.grants),
+            PolicyAction::Use,
+            ResourceKind::Relay,
+            now,
+        );
+        if required.is_empty() {
+            return Ok(None);
+        }
+        let path = self.configs.network_record_path(&self.network_name)?;
+        let ((provider, provider_role), (member, member_role)) = self
+            .group_roster
+            .as_ref()
+            .context("Relay group roster is unavailable")?
+            .resolve_relay(
+                &path,
+                &policy.network_id,
+                &policy.provider_node_id,
+                consumer,
+                &required,
+            )?;
+        policy.provider.groups = provider
+            .groups_for(&policy.network_id, &policy.provider_node_id, &required)
+            .context("Relay provider group evidence is invalid")?;
+        policy.provider.role = provider_role;
+        let groups = member
+            .groups_for(&policy.network_id, consumer, &required)
+            .context("Relay consumer group evidence is invalid")?;
+        Ok(Some((groups, member_role)))
     }
 
     fn load_record(&self) -> Result<NetworkRecord> {
@@ -81,7 +135,10 @@ impl DurableRelayPolicyAuthority {
 impl RelayPolicyAuthority for DurableRelayPolicyAuthority {
     fn current_policy(&self) -> Result<RelayAccessPolicy> {
         let now = now_unix_ms()?;
-        self.load_policy_at(now).map(|(_, policy)| policy)
+        let (_, mut policy) = self.load_policy_at(now)?;
+        let provider = policy.provider_node_id.clone();
+        self.resolve_policy_groups(&mut policy, &provider, now)?;
+        Ok(policy)
     }
 
     fn authorize_grant(
@@ -90,10 +147,23 @@ impl RelayPolicyAuthority for DurableRelayPolicyAuthority {
         now: u64,
     ) -> Result<(RelayAccessPolicy, RelayAuthorizationDecision)> {
         let (record, mut policy) = self.load_policy_at(now)?;
-        let membership_active = record.members.contains(&grant.consumer_node_id);
-        let role = network_role(&record, &grant.consumer_node_id);
+        grant.validate_binding(
+            &policy.network_id,
+            &policy.provider_node_id,
+            &grant.consumer_node_id,
+            now,
+        )?;
+        let (groups, role, membership_active) =
+            match self.resolve_policy_groups(&mut policy, &grant.consumer_node_id, now)? {
+                Some((groups, role)) => (groups, role, true),
+                None => (
+                    BTreeSet::new(),
+                    network_role(&record, &grant.consumer_node_id),
+                    record.members.contains(&grant.consumer_node_id),
+                ),
+            };
         let decision = policy
-            .authorize_signed_grant(grant, role, BTreeSet::new(), membership_active, false, now)
+            .authorize_signed_grant(grant, role, groups, membership_active, false, now)
             .context("Relay 使用方签名授权无效")?;
         Ok((policy, decision))
     }

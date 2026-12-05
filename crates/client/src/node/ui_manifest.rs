@@ -496,6 +496,8 @@ pub fn audit_for_command(command: NodeCommandKind) -> NodeUiAudit {
         | NodeCommandKind::PreviewJoinNetwork
         | NodeCommandKind::ListJoinRequests
         | NodeCommandKind::ListNetworkMembers
+        | NodeCommandKind::ListNetworkGroups
+        | NodeCommandKind::PreviewNetworkGroups
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ListInvitations
         | NodeCommandKind::GetInvitationStatus
@@ -529,6 +531,7 @@ pub fn audit_for_command(command: NodeCommandKind) -> NodeUiAudit {
         NodeCommandKind::JoinNetwork => NodeUiAudit::record("network.join"),
         NodeCommandKind::SubmitJoinRequest => NodeUiAudit::record("network.join_request.submit"),
         NodeCommandKind::ReviewJoinRequest => NodeUiAudit::record("network.join_request.review"),
+        NodeCommandKind::ApplyNetworkGroups => NodeUiAudit::record("group.change"),
         NodeCommandKind::ChangeMemberLifecycle => NodeUiAudit::record("membership.change"),
         NodeCommandKind::ChangeMemberLifecycleBatch => NodeUiAudit::record("membership.change"),
         NodeCommandKind::BatchReviewJoinRequests => {
@@ -1287,6 +1290,21 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                             NodeUiValidation::NonEmpty,
                         )],
                         None,
+                    ),
+                    group_action(
+                        NodeCommandKind::ListNetworkGroups,
+                        "action.list_network_groups",
+                        NodePermission::ViewState,
+                    ),
+                    group_action(
+                        NodeCommandKind::PreviewNetworkGroups,
+                        "action.preview_network_groups",
+                        NodePermission::ViewState,
+                    ),
+                    group_action(
+                        NodeCommandKind::ApplyNetworkGroups,
+                        "action.apply_network_groups",
+                        NodePermission::ManageNetworks,
                     ),
                     action(
                         "list_network_members",
@@ -3192,6 +3210,50 @@ pub fn node_ui_manifest() -> NodeUiManifest {
     }
 }
 
+fn group_action(command: NodeCommandKind, label: &str, permission: NodePermission) -> NodeUiAction {
+    let mut fields = vec![field(
+        "network_id",
+        "field.network_id",
+        NodeUiInputKind::NetworkName,
+        true,
+        NodeUiValidation::NonEmpty,
+    )];
+    if command != NodeCommandKind::ListNetworkGroups {
+        fields.push(field(
+            "expected_revision",
+            "field.expected_revision",
+            NodeUiInputKind::Revision,
+            true,
+            NodeUiValidation::Revision,
+        ));
+        fields.push(field(
+            "edit_json",
+            "groups.definition",
+            NodeUiInputKind::PolicyJson,
+            true,
+            NodeUiValidation::NonEmpty,
+        ));
+    }
+    let confirmation = (command == NodeCommandKind::ApplyNetworkGroups).then(|| {
+        confirmation(
+            command,
+            "confirm.apply_network_groups.title",
+            "confirm.apply_network_groups.consequence",
+            false,
+        )
+    });
+    action(
+        command.as_str(),
+        label,
+        command,
+        NodeUiBackendStatus::Implemented,
+        permission,
+        NodeUiAvailability::NodeRunning,
+        fields,
+        confirmation,
+    )
+}
+
 fn page(id: &str, nav_label_key: &str, title_key: &str, actions: Vec<NodeUiAction>) -> NodeUiPage {
     NodeUiPage {
         id: id.into(),
@@ -3240,6 +3302,9 @@ const fn action_group_for_command(command: NodeCommandKind) -> NodeUiActionGroup
         | NodeCommandKind::RedeemInvitation => NodeUiActionGroup::CreateAndJoin,
         NodeCommandKind::ListJoinRequests
         | NodeCommandKind::ListNetworkMembers
+        | NodeCommandKind::ListNetworkGroups
+        | NodeCommandKind::PreviewNetworkGroups
+        | NodeCommandKind::ApplyNetworkGroups
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ChangeMemberLifecycle
         | NodeCommandKind::ChangeMemberLifecycleBatch

@@ -33,6 +33,7 @@ import {
 import type {
   NetworkAcl,
   NetworkAclGrant,
+  NetworkGroupState,
   NetworkRole,
   NodeCommandOutcome,
   NodeContributionVeto,
@@ -96,6 +97,7 @@ const RESOURCE_KINDS: ResourceKind[] = [
   "security_policy",
   "traffic_policy",
   "capability",
+  "relay",
   "exit_grant",
   "file_share",
   "audit",
@@ -933,11 +935,28 @@ function RelayLimitsEditor({
   );
 }
 
+type PolicyGroups = NonNullable<NetworkGroupState["catalog"]["groups"]>;
+
+function GroupSubjectSelect({ id, value, groups, locale, onChange }: {
+  id: string;
+  value: string;
+  groups: PolicyGroups;
+  locale: Locale;
+  onChange(value: string): void;
+}): JSX.Element {
+  return <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+    <option value="">{label(locale, "policy.groups.choose")}</option>
+    {value && !groups.some(({ group_id }) => group_id === value) ? <option value={value}>{value}</option> : null}
+    {groups.map(({ group_id, name }) => <option key={group_id} value={group_id}>{name}</option>)}
+  </select>;
+}
+
 function RuleEditor({
   rule,
   index,
   locale,
   source,
+  groups,
   onChange,
   onRemove,
 }: {
@@ -945,6 +964,7 @@ function RuleEditor({
   index: number;
   locale: Locale;
   source: "local" | "acl";
+  groups?: PolicyGroups;
   onChange(rule: PolicyRuleDraft): void;
   onRemove(): void;
 }): JSX.Element {
@@ -1031,7 +1051,10 @@ function RuleEditor({
           id={`${prefix}-subject-value`}
           labelText={label(locale, "policy.field.subject_value")}
         >
-          <input
+          {rule.subjectKind === "group" && groups ? (
+            <GroupSubjectSelect id={`${prefix}-subject-value`} value={rule.subjectValue} groups={groups} locale={locale}
+              onChange={(subjectValue) => onChange({ ...rule, subjectValue })} />
+          ) : <input
             id={`${prefix}-subject-value`}
             value={rule.subjectValue}
             disabled={rule.subjectKind === "any_member"}
@@ -1047,7 +1070,7 @@ function RuleEditor({
             onChange={(event) =>
               onChange({ ...rule, subjectValue: event.target.value })
             }
-          />
+          />}
         </Field>
         <Field
           id={`${prefix}-resources`}
@@ -1097,12 +1120,14 @@ function GrantEditor({
   grant,
   index,
   locale,
+  groups,
   onChange,
   onRemove,
 }: {
   grant: PolicyGrantDraft;
   index: number;
   locale: Locale;
+  groups?: PolicyGroups;
   onChange(grant: PolicyGrantDraft): void;
   onRemove(): void;
 }): JSX.Element {
@@ -1160,14 +1185,17 @@ function GrantEditor({
           id={`${prefix}-subject-value`}
           labelText={label(locale, "policy.field.subject_value")}
         >
-          <input
+          {grant.subjectKind === "group" && groups ? (
+            <GroupSubjectSelect id={`${prefix}-subject-value`} value={grant.subjectValue} groups={groups} locale={locale}
+              onChange={(subjectValue) => onChange({ ...grant, subjectValue })} />
+          ) : <input
             id={`${prefix}-subject-value`}
             value={grant.subjectValue}
             disabled={grant.subjectKind === "any_member"}
             onChange={(event) =>
               onChange({ ...grant, subjectValue: event.target.value })
             }
-          />
+          />}
         </Field>
         <Field
           id={`${prefix}-resources`}
@@ -1479,6 +1507,7 @@ export function PolicyWorkflow({
   const historyAction = actions.find(
     (candidate) => candidate.id === "get_policy_history",
   );
+  const groupAction = actions.find(({ id }) => id === "list_network_groups");
   const titleId = useId();
   const editorId = useId();
   const importId = useId();
@@ -1521,6 +1550,13 @@ export function PolicyWorkflow({
   const [activeIssuePath, setActiveIssuePath] = useState(
     draft?.activeIssuePath ?? "",
   );
+  const [groupState, setGroupState] = useState<NetworkGroupState>();
+  const [groupLoading, setGroupLoading] = useState(false);
+  const [groupError, setGroupError] = useState("");
+  const scopedGroups = groupState?.catalog.network_id === networkScopeId ? groupState : undefined;
+  const groupOptions = scopedGroups ? scopedGroups.catalog.groups ?? [] : undefined;
+  const groupReadBlocked = groupAction ? executionBlockReason(groupAction, snapshot, selectedNetwork) : null;
+  const actorInGroupRoster = scopedGroups?.available_members.some(({ node_id }) => node_id === structured.actor.trim());
   const [jsonError, setJsonError] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [transactionError, setTransactionError] = useState("");
@@ -1854,6 +1890,26 @@ export function PolicyWorkflow({
     setNotice("");
     setActiveIssuePath("");
     invalidateTransactionPreview();
+  }
+
+  async function loadGroups(): Promise<void> {
+    if (!groupAction || !networkScopeId || pageBlocked || pending || groupReadBlocked || groupLoading) return;
+    setGroupLoading(true);
+    setGroupError("");
+    try {
+      const outcome = await onSubmit(groupAction, { network_id: networkScopeId });
+      if (outcome.status === "network_groups" && outcome.data.catalog.network_id === networkScopeId) {
+        setGroupState(outcome.data);
+      } else {
+        setGroupState(undefined);
+        setGroupError(outcome.status === "rejected" ? problemText(outcome.data, locale) : label(locale, "groups.error.unavailable"));
+      }
+    } catch (error) {
+      setGroupState(undefined);
+      setGroupError(error instanceof Error ? error.message : label(locale, "groups.error.unavailable"));
+    } finally {
+      setGroupLoading(false);
+    }
   }
 
   function updateStructured(next: PolicyStructuredDraft): void {
@@ -2952,6 +3008,20 @@ export function PolicyWorkflow({
                   <ListChecks size={16} />
                   {label(locale, "policy.section.context")}
                 </h4>
+                {groupAction && networkScopeId ? <div className="group-buttons">
+                  <button type="button" className="secondary-button" onClick={() => void loadGroups()}
+                    disabled={Boolean(pageBlocked || pending || groupReadBlocked || groupLoading)}
+                    title={blockReasonText(groupReadBlocked, locale) || undefined}>
+                    {label(locale, scopedGroups ? "groups.refresh" : "action.list_network_groups")}
+                  </button>
+                  {scopedGroups && <button type="button" className="secondary-button" disabled={!actorInGroupRoster || groupLoading}
+                    onClick={() => updateStructured({ ...structured, groups: scopedGroups.evaluations
+                      .filter(({ resolved_members }) => resolved_members.includes(structured.actor.trim()))
+                      .map(({ group_id }) => group_id).join(",") })}>
+                    {label(locale, "policy.groups.use_actor_groups")}
+                  </button>}
+                </div> : null}
+                {groupError ? <p className="form-errors" role="alert">{groupError}</p> : null}
                 <div className="policy-context-grid">
                   <Field
                     id="policy-network-id"
@@ -2978,6 +3048,7 @@ export function PolicyWorkflow({
                     <input
                       id="policy-actor"
                       value={structured.actor}
+                      list={scopedGroups ? `${titleId}-group-members` : undefined}
                       spellCheck={false}
                       placeholder="node_..."
                       onChange={(event) =>
@@ -2988,6 +3059,10 @@ export function PolicyWorkflow({
                       }
                     />
                   </Field>
+                  {scopedGroups && <datalist id={`${titleId}-group-members`}>
+                    {scopedGroups.available_members.map(({ node_id, display_name }) =>
+                      <option key={node_id} value={node_id} label={display_name ?? undefined} />)}
+                  </datalist>}
                   <Field
                     id="policy-role"
                     labelText={label(locale, "policy.field.role")}
@@ -3358,6 +3433,7 @@ export function PolicyWorkflow({
                           index={index}
                           locale={locale}
                           source="local"
+                          groups={groupOptions}
                           onChange={(next) => updateRule("local", index, next)}
                           onRemove={() => removeRule("local", index)}
                         />
@@ -3527,6 +3603,7 @@ export function PolicyWorkflow({
                           index={index}
                           locale={locale}
                           source="acl"
+                          groups={groupOptions}
                           onChange={(next) => updateRule("acl", index, next)}
                           onRemove={() => removeRule("acl", index)}
                         />
@@ -3559,6 +3636,7 @@ export function PolicyWorkflow({
                         <GrantEditor
                           key={`${grant.grantId}-${index}`}
                           grant={grant}
+                          groups={groupOptions}
                           index={index}
                           locale={locale}
                           onChange={(next) =>

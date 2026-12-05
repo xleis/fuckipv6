@@ -1025,10 +1025,7 @@ async fn authorize_owner_access(
             channel_hint,
             &method,
             &path,
-            owner_api_error(
-                StatusCode::BAD_REQUEST,
-                "认证凭据不得出现在 URL query 中",
-            ),
+            owner_api_error(StatusCode::BAD_REQUEST, "认证凭据不得出现在 URL query 中"),
         );
     }
 
@@ -1043,8 +1040,7 @@ async fn authorize_owner_access(
         );
     };
     let (channel, source_ip) = if channel_hint == Some(OwnerBootstrapChannel::Local) {
-        if (path.starts_with("/api/v1/auth/password")
-            || path == "/api/v1/auth/logout")
+        if (path.starts_with("/api/v1/auth/password") || path == "/api/v1/auth/logout")
             && !local_password_request_allowed(&access.owner, &request)
         {
             return finish_owner_response(
@@ -3006,7 +3002,10 @@ mod tests {
         assert_eq!(direct_page.status(), StatusCode::OK);
         assert_no_store(&direct_page);
         assert_security_headers(&direct_page, true);
-        assert_eq!(response_text(direct_page).await, node_surface::NODE_APP_HTML);
+        assert_eq!(
+            response_text(direct_page).await,
+            node_surface::NODE_APP_HTML
+        );
 
         let protected_api = direct
             .app
@@ -3028,7 +3027,10 @@ mod tests {
         assert_eq!(proxied_page.status(), StatusCode::OK);
         assert_no_store(&proxied_page);
         assert_security_headers(&proxied_page, true);
-        assert_eq!(response_text(proxied_page).await, node_surface::NODE_APP_HTML);
+        assert_eq!(
+            response_text(proxied_page).await,
+            node_surface::NODE_APP_HTML
+        );
 
         let local = owner_app_fixture(8080);
         let local_page = local
@@ -4913,10 +4915,7 @@ mod tests {
         assert_eq!(payload["desktop_os_owner"], true);
         assert_eq!(payload["password_configured"], true);
 
-        let previous_token = cookie
-            .split_once('=')
-            .expect("desktop cookie pair")
-            .1;
+        let previous_token = cookie.split_once('=').expect("desktop cookie pair").1;
         fixture
             .service
             .age_session_for_test(previous_token, Duration::from_secs(301))

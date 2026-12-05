@@ -3261,6 +3261,21 @@ impl GpuiShell {
                     self.recent_admin_recovery_status_at_unix_ms;
                 self.recent_admin_recoveries = Some(statuses);
             }
+            NodeCommandOutcome::NetworkGroups(state) => {
+                self.notice = Some(tr(
+                    self.locale,
+                    "groups.revision",
+                    &[("revision", &state.catalog.revision.to_string())],
+                ));
+            }
+            NodeCommandOutcome::NetworkGroupPreview(preview) => {
+                let message = if preview.changes.applicable {
+                    "groups.preview.ready"
+                } else {
+                    "groups.error.referenced"
+                };
+                self.notice = Some(t(self.locale, message).into());
+            }
             NodeCommandOutcome::Accepted { operation_id } => {
                 self.notice = Some(tr(
                     self.locale,

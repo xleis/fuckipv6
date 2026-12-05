@@ -107,6 +107,7 @@ import type {
   RelayMeasurementState,
   TrafficFailureKind,
 } from "../../../contracts/typescript/node-contract-v1";
+import { NetworkGroups } from "./network-groups";
 import {
   EMPTY_ACTIVITY_FILTERS,
   activityCategory,
@@ -6081,6 +6082,10 @@ function NetworkDetailWorkspace(props: PageContentProps) {
             preferredNetworkId={context.id} presentationSignals={props.topologySignals}
             actions={page.actions.filter((action) => TOPOLOGY_ACTION_IDS.has(action.id) && networkActionVisible(action, context))}
             onSubmitAction={props.onSubmitAction} />
+          {context.id && props.onSubmitAction && <NetworkGroups key={context.id} networkId={context.id}
+            networkName={selectedNetwork} snapshot={scoped} locale={locale}
+            actions={page.actions.filter((action) => networkActionVisible(action, context))}
+            blocked={Boolean(props.pendingAction || props.interactionBlocked)} onSubmit={props.onSubmitAction} />}
           <section className="surface-card">
             <h2>{label(locale, "network.peer.title")}</h2>
             <Peers {...scopedProps} />

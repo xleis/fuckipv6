@@ -759,6 +759,44 @@ impl NodeRuntimeHandler {
                     }
                     None => unavailable(request_id, "列出加入申请需要运行中的节点控制面"),
                 },
+                super::NodeCommand::ListNetworkGroups { network_id } => {
+                    execute_network_groups(
+                        runtime.as_ref(),
+                        discovery.as_ref(),
+                        context.as_ref(),
+                        request_id,
+                        network_id,
+                        fuckipv6_common::domain::NetworkGroupOperation::Read,
+                    )
+                    .await
+                }
+                super::NodeCommand::PreviewNetworkGroups(command) => {
+                    edit_network_groups(
+                        runtime.as_ref(),
+                        discovery.as_ref(),
+                        &state,
+                        configs.as_ref(),
+                        context.as_ref(),
+                        request_id,
+                        command,
+                        false,
+                    )
+                    .await
+                }
+                super::NodeCommand::ApplyNetworkGroups(command) => {
+                    let _guard = policy_gate.lock().await;
+                    edit_network_groups(
+                        runtime.as_ref(),
+                        discovery.as_ref(),
+                        &state,
+                        configs.as_ref(),
+                        context.as_ref(),
+                        request_id,
+                        command,
+                        true,
+                    )
+                    .await
+                }
                 super::NodeCommand::ListNetworkMembers(command) => match runtime {
                     Some(runtime) => {
                         list_network_members(
@@ -1181,6 +1219,41 @@ impl NodeRuntimeHandler {
 impl NodeCommandHandler for NodeRuntimeHandler {
     fn handle(&self, request: NodeCommandRequest) -> NodeCommandFuture {
         self.execute(None, request, None)
+    }
+
+    fn resolve_command_groups(
+        &self,
+        network_id: NetworkId,
+        actor: NodeId,
+        group_ids: std::collections::BTreeSet<fuckipv6_common::domain::GroupId>,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Option<fuckipv6_common::domain::ResolvedNetworkGroups>>
+                + Send
+                + '_,
+        >,
+    > {
+        use fuckipv6_common::domain::{NetworkGroupOperation, NetworkGroupReply};
+        Box::pin(async move {
+            let runtime = self.runtime.as_ref()?;
+            let url = approval_coordinator_url(self.discovery.as_ref(), &network_id).await;
+            match runtime
+                .network_groups(
+                    network_id,
+                    actor.to_string(),
+                    url,
+                    NetworkGroupOperation::Resolve {
+                        subject: actor,
+                        group_ids,
+                    },
+                )
+                .await
+                .ok()?
+            {
+                NetworkGroupReply::Resolved(evidence) => Some(evidence),
+                _ => None,
+            }
+        })
     }
 
     fn handle_authorized(
@@ -4122,6 +4195,217 @@ async fn list_join_requests(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn edit_network_groups(
+    runtime: Option<&NetworkRuntimeManager>,
+    discovery: Option<&DiscoveryIndexManager>,
+    state: &NodeStateStore,
+    configs: Option<&ConfigManager>,
+    context: Option<&NodeCommandAuditContext>,
+    request_id: u64,
+    change: fuckipv6_common::domain::NetworkGroupChange,
+    apply: bool,
+) -> NodeCommandResult {
+    use fuckipv6_common::domain::NetworkGroupOperation;
+    let network_id = change.network_id.clone();
+    let snapshot = state.snapshot().await;
+    let Ok(acl) = snapshot.access_control.network_acl_for(&network_id) else {
+        return unavailable(request_id, "network access policy unavailable");
+    };
+    let acl = acl.cloned().map(Box::new);
+    let local_policy = snapshot
+        .access_control
+        .local_policy
+        .as_ref()
+        .filter(|policy| policy.network_scope.allows(&network_id));
+    let share = if let Some(configs) = configs {
+        match crate::file_share::FileShareConfigStore::at(configs.config_dir()).load() {
+            Ok(config) => config.share,
+            Err(error) => {
+                tracing::warn!(%error, "could not load File group references");
+                return unavailable(request_id, "File group references unavailable");
+            }
+        }
+    } else {
+        None
+    };
+    let local_rules = local_group_reference_rules(&network_id, local_policy, share.as_ref());
+    let operation = if apply {
+        NetworkGroupOperation::Apply {
+            change,
+            acl,
+            local_rules,
+        }
+    } else {
+        NetworkGroupOperation::Preview {
+            change,
+            acl,
+            local_rules,
+        }
+    };
+    execute_network_groups(
+        runtime, discovery, context, request_id, network_id, operation,
+    )
+    .await
+}
+
+/// Project service references into the catalog's deletion check without
+/// disclosing share paths or treating service rules as network ACL grants.
+fn local_group_reference_rules(
+    network_id: &NetworkId,
+    local_policy: Option<&fuckipv6_common::domain::NodeLocalAccessPolicy>,
+    share: Option<&fuckipv6_common::domain::FileShare>,
+) -> Vec<fuckipv6_common::domain::PermissionRule> {
+    use fuckipv6_common::domain::{
+        ExitContributionMemberScope, PermissionEffect, PermissionRule, PolicyAction, ResourceKind,
+        SecurityRuleId, SubjectSelector,
+    };
+
+    let mut rules = local_policy.map_or_else(Vec::new, |policy| policy.rules.clone());
+    let mut reference = |id: SecurityRuleId, resource, subjects: Vec<SubjectSelector>| {
+        if !subjects.is_empty() {
+            rules.push(PermissionRule {
+                rule_id: id,
+                effect: PermissionEffect::Allow,
+                subjects,
+                resources: vec![resource],
+                actions: vec![PolicyAction::Use],
+                conditions: Vec::new(),
+            });
+        }
+    };
+    if let Some(ExitContributionMemberScope::Selected { groups, .. }) = local_policy
+        .and_then(|policy| policy.exit_contribution.as_ref())
+        .map(|restrictions| &restrictions.members)
+    {
+        reference(
+            SecurityRuleId::from_public_key(format!("exit-members:{network_id}").as_bytes()),
+            ResourceKind::ExitGrant,
+            groups.iter().cloned().map(SubjectSelector::Group).collect(),
+        );
+    }
+    if let Some(share) = share.filter(|share| &share.network_id == network_id) {
+        for (layer, acl) in [("network", &share.network_acl), ("local", &share.local_acl)] {
+            for rule in &acl.rules {
+                reference(
+                    SecurityRuleId::from_public_key(
+                        format!("file:{}:{layer}:{}", share.id, rule.id).as_bytes(),
+                    ),
+                    ResourceKind::FileShare,
+                    rule.subjects
+                        .iter()
+                        .filter(|subject| matches!(subject, SubjectSelector::Group(_)))
+                        .cloned()
+                        .collect(),
+                );
+            }
+        }
+    }
+    rules
+}
+
+async fn execute_network_groups(
+    runtime: Option<&NetworkRuntimeManager>,
+    discovery: Option<&DiscoveryIndexManager>,
+    context: Option<&NodeCommandAuditContext>,
+    request_id: u64,
+    network_id: NetworkId,
+    operation: fuckipv6_common::domain::NetworkGroupOperation,
+) -> NodeCommandResult {
+    use fuckipv6_common::domain::{NetworkGroupError, NetworkGroupReply};
+    let Some(runtime) = runtime else {
+        return unavailable(request_id, "network runtime unavailable");
+    };
+    let Some(context) = context else {
+        return NodeCommandResult::rejected(
+            request_id,
+            NodeProblem::new(
+                NodeProblemCode::PermissionDenied,
+                "Authenticated actor required",
+            ),
+        );
+    };
+    let url = approval_coordinator_url(discovery, &network_id).await;
+    let reply = match runtime
+        .network_groups(network_id.clone(), context.actor.clone(), url, operation)
+        .await
+    {
+        Ok(reply) => reply,
+        Err(error) => {
+            return runtime_rejection_for_network(request_id, error, network_id.to_string())
+        }
+    };
+    let error = match reply {
+        NetworkGroupReply::State(state) => {
+            return NodeCommandResult::completed(
+                request_id,
+                NodeCommandOutcome::NetworkGroups(state),
+            )
+        }
+        NetworkGroupReply::Preview(preview) => {
+            return NodeCommandResult::completed(
+                request_id,
+                NodeCommandOutcome::NetworkGroupPreview(preview),
+            )
+        }
+        NetworkGroupReply::Rejected(error) => error,
+        NetworkGroupReply::Resolved(_) => NetworkGroupError::Invalid,
+    };
+    let (code, key, message) = match error {
+        NetworkGroupError::Forbidden => (
+            NodeProblemCode::PermissionDenied,
+            "groups.error.forbidden",
+            "Network owner or administrator required",
+        ),
+        NetworkGroupError::Frozen => (
+            NodeProblemCode::PermissionDenied,
+            "groups.error.frozen",
+            "Coordinator governance is frozen",
+        ),
+        NetworkGroupError::StaleRevision => (
+            NodeProblemCode::Conflict,
+            "groups.error.stale",
+            "Group catalog changed",
+        ),
+        NetworkGroupError::Referenced => (
+            NodeProblemCode::Conflict,
+            "groups.error.referenced",
+            "Group is referenced",
+        ),
+        NetworkGroupError::Unavailable => (
+            NodeProblemCode::Unavailable,
+            "groups.error.unavailable",
+            "Group catalog unavailable",
+        ),
+        NetworkGroupError::Invalid => (
+            NodeProblemCode::InvalidRequest,
+            "groups.error.invalid",
+            "Invalid group change",
+        ),
+        NetworkGroupError::Cycle => (
+            NodeProblemCode::InvalidRequest,
+            "groups.error.cycle",
+            "Nested groups form a cycle",
+        ),
+        NetworkGroupError::DepthLimit => (
+            NodeProblemCode::InvalidRequest,
+            "groups.error.depth",
+            "Nested groups are too deep",
+        ),
+        NetworkGroupError::UnknownGroup => (
+            NodeProblemCode::InvalidRequest,
+            "groups.error.unknown",
+            "Group does not exist",
+        ),
+    };
+    NodeCommandResult::rejected(
+        request_id,
+        NodeProblem::new(code, message)
+            .with_message_key(key)
+            .for_network(network_id.to_string()),
+    )
+}
+
 async fn list_network_members(
     runtime: &NetworkRuntimeManager,
     discovery: Option<&DiscoveryIndexManager>,
@@ -5518,6 +5802,81 @@ mod tests {
         ExitNodeCapabilities, ExitNodePlatform, NetworkMode, EXIT_NODE_CAPABILITY_SCHEMA_VERSION,
     };
     use tokio::sync::mpsc;
+
+    #[test]
+    fn local_group_reference_projection_covers_exit_and_file_acls() {
+        use fuckipv6_common::domain::{
+            ConcurrentNamePolicy, ExitContributionMemberScope, ExitContributionRestrictions,
+            FileAcl, FileAclEffect, FileAclRule, FileAction, FileDeletePolicy, FileQuota,
+            FileShare, FileShareId, FileShareMode, GroupId, SharedPath, SymlinkPolicy,
+        };
+        use std::collections::BTreeSet;
+
+        let network_id = NetworkId::from_public_key(b"local-group-references");
+        let group_id = GroupId::from_public_key(b"local-group-referenced");
+        let local_policy = NodeLocalAccessPolicy {
+            node_id: NodeId::from_public_key(b"local-group-owner"),
+            revision: 1,
+            issued_at_unix_ms: 1,
+            expires_at_unix_ms: 10_000,
+            network_scope: NodeNetworkScope::All,
+            contribution_vetoes: Vec::new(),
+            exit_contribution: Some(ExitContributionRestrictions {
+                members: ExitContributionMemberScope::Selected {
+                    roles: Vec::new(),
+                    groups: vec![group_id.clone()],
+                    nodes: Vec::new(),
+                },
+                ..ExitContributionRestrictions::default()
+            }),
+            relay_limits: Box::default(),
+            rules: Vec::new(),
+        };
+        let share = FileShare {
+            schema_version: fuckipv6_common::domain::FILE_SHARE_SCHEMA_VERSION,
+            id: FileShareId::from_public_key(b"local-group-share"),
+            network_id: network_id.clone(),
+            owner: local_policy.node_id.clone(),
+            display_name: "Private files".into(),
+            mode: FileShareMode::ReadWrite,
+            revision: 1,
+            network_acl: FileAcl {
+                rules: vec![FileAclRule {
+                    id: "operators".into(),
+                    subjects: BTreeSet::from([SubjectSelector::Group(group_id.clone())]),
+                    path_prefix: SharedPath::root(),
+                    actions: BTreeSet::from([FileAction::Download]),
+                    effect: FileAclEffect::Allow,
+                }],
+            },
+            local_acl: FileAcl::default(),
+            quota: FileQuota::default(),
+            symlink_policy: SymlinkPolicy::Reject,
+            concurrent_name_policy: ConcurrentNamePolicy::Reject,
+            delete_policy: FileDeletePolicy::default(),
+            audit_enabled: true,
+            created_at_unix_ms: 1,
+            updated_at_unix_ms: 1,
+        };
+
+        let references =
+            local_group_reference_rules(&network_id, Some(&local_policy), Some(&share));
+        assert_eq!(references.len(), 2);
+        assert!(references.iter().all(|rule| {
+            rule.subjects
+                .contains(&SubjectSelector::Group(group_id.clone()))
+        }));
+        assert_eq!(
+            local_group_reference_rules(
+                &NetworkId::from_public_key(b"another-network"),
+                Some(&local_policy),
+                Some(&share),
+            )
+            .len(),
+            1,
+            "File share references never cross network scope",
+        );
+    }
 
     fn policy_test_input() -> PolicyTestInput {
         let network_id = NetworkId::from_public_key(b"policy-test-network");

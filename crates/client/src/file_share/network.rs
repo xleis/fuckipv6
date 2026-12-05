@@ -10,15 +10,16 @@
 //! file in memory.
 
 use fuckipv6_common::codec::{decode, encode};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::Ipv6Addr;
 use std::sync::Arc;
 
 use fuckipv6_common::domain::{
-    AccessContext, ActivityEntry, AuditEntry, AuditId, AuditOutcome, CapabilityKind, ContentHash,
-    FileShareId, FileTransferError, MembershipRole, NetworkId, NetworkMemberDirectory, NetworkRole,
-    NodeId, OperationId, ResumeRequest, SharedPath, TransferBinding, TransferDirection, TransferId,
-    TransferManifest, TransferSession, TransferState,
+    referenced_groups, AccessContext, ActivityEntry, AuditEntry, AuditId, AuditOutcome,
+    CapabilityKind, ContentHash, FileAccessRequest, FileAction, FileShareId, FileTransferError,
+    GroupId, MembershipRole, NetworkId, NetworkMemberDirectory, NetworkRole, NodeId, OperationId,
+    ResumeRequest, SharedPath, TransferBinding, TransferDirection, TransferId, TransferManifest,
+    TransferSession, TransferState,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -469,15 +470,19 @@ pub(crate) fn trusted_file_member(
             network_id: directory.network_id.clone(),
             actor: authenticated_actor.clone(),
             role,
-            // The member directory exposes built-in role groups, not the
-            // authoritative dynamic/manual GroupId catalog. Leaving this empty
-            // makes group-scoped File ACL rules fail closed.
             groups: Default::default(),
             membership_active: member.lifecycle_state.grants_network_access(),
             recent_reauthentication: false,
             emergency_coordinator: false,
         },
     })
+}
+
+fn transfer_action(direction: TransferDirection) -> FileAction {
+    match direction {
+        TransferDirection::Upload => FileAction::Upload,
+        TransferDirection::Download => FileAction::Download,
+    }
 }
 
 impl FileNetworkDataPlane {
@@ -612,6 +617,111 @@ impl FileNetworkDataPlane {
         self.activity.push_back(projected);
         while self.activity.len() > FILE_NETWORK_ACTIVITY_RETENTION_LIMIT {
             self.activity.pop_front();
+        }
+    }
+
+    pub(crate) fn request_access(&self, request: &FileNetworkRequest) -> Option<FileAccessRequest> {
+        let (path, action) = match request {
+            FileNetworkRequest::OpenUpload { path, .. } => (path, FileAction::Upload),
+            FileNetworkRequest::OpenDownload { path, .. } => (path, FileAction::Download),
+            FileNetworkRequest::ReadMetadata { path, .. } => (path, FileAction::ReadMetadata),
+            FileNetworkRequest::ListDirectory { path, .. } => (path, FileAction::List),
+            FileNetworkRequest::Resume { request } => {
+                (&request.path, transfer_action(request.direction))
+            }
+            FileNetworkRequest::Finish {
+                transfer_id,
+                operation_id,
+            } => return self.transfer_access(transfer_id, operation_id),
+            FileNetworkRequest::Pause { .. } | FileNetworkRequest::Cancel { .. } => return None,
+        };
+        Some(FileAccessRequest {
+            path: path.clone(),
+            action,
+        })
+    }
+
+    pub(crate) fn transfer_access(
+        &self,
+        transfer_id: &TransferId,
+        operation_id: &OperationId,
+    ) -> Option<FileAccessRequest> {
+        let key = NetworkSessionKey::new(transfer_id, operation_id);
+        let binding = self
+            .uploads
+            .get(&key)
+            .map(|session| &session.transfer.session().binding)
+            .or_else(|| {
+                self.downloads
+                    .get(&key)
+                    .map(|session| &session.transfer.session().binding)
+            })?;
+        Some(FileAccessRequest {
+            path: binding.path.clone(),
+            action: transfer_action(binding.direction),
+        })
+    }
+
+    pub(crate) fn groups_for_access(
+        &self,
+        request: &FileAccessRequest,
+    ) -> (u64, BTreeSet<GroupId>) {
+        let epoch = *self.subscribe_capability_epoch().borrow();
+        let required = self
+            .runtime
+            .capability()
+            .with_current_share(|share| {
+                let rules = share
+                    .network_acl
+                    .rules
+                    .iter()
+                    .chain(&share.local_acl.rules)
+                    .filter(|rule| rule.actions.contains(&request.action))
+                    .filter(|rule| {
+                        request.path.is_same_or_descendant_of(&rule.path_prefix)
+                            || (request.action == FileAction::List
+                                && rule.path_prefix.is_same_or_descendant_of(&request.path))
+                    });
+                referenced_groups(rules.flat_map(|rule| &rule.subjects))
+            })
+            .unwrap_or_default();
+        (epoch, required)
+    }
+
+    pub(crate) fn recheck_group_access(
+        &self,
+        epoch: u64,
+        request: &FileAccessRequest,
+        context: &AccessContext,
+        recheck: bool,
+    ) -> Result<(), FileNetworkResponse> {
+        if *self.subscribe_capability_epoch().borrow() != epoch {
+            return Err(network_error("file_transfer_access_revoked", None));
+        }
+        if recheck
+            && self
+                .runtime
+                .capability()
+                .with_current_share(|share| share.authorize(request, context, true))
+                .is_none_or(|decision| decision.is_err())
+        {
+            return Err(network_error("file_transfer_access_revoked", None));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn at_configuration_epoch<T>(
+        &mut self,
+        epoch: Option<u64>,
+        use_configuration: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        match epoch {
+            Some(epoch) => self
+                .runtime
+                .capability()
+                .clone()
+                .at_configuration_epoch(epoch, || use_configuration(self)),
+            None => Some(use_configuration(self)),
         }
     }
 

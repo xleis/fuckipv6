@@ -258,6 +258,25 @@ impl JoinRequestStore {
         })
     }
 
+    pub(super) fn with_group_admissions<T>(
+        &self,
+        network_id: &NetworkId,
+        read: impl FnOnce(Vec<JoinRequest>) -> Result<T>,
+    ) -> Result<T> {
+        self.with_file_lock(|file| {
+            read(
+                file.requests
+                    .values()
+                    .filter(|request| {
+                        request.network_id == *network_id
+                            && request.state == JoinRequestState::Approved
+                    })
+                    .cloned()
+                    .collect(),
+            )
+        })
+    }
+
     /// Reviewers see every request for the network. Other authenticated nodes
     /// only see their own request; no unfiltered list is ever returned.
     pub fn list(

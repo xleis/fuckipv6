@@ -8,7 +8,11 @@ use anyhow::{bail, Context, Result};
 use axum::serve::Listener;
 use tokio::net::{UnixListener, UnixStream};
 
+#[cfg(target_os = "linux")]
 pub(super) const SOCKET_PATH: &str = "/run/fuckipv6-desktop/control.sock";
+
+#[cfg(target_os = "macos")]
+pub(super) const SOCKET_PATH: &str = "/var/run/fuckipv6-desktop/control.sock";
 
 pub(super) struct DesktopListener {
     listener: UnixListener,
@@ -20,6 +24,12 @@ impl DesktopListener {
     pub(super) fn bind(operator_uid: u32, origin: SocketAddr) -> Result<Self> {
         let path = Path::new(SOCKET_PATH);
         let directory = path.parent().expect("desktop socket has a parent");
+        #[cfg(target_os = "macos")]
+        match std::fs::create_dir(directory) {
+            Ok(()) => std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o755))?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error).context("无法创建桌面服务运行目录"),
+        }
         let metadata = std::fs::symlink_metadata(directory).context("桌面服务运行目录不可用")?;
         if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
             bail!("桌面服务运行目录必须由 root 管理");

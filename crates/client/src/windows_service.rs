@@ -196,3 +196,73 @@ mod tests {
         );
     }
 }
+
+pub(crate) fn is_running() -> Result<bool> {
+    match query_state()? {
+        SERVICE_RUNNING => Ok(true),
+        SERVICE_START_PENDING => {
+            wait_for_state(true, STOP_WAIT_HINT.as_secs())?;
+            Ok(true)
+        }
+        SERVICE_STOP_PENDING => {
+            wait_for_state(false, STOP_WAIT_HINT.as_secs())?;
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(crate) fn wait_for_state(running: bool, timeout_seconds: u64) -> Result<()> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_seconds);
+    let expected = if running {
+        SERVICE_RUNNING
+    } else {
+        SERVICE_STOPPED
+    };
+    loop {
+        let state = query_state()?;
+        if state == expected {
+            return Ok(());
+        }
+        if running && state == SERVICE_STOPPED {
+            bail!("Windows 服务在启动期间退出");
+        }
+        if std::time::Instant::now() >= deadline {
+            bail!("等待 Windows 服务状态 {expected} 超时 (当前 {state})");
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn query_state() -> Result<u32> {
+    use windows_sys::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
+        SERVICE_QUERY_STATUS,
+    };
+    // SAFETY: query the local service manager and close both handles after use.
+    unsafe {
+        let manager = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
+        if manager.is_null() {
+            return Err(std::io::Error::last_os_error()).context("无法打开 Windows SCM");
+        }
+        let name = wide(SERVICE_NAME);
+        let service = OpenServiceW(manager, name.as_ptr(), SERVICE_QUERY_STATUS);
+        let open_error = std::io::Error::last_os_error();
+        CloseServiceHandle(manager);
+        if service.is_null() {
+            if open_error.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32) {
+                return Ok(SERVICE_STOPPED);
+            }
+            return Err(open_error).context("无法打开 Windows 服务");
+        }
+        let mut status: SERVICE_STATUS = std::mem::zeroed();
+        let success = QueryServiceStatus(service, &mut status);
+        let query_error = std::io::Error::last_os_error();
+        CloseServiceHandle(service);
+        if success == 0 {
+            return Err(query_error).context("无法查询 Windows 服务状态");
+        }
+        Ok(status.dwCurrentState)
+    }
+}

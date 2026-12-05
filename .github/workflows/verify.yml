@@ -370,6 +370,9 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Check Windows desktop shell
+        run: cargo check --manifest-path src-tauri/Cargo.toml --locked
+
       - name: Run release gate
         run: >-
           python scripts/release-gate.py run

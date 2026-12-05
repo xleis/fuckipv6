@@ -1,11 +1,13 @@
 pub mod controller;
-#[cfg(target_os = "linux")]
-mod linux_desktop;
 mod file_api;
 mod node_surface;
 mod public_claim;
 pub mod security;
 mod tls;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix_desktop;
+#[cfg(windows)]
+mod windows_desktop;
 
 use crate::config_manager::ConfigManager;
 use crate::node::{
@@ -282,13 +284,30 @@ pub(crate) async fn start_app_webui_with_node(
     start_service_webui(port, controller, node_adapter, surface_lease, request, None).await
 }
 
+use crate::runtime_process::DesktopOperator;
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn serve_desktop<L: axum::serve::Listener<Addr = SocketAddr>>(
+    listener: L,
+    app: Router,
+    surface_lease: SurfaceLease,
+) -> tokio::task::JoinHandle<()> {
+    tracing::info!("桌面系统服务已就绪");
+    tokio::spawn(async move {
+        let _surface_lease = surface_lease;
+        if let Err(error) = axum::serve(listener, app).await {
+            tracing::error!(%error, "桌面系统服务监听失败");
+        }
+    })
+}
+
 pub(crate) async fn start_service_webui(
     port: u16,
     controller: Arc<AppController>,
     node_adapter: NodeHttpAdapter,
     surface_lease: SurfaceLease,
     request: UiModeRequest,
-    desktop_uid: Option<u32>,
+    desktop_operator: Option<DesktopOperator<'_>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
     // Keep this gate at the actual listener boundary, not only in CLI option
     // parsing, so every future caller is subject to the same desktop policy.
@@ -296,10 +315,7 @@ pub(crate) async fn start_service_webui(
     // loopback listener while a desktop session is active; the plain headless
     // `WebUi` request is still refused on desktop hosts.
     ensure_webui_start_allowed(request, UiCapabilities::detect())?;
-    if desktop_uid.is_some() && !cfg!(target_os = "linux") {
-        anyhow::bail!("桌面系统服务目前仅支持 Linux");
-    }
-    let (tls_config, config, public_claim) = if desktop_uid.is_some() {
+    let (tls_config, config, public_claim) = if desktop_operator.is_some() {
         (None, WebUiConfig::loopback(port), None)
     } else {
         let tls = WebUiTlsConfig::from_process_env()?;
@@ -330,11 +346,7 @@ pub(crate) async fn start_service_webui(
         (None, _) => None,
     };
     let addr = config.socket_addr();
-    #[cfg(target_os = "linux")]
-    let desktop_listener = desktop_uid
-        .map(|uid| linux_desktop::DesktopListener::bind(uid, addr))
-        .transpose()?;
-    let (local_addr, http_listener, https_server) = if desktop_uid.is_some() {
+    let (local_addr, http_listener, https_server) = if desktop_operator.is_some() {
         (addr, None, None)
     } else {
         let listener = tokio::net::TcpListener::bind(addr)
@@ -369,18 +381,27 @@ pub(crate) async fn start_service_webui(
         Some(owner_config),
     );
 
-    #[cfg(target_os = "linux")]
-    if let Some(listener) = desktop_listener {
-        tracing::info!(path = linux_desktop::SOCKET_PATH, "桌面系统服务已就绪");
-        return Ok(tokio::spawn(async move {
-            let _surface_lease = surface_lease;
-            if let Err(error) = axum::serve(
-                listener,
-                app.layer(Extension(ConnectInfo(local_addr))),
-            ).await {
-                tracing::error!(%error, "桌面系统服务监听失败");
+    if let Some(operator) = desktop_operator {
+        let app = app.layer(Extension(ConnectInfo(local_addr)));
+        return match operator {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            DesktopOperator::Unix(uid) => Ok(serve_desktop(
+                unix_desktop::DesktopListener::bind(uid, addr)?,
+                app,
+                surface_lease,
+            )),
+            #[cfg(windows)]
+            DesktopOperator::Windows(sid) => Ok(serve_desktop(
+                windows_desktop::DesktopListener::bind(sid, addr)?,
+                app,
+                surface_lease,
+            )),
+            #[allow(unreachable_patterns)]
+            _ => {
+                drop((app, surface_lease));
+                anyhow::bail!("当前平台不支持配置的桌面服务用户")
             }
-        }));
+        };
     }
 
     let displayed_url = public_claim

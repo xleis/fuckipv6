@@ -4,164 +4,11 @@
 //! process only owns the native window and renders the same WebUI bundle the
 //! browser uses, with an OS-owned local session instead of a sign-in page.
 
-#[cfg(target_os = "linux")]
-mod linux_backend;
-
-#[cfg(not(target_os = "linux"))]
-use std::io::{Read, Write};
-#[cfg(not(target_os = "linux"))]
-use std::net::{IpAddr, SocketAddr, TcpStream};
-#[cfg(not(target_os = "linux"))]
-use std::path::PathBuf;
-#[cfg(not(target_os = "linux"))]
-use std::process::{Child, Command, Stdio};
-#[cfg(not(target_os = "linux"))]
-use std::sync::Mutex;
-#[cfg(not(target_os = "linux"))]
-use std::thread;
-#[cfg(not(target_os = "linux"))]
-use std::time::Duration;
+mod desktop_backend;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:8080/";
-#[cfg(not(target_os = "linux"))]
-const BACKEND_READY_TIMEOUT: Duration = Duration::from_secs(15);
-#[cfg(not(target_os = "linux"))]
-const BACKEND_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
-#[cfg(not(target_os = "linux"))]
-struct ShellBackend(Mutex<Option<Child>>);
-
-#[cfg(not(target_os = "linux"))]
-impl Drop for ShellBackend {
-    fn drop(&mut self) {
-        let Ok(mut backend) = self.0.lock() else {
-            return;
-        };
-        let Some(mut child) = backend.take() else {
-            return;
-        };
-        if child.try_wait().ok().flatten().is_none() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn backend_binary() -> Result<PathBuf, &'static str> {
-    let executable_name = if cfg!(windows) {
-        "fuckipv6.exe"
-    } else {
-        "fuckipv6"
-    };
-
-    if let Some(path) = std::env::var_os("FUCKIPV6_NODE_BINARY") {
-        let path = PathBuf::from(path);
-        return path
-            .is_file()
-            .then_some(path)
-            .ok_or("client service unavailable");
-    }
-
-    let mut candidates = Vec::new();
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            candidates.push(directory.join(executable_name));
-        }
-    }
-    let profile = if cfg!(debug_assertions) {
-        "debug"
-    } else {
-        "release"
-    };
-    if let Some(target_directory) = std::env::var_os("CARGO_TARGET_DIR") {
-        candidates.push(
-            PathBuf::from(target_directory)
-                .join(profile)
-                .join(executable_name),
-        );
-    }
-    let manifest_directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    candidates.push(
-        manifest_directory
-            .join("../target")
-            .join(profile)
-            .join(executable_name),
-    );
-    candidates.push(
-        manifest_directory
-            .join("target")
-            .join(profile)
-            .join(executable_name),
-    );
-
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or("client service unavailable")
-}
-
-#[cfg(not(target_os = "linux"))]
-fn webui_is_ready(host: &str, port: u16) -> bool {
-    let address = format!("{host}:{port}");
-    let Ok(ip) = host.parse::<IpAddr>() else {
-        return false;
-    };
-    let socket_address = SocketAddr::new(ip, port);
-    let Ok(mut stream) = TcpStream::connect_timeout(&socket_address, Duration::from_millis(200))
-    else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let request = format!(
-        "GET /api/v1/auth/session HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
-    );
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
-    let mut response = String::new();
-    if stream.read_to_string(&mut response).is_err() {
-        return false;
-    }
-    response
-        .lines()
-        .next()
-        .is_some_and(|status| status.starts_with("HTTP/1.") && status.contains(" 200 "))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn start_backend(host: &str, port: u16) -> Result<Option<Child>, &'static str> {
-    if webui_is_ready(host, port) {
-        return Ok(None);
-    }
-
-    let binary = backend_binary()?;
-    let mut child = Command::new(binary)
-        .args(["--webview-shell", "--webui-port", &port.to_string()])
-        .env("FUCKIPV6_WEBUI_BIND", "127.0.0.1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "client service unavailable")?;
-
-    let deadline = std::time::Instant::now() + BACKEND_READY_TIMEOUT;
-    while std::time::Instant::now() < deadline {
-        if webui_is_ready(host, port) {
-            return Ok(Some(child));
-        }
-        if child.try_wait().ok().flatten().is_some() {
-            return Err("client service unavailable");
-        }
-        thread::sleep(BACKEND_POLL_INTERVAL);
-    }
-
-    let _ = child.kill();
-    let _ = child.wait();
-    Err("client service unavailable")
-}
 
 fn run() -> Result<(), &'static str> {
     let url = std::env::var("FUCKIPV6_WEBUI_URL").unwrap_or_else(|_| DEFAULT_WEBUI_URL.to_string());
@@ -175,13 +22,8 @@ fn run() -> Result<(), &'static str> {
     let port = parsed
         .port_or_known_default()
         .ok_or("client service unavailable")?;
-    #[cfg(target_os = "linux")]
-    let parsed = tauri::async_runtime::block_on(linux_backend::start(port))?;
-    let builder = tauri::Builder::default();
-    #[cfg(not(target_os = "linux"))]
-    let builder = builder.manage(ShellBackend(Mutex::new(start_backend(&host, port)?)));
-
-    builder
+    let parsed = tauri::async_runtime::block_on(desktop_backend::start(port))?;
+    tauri::Builder::default()
         .setup(move |app| {
             let origin = parsed.origin();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
@@ -212,6 +54,33 @@ fn main() {
                 .build();
             dialog.run();
         }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+            let message: Vec<u16> = error.encode_utf16().chain([0]).collect();
+            let title: Vec<u16> = "fuckipv6".encode_utf16().chain([0]).collect();
+            // SAFETY: both UTF-16 strings remain valid for the dialog call.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    message.as_ptr(),
+                    title.as_ptr(),
+                    MB_ICONERROR,
+                )
+            };
+        }
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                r#"display alert "fuckipv6" message (item 1 of argv) as critical"#,
+                "-e",
+                "end run",
+                error,
+            ])
+            .status();
         std::process::exit(1);
     }
 }

@@ -57,15 +57,14 @@ object TunnelActions {
 object TunnelTransitions {
     fun next(current: TunnelState, requested: TunnelState): TunnelState? = when {
         requested == current -> null
-        requested is TunnelState.Preparing && current == TunnelState.Stopped -> requested
+        requested is TunnelState.Preparing && (current is TunnelState.Stopped || current is TunnelState.Failed) -> requested
         requested is TunnelState.Running && current == TunnelState.Preparing -> requested
         requested is TunnelState.Stopping &&
             (current == TunnelState.Preparing || current == TunnelState.Running) -> requested
         requested is TunnelState.Stopped &&
             (current is TunnelState.Stopping || current is TunnelState.Preparing ||
                 current is TunnelState.Running || current is TunnelState.Failed) -> requested
-        requested is TunnelState.Failed &&
-            (current is TunnelState.Preparing || current is TunnelState.Running) -> requested
+        requested is TunnelState.Failed -> requested
         else -> null
     }
 }
@@ -84,6 +83,7 @@ object TunnelStateStore {
     var state: TunnelState = TunnelState.Stopped
         private set
 
+    @Synchronized
     fun apply(requested: TunnelState): TunnelState {
         val next = TunnelTransitions.next(state, requested) ?: state
         state = next
@@ -91,6 +91,7 @@ object TunnelStateStore {
         return next
     }
 
+    @Synchronized
     fun reset() {
         state = TunnelState.Stopped
         flow.value = TunnelState.Stopped

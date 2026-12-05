@@ -97,6 +97,7 @@ rustix = { version = "1.1", features = ["fs"] }
 # Windows TUN support
 [target.'cfg(windows)'.dependencies]
 wintun = "0.5"
+libloading = "0.8"
 widestring = "1"
 windows-sys = { version = "0.59", features = [
     "Wdk_Foundation",
@@ -106,12 +107,16 @@ windows-sys = { version = "0.59", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_Com",
     "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_Services",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
     "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_UI_Shell",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",

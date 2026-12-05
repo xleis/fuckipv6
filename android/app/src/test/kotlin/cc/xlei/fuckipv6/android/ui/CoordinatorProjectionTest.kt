@@ -130,6 +130,8 @@ private fun coordinatorSnapshot(status: CoordinatorCandidateStatus?): NodeSnapsh
     val network = NodeNetworkSnapshot(
         null,
         null,
+        null, // devices
+        null, // last_disconnected_at_unix_ms
         "home",
         null,
         0L,
@@ -144,6 +146,7 @@ private fun coordinatorSnapshot(status: CoordinatorCandidateStatus?): NodeSnapsh
         "home",
         null,
         null,
+        null, // relay_authorization
         null,
         null,
         NodeEmbeddedServiceStatus.STOPPED,
@@ -180,5 +183,6 @@ private fun coordinatorSnapshot(status: CoordinatorCandidateStatus?): NodeSnapsh
         null,
         null,
         null,
+        null, // ui_mode
     )
 }

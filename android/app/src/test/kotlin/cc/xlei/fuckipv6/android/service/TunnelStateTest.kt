@@ -51,6 +51,14 @@ class TunnelStateTest {
     }
 
     @Test
+    fun permissionDenialCanBeReportedAndRetried() {
+        val denied = TunnelState.Failed("state.permission_denied.detail")
+        assertEquals(denied, TunnelTransitions.next(TunnelState.Stopped, denied))
+        assertEquals(denied, TunnelTransitions.next(TunnelState.Stopping, denied))
+        assertEquals(TunnelState.Preparing, TunnelTransitions.next(denied, TunnelState.Preparing))
+    }
+
+    @Test
     fun configValidationRejectsWhatTunCannotTake() {
         val good = TunnelConfig("家庭网络", "10.7.0.2/32", "fd00::2/128", 1400, listOf("1.1.1.1"))
         assertNull(good.validationError())

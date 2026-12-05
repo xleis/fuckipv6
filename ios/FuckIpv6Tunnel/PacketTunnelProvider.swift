@@ -20,21 +20,27 @@ private final class ApplyResult: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var failure: Error?
+    private var completed = false
+    private var timedOut = false
 
-    func complete(_ error: Error?) {
-        lock.lock()
-        failure = error
-        lock.unlock()
+    @discardableResult
+    func complete(_ error: Error?) -> Bool {
+        let late = lock.withLock {
+            failure = error
+            completed = true
+            return timedOut
+        }
         semaphore.signal()
+        return late
     }
 
-    func wait(seconds: TimeInterval) -> Error? {
-        if semaphore.wait(timeout: .now() + seconds) == .timedOut {
-            return Fv6Failure(status: .timeout, message: "applying tunnel network settings timed out")
+    func wait(seconds: TimeInterval) -> (error: Error?, timedOut: Bool) {
+        _ = semaphore.wait(timeout: .now() + seconds)
+        return lock.withLock {
+            if completed { return (failure, false) }
+            timedOut = true
+            return (Fv6Failure(status: .timeout, message: "applying tunnel network settings timed out"), true)
         }
-        lock.lock()
-        defer { lock.unlock() }
-        return failure
     }
 }
 
@@ -46,16 +52,17 @@ private final class ApplyResult: @unchecked Sendable {
 /// system network settings. Teardown always stops the pump before releasing the
 /// endpoint so no callback can outlive the handle it references.
 final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unchecked Sendable {
+    private let lifecycle = DispatchQueue(label: "fuckipv6.tunnel.lifecycle")
+    private let networkSettingsLock = NSLock()
     private let state = NSLock()
     private var node: Fv6Node?
     private var endpoint: PacketEndpoint?
     private var pump: PacketPump?
     private var appliedSettings: TunnelSettings?
-    /// Bumped for every open-network request so a late callback from an older
-    /// Bumped for every open-network request and every teardown so a late
-    /// callback from an older session can never overwrite a newer one, and so a
-    /// connection opened while the node is shutting down is rejected.
-    private var session: UInt64 = 0
+    private var acceptingNetwork = false
+    // Protected by networkSettingsLock. A late system callback must clear its
+    // settings before another packet endpoint can be accepted.
+    private var settingsUncertain = false
     /// Handles whose drain timed out. They stay owned by the provider so a later
     /// teardown retries the drain instead of leaking the pump or freeing an
     /// endpoint that a live thread still reads.
@@ -69,7 +76,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         Diagnostics.record("startTunnel called")
         let box = CompletionBox(completionHandler)
-        Thread.detachNewThread { [self] in
+        lifecycle.async { [self] in
+            if networkSettingsLock.withLock({ settingsUncertain }) {
+                box.call(Fv6Failure(status: .state, message: "the previous tunnel network settings are still being cleared"))
+                return
+            }
+            if state.withLock({ node != nil }) {
+                box.call(Fv6Failure(status: .state, message: "a node tunnel is already running"))
+                return
+            }
+            guard retryPendingCleanup(TeardownReport(), timeout: 2).isClean else {
+                box.call(Fv6Failure(status: .state, message: "the previous tunnel is still stopping"))
+                return
+            }
             do {
                 try startNode()
                 box.call(nil)
@@ -79,7 +98,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
                 if !report.isClean {
                     Diagnostics.record("teardown after failed start: \(report.summary)")
                 }
-            
                 box.call(error)
             }
         }
@@ -87,7 +105,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         let box = CompletionBox(completionHandler)
-        Thread.detachNewThread { [self] in
+        lifecycle.async { [self] in
             publish(.stopping, message: "stop reason \(reason.rawValue)")
             var report = teardownNode()
             if !report.isClean {
@@ -165,13 +183,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
         )
         state.lock()
         self.node = node
+        acceptingNetwork = true
         state.unlock()
 
-        do {
-            try node.start()
-        } catch {
-            teardownNode()
-            throw error
+        try node.start()
+        guard state.withLock({ pump != nil && appliedSettings != nil }) else {
+            throw Fv6Failure(status: .state, message: "the node started without a packet tunnel")
         }
 
         var snapshotJSON: String?
@@ -185,9 +202,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
     /// stopped when every resource we own has been released. Network settings
     /// are excluded on purpose: when iOS stops the provider it tears the
     /// packet tunnel down itself, so `setTunnelNetworkSettings(nil)` reports an
-    /// error even though the settings are already gone. A failed start never
-    /// applies settings, so `settingsCleared` can only be false in a stop, where
-    /// it is informational rather than a leak.
+    /// error even though the settings are already gone. Failed settings
+    /// operations are tracked separately from the pump and endpoint.
     struct TeardownReport {
         var pumpDrained = true
         var nodeStopped = true
@@ -233,7 +249,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
             Diagnostics.record("endpoint release deferred to \(users) in-flight call(s) (\(reason))")
             return (false, users)
         case .alreadyClosed:
-            return (true, 0)
+            let users = endpoint.inFlightUsers
+            return (users == 0, users)
         }
     }
 
@@ -248,15 +265,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
         guard pump != nil || endpoint != nil else { return merged }
 
         let drained = stopPump(pump, timeout: timeout, reason: "retry")
-        merged.pumpDrained = report.pumpDrained || drained
-        if drained {
-            let release = releaseEndpoint(endpoint, reason: "retry")
-            merged.endpointFreed = merged.endpointFreed || release.freed
-            merged.pendingUsers = release.users
-            state.lock()
-            self.pendingPump = nil
-            self.pendingEndpoint = nil
-            state.unlock()
+        merged.pumpDrained = drained
+        let release = releaseEndpoint(endpoint, reason: "retry")
+        merged.endpointFreed = release.freed
+        merged.pendingUsers = release.users
+        state.withLock {
+            if drained { self.pendingPump = nil }
+            if release.freed { self.pendingEndpoint = nil }
         }
         return merged
     }
@@ -268,6 +283,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
     @discardableResult
     private func teardownNode() -> TeardownReport {
         Diagnostics.record("teardownNode")
+        networkSettingsLock.lock()
         state.lock()
         let node = self.node
         let endpoint = self.endpoint
@@ -277,10 +293,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
         self.endpoint = nil
         self.pump = nil
         self.appliedSettings = nil
-        // A callback still in flight now belongs to a dead session and must not
-        // install an endpoint after the node is gone.
-        session &+= 1
+        acceptingNetwork = false
         state.unlock()
+        // node.stop may call closeNetwork. Never hold the lock across FFI.
+        networkSettingsLock.unlock()
 
         var report = TeardownReport()
         report.pumpDrained = stopPump(pump, timeout: 5, reason: "teardown")
@@ -304,18 +320,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
         report.endpointFreed = release.freed
         report.pendingUsers = release.users
 
-        if !report.pumpDrained {
-            state.lock()
-            self.pendingPump = pump
-            if !report.endpointFreed {
-                self.pendingEndpoint = endpoint
-            }
-            state.unlock()
+        state.withLock {
+            if !report.pumpDrained { self.pendingPump = pump }
+            if !report.endpointFreed { self.pendingEndpoint = endpoint }
         }
 
-        if settings != nil {
-            report.settingsCleared = clearNetworkSettings()
+        if settings != nil || networkSettingsLock.withLock({ settingsUncertain }) {
+            report.settingsCleared = networkSettingsLock.withLock { clearNetworkSettings() }
         }
+        report = retryPendingCleanup(report, timeout: 0)
         captureIdentity()
         if !report.isClean {
             Diagnostics.record("teardown pending: \(report.summary)")
@@ -340,76 +353,74 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
     @discardableResult
     private func clearNetworkSettings() -> Bool {
         let result = ApplyResult()
-        setTunnelNetworkSettings(nil) { error in
-            result.complete(error)
+        setTunnelNetworkSettings(nil) { [weak self] error in
+            if result.complete(error), let self {
+                self.lifecycle.async { [self] in
+                    networkSettingsLock.withLock {
+                        settingsUncertain = error != nil
+                    }
+                }
+            }
         }
-        if let error = result.wait(seconds: 10) {
+        let outcome = result.wait(seconds: 10)
+        if let error = outcome.error {
+            settingsUncertain = true
             Diagnostics.record("network settings were not cleared: \(error.localizedDescription)")
             return false
         }
+        settingsUncertain = false
         return true
     }
 
     // MARK: - PacketTunnelHost
 
     func openNetwork(settingsJSON: Data, endpoint pointer: OpaquePointer) -> Int32 {
+        networkSettingsLock.lock()
+        defer { networkSettingsLock.unlock() }
+        let canOpen = state.withLock { acceptingNetwork }
+        guard canOpen, !settingsUncertain,
+              retryPendingCleanup(TeardownReport(), timeout: 0).isClean else {
+            return Fv6Status.state.rawValue
+        }
         do {
             let settings = try JSONDecoder().decode(TunnelSettings.self, from: settingsJSON)
             Diagnostics.record("openNetwork: network=\(settings.network) mtu=\(settings.mtu) transport=\(settings.transport) routes=\(settings.routes.count)")
             let networkSettings = try settings.makeNetworkSettings()
 
-            state.lock()
-            session &+= 1
-            let request = session
-            state.unlock()
-
             let result = ApplyResult()
-            setTunnelNetworkSettings(networkSettings) { error in
-                result.complete(error)
+            setTunnelNetworkSettings(networkSettings) { [weak self] error in
+                if result.complete(error), let self {
+                    self.lifecycle.async { [self] in
+                        networkSettingsLock.withLock {
+                            settingsUncertain = !clearNetworkSettings()
+                        }
+                    }
+                }
             }
-            if let error = result.wait(seconds: 20) {
+            let applied = result.wait(seconds: 20)
+            if let error = applied.error {
+                if applied.timedOut {
+                    settingsUncertain = true
+                } else {
+                    clearNetworkSettings()
+                }
                 Diagnostics.record("applying tunnel settings failed: \(error.localizedDescription)")
-                NSLog("fuckipv6: applying tunnel settings failed: \(error.localizedDescription)")
                 return (error as? Fv6Failure)?.code ?? Fv6Status.io.rawValue
             }
 
-            let endpoint = try PacketEndpoint(pointer: pointer)
+            let endpoint: PacketEndpoint
+            do {
+                endpoint = try PacketEndpoint(pointer: pointer)
+            } catch {
+                clearNetworkSettings()
+                throw error
+            }
             let pump = PacketPump(flow: TunnelPacketFlow(flow: packetFlow), channel: endpoint)
 
-            state.lock()
-            let isCurrent = session == request
-            var previous: PacketEndpoint?
-            var previousPump: PacketPump?
-            if isCurrent {
-                previous = self.endpoint
-                previousPump = self.pump
+            state.withLock {
                 self.endpoint = endpoint
                 self.pump = pump
                 self.appliedSettings = settings
-            }
-            state.unlock()
-
-            guard isCurrent else {
-                // A newer session already owns the tunnel: this endpoint is
-                // stale, so drop it instead of leaking the handle. The guard
-                // defers the free if anything already entered it.
-                _ = releaseEndpoint(endpoint, reason: "stale open")
-                return Fv6Status.state.rawValue
-            }
-
-            let drained = stopPump(previousPump, timeout: 5, reason: "device replacement")
-            let released = releaseEndpoint(previous, reason: "device replacement")
-            if !drained || !released.freed {
-                // Keep ownership of anything that is still unwinding so a later
-                // teardown can retry the drain.
-                state.lock()
-                if !drained {
-                    self.pendingPump = previousPump
-                }
-                if !released.freed {
-                    self.pendingEndpoint = previous
-                }
-                state.unlock()
             }
             pump.start()
             Diagnostics.record("packet pump started")
@@ -425,6 +436,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
 
     func closeNetwork() -> Int32 {
         Diagnostics.record("closeNetwork")
+        networkSettingsLock.lock()
+        defer { networkSettingsLock.unlock() }
         state.lock()
         let endpoint = self.endpoint
         let pump = self.pump
@@ -432,9 +445,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
         self.endpoint = nil
         self.pump = nil
         self.appliedSettings = nil
-        // Invalidate an openNetwork that is still applying its settings: its
-        // endpoint belongs to a tunnel this close already tore down.
-        session &+= 1
         state.unlock()
 
         let drained = stopPump(pump, timeout: 5, reason: "closeNetwork")

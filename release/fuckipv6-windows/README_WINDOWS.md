@@ -1,288 +1,71 @@
-# fuckipv6 - Windows 使用指南
+# Windows 桌面客户端安装与权限说明
 
-## 系统要求
+## 工作方式
 
-- Windows 10/11 (64位)
-- Rust 工具链（1.70+）
-- 管理员权限
+桌面窗口以当前登录的普通用户运行，不要用管理员身份启动桌面客户端。需要管理员权限的网络操作由 Windows Service Control Manager (SCM) 管理的 `fuckipv6` 系统服务执行；服务以 LocalSystem 身份创建 Wintun、配置接口地址，并仅通过 ACL 限定到安装时指定的 Windows 用户 SID 的本地命名管道接受桌面控制。
 
-## 安装步骤
+管理员权限只用于首次安装、升级或卸载服务（会触发 UAC）。运行和连接网络不需要每次提权。Wintun DLL 已内嵌在节点程序中，服务将校验后的 DLL 写入仅管理员/SYSTEM 可访问的 ProgramData 缓存，不要下载或复制第三方 `wintun.dll`。
 
-### 方法 1: 自动安装（推荐）
+## 从源码构建
 
-1. **以管理员身份运行 PowerShell**
-   - 右键点击 PowerShell 图标
-   - 选择"以管理员身份运行"
+在普通 PowerShell 中运行；构建本身不需要管理员权限：
 
-2. **运行安装脚本**
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\setup_windows.ps1
+```
+
+脚本构建节点和桌面 shell。也可以分开运行：
+
+```powershell
+cargo build --release
+cargo build --manifest-path src-tauri/Cargo.toml --release
+```
+
+桌面 shell 使用 `crates/client/src/webui/dist` 中的前端资源。修改 WebUI 后，先执行 `npm ci --prefix webui` 和 `npm run build --prefix webui`。需安装 Rust、Node.js 和 Windows WebView2 Runtime。
+
+## 安装并启动
+
+1. 解压发布包；在普通用户 PowerShell 中运行安装脚本。它先记录当前桌面用户 SID，再请求 UAC 安装系统服务：
+
    ```powershell
-   cd path\to\fuckipv6
-   .\setup_windows.ps1
+   .\install_windows.ps1
    ```
 
-   或者双击运行 `setup_windows.bat`（会自动请求管理员权限）
+   若从源码构建，先运行 `setup_windows.ps1`；随后仍可从普通用户 PowerShell 执行同一个 `install_windows.ps1`，脚本会自动使用 `target\release\fuckipv6.exe` 并保留桌面账号 SID。
+2. 安装完毕后关闭管理员终端，从普通用户会话运行同目录的 `fuckipv6-desktop.exe`。源码构建版位于 `src-tauri\target\release\fuckipv6-desktop.exe`。
 
-3. **等待编译完成**
-
-   脚本会自动：
-   - 下载 WinTun 驱动 (wintun.dll)
-   - 编译项目
-   - 复制必要的文件到 `target\release\`
-
-### 方法 2: 手动安装
-
-1. **安装 Rust**
-   ```
-   https://rustup.rs/
-   ```
-
-2. **下载 WinTun**
-   - 访问: https://www.wintun.net/
-   - 下载最新版本 (例如 wintun-0.14.1.zip)
-   - 解压并复制 `wintun\bin\amd64\wintun.dll` 到项目根目录
-
-3. **编译项目**
-   ```powershell
-   cargo build --release
-   ```
-
-4. **复制 wintun.dll**
-   ```powershell
-   copy wintun.dll target\release\
-   ```
-
-## 使用方法
-
-### 1. 生成配置文件
+服务默认在系统启动时启动，节点网络的创建、连接和停止由桌面界面控制。关闭桌面窗口不会自动停止已启动的网络。查询服务：
 
 ```powershell
-cd target\release
-.\fuckipv6.exe init-config
+# 发布 ZIP 解压目录
+.\fuckipv6.exe service status
+# 源码仓库
+.\target\release\fuckipv6.exe service status
 ```
 
-这会在 `%USERPROFILE%\.config\fuckipv6\` 创建默认配置文件。
+## 升级、停止和卸载
 
-### 2. 编辑配置文件
-
-打开 `%USERPROFILE%\.config\fuckipv6\default.toml`，修改协调服务器地址：
-
-```toml
-[network]
-coordinator_url = "ws://your-server-ip:6666"
-```
-
-### 3. 启动协调服务器（在服务器上）
+在提升的 PowerShell 中执行升级或系统服务操作（会触发 UAC）；升级从当前新版本二进制替换已安装程序并保留配置：
 
 ```powershell
-.\fuckipv6-coordinator.exe
+# release ZIP 中的节点程序
+.\fuckipv6.exe service upgrade
+.\fuckipv6.exe service restart
+.\fuckipv6.exe service stop
+.\fuckipv6.exe service start
+.\fuckipv6.exe service uninstall
 ```
 
-### 4. 启动客户端（需要管理员权限）
+卸载会保留 `%ProgramData%\fuckipv6` 中的服务配置、身份和状态数据。确认不再需要后，才手动删除该目录。不要在任务管理器中强制结束服务以清理 Wintun；优先使用桌面端断开或 `service stop`，以便恢复地址和网络资源。
 
-```powershell
-# 以管理员身份运行 PowerShell
-cd target\release
-.\fuckipv6.exe start
-```
+## 故障排查
 
-### 5. 查看状态
+- **桌面提示系统服务不可用：** 在管理员 PowerShell 执行 `fuckipv6.exe service status`；确认安装服务时指定的是当前桌面账号 SID，且服务正在运行。
+- **Wintun 或地址创建失败：** 确认服务以 LocalSystem 正常运行，再从事件查看器检查 `fuckipv6` 服务错误。不要以管理员身份运行 GUI 来绕过服务故障。
+- **协调服务不可达：** 检查网络配置及防火墙策略；只按实际部署需要放行协调服务端口和 P2P 流量，不要无条件开放整机入站规则。
+- **服务更新后启动失败：** 重新运行 `service status`，检查 Windows 服务事件日志。服务升级失败时安装程序会尽力恢复旧程序；在验证服务恢复前不要删除 ProgramData 数据。
 
-```powershell
-# 查看版本
-.\fuckipv6.exe version
+## 当前平台范围
 
-# 查看连接的节点（Phase 2）
-.\fuckipv6.exe peers
-
-# 查看网络统计
-.\fuckipv6.exe stats
-
-# Ping 其他节点（Phase 2）
-.\fuckipv6.exe ping <peer-ip>
-```
-
-## 常见问题
-
-### 1. "需要管理员权限才能创建 TUN 设备"
-
-**解决方法：**
-- 右键点击 PowerShell 或 CMD
-- 选择"以管理员身份运行"
-- 重新执行命令
-
-### 2. "无法加载 wintun.dll"
-
-**原因：** wintun.dll 不在程序目录或系统路径中
-
-**解决方法：**
-```powershell
-# 确保 wintun.dll 和 fuckipv6.exe 在同一目录
-dir wintun.dll
-dir fuckipv6.exe
-
-# 如果缺少，重新运行安装脚本
-.\setup_windows.ps1 -SkipWinTun:$false
-```
-
-### 3. "无法连接到协调服务器"
-
-**检查项：**
-- 确认协调服务器正在运行
-- 检查防火墙设置（允许 TCP 6666 端口）
-- 验证配置文件中的服务器地址
-
-```powershell
-# 测试连接
-Test-NetConnection -ComputerName your-server-ip -Port 6666
-```
-
-### 4. 防火墙配置
-
-```powershell
-# 允许 UDP 流量（P2P 通信）
-New-NetFirewallRule -DisplayName "fuckipv6 P2P" -Direction Inbound -Protocol UDP -Action Allow
-
-# 允许 TCP 流量（信令服务器）
-New-NetFirewallRule -DisplayName "fuckipv6 Signaling" -Direction Inbound -Protocol TCP -LocalPort 6666 -Action Allow
-```
-
-### 5. 清理残留的网络适配器
-
-如果程序异常退出，可能会残留 TUN 适配器：
-
-```powershell
-# 查看网络适配器
-Get-NetAdapter | Where-Object {$_.Name -like "*fuckipv6*"}
-
-# 删除适配器（需要管理员权限）
-Remove-NetAdapter -Name "fuckipv6" -Confirm:$false
-```
-
-或者使用图形界面：
-1. 打开 `ncpa.cpl`（网络连接）
-2. 找到 "fuckipv6" 适配器
-3. 右键 -> 删除
-
-## 网络配置验证
-
-### 检查 IPv6 地址
-
-```powershell
-# 查看所有 IPv6 地址
-ipconfig | findstr "IPv6"
-
-# 应该能看到类似这样的输出：
-#   IPv6 地址 . . . . . . . . . . . . : fd00::1001
-```
-
-### 测试连接
-
-```powershell
-# Ping 自己的虚拟 IP
-ping -6 fd00::1001
-
-# Ping 其他节点（假设对方是 fd00::1002）
-ping -6 fd00::1002
-```
-
-### 查看路由表
-
-```powershell
-# 显示 IPv6 路由
-netsh interface ipv6 show route
-
-# 应该能看到 fd00::/64 的路由
-```
-
-## 卸载
-
-1. **停止客户端**
-   - 按 `Ctrl+C` 停止运行中的客户端
-
-2. **删除网络适配器**
-   ```powershell
-   Remove-NetAdapter -Name "fuckipv6" -Confirm:$false
-   ```
-
-3. **删除配置文件**
-   ```powershell
-   Remove-Item -Recurse -Force "$env:USERPROFILE\.config\fuckipv6"
-   ```
-
-4. **删除程序文件**
-   ```powershell
-   cd ..
-   Remove-Item -Recurse -Force fuckipv6
-   ```
-
-## 开发调试
-
-### 启用详细日志
-
-设置环境变量启用 debug 日志：
-
-```powershell
-$env:RUST_LOG="debug"
-.\fuckipv6.exe start
-```
-
-### 查看网络流量
-
-使用 Wireshark 捕获 TUN 设备流量：
-1. 打开 Wireshark
-2. 选择 "fuckipv6" 适配器
-3. 使用过滤器: `ipv6`
-
-## 性能优化
-
-### 调整 MTU
-
-编辑配置文件 `default.toml`：
-
-```toml
-[tun]
-mtu = 1280  # IPv6 最小 MTU，可以尝试 1500
-```
-
-### 调整心跳间隔
-
-```toml
-[p2p]
-heartbeat_interval = 30  # 秒，减少可以更快检测断线
-```
-
-## 已知限制
-
-1. **仅支持 IPv6**
-   - 当前版本只支持 IPv6 虚拟网络
-   - IPv4 支持计划在 Phase 2
-
-2. **NAT 穿透**
-   - Phase 1 仅支持直连（局域网或公网IP）
-   - NAT 打洞功能在 Phase 2
-
-3. **加密传输**
-   - Phase 1 使用明文 UDP
-   - QUIC 加密在 Phase 2
-
-## 技术支持
-
-- **项目主页**: https://github.com/yourusername/fuckipv6
-- **提交 Issue**: https://github.com/yourusername/fuckipv6/issues
-- **查看日志**: 程序会在控制台输出详细日志
-
-## 更新日志
-
-### v0.1.0 (Phase 1 MVP)
-- ✅ Windows TUN 支持（WinTun）
-- ✅ IPv6 地址分配
-- ✅ P2P UDP 连接
-- ✅ WebSocket 信令
-- ✅ 管理员权限检查
-- ✅ 优雅退出处理
-
-### 即将推出 (Phase 2)
-- NAT 穿透
-- QUIC 加密
-- 中继服务
-- Web 管理界面
+Windows 的系统服务、桌面 IPC、Wintun 双栈地址和接口 MTU 适配已接入。完整 Windows 实机上的 UAC 安装/升级、重启恢复、断开回收及普通用户桌面验收仍需在 Windows 10/11 上完成。Linux 的策略路由/DoH DNS 实现目前不等于 Windows 的全局代理实现；节点会拒绝 Windows 上非 MeshOnly 和 Exit Node 配置，直到该平台路由与 DNS 适配完成。

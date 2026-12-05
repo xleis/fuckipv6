@@ -89,8 +89,10 @@ object EmbeddedNodeHost {
     fun ensureStarted(
         storageRoot: String,
         callback: NativeNodeBridge.HostVpnCallback,
+        mayStart: () -> Boolean,
     ): Result<EmbeddedNodeEndpoint> {
         synchronized(lock) {
+            if (!mayStart()) return Result.failure(IllegalStateException("VPN service is stopping"))
             endpointFlow.value?.let { existing ->
                 if (nativeHandle != 0L) return Result.success(existing)
             }
@@ -112,18 +114,19 @@ object EmbeddedNodeHost {
         }
     }
 
-    fun notifyNetworkPathChanged(): Boolean {
+    // These calls borrow the JNI handle; stopRuntime consumes it. Host VPN
+    // callbacks must use cached state so they can run while we hold this lock.
+    fun notifyNetworkPathChanged(): Boolean = synchronized(lock) {
         val handle = nativeHandle
-        if (handle == 0L) return false
-        return NativeNodeBridge.notifyNetworkPathChanged(handle)
+        handle != 0L && NativeNodeBridge.notifyNetworkPathChanged(handle)
     }
 
-    fun refreshTelemetry(): NativeNodeBridge.NativeTelemetry? {
+    fun refreshTelemetry(): NativeNodeBridge.NativeTelemetry? = synchronized(lock) {
         val handle = nativeHandle
         if (handle == 0L) return null
         val snapshot = NativeNodeBridge.getTelemetry(handle)
         telemetryFlow.value = snapshot
-        return snapshot
+        snapshot
     }
 
     fun stopAll(): Result<Unit> {

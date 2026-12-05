@@ -218,6 +218,8 @@ private fun relaySnapshot(
     val network = NodeNetworkSnapshot(
         null,
         null,
+        null, // devices
+        null, // last_disconnected_at_unix_ms
         "home",
         null,
         0L,
@@ -232,6 +234,7 @@ private fun relaySnapshot(
         "home",
         null,
         null,
+        null, // relay_authorization
         governance,
         health,
         NodeEmbeddedServiceStatus.RUNNING,
@@ -271,5 +274,6 @@ private fun relaySnapshot(
         null,
         null,
         null,
+        null, // ui_mode
     )
 }

@@ -1687,6 +1687,13 @@ pub(crate) async fn prepare_client_runtime_ext(
         packet_device,
         embedded,
     } = extensions;
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    anyhow::ensure!(
+        config.routing.mode == fuckipv6_common::RoutingMode::MeshOnly
+            && !config.exit_node.enabled
+            && !local_exit_enabled,
+        "Windows/macOS 目前只支持 MeshOnly；全局路由、DNS 和 Exit Node 适配尚未接入"
+    );
     // Linux's full runtime also owns host routes/firewall state. P1 exposes
     // packet I/O there but does not treat an external device name as a host link.
     #[cfg(target_os = "linux")]
@@ -5411,6 +5418,12 @@ async fn apply_runtime_routing(
     is_exit_node: bool,
 ) -> std::result::Result<ipc::RoutingUpdateResult, String> {
     let parsed_mode = parse_runtime_routing_mode(mode).map_err(|error| format!("{error:#}"))?;
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    if parsed_mode != fuckipv6_common::RoutingMode::MeshOnly || is_exit_node {
+        return Err(
+            "Windows/macOS 目前只支持 MeshOnly；全局路由、DNS 和 Exit Node 适配尚未接入".to_owned(),
+        );
+    }
     #[cfg(target_os = "linux")]
     let previous_mode = runtime.route_engine.routing_mode();
 

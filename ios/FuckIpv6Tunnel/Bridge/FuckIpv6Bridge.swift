@@ -326,8 +326,9 @@ final class PacketEndpoint: @unchecked Sendable {
         var mtu: UInt16 = 0
         let status = fv6_endpoint_mtu(pointer, &mtu)
         guard status == Fv6Status.ok.rawValue, mtu >= 1280 else {
-            fv6_endpoint_release(pointer)
-            throw Fv6Failure(code: status, message: "endpoint reported an invalid MTU")
+            // Rust retains ownership unless openNetwork returns success.
+            let code = status == Fv6Status.ok.rawValue ? Fv6Status.invalidArgument.rawValue : status
+            throw Fv6Failure(code: code, message: "endpoint reported an invalid MTU")
         }
         self.pointer = pointer
         self.mtu = Int(mtu)

@@ -1,20 +1,46 @@
 use anyhow::{Context, Result};
-use std::net::Ipv6Addr;
+use std::net::IpAddr;
 use std::sync::Arc;
 use wintun::Session;
 
+#[derive(Clone)]
 pub struct WindowsTun {
-    session: Arc<Session>,
-    name: String,
-    ip: Ipv6Addr,
+    link: Arc<WindowsTunLink>,
 }
 
-impl Clone for WindowsTun {
-    fn clone(&self) -> Self {
-        Self {
-            session: self.session.clone(),
-            name: self.name.clone(),
-            ip: self.ip,
+// Blocking reads own only the session. When the last TUN handle drops, it can
+// still signal shutdown and release a reader waiting with no traffic.
+struct WindowsTunLink {
+    session: Arc<Session>,
+    name: String,
+    addresses: std::sync::Mutex<Vec<IpAddr>>,
+}
+
+impl WindowsTunLink {
+    fn delete(&self) -> Result<()> {
+        let mut addresses = self
+            .addresses
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let shutdown = self.session.shutdown().context("无法停止 Wintun 接收");
+        let mut cleanup_error = None;
+        addresses.retain(|address| {
+            if let Err(error) = ip_helper::delete_address(&self.name, *address) {
+                tracing::warn!(%error, %address, "无法删除 Wintun 地址");
+                cleanup_error.get_or_insert(error);
+                true
+            } else {
+                false
+            }
+        });
+        shutdown.and(cleanup_error.map_or(Ok(()), Err))
+    }
+}
+
+impl Drop for WindowsTunLink {
+    fn drop(&mut self) {
+        if let Err(error) = self.delete() {
+            tracing::warn!(%error, name = %self.name, "Wintun 清理失败");
         }
     }
 }
@@ -23,74 +49,55 @@ impl WindowsTun {
     pub async fn create_dual_stack(
         name: &str,
         virtual_ips: &fuckipv6_common::VirtualIps,
-        _ipv4_prefix: u8,
+        ipv4_prefix: u8,
         ipv6_prefix: u8,
         mtu: u16,
     ) -> Result<Self> {
-        let ip = virtual_ips.primary_ipv6();
-        Self::create(name, ip, ipv6_prefix, mtu).await
-    }
-
-    pub async fn create(name: &str, ip: Ipv6Addr, _prefix_len: u8, mtu: u16) -> Result<Self> {
-        tracing::info!("正在创建 Windows TUN 设备: {}", name);
-
-        // 检查管理员权限
         if !is_elevated() {
-            anyhow::bail!("需要管理员权限才能创建 TUN 设备。请以管理员身份运行。");
+            anyhow::bail!("需要管理员权限才能创建 Wintun 设备。请安装并启动系统服务。");
         }
-
-        // 加载 WinTun 驱动（优先环境已有驱动，缺失时自动解压并加载内嵌驱动，实现独立自主无需外部 DLL）
-        let wintun = load_wintun().context("无法加载 WinTun 驱动")?;
-
-        tracing::info!("WinTun 驱动已就绪");
-
-        // 创建或打开适配器
+        let wintun = load_wintun().context("无法加载 Wintun 驱动")?;
+        // A crashed service may leave the adapter registered. Reuse that
+        // adapter instead of creating a second same-named interface.
         let adapter = match wintun::Adapter::open(&wintun, name) {
-            Ok(adapter) => {
-                tracing::info!("使用现有的 WinTun 适配器: {}", name);
-                adapter
-            }
-            Err(_) => {
-                tracing::info!("创建新的 WinTun 适配器: {}", name);
-                wintun::Adapter::create(&wintun, name, "fuckipv6", None)
-                    .context("无法创建 WinTun 适配器")?
-            }
+            Ok(adapter) => adapter,
+            Err(_) => wintun::Adapter::create(&wintun, name, "fuckipv6", None)
+                .context("无法创建 Wintun 适配器")?,
         };
+        ip_helper::set_mtu(name, mtu)?;
 
-        // 设置 MTU
-        adapter.set_mtu(mtu as usize).context("无法设置 MTU")?;
-        tracing::info!("WinTun 适配器 MTU 已设置为: {}", mtu);
-
-        // 创建会话
-        let session = Arc::new(
-            adapter
-                .start_session(wintun::MAX_RING_CAPACITY)
-                .context("无法启动 WinTun 会话")?,
-        );
-        tracing::info!("WinTun 会话已启动");
-
-        // 使用纯 Rust Windows IP Helper API 配置 IPv6 地址和路由，彻底消除外部 netsh.exe 依赖
-        ip_helper::configure_ipv6_address(name, ip, 64)?;
-        let prefix = "fd00::"
-            .parse::<Ipv6Addr>()
-            .unwrap_or(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 0));
-        ip_helper::configure_ipv6_route(name, prefix, 64)?;
-
-        tracing::info!("TUN 设备已完全配置并打开: {}", name);
-
-        Ok(Self {
-            session,
+        let requested = virtual_ips
+            .ipv4
+            .map(|ip| (IpAddr::V4(ip), ipv4_prefix))
+            .into_iter()
+            .chain(virtual_ips.ipv6.map(|ip| (IpAddr::V6(ip), ipv6_prefix)))
+            .collect::<Vec<_>>();
+        let session = adapter
+            .start_session(wintun::MAX_RING_CAPACITY)
+            .context("无法启动 Wintun 会话")?;
+        let mut link = WindowsTunLink {
+            session: Arc::new(session),
             name: name.to_string(),
-            ip,
+            addresses: std::sync::Mutex::new(Vec::with_capacity(requested.len())),
+        };
+        for (ip, prefix) in requested {
+            ip_helper::configure_address(name, ip, prefix)?;
+            link.addresses
+                .get_mut()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(ip);
+        }
+        Ok(Self {
+            link: Arc::new(link),
         })
     }
 
     pub fn name(&self) -> &str {
-        &self.name
+        &self.link.name
     }
 
     pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-        let session = self.session.clone();
+        let session = self.link.session.clone();
         let len = buf.len();
 
         let (size, data) = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<u8>)> {
@@ -110,7 +117,7 @@ impl WindowsTun {
     }
 
     pub async fn write(&mut self, packet_data: &[u8]) -> Result<()> {
-        let session = self.session.clone();
+        let session = self.link.session.clone();
         let data = packet_data.to_vec();
 
         tokio::task::spawn_blocking(move || -> Result<()> {
@@ -126,38 +133,19 @@ impl WindowsTun {
         .context("WinTun write blocking task failed to join")?
     }
 
-    /// 删除 TUN 设备
     pub async fn delete(&mut self) -> Result<()> {
-        tracing::info!("正在清理 TUN 设备: {}", self.name);
-
-        // 使用纯 Rust IP Helper API 删除 IPv6 地址与路由
-        let _ = ip_helper::delete_ipv6_address(&self.name, self.ip);
-        let prefix = "fd00::"
-            .parse::<Ipv6Addr>()
-            .unwrap_or(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 0));
-        let _ = ip_helper::delete_ipv6_route(&self.name, prefix, 64);
-
-        tracing::info!("TUN 设备清理完成");
-        Ok(())
+        self.link.delete()
     }
 }
 
-impl Drop for WindowsTun {
-    fn drop(&mut self) {
-        tracing::info!("清理 TUN 设备资源: {}", self.name);
-    }
-}
-
-/// 独立自主的 WinTun 驱动加载器
+/// Load the embedded Wintun DLL from a protected versioned cache.
 fn load_wintun() -> Result<wintun::Wintun> {
-    // 1. 尝试直接从系统已安装环境或同级目录加载
-    if let Ok(wintun) = unsafe { wintun::load() } {
-        tracing::debug!("已从系统环境加载已有的 wintun");
-        return Ok(wintun);
-    }
-
-    // 2. 独立自主：从二进制内嵌的官方 WHQL 签名驱动直接释放到临时目录，用户无需外部下载或提供任何 DLL
-    let temp_dll_path = std::env::temp_dir().join("fuckipv6_wintun.dll");
+    use crate::service::windows_service_storage::{known_folder, prepare_private_directory};
+    use std::io::{Read, Write};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    use windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32;
+    use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
 
     #[cfg(target_arch = "x86_64")]
     const WINTUN_DLL_BYTES: &[u8] = include_bytes!("embedded/wintun_amd64.dll");
@@ -166,136 +154,120 @@ fn load_wintun() -> Result<wintun::Wintun> {
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     const WINTUN_DLL_BYTES: &[u8] = &[];
 
-    if !WINTUN_DLL_BYTES.is_empty() {
-        if !temp_dll_path.exists()
-            || std::fs::metadata(&temp_dll_path)
-                .map(|m| m.len())
-                .unwrap_or(0)
-                != WINTUN_DLL_BYTES.len() as u64
-        {
-            let _ = std::fs::write(&temp_dll_path, WINTUN_DLL_BYTES);
-        }
-        if let Ok(wintun) = unsafe { wintun::load_from_path(&temp_dll_path) } {
-            tracing::info!(
-                "使用内嵌独立自主 WinTun 驱动成功: {}",
-                temp_dll_path.display()
-            );
-            return Ok(wintun);
+    if WINTUN_DLL_BYTES.is_empty() {
+        anyhow::bail!("当前 Windows 架构没有内嵌 Wintun 驱动");
+    }
+    let directory = known_folder(&FOLDERID_ProgramData)?.join("fuckipv6-wintun");
+    prepare_private_directory(&directory)?;
+    let path = directory.join(format!("wintun-{}.dll", blake3::hash(WINTUN_DLL_BYTES)));
+    if !path.exists() {
+        let mut file = tempfile::NamedTempFile::new_in(&directory)?;
+        file.write_all(WINTUN_DLL_BYTES)?;
+        file.as_file().sync_all()?;
+        if let Err(error) = file.persist_noclobber(&path) {
+            if error.error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error.error).context("无法安装内嵌 Wintun 驱动");
+            }
         }
     }
-
-    anyhow::bail!("无法初始化 Windows TUN 驱动环境。请确保拥有管理员权限。")
+    // Close the writer before loading. Hold a read-only handle that denies
+    // replacement until the loader has mapped the verified image.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path)?;
+    let mut contents = Vec::new();
+    (&file)
+        .take(WINTUN_DLL_BYTES.len() as u64 + 1)
+        .read_to_end(&mut contents)?;
+    if contents != WINTUN_DLL_BYTES {
+        anyhow::bail!("内嵌 Wintun 驱动校验失败: {}", path.display());
+    }
+    // SAFETY: the open file holds the bundled bytes and disallows writes/deletes
+    // through other handles. Dependency resolution is limited to System32.
+    let library = unsafe {
+        libloading::os::windows::Library::load_with_flags(&path, LOAD_LIBRARY_SEARCH_SYSTEM32)?
+    };
+    Ok(unsafe { wintun::load_from_library(libloading::Library::from(library))? })
 }
 
-/// 纯 Rust Windows IP Helper API 实现（完全替代 netsh.exe）
 mod ip_helper {
-    use anyhow::Result;
-    use std::net::Ipv6Addr;
+    use anyhow::{bail, Result};
+    use std::net::IpAddr;
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::*;
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NOT_FOUND, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::*;
-    use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
-    use windows_sys::Win32::Networking::WinSock::*;
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
-    pub fn name_to_luid(name: &str) -> Result<NET_LUID_LH> {
+    fn name_to_luid(
+        name: &str,
+    ) -> Result<windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH> {
         let wide: Vec<u16> = std::ffi::OsStr::new(name)
             .encode_wide()
-            .chain(std::iter::once(0))
+            .chain([0])
             .collect();
-        let mut luid: NET_LUID_LH = unsafe { std::mem::zeroed() };
-        let ret = unsafe { ConvertInterfaceNameToLuidW(wide.as_ptr(), &mut luid) };
+        let mut luid = unsafe { std::mem::zeroed() };
+        let ret = unsafe { ConvertInterfaceAliasToLuid(wide.as_ptr(), &mut luid) };
         if ret != NO_ERROR {
-            anyhow::bail!("无法获取网卡 {} 的 LUID (错误码: {})", name, ret);
+            bail!("无法获取网卡 {name} 的 LUID (错误码: {ret})");
         }
         Ok(luid)
     }
 
-    pub fn configure_ipv6_address(name: &str, ip: Ipv6Addr, prefix_len: u8) -> Result<()> {
-        let luid = name_to_luid(name)?;
+    fn address_row(name: &str, ip: IpAddr) -> Result<MIB_UNICASTIPADDRESS_ROW> {
         let mut row: MIB_UNICASTIPADDRESS_ROW = unsafe { std::mem::zeroed() };
         unsafe { InitializeUnicastIpAddressEntry(&mut row) };
-
-        row.InterfaceLuid = luid;
-        row.Address.si_family = AF_INET6;
-        row.Address.Ipv6.sin6_family = AF_INET6;
-        row.Address.Ipv6.sin6_addr.u.Byte = ip.octets();
-        row.OnLinkPrefixLength = prefix_len;
-
-        let ret = unsafe { CreateUnicastIpAddressEntry(&row) };
-        if ret == NO_ERROR || ret == ERROR_OBJECT_ALREADY_EXISTS {
-            tracing::info!(
-                "IPv6 地址配置成功 (纯 Rust IP Helper): {}/{}",
-                ip,
-                prefix_len
-            );
-            Ok(())
-        } else {
-            anyhow::bail!("添加 IPv6 地址失败 (错误码: {})", ret);
+        row.InterfaceLuid = name_to_luid(name)?;
+        match ip {
+            IpAddr::V4(ip) => {
+                row.Address.si_family = AF_INET;
+                row.Address.Ipv4.sin_family = AF_INET;
+                row.Address.Ipv4.sin_addr.S_un.S_addr = u32::from_ne_bytes(ip.octets());
+            }
+            IpAddr::V6(ip) => {
+                row.Address.si_family = AF_INET6;
+                row.Address.Ipv6.sin6_family = AF_INET6;
+                row.Address.Ipv6.sin6_addr.u.Byte = ip.octets();
+            }
         }
+        Ok(row)
     }
 
-    pub fn delete_ipv6_address(name: &str, ip: Ipv6Addr) -> Result<()> {
-        let luid = match name_to_luid(name) {
-            Ok(luid) => luid,
-            Err(_) => return Ok(()),
-        };
-        let mut row: MIB_UNICASTIPADDRESS_ROW = unsafe { std::mem::zeroed() };
-        unsafe { InitializeUnicastIpAddressEntry(&mut row) };
-
-        row.InterfaceLuid = luid;
-        row.Address.si_family = AF_INET6;
-        row.Address.Ipv6.sin6_family = AF_INET6;
-        row.Address.Ipv6.sin6_addr.u.Byte = ip.octets();
-
-        let ret = unsafe { DeleteUnicastIpAddressEntry(&row) };
-        if ret != NO_ERROR && ret != ERROR_NOT_FOUND && ret != ERROR_FILE_NOT_FOUND {
-            tracing::warn!("删除 IPv6 地址返回代码: {}", ret);
+    pub fn set_mtu(name: &str, mtu: u16) -> Result<()> {
+        let luid = name_to_luid(name)?;
+        for family in [AF_INET, AF_INET6] {
+            let mut row: MIB_IPINTERFACE_ROW = unsafe { std::mem::zeroed() };
+            unsafe { InitializeIpInterfaceEntry(&mut row) };
+            row.Family = family;
+            row.InterfaceLuid = luid;
+            let ret = unsafe { GetIpInterfaceEntry(&mut row) };
+            if ret != NO_ERROR {
+                bail!("读取 Wintun IP 接口失败 (family {family}, 错误码: {ret})");
+            }
+            row.NlMtu = u32::from(mtu);
+            let ret = unsafe { SetIpInterfaceEntry(&mut row) };
+            if ret != NO_ERROR {
+                bail!("设置 Wintun MTU {mtu} 失败 (family {family}, 错误码: {ret})");
+            }
         }
         Ok(())
     }
 
-    pub fn configure_ipv6_route(name: &str, prefix: Ipv6Addr, prefix_len: u8) -> Result<()> {
-        let luid = name_to_luid(name)?;
-        let mut row: MIB_IPFORWARD_ROW2 = unsafe { std::mem::zeroed() };
-        unsafe { InitializeIpForwardEntry(&mut row) };
-
-        row.InterfaceLuid = luid;
-        row.DestinationPrefix.Prefix.si_family = AF_INET6;
-        row.DestinationPrefix.Prefix.Ipv6.sin6_family = AF_INET6;
-        row.DestinationPrefix.Prefix.Ipv6.sin6_addr.u.Byte = prefix.octets();
-        row.DestinationPrefix.PrefixLength = prefix_len;
-        row.Metric = 256;
-
-        let ret = unsafe { CreateIpForwardEntry2(&row) };
-        if ret == NO_ERROR || ret == ERROR_OBJECT_ALREADY_EXISTS {
-            tracing::info!(
-                "IPv6 路由配置成功 (纯 Rust IP Helper): {}/{}",
-                prefix,
-                prefix_len
-            );
-            Ok(())
-        } else {
-            anyhow::bail!("添加 IPv6 路由失败 (错误码: {})", ret);
+    pub fn configure_address(name: &str, ip: IpAddr, prefix: u8) -> Result<()> {
+        let mut row = address_row(name, ip)?;
+        row.OnLinkPrefixLength = prefix;
+        let ret = unsafe { CreateUnicastIpAddressEntry(&row) };
+        if ret != NO_ERROR && ret != windows_sys::Win32::Foundation::ERROR_OBJECT_ALREADY_EXISTS {
+            bail!("添加 Wintun 地址 {ip}/{prefix} 失败 (错误码: {ret})");
         }
+        Ok(())
     }
 
-    pub fn delete_ipv6_route(name: &str, prefix: Ipv6Addr, prefix_len: u8) -> Result<()> {
-        let luid = match name_to_luid(name) {
-            Ok(luid) => luid,
-            Err(_) => return Ok(()),
-        };
-        let mut row: MIB_IPFORWARD_ROW2 = unsafe { std::mem::zeroed() };
-        unsafe { InitializeIpForwardEntry(&mut row) };
-
-        row.InterfaceLuid = luid;
-        row.DestinationPrefix.Prefix.si_family = AF_INET6;
-        row.DestinationPrefix.Prefix.Ipv6.sin6_family = AF_INET6;
-        row.DestinationPrefix.Prefix.Ipv6.sin6_addr.u.Byte = prefix.octets();
-        row.DestinationPrefix.PrefixLength = prefix_len;
-
-        let ret = unsafe { DeleteIpForwardEntry2(&row) };
+    pub fn delete_address(name: &str, ip: IpAddr) -> Result<()> {
+        let row = address_row(name, ip)?;
+        let ret = unsafe { DeleteUnicastIpAddressEntry(&row) };
         if ret != NO_ERROR && ret != ERROR_NOT_FOUND && ret != ERROR_FILE_NOT_FOUND {
-            tracing::warn!("删除 IPv6 路由返回代码: {}", ret);
+            bail!("删除 Wintun 地址 {ip} 失败 (错误码: {ret})");
         }
         Ok(())
     }

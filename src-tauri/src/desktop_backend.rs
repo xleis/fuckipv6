@@ -1,4 +1,4 @@
-//! Adapt the UID-authenticated service socket to a private WebView origin.
+//! Adapt the OS-authenticated service transport to a private WebView origin.
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,14 +12,27 @@ use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, UnixStream};
+use tokio::net::TcpListener;
 
+#[cfg(unix)]
+use tokio::net::UnixStream;
+
+#[cfg(windows)]
+#[path = "windows_backend.rs"]
+mod windows_backend;
+#[cfg(windows)]
+use windows_backend::connect_service;
+
+#[cfg(target_os = "linux")]
 const SOCKET_PATH: &str = "/run/fuckipv6-desktop/control.sock";
+#[cfg(target_os = "macos")]
+const SOCKET_PATH: &str = "/var/run/fuckipv6-desktop/control.sock";
 const COOKIE_NAME: &str = "fuckipv6_desktop_bridge";
 const SERVICE_USER_AGENT: &str = "fuckipv6-desktop-shell/1";
 
 type Body = UnsyncBoxBody<Bytes, hyper::Error>;
 
+#[cfg(unix)]
 async fn connect_service() -> std::io::Result<UnixStream> {
     let socket = UnixStream::connect(SOCKET_PATH).await?;
     if socket.peer_cred()?.uid() != 0 {
@@ -46,9 +59,14 @@ pub async fn start(port: u16) -> Result<tauri::Url, &'static str> {
     })
     .await;
     if !matches!(ready, Ok(Ok(true))) {
+        #[cfg(target_os = "linux")]
         return Err(
             "桌面系统服务不可用。请检查 fuckipv6.service 是否运行，以及安装时指定的用户和端口。",
         );
+        #[cfg(windows)]
+        return Err("桌面系统服务不可用。请检查 Windows 服务 fuckipv6 是否运行，以及安装时指定的 SID 和端口。");
+        #[cfg(target_os = "macos")]
+        return Err("桌面系统服务不可用。请检查 launchd 服务 cc.xlei.fuckipv6 是否运行，以及安装时指定的用户和端口。");
     }
 
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))

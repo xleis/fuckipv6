@@ -1,72 +1,86 @@
-use anyhow::{Context, Result};
-use std::io::{Read, Write};
-use std::net::Ipv6Addr;
+use anyhow::{anyhow, bail, Context, Result};
+use fuckipv6_common::VirtualIps;
+use ipnet::Ipv4Net;
+use std::ffi::CStr;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::Arc;
-use tokio::sync::Mutex;
-use tun::Device;
+use tokio::io::unix::AsyncFd;
+use tokio::process::Command;
 
 const UTUN_HEADER_LEN: usize = 4;
-const UTUN_AF_INET6_HEADER: [u8; UTUN_HEADER_LEN] = [0, 0, 0, libc::AF_INET6 as u8];
-const OVERLAY_ROUTE: &str = "fd00::/64";
 
+#[derive(Clone)]
 pub struct MacosTun {
-    reader: Arc<Mutex<tun::platform::posix::Reader>>,
-    writer: Arc<Mutex<tun::platform::posix::Writer>>,
+    device: Option<Arc<AsyncFd<std::fs::File>>>,
     name: String,
-    requested_name: String,
-    ip: Ipv6Addr,
-    cleanup_on_drop: bool,
-}
-
-impl Clone for MacosTun {
-    fn clone(&self) -> Self {
-        Self {
-            reader: self.reader.clone(),
-            writer: self.writer.clone(),
-            name: self.name.clone(),
-            requested_name: self.requested_name.clone(),
-            ip: self.ip,
-            cleanup_on_drop: false,
-        }
-    }
 }
 
 impl MacosTun {
     pub async fn create_dual_stack(
         name: &str,
-        virtual_ips: &fuckipv6_common::VirtualIps,
-        _ipv4_prefix: u8,
+        virtual_ips: &VirtualIps,
+        ipv4_prefix: u8,
         ipv6_prefix: u8,
         mtu: u16,
     ) -> Result<Self> {
-        let ip = virtual_ips.primary_ipv6();
-        Self::create(name, ip, ipv6_prefix, mtu).await
-    }
-
-    pub async fn create(name: &str, ip: Ipv6Addr, prefix_len: u8, mtu: u16) -> Result<Self> {
-        tracing::info!("正在创建 macOS utun 设备: {}", name);
-
-        validate_tun_inputs(name, mtu)?;
-
-        let (device, actual_name) = open_tun_device(name, mtu).await?;
-        configure_address(&actual_name, ip, prefix_len).await?;
-        configure_route(&actual_name).await;
-
-        let (reader, writer) = device.split();
-
-        tracing::info!(
-            "macOS TUN 设备已完全配置并打开: {} (requested: {})",
-            actual_name,
-            name
-        );
-
+        // A logical network name is not necessarily a Darwin interface name.
+        // Only explicit utunN requests select a unit. Zero lets Darwin allocate one.
+        let unit = utun_unit(name)?;
+        let (device, name) =
+            open_utun(unit).context("创建 macOS utun 失败，请确认系统服务已启动")?;
+        run("/sbin/ifconfig", &[&name, "mtu", &mtu.to_string(), "up"]).await?;
+        if let Some(ip) = virtual_ips.ipv4 {
+            let net = Ipv4Net::new(ip, ipv4_prefix)?;
+            let address = ip.to_string();
+            run(
+                "/sbin/ifconfig",
+                &[
+                    &name,
+                    "inet",
+                    &address,
+                    &address,
+                    "netmask",
+                    &net.netmask().to_string(),
+                    "alias",
+                ],
+            )
+            .await?;
+            // Darwin's IPv4 point-to-point address supplies a host route. Add
+            // the connected subnet explicitly when it spans other hosts.
+            if ipv4_prefix < 32 {
+                run(
+                    "/sbin/route",
+                    &[
+                        "-n",
+                        "add",
+                        "-inet",
+                        "-net",
+                        &net.trunc().to_string(),
+                        "-interface",
+                        &name,
+                    ],
+                )
+                .await?;
+            }
+        }
+        if let Some(ip) = virtual_ips.ipv6 {
+            run(
+                "/sbin/ifconfig",
+                &[
+                    &name,
+                    "inet6",
+                    &ip.to_string(),
+                    "prefixlen",
+                    &ipv6_prefix.to_string(),
+                    "alias",
+                ],
+            )
+            .await?;
+        }
         Ok(Self {
-            reader: Arc::new(Mutex::new(reader)),
-            writer: Arc::new(Mutex::new(writer)),
-            name: actual_name,
-            requested_name: name.to_string(),
-            ip,
-            cleanup_on_drop: true,
+            device: Some(Arc::new(AsyncFd::new(device)?)),
+            name,
         })
     }
 
@@ -75,217 +89,138 @@ impl MacosTun {
     }
 
     pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-        let reader = self.reader.clone();
-        let len = buf.len();
-
-        let data = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-            let mut reader = reader.blocking_lock();
-            let mut temp_buf = vec![0u8; len.saturating_add(UTUN_HEADER_LEN)];
-            let size = reader
-                .read(&mut temp_buf)
-                .context("Failed to read from macOS TUN device")?;
-            temp_buf.truncate(size);
-            strip_utun_header(&temp_buf)
-                .map(|packet| packet.to_vec())
-                .context("Invalid packet from macOS TUN device")
-        })
-        .await
-        .context("macOS TUN read blocking task failed to join")??;
-
-        if data.len() > buf.len() {
-            anyhow::bail!("macOS TUN packet too large for receive buffer");
-        }
-
-        buf[..data.len()].copy_from_slice(&data);
-        Ok(data.len())
+        let device = self.device.as_ref().context("utun 已关闭")?;
+        let mut frame = vec![0; buf.len() + UTUN_HEADER_LEN];
+        let size = loop {
+            let mut ready = device.readable().await?;
+            if let Ok(result) = ready.try_io(|device| device.get_ref().read(&mut frame)) {
+                break result?;
+            }
+        };
+        let packet = strip_utun_header(&frame[..size])?;
+        buf[..packet.len()].copy_from_slice(packet);
+        Ok(packet.len())
     }
 
     pub async fn write(&mut self, packet: &[u8]) -> Result<()> {
-        let writer = self.writer.clone();
-        let packet = add_utun_header(packet)?;
-        tokio::task::spawn_blocking(move || {
-            let mut writer = writer.blocking_lock();
-            writer
-                .write_all(&packet)
-                .context("Failed to write to macOS TUN device")
-        })
-        .await
-        .context("macOS TUN write blocking task failed to join")?
+        let device = self.device.as_ref().context("utun 已关闭")?;
+        let frame = add_utun_header(packet)?;
+        loop {
+            let mut ready = device.writable().await?;
+            if let Ok(result) = ready.try_io(|device| device.get_ref().write(&frame)) {
+                if result? != frame.len() {
+                    bail!("utun did not accept a complete packet");
+                }
+                return Ok(());
+            }
+        }
     }
 
     pub async fn delete(&mut self) -> Result<()> {
-        tracing::info!("正在删除 macOS TUN 配置: {}", self.name);
-
-        delete_route(&self.name).await;
-        delete_address(&self.name, self.ip).await;
-        self.cleanup_on_drop = false;
-        tracing::info!("macOS TUN 配置已删除: {}", self.name);
-
+        // Darwin removes interface addresses and routes when the last socket
+        // handle closes. The runtime cancels the async reader and writer first.
+        self.device.take();
         Ok(())
     }
 }
 
-impl Drop for MacosTun {
-    fn drop(&mut self) {
-        if !self.cleanup_on_drop {
-            return;
-        }
+fn utun_unit(name: &str) -> Result<u32> {
+    let Some(index) = name.strip_prefix("utun") else {
+        return Ok(0);
+    };
+    index
+        .parse::<u32>()
+        .ok()
+        .and_then(|index| index.checked_add(1))
+        .ok_or_else(|| anyhow!("无效的 macOS utun 接口名称: {name}"))
+}
 
-        tracing::info!("正在清理 macOS TUN 配置: {}", self.name);
-        let name = self.name.clone();
-        let ip = self.ip;
-        std::thread::spawn(move || {
-            let _ = std::process::Command::new("route")
-                .args(["-n", "delete", "-inet6", OVERLAY_ROUTE, "-interface", &name])
-                .status();
-            let _ = std::process::Command::new("ifconfig")
-                .args([&name, "inet6", &ip.to_string(), "-alias"])
-                .status();
-        });
+fn open_utun(unit: u32) -> io::Result<(std::fs::File, String)> {
+    // SAFETY: all socket calls use initialized Darwin ABI structures and their
+    // sizes. The descriptor is closed by OwnedFd on every error path.
+    unsafe {
+        let fd = libc::socket(libc::PF_SYSTEM, libc::SOCK_DGRAM, libc::SYSPROTO_CONTROL);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let device = OwnedFd::from_raw_fd(fd);
+        let fd = device.as_raw_fd();
+        if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0
+            || libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let mut info: libc::ctl_info = std::mem::zeroed();
+        for (byte, slot) in b"com.apple.net.utun_control".iter().zip(&mut info.ctl_name) {
+            *slot = *byte as libc::c_char;
+        }
+        if libc::ioctl(fd, libc::CTLIOCGINFO, &mut info) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let addr = libc::sockaddr_ctl {
+            sc_len: std::mem::size_of::<libc::sockaddr_ctl>() as u8,
+            sc_family: libc::AF_SYSTEM as u8,
+            ss_sysaddr: libc::AF_SYS_CONTROL as u16,
+            sc_id: info.ctl_id,
+            sc_unit: unit,
+            sc_reserved: [0; 5],
+        };
+        if libc::connect(fd, std::ptr::from_ref(&addr).cast(), addr.sc_len.into()) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut name = [0u8; libc::IFNAMSIZ];
+        let mut len = name.len() as libc::socklen_t;
+        if libc::getsockopt(
+            fd,
+            libc::SYSPROTO_CONTROL,
+            libc::UTUN_OPT_IFNAME,
+            name.as_mut_ptr().cast(),
+            &mut len,
+        ) < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let name = CStr::from_bytes_until_nul(&name).map_err(io::Error::other)?;
+        Ok((device.into(), name.to_string_lossy().into_owned()))
     }
 }
 
-fn validate_tun_inputs(name: &str, mtu: u16) -> Result<()> {
-    if name.trim().is_empty() {
-        anyhow::bail!("TUN 设备名称不能为空；macOS 可使用 utunN，或在配置中保留默认名称让系统分配");
+async fn run(program: &str, args: &[&str]) -> Result<()> {
+    let output = Command::new(program)
+        .args(args)
+        .kill_on_drop(true)
+        .output()
+        .await?;
+    if !output.status.success() {
+        bail!(
+            "{program} 执行失败: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
-
-    if name != "fuckipv6" && !valid_utun_name(name) {
-        anyhow::bail!("macOS TUN 设备名称必须是 utunN；默认名称 fuckipv6 会自动分配可用 utun");
-    }
-
-    if mtu < 1280 {
-        anyhow::bail!("IPv6 TUN MTU 不能小于 1280");
-    }
-
     Ok(())
 }
 
-fn valid_utun_name(name: &str) -> bool {
-    let Some(suffix) = name.strip_prefix("utun") else {
-        return false;
-    };
-
-    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-async fn open_tun_device(name: &str, mtu: u16) -> Result<(tun::platform::Device, String)> {
-    let requested_name = name.to_string();
-    tokio::task::spawn_blocking(move || {
-        let mut config = tun::Configuration::default();
-        config.mtu(mtu as i32).up();
-
-        if valid_utun_name(&requested_name) {
-            config.name(&requested_name);
-        }
-
-        let device = tun::create(&config).context(classify_create_error(&requested_name))?;
-        let actual_name = device.name().context("无法读取 macOS utun 接口名称")?;
-        Ok((device, actual_name))
-    })
-    .await
-    .context("macOS TUN open blocking task failed to join")?
-}
-
-fn classify_create_error(name: &str) -> String {
-    if valid_utun_name(name) {
-        format!("创建 macOS utun 设备失败: {name}")
-    } else {
-        "创建 macOS utun 设备失败：请使用 sudo/root 权限运行，或将 tun.name 配置为 utunN"
-            .to_string()
+fn packet_family(packet: &[u8]) -> Result<i32> {
+    match packet.first().map(|byte| byte >> 4) {
+        Some(4) => Ok(libc::AF_INET),
+        Some(6) => Ok(libc::AF_INET6),
+        _ => bail!("utun packets must be IPv4 or IPv6"),
     }
-}
-
-async fn configure_address(name: &str, ip: Ipv6Addr, prefix_len: u8) -> Result<()> {
-    tracing::debug!("正在为网卡 {} 添加 IPv6 地址: {}/{}", name, ip, prefix_len);
-
-    let output = tokio::process::Command::new("ifconfig")
-        .args([
-            name,
-            "inet6",
-            &ip.to_string(),
-            "prefixlen",
-            &prefix_len.to_string(),
-            "alias",
-        ])
-        .output()
-        .await
-        .context("执行 ifconfig inet6 alias 命令失败")?;
-
-    if output.status.success() {
-        tracing::info!("IPv6 地址配置成功: {}/{}", ip, prefix_len);
-        return Ok(());
-    }
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    anyhow::bail!("配置 macOS TUN IPv6 地址失败：{}", stderr.trim());
-}
-
-async fn configure_route(name: &str) {
-    tracing::debug!(
-        "正在为网卡 {} 添加 macOS IPv6 路由: {}",
-        name,
-        OVERLAY_ROUTE
-    );
-
-    let output = tokio::process::Command::new("route")
-        .args(["-n", "add", "-inet6", OVERLAY_ROUTE, "-interface", name])
-        .output()
-        .await;
-
-    match output {
-        Ok(output) if output.status.success() => {
-            tracing::info!("IPv6 路由配置成功: {}", OVERLAY_ROUTE);
-        }
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            tracing::warn!(
-                "配置 macOS IPv6 路由失败，退出码: {} (可能路由已存在): {}",
-                output.status,
-                stderr.trim()
-            );
-        }
-        Err(err) => {
-            tracing::warn!("执行 route 命令失败: {:?}", err);
-        }
-    }
-}
-
-async fn delete_route(name: &str) {
-    let _ = tokio::process::Command::new("route")
-        .args(["-n", "delete", "-inet6", OVERLAY_ROUTE, "-interface", name])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await;
-}
-
-async fn delete_address(name: &str, ip: Ipv6Addr) {
-    let _ = tokio::process::Command::new("ifconfig")
-        .args([name, "inet6", &ip.to_string(), "-alias"])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await;
 }
 
 fn strip_utun_header(frame: &[u8]) -> Result<&[u8]> {
-    if frame.len() < UTUN_HEADER_LEN {
-        anyhow::bail!("macOS utun frame is shorter than packet information header");
+    let (header, packet) = frame
+        .split_at_checked(UTUN_HEADER_LEN)
+        .context("utun frame has no packet header")?;
+    if header != packet_family(packet)?.to_be_bytes() {
+        bail!("utun frame address family does not match its packet");
     }
-
-    if frame[0] != 0 || frame[1] != 0 || frame[2] != 0 || frame[3] != libc::AF_INET6 as u8 {
-        anyhow::bail!("macOS utun frame is not IPv6");
-    }
-
-    Ok(&frame[UTUN_HEADER_LEN..])
+    Ok(packet)
 }
 
 fn add_utun_header(packet: &[u8]) -> Result<Vec<u8>> {
-    if packet.first().map(|byte| byte >> 4) != Some(6) {
-        anyhow::bail!("macOS utun writer only supports IPv6 packets");
-    }
-
     let mut frame = Vec::with_capacity(packet.len() + UTUN_HEADER_LEN);
-    frame.extend_from_slice(&UTUN_AF_INET6_HEADER);
+    frame.extend_from_slice(&packet_family(packet)?.to_be_bytes());
     frame.extend_from_slice(packet);
     Ok(frame)
 }
@@ -295,37 +230,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_utun_names() {
-        assert!(valid_utun_name("utun0"));
-        assert!(valid_utun_name("utun42"));
-        assert!(!valid_utun_name("utun"));
-        assert!(!valid_utun_name("fuckipv6"));
-        assert!(!valid_utun_name("utunx"));
-    }
-
-    #[test]
-    fn strips_macos_utun_header() -> Result<()> {
-        let packet = [0x60, 0, 0, 0, 1, 2, 3, 4];
-        let mut frame = Vec::from(UTUN_AF_INET6_HEADER);
-        frame.extend_from_slice(&packet);
-
-        assert_eq!(strip_utun_header(&frame)?, packet);
+    fn selects_automatic_or_explicit_utun_units() -> Result<()> {
+        assert_eq!(utun_unit("fuckipv6")?, 0);
+        assert_eq!(utun_unit("fk-home")?, 0);
+        assert_eq!(utun_unit("utun0")?, 1);
+        assert_eq!(utun_unit("utun42")?, 43);
+        assert!(utun_unit("utunx").is_err());
+        assert!(utun_unit("utun4294967295").is_err());
         Ok(())
     }
 
     #[test]
-    fn adds_macos_utun_header() -> Result<()> {
-        let packet = [0x60, 0, 0, 0, 1, 2, 3, 4];
-        let frame = add_utun_header(&packet)?;
-
-        assert_eq!(&frame[..UTUN_HEADER_LEN], UTUN_AF_INET6_HEADER);
-        assert_eq!(&frame[UTUN_HEADER_LEN..], packet);
+    fn frames_ipv4_and_ipv6_packets() -> Result<()> {
+        for (version, family) in [(0x45, libc::AF_INET), (0x60, libc::AF_INET6)] {
+            let packet = [version, 0, 0, 0];
+            let frame = add_utun_header(&packet)?;
+            assert_eq!(&frame[..UTUN_HEADER_LEN], &family.to_be_bytes());
+            assert_eq!(strip_utun_header(&frame)?, packet);
+        }
+        assert!(add_utun_header(&[0]).is_err());
+        assert!(strip_utun_header(&[0, 0, 0, libc::AF_INET as u8, 0x60]).is_err());
         Ok(())
-    }
-
-    #[test]
-    fn rejects_non_ipv6_packet_for_write() {
-        let err = add_utun_header(&[0x45, 0, 0, 0]).unwrap_err().to_string();
-        assert!(err.contains("IPv6"));
     }
 }

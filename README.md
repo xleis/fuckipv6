@@ -341,7 +341,7 @@ python3 scripts/release-gate.py run --platform linux --toolchain stable \
 
 ## ⚠️ 注意事项
 
-- **Linux需要 root 权限或 CAP_NET_ADMIN** 创建 TUN 设备；macOS 需要 sudo/root 创建 utun 并配置路由；Windows 需要管理员权限和 WinTun
+- 桌面 GUI 以普通用户运行；Linux/macOS 由 systemd/launchd 服务、Windows 由 SCM 系统服务负责创建 TUN 并配置受支持的系统网络资源。管理员权限只用于安装/升级系统服务。Android/iOS 使用系统 `VpnService` / Network Extension 授权，不应通过 root/sudo 运行界面。
 - **虚拟网络支持 IPv4/IPv6 双栈地址**，信令与 P2P endpoint 也可使用 IPv4 或 IPv6 传输
 - **NAT 类型检测依赖可访问的 STUN/RFC5780 服务器**；检测失败会标记为 `Unknown`，数据转发仍会在 P2P 失败时走 QUIC/信令中继
 
@@ -355,6 +355,17 @@ sudo ./target/debug/fuckipv6 service install --desktop-uid "$(id -u)"
 ```
 
 管理员权限用于安装和维护服务。绑定的 UID 通过本机 Unix 套接字控制节点。关闭桌面窗口会结束界面会话，已启动的节点仍由 systemd 管理。系统服务使用 `/etc/fuckipv6` 中的独立身份与配置。已有系统服务的机器应先备份原配置，再决定是否重新安装桌面模式。运行 `systemctl status fuckipv6.service` 可查看服务状态。
+
+### macOS 桌面客户端
+
+在要使用桌面的普通用户会话中安装系统 LaunchDaemon，并将该用户 UID 绑定到本机控制套接字：
+
+```bash
+sudo ./target/release/fuckipv6 service install --desktop-uid "$(id -u)"
+./src-tauri/target/release/fuckipv6-desktop
+```
+
+安装/升级需要管理员确认；桌面和节点操作不需要 sudo。首次部署请使用本机可信构建，并在系统提示时授权必要的网络能力。macOS 当前只支持 MeshOnly；系统全局路由/DNS 尚未接入。
 
 ### 本地控制面安全
 

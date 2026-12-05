@@ -14,6 +14,10 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand, ValueEnum};
 
+#[cfg(windows)]
+#[path = "windows_service_storage.rs"]
+pub(crate) mod windows_service_storage;
+
 pub(crate) const SERVICE_NAME: &str = "fuckipv6";
 const SYSTEMD_UNIT: &str = "fuckipv6.service";
 const LAUNCHD_LABEL: &str = "cc.xlei.fuckipv6";
@@ -33,9 +37,13 @@ pub struct ServiceArgs {
     #[arg(long, default_value_t = 8080, global = true)]
     pub webui_port: u16,
 
-    /// Install a Linux system service for this local desktop user (numeric UID).
+    /// Install a Linux or macOS system service for this desktop user (numeric UID).
     #[arg(long, global = true)]
     pub desktop_uid: Option<u32>,
+
+    /// Install a Windows system service for this desktop account (account SID).
+    #[arg(long, global = true, conflicts_with = "desktop_uid")]
+    pub desktop_sid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]
@@ -67,16 +75,14 @@ pub fn run(args: ServiceArgs) -> Result<()> {
     let source = std::env::current_exe().context("无法定位当前 fuckipv6 二进制")?;
     let manager = ServiceManager::new(layout, Arc::new(SystemCommandRunner), source);
 
-    if args.desktop_uid.is_some()
-        && (!matches!(args.action, ServiceAction::Install)
-            || manager.layout.platform != ServicePlatform::Systemd
-            || manager.layout.scope != ServiceScope::System)
+    if (args.desktop_uid.is_some() || args.desktop_sid.is_some())
+        && (!matches!(args.action, ServiceAction::Install) || args.scope != ServiceScope::System)
     {
-        bail!("--desktop-uid 仅用于安装 Linux 系统服务");
+        bail!("--desktop-uid 和 --desktop-sid 仅用于安装对应平台的系统服务");
     }
     match args.action {
         ServiceAction::Install => {
-            manager.install_with_desktop(args.webui_port, args.desktop_uid)?
+            manager.install_with_desktop(args.webui_port, args.desktop_uid, args.desktop_sid)?
         }
         ServiceAction::Upgrade => manager.upgrade(args.webui_port)?,
         ServiceAction::Start => manager.start()?,
@@ -167,15 +173,37 @@ impl ServiceLayout {
     #[cfg(target_os = "macos")]
     fn macos(scope: ServiceScope) -> Result<Self> {
         if scope == ServiceScope::System {
+            let service_file = PathBuf::from("/Library/LaunchDaemons/cc.xlei.fuckipv6.plist");
+            let root = Path::new("/Library/Application Support/fuckipv6");
+            let legacy = fs::read_to_string(&service_file).is_ok_and(|definition| {
+                definition.contains("<string>/usr/local/fuckipv6/fuckipv6</string>")
+            });
+            let (binary, config_dir, state_dir, log_dir, runtime_dir) = if legacy {
+                (
+                    PathBuf::from("/usr/local/fuckipv6/fuckipv6"),
+                    PathBuf::from("/usr/local/etc/fuckipv6"),
+                    PathBuf::from("/usr/local/var/lib/fuckipv6"),
+                    PathBuf::from("/usr/local/var/log/fuckipv6"),
+                    PathBuf::from("/usr/local/var/run/fuckipv6"),
+                )
+            } else {
+                (
+                    root.join("bin/fuckipv6"),
+                    root.join("config"),
+                    root.join("state"),
+                    root.join("log"),
+                    root.join("runtime"),
+                )
+            };
             return Ok(Self {
                 platform: ServicePlatform::Launchd,
                 scope,
-                binary: PathBuf::from("/usr/local/fuckipv6/fuckipv6"),
-                config_dir: PathBuf::from("/usr/local/etc/fuckipv6"),
-                state_dir: PathBuf::from("/usr/local/var/lib/fuckipv6"),
-                log_dir: PathBuf::from("/usr/local/var/log/fuckipv6"),
-                runtime_dir: PathBuf::from("/usr/local/var/run/fuckipv6"),
-                service_file: PathBuf::from("/Library/LaunchDaemons/cc.xlei.fuckipv6.plist"),
+                binary,
+                config_dir,
+                state_dir,
+                log_dir,
+                runtime_dir,
+                service_file,
             });
         }
 
@@ -196,8 +224,9 @@ impl ServiceLayout {
 
     #[cfg(windows)]
     fn windows() -> Result<Self> {
-        let program_data = env_path("ProgramData").context("缺少 ProgramData")?;
-        let program_files = env_path("ProgramFiles").context("缺少 ProgramFiles")?;
+        use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_ProgramFiles};
+        let program_data = windows_service_storage::known_folder(&FOLDERID_ProgramData)?;
+        let program_files = windows_service_storage::known_folder(&FOLDERID_ProgramFiles)?;
         let root = program_data.join("fuckipv6");
         Ok(Self {
             platform: ServicePlatform::Windows,
@@ -222,6 +251,7 @@ fn current_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from)
 }
@@ -314,19 +344,26 @@ impl ServiceManager {
 
     #[cfg(test)]
     fn install(&self, webui_port: u16) -> Result<()> {
-        self.install_with_desktop(webui_port, None)
+        self.install_with_desktop(webui_port, None, None)
     }
 
-    fn install_with_desktop(&self, webui_port: u16, desktop_uid: Option<u32>) -> Result<()> {
+    fn install_with_desktop(
+        &self,
+        webui_port: u16,
+        desktop_uid: Option<u32>,
+        desktop_sid: Option<String>,
+    ) -> Result<()> {
         if self.is_registered()? {
             bail!("服务已安装；升级请使用 `fuckipv6 service upgrade`");
         }
+        let desktop = desktop_uid.is_some() || desktop_sid.is_some();
         let default_options = crate::runtime_process::service_options_for_desktop(
             webui_port,
             self.capabilities,
             desktop_uid,
+            desktop_sid,
         )?;
-        if desktop_uid.is_some() && self.layout.options_file().exists() {
+        if desktop && self.layout.options_file().exists() {
             bail!("已存在服务配置；安装桌面模式前请备份并移走旧 service.json");
         }
         self.create_layout()?;
@@ -335,8 +372,8 @@ impl ServiceManager {
         self.write_service_definition()?;
         self.register()?;
         self.start()?;
-        if let Some(uid) = desktop_uid {
-            println!("已安装并启动桌面系统服务；使用 UID {uid} 对应的用户打开桌面客户端");
+        if desktop {
+            println!("已安装并启动桌面系统服务；使用指定的用户打开桌面客户端");
         } else {
             println!(
                 "已安装并启动 fuckipv6 {} 服务；访问 http://127.0.0.1:{webui_port}",
@@ -350,8 +387,8 @@ impl ServiceManager {
         if !self.is_registered()? {
             bail!("服务尚未安装；请先运行 `fuckipv6 service install`");
         }
-        self.validate_ui_policy()?;
         self.create_layout()?;
+        self.validate_ui_policy()?;
         self.write_default_options(webui_port)?;
         let was_active = self.is_active()?;
         if was_active {
@@ -407,6 +444,8 @@ impl ServiceManager {
             ServicePlatform::Windows => {
                 if !self.is_active()? {
                     self.sc_checked(&["start", SERVICE_NAME])?;
+                    #[cfg(windows)]
+                    crate::windows_service::wait_for_state(true, STOP_TIMEOUT_SECONDS)?;
                 }
             }
         }
@@ -434,6 +473,8 @@ impl ServiceManager {
             ServicePlatform::Windows => {
                 if self.is_active()? {
                     self.sc_checked(&["stop", SERVICE_NAME])?;
+                    #[cfg(windows)]
+                    crate::windows_service::wait_for_state(false, STOP_TIMEOUT_SECONDS)?;
                 }
             }
         }
@@ -516,6 +557,21 @@ impl ServiceManager {
     }
 
     fn create_layout(&self) -> Result<()> {
+        #[cfg(windows)]
+        if self.layout.platform == ServicePlatform::Windows {
+            windows_service_storage::prepare_private_directory(
+                self.layout
+                    .binary
+                    .parent()
+                    .context("服务二进制缺少父目录")?,
+            )?;
+            windows_service_storage::prepare_private_directory(
+                self.layout
+                    .config_dir
+                    .parent()
+                    .context("服务配置目录缺少父目录")?,
+            )?;
+        }
         for directory in [
             self.layout.binary.parent(),
             Some(self.layout.config_dir.as_path()),
@@ -527,6 +583,11 @@ impl ServiceManager {
         .into_iter()
         .flatten()
         {
+            #[cfg(target_os = "macos")]
+            if self.layout.scope == ServiceScope::System {
+                prepare_root_directory(directory)?;
+                continue;
+            }
             fs::create_dir_all(directory)
                 .with_context(|| format!("无法创建目录 {}", directory.display()))?;
         }
@@ -608,8 +669,10 @@ impl ServiceManager {
         );
         if self.layout.scope == ServiceScope::System {
             definition.push_str("User=root\nGroup=root\nNoNewPrivileges=false\n");
-            definition.push_str("AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
-            definition.push_str("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
+            definition
+                .push_str("AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
+            definition
+                .push_str("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
             definition.push_str("ProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nRuntimeDirectory=fuckipv6 fuckipv6-desktop\nRuntimeDirectoryMode=0755\n");
             // DNS recovery shares a host lock and backups in /run. Restoring a
             // resolver symlink atomically requires write access to its parent.
@@ -677,12 +740,20 @@ impl ServiceManager {
             }
             ServicePlatform::Windows => {
                 let bin_path = windows_bin_path(&self.layout)?;
+                let action = if self.is_registered()? {
+                    "config"
+                } else {
+                    "create"
+                };
                 self.sc_checked(&[
-                    "create",
+                    action,
                     SERVICE_NAME,
-                    &format!("binPath= {bin_path}"),
+                    "binPath=",
+                    &bin_path,
                     "start=",
                     "auto",
+                    "obj=",
+                    "LocalSystem",
                     "DisplayName=",
                     "fuckipv6",
                 ])?;
@@ -719,8 +790,13 @@ impl ServiceManager {
                     .success)
             }
             ServicePlatform::Windows => {
-                let result = self.sc(&["query", SERVICE_NAME])?;
-                Ok(result.success && result.stdout.to_ascii_uppercase().contains("RUNNING"))
+                #[cfg(windows)]
+                return crate::windows_service::is_running();
+                #[cfg(not(windows))]
+                {
+                    let result = self.sc(&["query", SERVICE_NAME])?;
+                    Ok(result.success && result.stdout.to_ascii_uppercase().contains("RUNNING"))
+                }
             }
         }
     }
@@ -798,8 +874,14 @@ impl ServiceManager {
     }
 
     fn sc(&self, args: &[&str]) -> Result<CommandResult> {
+        #[cfg(windows)]
+        let executable =
+            windows_service_storage::known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_System)?
+                .join("sc.exe");
+        #[cfg(not(windows))]
+        let executable = PathBuf::from("sc.exe");
         self.run_os(
-            OsStr::new("sc.exe"),
+            executable.as_os_str(),
             &args.iter().map(OsString::from).collect::<Vec<_>>(),
         )
     }
@@ -987,6 +1069,33 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn prepare_root_directory(path: &Path) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+
+    if let Some(parent) = path.parent() {
+        prepare_root_directory(parent)?;
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata)
+            if metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0 =>
+        {
+            Ok(())
+        }
+        Ok(_) => bail!(
+            "系统服务目录 {} 必须由 root 管理且不能是符号链接",
+            path.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::DirBuilder::new()
+            .mode(0o755)
+            .create(path)
+            .with_context(|| format!("无法创建系统服务目录 {}", path.display())),
+        Err(error) => {
+            Err(error).with_context(|| format!("无法检查系统服务目录 {}", path.display()))
+        }
+    }
+}
+
 fn monotonic_nonce() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1144,7 +1253,9 @@ mod tests {
         assert!(unit.contains("KillMode=mixed"));
         assert!(unit.contains("ProtectSystem=strict"));
         assert!(unit.contains("ReadWritePaths=/etc /run "));
-        assert!(unit.contains("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE"));
+        assert!(
+            unit.contains("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE")
+        );
         assert!(unit.contains("TimeoutStopSec=75s"));
         assert!(!unit.contains("WorkingDirectory=\""));
         assert!(unit.contains(&format!(

@@ -177,8 +177,13 @@ jobs:
           npm ci --prefix webui
           FUCKIPV6_BUILD_COMMIT="${GITHUB_SHA}" npm run build --prefix webui
 
-      - name: Build
+      - name: Build node service
         run: cargo build --release --workspace --target x86_64-pc-windows-gnu
+
+      - name: Build desktop shell
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-pc-windows-gnu
 
       - name: Package
         shell: bash
@@ -188,7 +193,8 @@ jobs:
           package="fuckipv6-windows-x86_64-${version}"
           mkdir -p "dist/${package}"
           cp target/x86_64-pc-windows-gnu/release/fuckipv6.exe "dist/${package}/"
-          cp setup_windows.ps1 setup_windows.bat README_WINDOWS.md QUICKSTART_WINDOWS.md WINDOWS_TEST_CHECKLIST.md "dist/${package}/"
+          cp src-tauri/target/x86_64-pc-windows-gnu/release/fuckipv6-desktop.exe "dist/${package}/"
+          cp install_windows.ps1 README_WINDOWS.md QUICKSTART_WINDOWS.md WINDOWS_TEST_CHECKLIST.md "dist/${package}/"
           cp examples/node.toml.example "dist/${package}/"
           (cd dist && zip -r "${package}.zip" "${package}")
 

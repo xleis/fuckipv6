@@ -144,6 +144,25 @@ struct InternalOptions {
     ui_mode: Option<crate::ui::UiModeResolution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     desktop_uid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop_sid: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DesktopOperator<'a> {
+    Unix(u32),
+    Windows(&'a str),
+}
+
+impl InternalOptions {
+    fn desktop_operator(&self) -> Result<Option<DesktopOperator<'_>>> {
+        match (self.desktop_uid, self.desktop_sid.as_deref()) {
+            (None, None) => Ok(None),
+            (Some(uid), None) => Ok(Some(DesktopOperator::Unix(uid))),
+            (None, Some(sid)) => Ok(Some(DesktopOperator::Windows(sid))),
+            (Some(_), Some(_)) => bail!("只能配置一个桌面服务用户"),
+        }
+    }
 }
 
 impl From<&RuntimeOptions> for InternalOptions {
@@ -155,6 +174,7 @@ impl From<&RuntimeOptions> for InternalOptions {
             webui_port: options.webui_port,
             ui_mode: options.ui_mode,
             desktop_uid: None,
+            desktop_sid: None,
         }
     }
 }
@@ -218,7 +238,15 @@ pub fn internal_entrypoint() -> Option<i32> {
 
     if matches!(role, InternalRole::Service) {
         match argument_value(&arguments, CONFIG_DIR_ARGUMENT) {
-            Ok(Some(config_dir)) => std::env::set_var("FUCKIPV6_CONFIG_DIR", config_dir),
+            Ok(Some(config_dir)) => {
+                #[cfg(windows)]
+                if is_windows_service_invocation(&arguments) {
+                    if let Some(root) = std::path::Path::new(config_dir).parent() {
+                        std::env::set_var("FUCKIPV6_RUNTIME_DIR", root.join("runtime"));
+                    }
+                }
+                std::env::set_var("FUCKIPV6_CONFIG_DIR", config_dir);
+            }
             Ok(None) => {}
             Err(error) => {
                 eprintln!("fuckipv6 内部进程参数错误: {error:#}");
@@ -295,33 +323,43 @@ pub(crate) fn service_options_json(
     webui_port: u16,
     capabilities: crate::ui::UiCapabilities,
 ) -> Result<String> {
-    service_options_for_desktop(webui_port, capabilities, None)
+    service_options_for_desktop(webui_port, capabilities, None, None)
 }
 
 pub(crate) fn service_options_for_desktop(
     webui_port: u16,
     capabilities: crate::ui::UiCapabilities,
     desktop_uid: Option<u32>,
+    desktop_sid: Option<String>,
 ) -> Result<String> {
-    let ui_mode = service_ui_resolution(capabilities, desktop_uid)?;
-    InternalOptions {
+    let mut options = InternalOptions {
         routing_mode: None,
         exit_node: None,
         is_exit_node: None,
         webui_port,
-        ui_mode: Some(ui_mode),
+        ui_mode: None,
         desktop_uid,
-    }
-    .encode()
+        desktop_sid,
+    };
+    options.ui_mode = Some(service_ui_resolution(
+        capabilities,
+        options.desktop_operator()?,
+    )?);
+    options.encode()
 }
 
 fn service_ui_resolution(
     capabilities: crate::ui::UiCapabilities,
-    desktop_uid: Option<u32>,
+    operator: Option<DesktopOperator<'_>>,
 ) -> Result<crate::ui::UiModeResolution> {
-    if let Some(uid) = desktop_uid {
-        if !cfg!(target_os = "linux") || uid == 0 || uid == u32::MAX {
-            bail!("桌面系统服务需要 Linux 和有效的普通用户 UID");
+    if let Some(operator) = operator {
+        match operator {
+            DesktopOperator::Unix(uid)
+                if cfg!(any(target_os = "linux", target_os = "macos"))
+                    && uid != 0
+                    && uid != u32::MAX => {}
+            DesktopOperator::Windows(sid) if cfg!(windows) && valid_windows_account_sid(sid) => {}
+            _ => bail!("桌面系统服务需要当前平台的有效普通用户 UID 或 SID"),
         }
         return crate::ui::resolve_ui_mode(crate::ui::UiModeRequest::WebViewShell, capabilities)
             .map_err(Into::into);
@@ -330,12 +368,30 @@ fn service_ui_resolution(
         .map_err(|error| anyhow::anyhow!("服务模式只能在无桌面环境的主机上运行: {error}"))
 }
 
+// Accept account SIDs only and keep the value safe to interpolate into SDDL.
+fn valid_windows_account_sid(sid: &str) -> bool {
+    let Some(account) = sid
+        .strip_prefix("S-1-5-21-")
+        .or_else(|| sid.strip_prefix("S-1-12-1-"))
+    else {
+        return false;
+    };
+    let mut parts = account.split('-');
+    (0..4).all(|_| {
+        parts.next().is_some_and(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && part.parse::<u32>().is_ok()
+        })
+    }) && parts.next().is_none()
+}
+
 pub(crate) fn ensure_service_ui_available(
     capabilities: crate::ui::UiCapabilities,
     options_json: &str,
 ) -> Result<()> {
     let options = InternalOptions::decode(options_json)?;
-    service_ui_resolution(capabilities, options.desktop_uid).map(|_| ())
+    service_ui_resolution(capabilities, options.desktop_operator()?).map(|_| ())
 }
 
 fn run_runtime(run: impl FnOnce(&tokio::runtime::Runtime) -> Result<()>) -> Result<()> {
@@ -542,7 +598,10 @@ async fn run_service(
     windows_shutdown: Option<watch::Receiver<bool>>,
 ) -> Result<()> {
     logging::init_default()?;
-    let ui_mode = service_ui_resolution(crate::ui::UiCapabilities::detect(), options.desktop_uid)?;
+    let ui_mode = service_ui_resolution(
+        crate::ui::UiCapabilities::detect(),
+        options.desktop_operator()?,
+    )?;
     options.ui_mode = Some(ui_mode);
     if options.webui_port == 0 {
         bail!("服务模式要求非零 WebUI 监听端口");
@@ -590,7 +649,7 @@ async fn run_service(
                     node_http,
                     surface_lease,
                     ui_mode.requested,
-                    options.desktop_uid,
+                    options.desktop_operator()?,
                 ),
             )
             .await?,
@@ -1295,6 +1354,16 @@ async fn wait_for_service_shutdown(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_only_well_formed_local_or_entra_account_sids() {
+        assert!(valid_windows_account_sid("S-1-5-21-111-222-333-1001"));
+        assert!(valid_windows_account_sid("S-1-12-1-111-222-333-444"));
+        assert!(!valid_windows_account_sid("S-1-5-21-111-222-333"));
+        assert!(!valid_windows_account_sid("S-1-5-18"));
+        assert!(!valid_windows_account_sid("S-1-12-1-1-2-3-x"));
+        assert!(!valid_windows_account_sid("S-1-5-21-1-2-3-4;O:SY"));
+    }
 
     #[test]
     fn internal_role_is_recognized_only_as_the_first_argument() {

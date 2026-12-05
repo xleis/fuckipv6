@@ -8,10 +8,12 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import cc.xlei.fuckipv6.android.MainActivity
 import cc.xlei.fuckipv6.android.R
 import cc.xlei.fuckipv6.android.bridge.CommandJson
+import cc.xlei.fuckipv6.android.bridge.CommandOutcome
 import cc.xlei.fuckipv6.android.bridge.NetworkWorkflowSurface
 import cc.xlei.fuckipv6.android.bridge.NodeApiConfig
 import cc.xlei.fuckipv6.android.bridge.NodeCommandClient
@@ -37,7 +39,9 @@ import org.json.JSONObject
  *   and exits cleanly.
  */
 class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
+    @Volatile
     private var preparedNetwork: String? = null
+    private val tunnelStateLock = Any()
     private val activeNetworks = ConcurrentHashMap.newKeySet<String>()
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "fv6-vpn-ctl").apply { isDaemon = true }
@@ -46,6 +50,16 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
 
     @Volatile
     private var lastAlert: String? = null
+
+    @Volatile
+    private var closingService = false
+
+    private fun vpnAuthorized() = !closingService && prepare(this) == null
+
+    private fun rememberTunnel(running: Boolean) {
+        getSharedPreferences(BootRecoveryReceiver.PREFERENCES, MODE_PRIVATE)
+            .edit().putBoolean(KEY_WAS_RUNNING, running).apply()
+    }
 
     private val engine: TunnelEngine by lazy {
         TunnelEngine(
@@ -86,7 +100,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
         // restore only if the owner enabled recovery and a tunnel was previously active.
         if (action == null) {
             val prefs = getSharedPreferences(BootRecoveryReceiver.PREFERENCES, MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_WAS_RUNNING, false)) {
+            if (prefs.getBoolean(KEY_WAS_RUNNING, false) && vpnAuthorized()) {
                 promoteToForeground(
                     title = getString(R.string.app_name),
                     detail = "正在恢复节点与隧道 / restoring node & tunnel",
@@ -134,19 +148,17 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
     private fun startEmbeddedControlAsync(autoStartNetworks: Boolean) {
         val storageRoot = File(filesDir, "fuckipv6-node").absolutePath
         worker.execute {
-            val started = EmbeddedNodeHost.ensureStarted(storageRoot, this)
+            val started = EmbeddedNodeHost.ensureStarted(storageRoot, this) { !closingService }
             started.onSuccess { endpoint ->
-                getSharedPreferences(BootRecoveryReceiver.PREFERENCES, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_WAS_RUNNING, true)
-                    .apply()
+                if (closingService) return@onSuccess
                 lastAlert = null
-                if (autoStartNetworks && activeNetworks.isEmpty()) {
+                if (autoStartNetworks && vpnAuthorized() && activeNetworks.isEmpty()) {
                     // Ask the authoritative embedded node to start any configured networks.
                     submitLocalCommand(endpoint, NetworkWorkflowSurface.startNodeCommand())
                 }
                 refreshNotification()
             }.onFailure { error ->
+                if (closingService) return@onFailure
                 Log.w(TAG, "embedded runtime start failed: ${error.message}")
                 lastAlert = error.message
                 TunnelStateStore.apply(TunnelState.Failed("state.error.detail"))
@@ -156,6 +168,12 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
     }
 
     private fun startTunnel(intent: Intent) {
+        if (!vpnAuthorized()) {
+            promoteToForeground(getString(R.string.app_name), "VPN permission required")
+            TunnelStateStore.apply(TunnelState.Failed("state.permission_denied.detail"))
+            finish(TunnelStateStore.state)
+            return
+        }
         val config = configFrom(intent)
         if (NativeNodeBridge.isLibraryLoaded) {
             preparedNetwork = config?.networkName ?: getString(R.string.app_name)
@@ -166,12 +184,9 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             TunnelStateStore.apply(TunnelState.Preparing)
             val storageRoot = File(filesDir, "fuckipv6-node").absolutePath
             worker.execute {
-                val started = EmbeddedNodeHost.ensureStarted(storageRoot, this)
+                val started = EmbeddedNodeHost.ensureStarted(storageRoot, this) { !closingService }
                 started.onSuccess { endpoint ->
-                    getSharedPreferences(BootRecoveryReceiver.PREFERENCES, MODE_PRIVATE)
-                        .edit()
-                        .putBoolean(KEY_WAS_RUNNING, true)
-                        .apply()
+                    if (closingService) return@onSuccess
                     val targetNetwork = config?.networkName
                     val command = if (!targetNetwork.isNullOrBlank()) {
                         NetworkWorkflowSurface.startNetworksCommand(
@@ -180,14 +195,18 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
                     } else {
                         NetworkWorkflowSurface.startNodeCommand()
                     }
-                    submitLocalCommand(endpoint, command)
+                    val outcome = submitLocalCommand(endpoint, command)
+                    if (closingService) return@onSuccess
                     if (activeNetworks.isNotEmpty()) {
                         TunnelStateStore.apply(TunnelState.Running)
+                    } else {
+                        reportCommandFailure(outcome)
                     }
                     refreshNotification()
                 }.onFailure { error ->
+                    if (closingService) return@onFailure
                     lastAlert = error.message
-                    finish(TunnelState.Failed("state.error.detail"))
+                    finish(TunnelStateStore.apply(TunnelState.Failed("state.error.detail")))
                 }
             }
             return
@@ -210,11 +229,18 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
     private fun stopDataPlaneKeepControl() {
         TunnelStateStore.apply(TunnelState.Stopping)
         worker.execute {
+            if (closingService) return@execute
             val endpoint = EmbeddedNodeHost.endpoint.value
             if (endpoint != null) {
-                submitLocalCommand(endpoint, JSONObject().put("command", "stop_node"))
+                val result = submitLocalCommand(endpoint, JSONObject().put("command", "stop_node"))
+                if (!result.isTerminalSuccess || activeNetworks.isNotEmpty()) {
+                    reportCommandFailure(result)
+                    refreshNotification()
+                    return@execute
+                }
             }
-            activeNetworks.clear()
+            if (closingService) return@execute
+            rememberTunnel(false)
             preparedNetwork = null
             TunnelStateStore.apply(TunnelState.Stopped)
             promoteToForeground(
@@ -224,27 +250,33 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
         }
     }
 
-    private fun stopTunnelAndService() {
-        getSharedPreferences(BootRecoveryReceiver.PREFERENCES, MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_WAS_RUNNING, false)
-            .apply()
-        if (NativeNodeBridge.isLibraryLoaded && EmbeddedNodeHost.isRunning) {
+    private fun stopTunnelAndService(permissionRevoked: Boolean = false) {
+        synchronized(tunnelStateLock) {
+            if (closingService) return
+            closingService = true
+            rememberTunnel(false)
             TunnelStateStore.apply(TunnelState.Stopping)
-            worker.execute {
-                EmbeddedNodeHost.stopAll()
-                activeNetworks.clear()
-                preparedNetwork = null
-                TunnelStateStore.apply(TunnelState.Stopped)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
+        }
+        if (!NativeNodeBridge.isLibraryLoaded) {
+            finish(if (permissionRevoked) engine.revoked() else engine.stop())
             return
         }
-        finish(engine.stop())
+        worker.execute {
+            val stop = EmbeddedNodeHost.stopAll()
+            stop.exceptionOrNull()?.let { Log.w(TAG, "embedded runtime stop failed", it) }
+            activeNetworks.clear()
+            preparedNetwork = null
+            TunnelStateStore.apply(when {
+                permissionRevoked -> TunnelState.Failed("state.permission_denied.detail")
+                stop.isFailure -> TunnelState.Failed("state.error.detail")
+                else -> TunnelState.Stopped
+            })
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
-    private fun submitLocalCommand(endpoint: EmbeddedNodeEndpoint, command: JSONObject) {
+    private fun submitLocalCommand(endpoint: EmbeddedNodeEndpoint, command: JSONObject): CommandOutcome =
         runCatching {
             val client = NodeCommandClient(NodeApiConfig(endpoint.apiUrl, endpoint.token))
             val envelope = CommandJson.envelope(
@@ -252,10 +284,28 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
                 requestId = System.currentTimeMillis().coerceAtLeast(1L),
                 idempotencyKey = "android-vpn-${UUID.randomUUID()}",
             )
-            client.submit(envelope)
-        }.onFailure { error ->
+            val deadline = SystemClock.elapsedRealtime() + 65_000
+            var result = client.submit(envelope)
+            while (result is CommandOutcome.InProgress && SystemClock.elapsedRealtime() < deadline) {
+                if (closingService) break
+                val operationId = result.operationId ?: break
+                Thread.sleep(250)
+                result = client.operation(operationId)
+            }
+            result
+        }.getOrElse { error ->
             Log.w(TAG, "local command failed: ${error.javaClass.simpleName}")
+            CommandOutcome.Failed(cc.xlei.fuckipv6.android.bridge.BridgeFailure.Unreachable)
         }
+
+    private fun reportCommandFailure(outcome: CommandOutcome) {
+        val key = when (outcome) {
+            is CommandOutcome.Rejected -> outcome.messageKey
+            is CommandOutcome.Failed -> outcome.failure.uiStateKey
+            else -> "state.error.detail"
+        }
+        lastAlert = key
+        TunnelStateStore.apply(TunnelState.Failed(key))
     }
 
     /**
@@ -264,6 +314,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
      * routing loops, and hands the detached fd to Rust's `TunPump`.
      */
     override fun openNetwork(settingsJson: String): Int {
+        if (!vpnAuthorized()) return -3
         val settings = NativeTunnelSettings.parse(settingsJson) ?: run {
             Log.w(TAG, "rejected invalid tunnel settings JSON from native node")
             return -1
@@ -314,13 +365,21 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             null
         } ?: return -3
 
-        val detachedFd = pfd.detachFd()
-        activeNetworks.add(settings.network)
-        preparedNetwork = settings.network
-        lastAlert = null
-        TunnelStateStore.apply(TunnelState.Preparing)
-        TunnelStateStore.apply(TunnelState.Running)
-        refreshNotification()
+        val detachedFd = synchronized(tunnelStateLock) {
+            if (!vpnAuthorized()) {
+                pfd.close()
+                return -3
+            }
+            val fd = pfd.detachFd()
+            activeNetworks.add(settings.network)
+            rememberTunnel(true)
+            preparedNetwork = settings.network
+            lastAlert = null
+            TunnelStateStore.apply(TunnelState.Preparing)
+            TunnelStateStore.apply(TunnelState.Running)
+            fd
+        }
+        refreshNotification(collectTelemetry = false)
         Log.i(
             TAG,
             "established Android TUN fd=$detachedFd net=${settings.network} mode=${settings.routingMode} routes=${settings.routes.size} dns=${settings.dns.size}",
@@ -329,14 +388,17 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
     }
 
     override fun closeNetwork(networkName: String) {
-        activeNetworks.remove(networkName)
-        if (activeNetworks.isEmpty()) {
-            preparedNetwork = null
-            if (TunnelStateStore.state.isActive) {
-                TunnelStateStore.apply(TunnelState.Stopped)
+        synchronized(tunnelStateLock) {
+            activeNetworks.remove(networkName)
+            if (activeNetworks.isEmpty()) {
+                rememberTunnel(false)
+                preparedNetwork = null
+                if (!closingService && TunnelStateStore.state.isActive) {
+                    TunnelStateStore.apply(TunnelState.Stopped)
+                }
             }
         }
-        refreshNotification()
+        refreshNotification(collectTelemetry = false)
         Log.i(TAG, "closed Android TUN metadata for network=$networkName remaining=${activeNetworks.size}")
     }
 
@@ -354,36 +416,27 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
     override fun onRevoke() {
         Log.w(TAG, "OS revoked VPN permission; cleaning up TUN and data plane")
         lastAlert = "vpn_revoked"
-        getSharedPreferences(BootRecoveryReceiver.PREFERENCES, MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_WAS_RUNNING, false)
-            .apply()
-        if (NativeNodeBridge.isLibraryLoaded && EmbeddedNodeHost.isRunning) {
-            worker.execute {
-                EmbeddedNodeHost.stopAll()
-                activeNetworks.clear()
-                preparedNetwork = null
-                TunnelStateStore.apply(TunnelState.Failed("state.offline.detail"))
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-        } else {
-            finish(engine.revoked())
-        }
-        super.onRevoke()
+        stopTunnelAndService(permissionRevoked = true)
     }
 
     override fun onDestroy() {
+        synchronized(tunnelStateLock) {
+            closingService = true
+        }
         recoveryObserver?.stop()
         recoveryObserver = null
-        if (NativeNodeBridge.isLibraryLoaded && EmbeddedNodeHost.isRunning) {
-            runCatching { EmbeddedNodeHost.stopAll() }
+        if (NativeNodeBridge.isLibraryLoaded) {
+            worker.execute {
+                EmbeddedNodeHost.stopAll().exceptionOrNull()?.let {
+                    Log.w(TAG, "embedded runtime cleanup failed", it)
+                }
+            }
         }
         activeNetworks.clear()
         if (TunnelStateStore.state.isActive) {
             TunnelStateStore.apply(TunnelState.Stopped)
         }
-        worker.shutdownNow()
+        worker.shutdown()
         super.onDestroy()
     }
 
@@ -476,7 +529,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
         }
     }
 
-    private fun refreshNotification() {
+    private fun refreshNotification(collectTelemetry: Boolean = true) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -485,7 +538,11 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
         }
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val title = preparedNetwork ?: getString(R.string.app_name)
-        val telemetry = EmbeddedNodeHost.refreshTelemetry()
+        val telemetry = if (collectTelemetry) {
+            EmbeddedNodeHost.refreshTelemetry()
+        } else {
+            EmbeddedNodeHost.telemetry.value
+        }
         val trafficSuffix = telemetry?.let {
             " · RX ${formatBytes(it.rxBytes)} / TX ${formatBytes(it.txBytes)}"
         }.orEmpty()

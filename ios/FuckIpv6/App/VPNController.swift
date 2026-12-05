@@ -88,7 +88,7 @@ final class VPNController: ObservableObject {
             return
         }
         do {
-            try await loadManager()
+            try await saveManager()
             Diagnostics.record("configuration saved")
             errorMessage = nil
         } catch {
@@ -109,7 +109,7 @@ final class VPNController: ObservableObject {
         let diagnostic = await Reachability.check(urlString: configuration.coordinatorURL)
         Diagnostics.record("coordinator probe: \(diagnostic ?? "reachable")")
         do {
-            try await loadManager()
+            try await saveManager()
             Diagnostics.record("vpn profile saved")
         } catch {
             report("save vpn profile", error)
@@ -145,11 +145,15 @@ final class VPNController: ObservableObject {
 
     private func loadManager() async throws {
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-        let existing = managers.first { manager in
+        manager = managers.first { manager in
             let proto = manager.protocolConfiguration as? NETunnelProviderProtocol
             return proto?.providerBundleIdentifier == Self.providerBundleIdentifier
         }
-        let manager = existing ?? NETunnelProviderManager()
+    }
+
+    private func saveManager() async throws {
+        try await loadManager()
+        let manager = self.manager ?? NETunnelProviderManager()
 
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = Self.providerBundleIdentifier

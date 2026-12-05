@@ -1,27 +1,27 @@
-# iOS 客户端（骨架）
+# iOS Packet Tunnel 客户端
 
-iOS 客户端尚未实现。本目录只有一个能打开的 Xcode 骨架，没有任何可运行功能，状态 `not_started`。
+此工程已接入 `NetworkExtension` 的 `NEPacketTunnelProvider` 和 Rust `fuckipv6-ios-bridge`，由系统 VPN 授权管理 TUN 与路由。App 保存 `NETunnelProviderManager` 配置；Packet Tunnel 扩展承载节点运行时，通过 Rust host callback 建立 MeshOnly 系统隧道设置，并由 packet-flow pump 在 iOS 报文流和 Rust endpoint 之间转发。iOS bridge 当前拒绝 BypassMainland/GlobalProxy。桌面端的 root 服务模型不适用于 iOS。
 
-## 工程形态
+## 工程和权限
 
-- SwiftUI 应用，target `FuckIpv6`，bundle id `cc.xlei.fuckipv6.ios`，最低 iOS 17.0，Swift 6 语言模式。
-- 工程由 XcodeGen 从 `ios/project.yml` 生成，`FuckIpv6.xcodeproj` 一并提交。改结构时改 `project.yml`，再执行：
+- XcodeGen 配置：`project.yml`；App target 与 `FuckIpv6Tunnel` App Extension 均需要对应 entitlement。
+- App 与扩展依赖 `group.com.lingxifox.fuckipv6` App Group；Packet Tunnel 能力需要 Apple Developer 账号启用 Network Extension capability，并给两个 target 配置匹配的 provisioning profile、bundle ID、团队和签名。
+- 当前最低部署版本 iOS 17。该仓库中的团队和 bundle ID 是工程当前值；分发前必须换成发布者自己拥有且 profile 一致的标识。
+- Rust 静态库由 `scripts/build-rust.sh` 在 Xcode build phase 生成。需要 macOS、Xcode、Rustup iOS 设备及 arm64 simulator targets。脚本支持 `iphoneos` 和 Apple Silicon `iphonesimulator`。
 
-  ```bash
-  cd ios && xcodegen generate --spec project.yml --project .
-  ```
+## 构建和测试
 
-- `FuckIpv6/App/` 是 App 入口与占位 `RootView`；`FuckIpv6/Resources/Assets.xcassets` 是资源目录（AppIcon 尚无实际图片）。
+```bash
+cd ios
+xcodegen generate --spec project.yml --project .
+xcodebuild -project FuckIpv6.xcodeproj -scheme FuckIpv6 \
+  -destination 'generic/platform=iOS Simulator' build
+xcodebuild -project FuckIpv6.xcodeproj -scheme FuckIpv6 \
+  -destination 'platform=iOS Simulator,name=iPhone 16' test
+```
 
-## 硬约束（与现有架构一致）
+在 Xcode 中设置个人开发团队和签名后，选择已授权的实体设备运行。首次启动时由系统提示 VPN 配置许可；App 通过系统 VPN 设置启停扩展。拒绝/撤销授权、切网、前后台恢复、真实双栈报文收发和系统清理必须在已签名的 iPhone/iPad 上验收，模拟器和 Rust unit tests 不能替代实机网络验证。
 
-- UI 只做展示与输入适配，不复制网络、身份、配置、路由、Exit Node 与持久化逻辑。
-- 契约来自 `contracts/schema/`：`node-command-request-v1`、`node-command-result-v1`、`node-snapshot-v1`、`node-http-v1`。
-- 提交动作只走类型化 `NodeCommand`（对应 Android 的 `NodeContractV1` 通道），不新增 iOS 专属接口。
-- 错误语义、校验规则与 GPUI/WebUI/Android 保持同一套，不做平台特化。
+## 隧道生命周期
 
-## 尚未验证 / 未做
-
-- 未在本机或 CI 编译。`xcodebuild -list` 只能证明工程可解析，不代表可构建或可运行。
-- 未配置签名、开发者团队、分发渠道。
-- 未接入 Network Extension / `NEPacketTunnelProvider`，也未写任何 IPC 或契约代码。
+`PacketTunnelProvider` 串行化启动/停止；关闭顺序为停止 packet pump、停止节点、释放 endpoint，再清理系统网络设置。endpoint guard 会延后释放仍被线程使用的 FFI handle；设置操作超时后会阻止再次打开新隧道，迟到回调负责尝试清理。生命周期实现不能在本 Linux 工作站上用 Xcode/Apple NetworkExtension SDK 构建，相关 Swift/签名/实机验收保持未完成，见 `docs/PLATFORM_NETWORK_PRIVILEGES_TODO.zh-CN.md`。

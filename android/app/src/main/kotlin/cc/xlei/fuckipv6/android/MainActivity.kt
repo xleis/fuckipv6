@@ -44,6 +44,7 @@ import cc.xlei.fuckipv6.android.service.EmbeddedNodeHost
 import cc.xlei.fuckipv6.android.service.NativeNodeBridge
 import cc.xlei.fuckipv6.android.service.TunnelTransports
 import cc.xlei.fuckipv6.android.service.TunnelStateStore
+import cc.xlei.fuckipv6.android.service.TunnelState
 import cc.xlei.fuckipv6.android.service.TunnelControlPlan
 import cc.xlei.fuckipv6.android.service.TunnelControl
 import cc.xlei.fuckipv6.android.service.TunnelConfig
@@ -143,14 +144,16 @@ class MainActivity : ComponentActivity() {
     private val issuedInvitationCode = MutableStateFlow<String?>(null)
     private val blacklist = MutableStateFlow<BlacklistView?>(null)
     private val tunnelState = TunnelStateStore.updates
+    private val vpnPrepared = MutableStateFlow(false)
     private var nodeBridge: NodeBridge? = null
     private val vpnConsent =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val granted = result.resultCode == Activity.RESULT_OK
-            getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
-                .putBoolean(KEY_VPN_CONSENT, granted)
-                .apply()
-            if (granted) startTunnelService()
+            vpnPrepared.value = android.net.VpnService.prepare(this) == null
+            if (result.resultCode == Activity.RESULT_OK && vpnPrepared.value) {
+                startTunnelService()
+            } else {
+                TunnelStateStore.apply(TunnelState.Failed("state.permission_denied.detail"))
+            }
         }
     private val localExit = MutableStateFlow<cc.xlei.fuckipv6.android.bridge.LocalExitView?>(null)
     private var blacklistBridge: NodeCommandBridge? = null
@@ -532,8 +535,7 @@ class MainActivity : ComponentActivity() {
             val passkeyErrorState = passkeyError.collectAsState().value
             val deviceEnvState = deviceEnv.collectAsState().value
             val devicePolicyState = devicePolicy.collectAsState().value
-            val consentGranted = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
-                .getBoolean(KEY_VPN_CONSENT, false) || android.net.VpnService.prepare(this) == null
+            val consentGranted = vpnPrepared.collectAsState().value
             val control = TunnelControlPlan.decide(
                 consentGranted = consentGranted,
                 transportBound = TunnelTransports.current != null || NativeNodeBridge.isLibraryLoaded,
@@ -831,6 +833,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        vpnPrepared.value = android.net.VpnService.prepare(this) == null
         refreshDevicePolicy()
         safShares.value = safShareManager.verifyGrants()
         passkeyReauthValid.value = passkeyStore.hasRecentReauth()
@@ -1228,6 +1231,12 @@ class MainActivity : ComponentActivity() {
      * itself fails closed when no packet transport is bound.
      */
     private fun startTunnelService() {
+        val consent = android.net.VpnService.prepare(this)
+        vpnPrepared.value = consent == null
+        if (consent != null) {
+            vpnConsent.launch(consent)
+            return
+        }
         val config = tunnelConfig() ?: return
         val intent = Intent(this, FuckIpv6VpnService::class.java)
             .setAction(TunnelActions.ACTION_START)
@@ -1269,18 +1278,7 @@ class MainActivity : ComponentActivity() {
 
     private fun onTunnelControl(control: TunnelControl) {
         when (control) {
-            TunnelControl.REQUEST_CONSENT -> {
-                val intent = android.net.VpnService.prepare(this)
-                if (intent == null) {
-                    getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
-                        .putBoolean(KEY_VPN_CONSENT, true)
-                        .apply()
-                    startTunnelService()
-                } else {
-                    vpnConsent.launch(intent)
-                }
-            }
-            TunnelControl.START -> startTunnelService()
+            TunnelControl.REQUEST_CONSENT, TunnelControl.START -> startTunnelService()
             TunnelControl.STOP -> stopTunnelService()
             TunnelControl.WAITING, TunnelControl.UNAVAILABLE -> Unit
         }
@@ -1317,6 +1315,5 @@ class MainActivity : ComponentActivity() {
         private const val PREFERENCES = "fuckipv6.node"
         private const val KEY_API_URL = "node_api_url"
         private const val KEY_API_TOKEN = "node_api_token"
-        private const val KEY_VPN_CONSENT = "vpn_consent"
     }
 }

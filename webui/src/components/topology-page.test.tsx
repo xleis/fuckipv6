@@ -221,6 +221,33 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("TopologyPage connection status", () => {
+  it("shows one helpful empty state without connection stats for an empty network map", () => {
+    const { rerender } = render(
+      <TopologyPage embedded allNetworks locale="zh-CN" actions={[]}
+        topology={{ ...snapshot(), boundaries: [], nodes: [], connections: [] }}
+        emptyDetailKey="network.topology.get_started" />,
+    );
+
+    expect(screen.getByText(translated("topology.state.empty.title"))).toBeInTheDocument();
+    expect(screen.getByText(translated("network.topology.get_started"))).toBeInTheDocument();
+    expect(screen.queryByText(translated("topology.metric.active_connections"))).not.toBeInTheDocument();
+    expect(screen.queryByText(translated("topology.hero.verified"))).not.toBeInTheDocument();
+
+    rerender(<TopologyPage embedded allNetworks locale="zh-CN" actions={[]} topology={null} />);
+    expect(screen.getByText(translated("topology.state.unavailable.title"))).toBeInTheDocument();
+    expect(screen.queryByText(translated("topology.state.empty.title"))).not.toBeInTheDocument();
+  });
+
+  it("reports zero active connections even if relay and exit nodes are listed", () => {
+    render(<TopologyPage embedded allNetworks locale="zh-CN" actions={[]} topology={snapshot()} />);
+
+    expect(screen.getByText(translated("topology.metric.active_connections")).parentElement).toHaveTextContent("0");
+    expect(screen.queryByText(translated("topology.hero.verified"))).not.toBeInTheDocument();
+    expect(screen.getByText(translated("topology.events.empty"))).toBeInTheDocument();
+  });
+});
+
 describe("TopologyPage interactions and governance", () => {
   it("loads the member directory once across equivalent callback and manifest refreshes", async () => {
     const firstSubmit = vi.fn(directorySubmit(directory()));

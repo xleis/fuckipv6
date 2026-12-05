@@ -894,6 +894,30 @@ describe("action panel Coordinator governance gate", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("does not show a coordinator warning when the node failure already blocks network creation", () => {
+    const original = coordinatorGovernanceSnapshot("no_candidates_configured");
+    render(
+      <ActionPanel
+        actions={[manifestAction("create_network")]}
+        actionGroups={actionGroups}
+        snapshot={{ ...original, lifecycle: { ...original.lifecycle, phase: "failed" } }}
+        selectedNetwork="home"
+        locale="en"
+        pageId="networks"
+        pendingAction={null}
+        interactionBlocked={null}
+        requestedAction={null}
+        operation={null}
+        onRequestedActionOpened={() => {}}
+        onCancel={vi.fn(async () => {})}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "translated:action.create_network" })).toBeDisabled();
+    expect(screen.queryByTestId("coordinator-governance-frozen")).not.toBeInTheDocument();
+  });
+
   it.each<CoordinatorGovernanceFixtureStatus>([
     "status_missing",
     "no_candidates_configured",

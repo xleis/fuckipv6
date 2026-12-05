@@ -94,6 +94,7 @@ type Props = {
   topology: TopologySnapshot | null;
   locale: Locale;
   presentationSignals?: TopologyPresentationSignals;
+  emptyDetailKey?: string;
   filters?: TopologyFilters;
   onFiltersChange?: (filters: TopologyFilters) => void;
   selectedNodeIds?: ReadonlySet<string>;
@@ -111,13 +112,16 @@ type Props = {
 function TopologyPresentationNotices({
   presentation,
   locale,
+  emptyDetailKey,
 }: {
   presentation: TopologyPresentation;
   locale: Locale;
+  emptyDetailKey?: string;
 }) {
+  const conditions = presentation.canRender ? presentation.conditions : [presentation.kind];
   return (
     <div className="topology-state-notices">
-      {presentation.conditions
+      {conditions
         .filter((condition) => condition !== "ready")
         .map((condition) => {
           const copy = topologyConditionCopy(condition);
@@ -150,7 +154,7 @@ function TopologyPresentationNotices({
               />
               <div>
                 <strong>{label(locale, copy.titleKey)}</strong>
-                <p>{label(locale, copy.detailKey)}</p>
+                <p>{label(locale, condition === "empty" && emptyDetailKey ? emptyDetailKey : copy.detailKey)}</p>
               </div>
             </div>
           );
@@ -2325,6 +2329,7 @@ export function TopologyView({
   topology,
   locale,
   presentationSignals,
+  emptyDetailKey,
   filters,
   onFiltersChange,
   selectedNodeIds = EMPTY_SELECTED_NODE_IDS,
@@ -2558,61 +2563,13 @@ export function TopologyView({
   }
 
   if (!presentation.canRender || !sourceTopology) {
-    // Not renderable yet: keep the workspace shape (canvas included) and state
-    // the condition, instead of collapsing to a bare notice bar.
     return (
-      <div
-        className="topology-state-shell"
-        data-topology-state={presentation.kind}
-      >
+      <div className="topology-stage topology-stage-empty">
         <TopologyPresentationNotices
           presentation={presentation}
           locale={locale}
+          emptyDetailKey={emptyDetailKey}
         />
-        <div className="topology-stage topology-stage-empty">
-          <div className="topology-floating-toolbar" aria-hidden="true">
-            <span className="topology-zoom-status">100%</span>
-          </div>
-          <div className="topology-empty-card">
-            <span className="topology-empty-title">
-              {label(locale, "topology.list.self")}
-            </span>
-            <span className="topology-empty-detail">
-              {label(locale, topologyConditionCopy(presentation.kind).titleKey)}
-            </span>
-          </div>
-          <div className="topology-canvas-footer">
-            <div className="topology-legend" aria-hidden="true" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-  if (sourceTopology.boundaries.length === 0) {
-    // Nothing to draw yet, but the workspace keeps its canvas: the empty card
-    // states the condition and never pretends to be a node or a link.
-    return (
-      <div className="topology-state-shell" data-topology-state="empty">
-        <TopologyPresentationNotices
-          presentation={topologyPresentation(sourceTopology)}
-          locale={locale}
-        />
-        <div className="topology-stage topology-stage-empty">
-          <div className="topology-floating-toolbar" aria-hidden="true">
-            <span className="topology-zoom-status">100%</span>
-          </div>
-          <div className="topology-empty-card">
-            <span className="topology-empty-title">
-              {label(locale, "topology.list.self")}
-            </span>
-            <span className="topology-empty-detail">
-              {label(locale, "topology.state.empty.title")}
-            </span>
-          </div>
-          <div className="topology-canvas-footer">
-            <div className="topology-legend" aria-hidden="true" />
-          </div>
-        </div>
       </div>
     );
   }

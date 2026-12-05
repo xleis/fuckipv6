@@ -4251,10 +4251,12 @@ export function ActionPanel(props: ActionPanelProps) {
           action.id !== "batch_review_join_requests",
       )
     : actions;
-  const hasGovernanceWriteAction = renderedActions.some((action) =>
-    actionRequiresCoordinatorGovernance(action),
+  const hasGovernanceBlockedAction = renderedActions.some((action) =>
+    actionRequiresCoordinatorGovernance(action) &&
+    !executionBlockReason(action, props.snapshot, props.selectedNetwork),
   );
-  const visibleGovernanceFreezeNotice = props.showToolbar !== false && hasGovernanceWriteAction
+  const visibleGovernanceFreezeNotice = props.showToolbar !== false &&
+    !props.interactionBlocked && hasGovernanceBlockedAction
     ? governanceFreezeNotice
     : null;
   const commandPageId = props.pageId ?? inferCommandPageId(renderedActions);

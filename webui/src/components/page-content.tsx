@@ -541,7 +541,7 @@ function NetworkContextMenu({
           </div>
           <div className="network-metrics">
             <div>
-              <span>{label(locale, "common.node_navigation")}</span>
+              <span>{label(locale, "topology.metric.nodes")}</span>
               <strong>{network.peer_count}</strong>
             </div>
             <div>
@@ -2732,10 +2732,7 @@ function JoinedNetworks({
         data-testid="joined-networks-section"
       >
         <div className="card-heading">
-          <div>
-            <h3>{label(locale, "discovery.section.joined")}</h3>
-            <p>{label(locale, "discovery.section.joined_detail")}</p>
-          </div>
+          <h3>{label(locale, "discovery.section.joined")}</h3>
           <span>{snapshot.networks.length + configuredOnly.length}</span>
         </div>
         {snapshot.networks.length === 0 && configuredOnly.length === 0 ? (
@@ -6042,6 +6039,9 @@ function MyNetworks(props: PageContentProps) {
       {view === "topology" ? (
         <TopologyPage embedded allNetworks topology={snapshot.topology ?? null} locale={locale} actions={[]}
           presentationSignals={props.topologySignals}
+          emptyDetailKey={snapshot.lifecycle.phase === "running" && knownNetworkNames(snapshot).length === 0
+            ? "network.topology.get_started"
+            : undefined}
           onOpenNetwork={(id) => {
             const network = snapshot.topology?.boundaries.find((entry) => entry.network_id === id);
             if (network) onNavigate(NETWORK_DETAIL, network.name);

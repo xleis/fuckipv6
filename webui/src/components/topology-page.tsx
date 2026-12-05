@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  ArrowRight,
   Network,
   RefreshCw,
-  Route,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -39,7 +37,7 @@ import {
 } from "../members";
 import { TopologyGovernancePanel } from "./topology-governance";
 import { TopologyView } from "./topology-view";
-import type { TopologyPresentationSignals } from "../topology-presentation";
+import { topologyPresentation, type TopologyPresentationSignals } from "../topology-presentation";
 
 type Props = {
   topology: TopologySnapshot | null;
@@ -48,6 +46,7 @@ type Props = {
   actions: NodeUiAction[];
   onSubmitAction?: TopologyActionSubmit;
   presentationSignals?: TopologyPresentationSignals;
+  emptyDetailKey?: string;
   headingActions?: ReactNode;
   title?: string;
   afterStage?: ReactNode;
@@ -353,6 +352,7 @@ export function TopologyPage({
   actions,
   onSubmitAction,
   presentationSignals,
+  emptyDetailKey,
   headingActions,
   title,
   afterStage,
@@ -554,24 +554,6 @@ export function TopologyPage({
       (connection) =>
         !networkId || connection.networks?.includes(networkId),
     ) ?? [];
-  const currentNode =
-    networkNodes.find((node) => node.is_self) ?? networkNodes[0] ?? null;
-  const exitNode =
-    networkNodes.find((node) => node.capabilities?.includes("exit")) ??
-    null;
-  const relayNode =
-    networkNodes.find(
-      (node) =>
-        node.node_id !== currentNode?.node_id &&
-        node.node_id !== exitNode?.node_id &&
-        node.capabilities?.includes("relay") &&
-        (node.networks.some((network) => network.network_id === networkId) ||
-          !networkId),
-    ) ?? null;
-  const pathNodes = (allNetworks && (topology?.boundaries.length ?? 0) > 1 ? [] : [currentNode, relayNode, exitNode]).filter(
-    (node, index, nodes): node is TopologyNode =>
-      Boolean(node) && nodes.findIndex((item) => item?.node_id === node?.node_id) === index,
-  );
   const activeConnections =
     (allNetworks ? (topology?.connections ?? []) : networkConnections).filter((connection) => connection.state === "active")
       .length;
@@ -665,6 +647,7 @@ export function TopologyPage({
     );
   }
 
+  const presentation = topologyPresentation(topology, presentationSignals);
   const heading = embedded ? null : (
     <header className="topology-hero">
       <div className="topology-hero-copy">
@@ -676,14 +659,11 @@ export function TopologyPage({
             {label(locale, "topology.hero.eyebrow")}
           </span>
           <h1 id="page-title">{title ?? label(locale, "page.topology")}</h1>
-          {topology ? (
+          {topology && presentation.canRender ? (
             <p>
-              {tr(locale, "topology.hero.summary", {
+              {tr(locale, "topology.hero.counts", {
                 networks: String(topology.boundaries.length),
                 nodes: String(allNetworks ? topology.nodes.length : networkNodes.length),
-                exit: exitNode
-                  ? (exitNode.display_name?.trim() || exitNode.node_id)
-                  : label(locale, "common.none"),
               })}
             </p>
           ) : null}
@@ -691,7 +671,7 @@ export function TopologyPage({
       </div>
       <div className="topology-hero-actions">
         {headingActions}
-        {topology && listAction ? (
+        {presentation.canRender && listAction ? (
           <button
             className="primary-icon-button"
             type="button"
@@ -710,64 +690,13 @@ export function TopologyPage({
     </header>
   );
 
-  if (!topology) {
-    // No topology data yet: the workspace keeps its shape so the canvas stays
-    // the visual centre, but nothing pretends to be a node or a link.
+  if (!topology || !presentation.canRender) {
     return (
       <div className="topology-page">
         {heading}
-        <section
-          className="topology-state-band"
-          aria-label={label(locale, "topology.hero.status")}
-        >
-          <div className="topology-state-primary">
-            <span className="topology-state-copy">
-              <strong>{label(locale, "topology.state.empty.title")}</strong>
-              <span>{label(locale, "topology.empty.no_networks")}</span>
-            </span>
-          </div>
-        </section>
-        <div className="topology-stage topology-stage-empty">
-          <div className="topology-floating-toolbar" aria-hidden="true">
-            <span className="topology-zoom-status">100%</span>
-          </div>
-          <div className="topology-empty-card">
-            <span className="topology-empty-title">
-              {label(locale, "topology.list.self")}
-            </span>
-            <span className="topology-empty-detail">
-              {label(locale, "topology.state.empty.title")}
-            </span>
-          </div>
-          <div className="topology-canvas-footer">
-            <div className="topology-legend" aria-hidden="true" />
-          </div>
-        </div>
+        <TopologyView topology={topology} locale={locale}
+          presentationSignals={presentationSignals} emptyDetailKey={emptyDetailKey} />
         {afterStage}
-        <div className="topology-insights">
-          <section className="topology-insight-card">
-            <div className="topology-insight-heading">
-              <div>
-                <h2>{label(locale, "topology.path.title")}</h2>
-                <span>{label(locale, "topology.path.auto")}</span>
-              </div>
-            </div>
-            <p className="topology-insight-empty">
-              {label(locale, "topology.path.empty")}
-            </p>
-          </section>
-          <section className="topology-insight-card">
-            <div className="topology-insight-heading">
-              <div>
-                <h2>{label(locale, "topology.events.title")}</h2>
-                <span>{label(locale, "topology.events.window")}</span>
-              </div>
-            </div>
-            <p className="topology-insight-empty">
-              {label(locale, "topology.events.empty")}
-            </p>
-          </section>
-        </div>
       </div>
     );
   }
@@ -777,31 +706,9 @@ export function TopologyPage({
       {heading}
 
       <section className="topology-state-band" aria-label={label(locale, "topology.hero.status")}>
-        <div className="topology-state-primary">
-          <span className={`topology-state-icon ${presentationSignals?.stale ? "warn" : "good"}`}>
-            <Route size={20} aria-hidden="true" />
-          </span>
-          <span className="topology-state-copy">
-            <strong>
-              {presentationSignals?.stale
-                ? label(locale, "state.stale.title")
-                : label(locale, "topology.hero.verified")}
-            </strong>
-            <span>
-              {pathNodes.length > 0
-                ? tr(locale, "topology.hero.path", {
-                    path: pathNodes
-                      .map((node) => node.display_name?.trim() || node.node_id)
-                      .join(" → "),
-                  })
-                : label(locale, "topology.path.empty")}
-            </span>
-          </span>
-        </div>
         <div className="topology-stat">
-          <span>{label(locale, "topology.metric.connections")}</span>
+          <span>{label(locale, "topology.metric.active_connections")}</span>
           <strong>{activeConnections}</strong>
-          <small>{label(locale, "topology.connection.active")}</small>
         </div>
         <div className="topology-stat">
           <span>{label(locale, "topology.metric.nodes")}</span>
@@ -838,86 +745,51 @@ export function TopologyPage({
       />
 
       {afterStage}
-      <div className="topology-insights">
-        <section className="topology-insight-card">
-          <div className="topology-insight-heading">
-            <div>
-              <h2>{label(locale, "topology.path.title")}</h2>
-              <span>{label(locale, "topology.path.auto")}</span>
-            </div>
-            <Route size={16} aria-hidden="true" />
-          </div>
-          {pathNodes.length > 0 ? (
-            <div className="topology-path">
-              {pathNodes.map((node, index) => (
-                <span className="topology-path-segment" key={node.node_id}>
-                  {index > 0 ? (
-                    <ArrowRight size={14} aria-hidden="true" />
-                  ) : null}
-                  <span className="topology-path-node">
-                    <Network size={14} aria-hidden="true" />
-                    <span>{node.display_name?.trim() || node.node_id}</span>
-                  </span>
-                </span>
-              ))}
-            </div>
-          ) : (
-            <p className="topology-insight-empty">
-              {label(locale, "topology.path.empty")}
-            </p>
-          )}
-        </section>
-
-        <section className="topology-insight-card">
-          <div className="topology-insight-heading">
-            <div>
-              <h2>{label(locale, "topology.events.title")}</h2>
-              <span>{label(locale, "topology.events.window")}</span>
-            </div>
-            <Activity size={16} aria-hidden="true" />
-          </div>
-          {recentConnections.length > 0 ? (
-            <ul className="topology-event-list">
-              {recentConnections.map((connection, index) => (
-                <li key={connection.connection_id}>
-                  <span className={`topology-event-dot ${connection.state}`} />
-                  <span>
-                    <strong>
-                      {tr(locale, "topology.events.connection", {
-                        from:
-                          topology.nodes.find(
-                            (node) => node.node_id === connection.from,
-                          )?.display_name ?? connection.from,
-                        to:
-                          topology.nodes.find(
-                            (node) => node.node_id === connection.to,
-                          )?.display_name ?? connection.to,
-                        state: label(
+      <section className="topology-insight-card">
+        <div className="topology-insight-heading">
+          <h2>{label(locale, "topology.events.window")}</h2>
+          <Activity size={16} aria-hidden="true" />
+        </div>
+        {recentConnections.length > 0 ? (
+          <ul className="topology-event-list">
+            {recentConnections.map((connection) => (
+              <li key={connection.connection_id}>
+                <span className={`topology-event-dot ${connection.state}`} />
+                <span>
+                  <strong>
+                    {tr(locale, "topology.events.connection", {
+                      from:
+                        topology.nodes.find(
+                          (node) => node.node_id === connection.from,
+                        )?.display_name ?? connection.from,
+                      to:
+                        topology.nodes.find(
+                          (node) => node.node_id === connection.to,
+                        )?.display_name ?? connection.to,
+                      state: label(
+                        locale,
+                        `topology.connection.${connection.state}`,
+                      ),
+                    })}
+                  </strong>
+                  <small>
+                    {connection.observed_at_unix_ms
+                      ? i18n().formatTimestamp(
                           locale,
-                          `topology.connection.${connection.state}`,
-                        ),
-                      })}
-                    </strong>
-                    <small>
-                      {connection.observed_at_unix_ms
-                        ? i18n().formatTimestamp(
-                            locale,
-                            connection.observed_at_unix_ms,
-                          )
-                        : label(locale, "common.unknown")}
-                    </small>
-                  </span>
-                  <time>{index + 1}</time>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="topology-insight-empty">
-              {label(locale, "topology.events.empty")}
-            </p>
-          )}
-        </section>
-      </div>
+                          connection.observed_at_unix_ms,
+                        )
+                      : label(locale, "common.unknown")}
+                  </small>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="topology-insight-empty">
+            {label(locale, "topology.events.empty")}
+          </p>
+        )}
+      </section>
 
       {!allNetworks ? <details className="topology-governance-disclosure">
         <summary>

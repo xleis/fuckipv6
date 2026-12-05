@@ -16,7 +16,7 @@ use fuckipv6_common::domain::{
     NetworkMemberOnlineState, NetworkMemberStatus, NetworkProfileApplyResult,
     NetworkProfilePreview, NetworkProfileProjections, NetworkProfileWarningCode,
     NetworkPublicProfileDocument, NetworkVisibility, NodeId, OperationError, OperationId,
-    OperationState, SymlinkPolicy, TopologyConnectionState, TopologySnapshot,
+    OperationState, SymlinkPolicy, TopologyConnection, TopologyConnectionState, TopologySnapshot,
     TrafficProtectionState, TransferId, JOIN_REQUEST_MAX_REASON_CHARS,
 };
 #[cfg(test)]
@@ -390,16 +390,42 @@ struct TopologyReinviteResult {
     detail: String,
 }
 
-/// Numbers the topology workspace state band shows next to the path verdict.
+/// Connection summary and counts shown in the topology state band.
 struct TopologyWorkspaceStats {
-    path_ready: bool,
-    path_label: String,
-    path_detail: String,
-    connections: String,
+    active_connections: usize,
+    connection_label: String,
+    connection_detail: String,
     nodes: String,
     nodes_hint: String,
     networks: String,
     networks_hint: String,
+}
+
+fn topology_connection_status(
+    locale: Locale,
+    connections: &[TopologyConnection],
+) -> (usize, String, String) {
+    let active_connections = connections
+        .iter()
+        .filter(|connection| connection.state == TopologyConnectionState::Active)
+        .count();
+    if active_connections > 0 {
+        (
+            active_connections,
+            t(locale, "topology.connection.status.active").to_string(),
+            tr(
+                locale,
+                "topology.connection.status.count",
+                &[("count", &active_connections.to_string())],
+            ),
+        )
+    } else {
+        (
+            0,
+            t(locale, "topology.connection.status.idle").to_string(),
+            t(locale, "topology.connection.status.empty").to_string(),
+        )
+    }
 }
 
 fn visible_overview_primary_page<'a>(
@@ -11186,11 +11212,10 @@ impl GpuiShell {
         stats: Option<&TopologyWorkspaceStats>,
     ) -> gpui::AnyElement {
         let kind = presentation.kind;
-        // The first band cell reports the path verdict. Data-freshness
-        // conditions (stale directory, refreshing) are shown as a chip so a
-        // governance-side staleness never masquerades as a broken path.
-        let verdict_kind = match stats {
-            Some(stats) if stats.path_ready => TopologyPresentationCondition::Ready,
+        // Don't describe cached connections as current when topology data is stale or offline.
+        let current_stats = stats.filter(|_| kind == TopologyPresentationCondition::Ready);
+        let verdict_kind = match current_stats {
+            Some(stats) if stats.active_connections > 0 => TopologyPresentationCondition::Ready,
             Some(_) => TopologyPresentationCondition::Empty,
             None => kind,
         };
@@ -11332,8 +11357,8 @@ impl GpuiShell {
                                     .font_weight(gpui::FontWeight(600.0))
                                     .text_color(rgba(palette.foreground.rgba_hex()))
                                     .child(
-                                        stats
-                                            .map(|stats| stats.path_label.clone())
+                                        current_stats
+                                            .map(|stats| stats.connection_label.clone())
                                             .unwrap_or(title),
                                     ),
                             )
@@ -11347,37 +11372,18 @@ impl GpuiShell {
                                     .line_height(px(14.0))
                                     .text_color(rgba(COLOR_MUTED))
                                     .child(
-                                        stats
-                                            .map(|stats| stats.path_detail.clone())
+                                        current_stats
+                                            .map(|stats| stats.connection_detail.clone())
                                             .unwrap_or(detail),
                                     ),
                             ),
-                    )
-                    .when(
-                        stats.is_some() && kind != TopologyPresentationCondition::Ready,
-                        |cell| {
-                            cell.child(
-                                div()
-                                    .debug_selector(|| "visual-topology-state-condition".into())
-                                    .flex_shrink_0()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(rgba(COLOR_WARNING))
-                                    .px_2()
-                                    .py(px(1.0))
-                                    .text_size(px(9.0))
-                                    .line_height(px(13.0))
-                                    .text_color(rgba(COLOR_WARNING))
-                                    .child(t(self.locale, kind.title_key()).to_string()),
-                            )
-                        },
                     ),
             );
         if let Some(stats) = stats {
             band = band
                 .child(stat(
                     t(self.locale, "topology.metric.connections").to_string(),
-                    stats.connections.clone(),
+                    stats.active_connections.to_string(),
                     t(self.locale, "topology.connection.active").to_string(),
                 ))
                 .child(stat(
@@ -11948,110 +11954,6 @@ impl GpuiShell {
         .into_any_element()
     }
 
-    fn topology_path_card(&self, path_names: &[String]) -> gpui::AnyElement {
-        let mut chips: Vec<gpui::AnyElement> = Vec::new();
-        if path_names.is_empty() {
-            chips.push(
-                div()
-                    .debug_selector(|| "visual-topology-path-empty".into())
-                    .text_size(px(11.0))
-                    .line_height(px(16.0))
-                    .text_color(rgba(COLOR_MUTED))
-                    .child(t(self.locale, "topology.path.empty").to_string())
-                    .into_any_element(),
-            );
-        } else {
-            for (index, name) in path_names.iter().enumerate() {
-                if index > 0 {
-                    chips.push(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(11.0))
-                            .line_height(px(16.0))
-                            .text_color(rgba(COLOR_FAINT))
-                            .child("→")
-                            .into_any_element(),
-                    );
-                }
-                chips.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .flex_shrink_0()
-                        .text_size(px(11.0))
-                        .line_height(px(16.0))
-                        .text_color(rgba(COLOR_TEXT_SECONDARY))
-                        .child(lucide_icon(
-                            include_bytes!("../../assets/icons/network.svg"),
-                            13.0,
-                            COLOR_ACCENT,
-                        ))
-                        .child(name.clone())
-                        .into_any_element(),
-                );
-            }
-        }
-        div()
-            .id("topology-path-card")
-            .debug_selector(|| "visual-topology-path-card".into())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .flex_1()
-            .min_w(px(0.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .min_w(px(0.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .line_height(px(20.0))
-                                    .font_weight(gpui::FontWeight(600.0))
-                                    .text_color(rgba(COLOR_TEXT))
-                                    .child(t(self.locale, "topology.path.title").to_string()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .line_height(px(14.0))
-                                    .text_color(rgba(COLOR_FAINT))
-                                    .child(t(self.locale, "topology.path.auto").to_string()),
-                            ),
-                    )
-                    .child(lucide_icon(
-                        include_bytes!("../../assets/icons/workflow.svg"),
-                        16.0,
-                        COLOR_MUTED,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_2()
-                    .min_h(px(48.0))
-                    .px_3()
-                    .py_2()
-                    .rounded(px(9.0))
-                    .border_1()
-                    .border_color(rgba(COLOR_DIVIDER))
-                    .bg(rgba(COLOR_PANEL_SOLID))
-                    .children(chips),
-            )
-            .into_any_element()
-    }
-
     fn topology_events_card(&self, events: &[(String, String, String)]) -> gpui::AnyElement {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         if events.is_empty() {
@@ -12255,23 +12157,6 @@ impl GpuiShell {
             .and_then(|network_id| topology.as_ref()?.boundary(network_id).cloned())
             .map(|boundary| boundary.name);
 
-        // Shared path identity: this node, an authorized relay hop, then the exit.
-        let self_node = visible_nodes.iter().find(|node| node.is_self);
-        let exit_node = visible_nodes
-            .iter()
-            .find(|node| node.capabilities.contains(&CapabilityKind::Exit) && !node.is_self);
-        let relay_node = visible_nodes.iter().find(|node| {
-            !node.is_self
-                && Some(node.node_id.as_str()) != exit_node.map(|node| node.node_id.as_str())
-                && node.capabilities.contains(&CapabilityKind::Relay)
-        });
-        let mut path_ids: Vec<String> = Vec::new();
-        for node in [self_node, relay_node, exit_node].into_iter().flatten() {
-            let node_id = node.node_id.as_str().to_string();
-            if !path_ids.contains(&node_id) {
-                path_ids.push(node_id);
-            }
-        }
         let display_name = |node: &fuckipv6_common::domain::TopologyNode| {
             node.display_name
                 .as_deref()
@@ -12280,39 +12165,17 @@ impl GpuiShell {
                 .unwrap_or(node.node_id.as_str())
                 .to_string()
         };
-        let path_names = visible_nodes
-            .iter()
-            .filter(|node| path_ids.contains(&node.node_id.as_str().to_string()))
-            .map(display_name)
-            .collect::<Vec<_>>();
-        let path_summary = if path_names.is_empty() {
-            t(self.locale, "topology.path.empty").to_string()
-        } else {
-            tr(
-                self.locale,
-                "topology.hero.path",
-                &[("path", &path_names.join(" → "))],
-            )
-        };
-        let active_connections = visible_connections
-            .iter()
-            .filter(|connection| connection.state == TopologyConnectionState::Active)
-            .count();
+
         let healthy_nodes = visible_nodes
             .iter()
             .filter(|node| node.health == fuckipv6_common::domain::TopologyNodeHealth::Healthy)
             .count();
+        let (active_connections, connection_label, connection_detail) =
+            topology_connection_status(self.locale, &visible_connections);
         let stats = TopologyWorkspaceStats {
-            path_ready: !path_names.is_empty(),
-            path_label: if !presentation.can_render {
-                t(self.locale, presentation.kind.title_key()).to_string()
-            } else if path_names.is_empty() {
-                t(self.locale, "topology.path.empty").to_string()
-            } else {
-                t(self.locale, "topology.hero.verified").to_string()
-            },
-            path_detail: path_summary.clone(),
-            connections: active_connections.to_string(),
+            active_connections,
+            connection_label,
+            connection_detail,
             nodes: visible_nodes.len().to_string(),
             nodes_hint: tr(
                 self.locale,
@@ -12326,16 +12189,10 @@ impl GpuiShell {
         };
         let hero_summary = tr(
             self.locale,
-            "topology.hero.summary",
+            "topology.hero.counts",
             &[
                 ("networks", &boundaries.len().to_string()),
                 ("nodes", &visible_nodes.len().to_string()),
-                (
-                    "exit",
-                    &exit_node
-                        .map(display_name)
-                        .unwrap_or_else(|| t(self.locale, "common.none").to_string()),
-                ),
             ],
         );
         let hero = self.topology_hero(
@@ -12434,20 +12291,15 @@ impl GpuiShell {
             let Some(to) = node_points.get(connection.to.as_str()).copied() else {
                 continue;
             };
-            let on_path = path_ids.contains(&connection.from.as_str().to_string())
-                && path_ids.contains(&connection.to.as_str().to_string());
-            let color = if on_path && connection.state == TopologyConnectionState::Active {
-                COLOR_TEXT
-            } else {
-                match connection.state {
-                    TopologyConnectionState::Active => COLOR_TEXT,
-                    TopologyConnectionState::Idle => COLOR_TEXT_SECONDARY,
-                    TopologyConnectionState::Stale => DARK_THEME.colors.warning.rgba_hex(),
-                }
+            let active = connection.state == TopologyConnectionState::Active;
+            let color = match connection.state {
+                TopologyConnectionState::Active => COLOR_TEXT,
+                TopologyConnectionState::Idle => COLOR_TEXT_SECONDARY,
+                TopologyConnectionState::Stale => DARK_THEME.colors.warning.rgba_hex(),
             };
             let from = zoom_point(from);
             let to = zoom_point(to);
-            edges.push((from.0, from.1, to.0, to.1, color, on_path));
+            edges.push((from.0, from.1, to.0, to.1, color, active));
         }
         let edges_for_paint = edges.clone();
         let canvas = div()
@@ -12468,14 +12320,14 @@ impl GpuiShell {
                         let grid: Vec<(f32, f32, f32, f32)> = Vec::new();
                         let links = edges_for_paint
                             .iter()
-                            .map(|(from_x, from_y, to_x, to_y, color, on_path)| {
+                            .map(|(from_x, from_y, to_x, to_y, color, active)| {
                                 (
                                     left + from_x * width,
                                     top + from_y * height,
                                     left + to_x * width,
                                     top + to_y * height,
                                     *color,
-                                    *on_path,
+                                    *active,
                                 )
                             })
                             .collect::<Vec<_>>();
@@ -12483,9 +12335,9 @@ impl GpuiShell {
                     },
                     |_, (grid, links), window, _| {
                         let _ = &grid;
-                        for (x1, y1, x2, y2, color, on_path) in links {
+                        for (x1, y1, x2, y2, color, active) in links {
                             let mut path =
-                                gpui::PathBuilder::stroke(px(if on_path { 1.8 } else { 1.3 }));
+                                gpui::PathBuilder::stroke(px(if active { 1.8 } else { 1.3 }));
                             path.move_to(gpui::point(px(x1), px(y1)));
                             path.line_to(gpui::point(px(x2), px(y2)));
                             if let Ok(path) = path.build() {
@@ -12559,7 +12411,6 @@ impl GpuiShell {
                     DARK_THEME.colors.danger.rgba_hex()
                 }
             };
-            let on_path = path_ids.contains(&node_id);
             let (raw_x, raw_y) = node_points
                 .get(node.node_id.as_str())
                 .copied()
@@ -12567,8 +12418,6 @@ impl GpuiShell {
                 .unwrap_or((0.5, 0.5));
             let border_color = if selected || node.is_self {
                 COLOR_TEXT
-            } else if on_path {
-                COLOR_TEXT_MUTED
             } else {
                 COLOR_DIVIDER
             };
@@ -13264,7 +13113,6 @@ impl GpuiShell {
                 )
             })
             .collect::<Vec<_>>();
-        let path_card = self.topology_path_card(&path_names);
         let events_card = self.topology_events_card(&events);
         let insights = div()
             .debug_selector(|| "visual-topology-insights".into())
@@ -13274,7 +13122,6 @@ impl GpuiShell {
             .pt_3()
             .border_t_1()
             .border_color(rgba(COLOR_DIVIDER))
-            .child(path_card)
             .child(events_card);
 
         div()
@@ -13306,12 +13153,6 @@ impl GpuiShell {
         }
         content
             .child(self.file_transfer_card(cx))
-            .child(activity_sync_notice(
-                "visual-file-privacy-note",
-                t(self.locale, "file.page.directory.title").to_string(),
-                t(self.locale, "file.page.privacy_note").to_string(),
-                SemanticState::Info,
-            ))
             .into_any_element()
     }
 
@@ -13761,9 +13602,8 @@ impl GpuiShell {
                 );
             }
             if truncated {
-                directory_body = directory_body.child(activity_sync_notice(
+                directory_body = directory_body.child(discovery_notice(
                     "visual-file-directory-truncated",
-                    t(self.locale, "file.page.directory.truncated").to_string(),
                     t(self.locale, "file.page.directory.truncated").to_string(),
                     SemanticState::Warning,
                 ));
@@ -21560,7 +21400,7 @@ mod tests {
         JoinApplicantProfile, JoinRequest, JoinRequestGrantPreview, JoinRequestId, MembershipState,
         MembershipTerms, NetworkDiscoveryDocument, NetworkDiscoveryRecord, NetworkEndpoint,
         NetworkId, NetworkMemberPresence, NodeId, SharedPath, Signature, TopologyBoundary,
-        TopologyConnection, TopologyNode, TopologyNodeHealth, TopologyNodeNetwork, TrafficAction,
+        TopologyNode, TopologyNodeHealth, TopologyNodeNetwork, TrafficAction,
         TrafficDefaultConfirmedBy, TrafficDefaultPolicy, TrafficFailurePolicy, TrafficPolicy,
         TrafficRoutingHardConstraints, TrafficRoutingPageModel, TrafficRoutingTarget,
         TrafficRoutingWorkflowState, TrafficRule, TransferDirection, TransferState,
@@ -22719,6 +22559,44 @@ mod tests {
             .expect("verify menu suppresses hover");
         assert!(visible.debug_bounds("visual-topology-menu").is_some());
         assert!(visible.debug_bounds("visual-topology-hover").is_none());
+    }
+
+    #[test]
+    fn topology_connection_status_uses_observed_connections_not_node_capabilities() {
+        let topology = topology_widget_fixture().snapshot.topology.unwrap();
+        assert!(topology
+            .nodes
+            .iter()
+            .any(|node| node.capabilities.contains(&CapabilityKind::Exit)));
+        let active_connection = &topology.connections[0];
+        let mut connections = [
+            TopologyConnection {
+                state: TopologyConnectionState::Idle,
+                ..active_connection.clone()
+            },
+            TopologyConnection {
+                state: TopologyConnectionState::Stale,
+                ..active_connection.clone()
+            },
+            active_connection.clone(),
+        ];
+        let (count, label, detail) = topology_connection_status(Locale::ZhCn, &connections[..2]);
+        assert_eq!(count, 0);
+        assert_eq!(label, t(Locale::ZhCn, "topology.connection.status.idle"));
+        assert_eq!(detail, t(Locale::ZhCn, "topology.connection.status.empty"));
+
+        connections[0].state = TopologyConnectionState::Active;
+        let (count, label, detail) = topology_connection_status(Locale::ZhCn, &connections);
+        assert_eq!(count, 2);
+        assert_eq!(label, t(Locale::ZhCn, "topology.connection.status.active"));
+        assert_eq!(
+            detail,
+            tr(
+                Locale::ZhCn,
+                "topology.connection.status.count",
+                &[("count", "2")],
+            )
+        );
     }
 
     #[gpui::test]

@@ -1,4 +1,4 @@
-//! Canonical component contract shared by WebUI and the native GPUI surface.
+//! Canonical component contract shared by WebUI and the native Tauri surface.
 //!
 //! Components are addressed by stable `data-component` names and root classes.
 //! Browser behavior lives in `assets/ui-components.js`; presentation lives in

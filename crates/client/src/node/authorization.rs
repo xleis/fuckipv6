@@ -86,7 +86,7 @@ impl NetworkCommandScope {
 }
 
 impl NodeCommandContext {
-    /// The local OS owner boundary: same-UID IPC, GPUI, CLI or a verified
+    /// The local OS owner boundary: same-UID IPC, desktop UI, CLI or a verified
     /// Passkey owner session. This principal owns the node and therefore may
     /// exercise the node's final local-control authority.
     pub fn local_owner(actor: fuckipv6_common::domain::NodeId, source: impl Into<String>) -> Self {
@@ -2127,7 +2127,8 @@ mod tests {
             )],
             ..Default::default()
         };
-        let member_context = NodeCommandContext::local_owner_for_snapshot(&member_snapshot, "gpui");
+        let member_context =
+            NodeCommandContext::local_owner_for_snapshot(&member_snapshot, "tauri");
         assert_denied(
             &member_context,
             ban_home(),
@@ -2142,7 +2143,7 @@ mod tests {
             ..Default::default()
         };
         let malformed_context =
-            NodeCommandContext::local_owner_for_snapshot(&malformed_snapshot, "gpui");
+            NodeCommandContext::local_owner_for_snapshot(&malformed_snapshot, "tauri");
         assert_denied(
             &malformed_context,
             ban_home(),
@@ -2222,7 +2223,7 @@ mod tests {
             "permission.local_owner_required",
         );
 
-        authorize_command(&NodeCommandContext::local_owner(actor(), "gpui"), &command)
+        authorize_command(&NodeCommandContext::local_owner(actor(), "tauri"), &command)
             .expect("desktop local owner may rotate the node identity");
 
         let stale_owner = NodeCommandContext::owner_session(actor(), "webui", false);
@@ -2240,10 +2241,10 @@ mod tests {
 
     #[test]
     fn desktop_local_owner_executes_sensitive_commands_without_web_authentication() {
-        // GPUI is reachable only after the operating-system user session has
-        // authenticated. Its local-owner context therefore carries the OS
+        // The desktop UI is reachable only after operating-system user session
+        // authentication. Its local-owner context therefore carries the OS
         // trust boundary directly and must not depend on a WebUI Passkey session.
-        let desktop_context = NodeCommandContext::local_owner(actor(), "gpui");
+        let desktop_context = NodeCommandContext::local_owner(actor(), "tauri");
 
         assert!(desktop_context.is_local_owner());
         authorize_command(
@@ -2394,7 +2395,7 @@ mod tests {
             );
         }
 
-        let owner = NodeCommandContext::local_owner(actor(), "gpui")
+        let owner = NodeCommandContext::local_owner(actor(), "tauri")
             .with_test_network_authority_for(&commands[0]);
         for command in commands {
             authorize_command(&owner, &command)
@@ -2905,7 +2906,7 @@ mod tests {
             ),
             ..NodeSnapshot::default()
         };
-        let context = NodeCommandContext::local_owner_for_snapshot(&snapshot, "gpui");
+        let context = NodeCommandContext::local_owner_for_snapshot(&snapshot, "tauri");
         let denial = authorize_command(&context, &ban_home())
             .expect_err("snapshot ACL must constrain network governance");
         assert_eq!(denial.code, PermissionDenialCode::Denied.as_str());

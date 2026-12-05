@@ -2855,7 +2855,6 @@ mod tests {
             crate::ui::UiModeRequest::WebUi,
             crate::ui::UiCapabilities {
                 display: crate::ui::DisplayEnvironment::Headless,
-                gpui_available: false,
             },
         )
         .expect("headless WebUI should resolve");

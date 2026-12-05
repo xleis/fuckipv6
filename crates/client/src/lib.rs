@@ -5,24 +5,6 @@ pub mod config_transaction;
 pub mod discovery_index;
 pub mod embedded;
 pub mod file_share;
-#[cfg(all(
-    feature = "gpui-shell",
-    any(
-        all(target_os = "linux", not(target_env = "musl")),
-        windows,
-        target_os = "macos"
-    )
-))]
-pub mod gpui;
-#[cfg(all(
-    feature = "gpui-shell",
-    any(
-        all(target_os = "linux", not(target_env = "musl")),
-        windows,
-        target_os = "macos"
-    )
-))]
-pub mod gpui_shell;
 pub mod ipc;
 pub mod local_ipc;
 pub mod local_service;

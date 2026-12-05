@@ -1,6 +1,6 @@
 //! Transport-neutral page model for the authoritative traffic-routing editor.
 //!
-//! GPUI, WebUI and Android consume this model instead of independently
+//! Tauri, WebUI and Android consume this model instead of independently
 //! interpreting legacy network configuration. The model keeps the applied
 //! revision, draft/apply workflow, structured matchers, stable target
 //! references, ordering affordances and removal impact in one contract. It

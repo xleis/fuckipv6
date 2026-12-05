@@ -1,5 +1,7 @@
 # 统一节点架构执行清单
 
+> 状态说明（2026-12-06）：本清单中的 GPUI 桌面路线已废弃；当前桌面客户端使用 Tauri 外壳和共享 WebUI。下方 GPUI 相关状态与任务按旧路线存档，不代表当前实现或后续任务；请以 README、部署指南和架构文档中的当前说明为准。
+
 > 目标：`fuckipv6` 只发布一个节点程序。节点不再在产品层区分“客户端”和“服务端”；有桌面环境时使用 GPUI 原生 GUI，无桌面环境时使用 WebUI，两套 UI 必须具有完全一致的功能、状态、校验和错误语义。
 >
 > 当前状态：单二进制发布入口已完成，workspace 只产生用户程序 `fuckipv6`；节点生命周期、启动计划、多网络监督器、共享命令总线、真实运行时处理器与状态存储基座已落地。`NodeRuntimeHandler` 已接通 `GetSnapshot`、`StartNetworks`、`CreateNetwork`、`JoinNetwork`、按网络 `StopNetworks`、`ProbePeer` 与 `Shutdown`；`NetworkRuntimeManager` actor 负责初始计划、动态启动、创建、票据/URL 加入、按网络停止和全量关闭，创建失败会回滚配置、服务与状态，`auto_connect=false` 会保留内嵌服务直到显式停止，并同步网络状态、配置快照与事件。监督器从真实运行时填充公开身份、Peer、流量和有界 WARN/ERROR 日志。路由热更新和网络角色变更仍明确返回 `Unavailable`；CLI/WebUI 命令入口仍主要走旧路径；GPUI 真实原生外壳已实现并消费共享 manifest、状态与命令，但 11 个业务页面仍待 NX-09，WebUI 适配和双 UI 对等测试未完成。当前权限模型仍是 `TrustedControlPlane`、无逐主体鉴权，WebUI 仍监听全部网卡。

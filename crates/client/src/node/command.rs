@@ -57,7 +57,7 @@ use crate::traffic_policy_transaction::{
 
 use fuckipv6_common::domain::{GroupId, NodeId, ResolvedNetworkGroups};
 
-/// One request accepted by the node command layer from CLI, IPC, WebUI or GPUI.
+/// One request accepted by the node command layer from CLI, IPC, WebUI or Tauri.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeCommandRequest {
     pub request_id: u64,
@@ -4049,7 +4049,7 @@ fn insert_membership_policy_audit_details(
     }
 }
 
-/// Asynchronous command bus shared by CLI, IPC, WebUI and GPUI.
+/// Asynchronous command bus shared by CLI, IPC, WebUI and Tauri.
 #[derive(Clone)]
 pub struct NodeCommandBus {
     handler: Arc<dyn NodeCommandHandler>,
@@ -6449,7 +6449,7 @@ mod tests {
             grants: Vec::new(),
             relay_limits: Default::default(),
         };
-        let context = NodeCommandContext::local_owner(actor(), "gpui:owner-session")
+        let context = NodeCommandContext::local_owner(actor(), "desktop:owner-session")
             .with_network_scopes([(
                 "home".into(),
                 crate::node::NetworkCommandScope::new(

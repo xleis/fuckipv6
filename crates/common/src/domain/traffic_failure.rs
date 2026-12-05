@@ -350,7 +350,7 @@ pub enum TrafficFailureRecoveryAction {
 }
 
 /// A complete, serializable failure decision. `consequence_key` is a stable
-/// localization key that both GPUI and WebUI must display before policy apply;
+/// localization key that both Tauri and WebUI must display before policy apply;
 /// no localized prose is duplicated in the domain layer.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct TrafficFailureDecision {

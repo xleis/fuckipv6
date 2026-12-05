@@ -4338,10 +4338,9 @@ public final class NodeContractV1 {
     }
 
     public enum UiMode {
-        GPUI("gpui"),
         WEB_UI("web_ui"),
-        HEADLESS("headless"),
-        WEB_VIEW_SHELL("web_view_shell");
+        WEB_VIEW_SHELL("web_view_shell"),
+        HEADLESS("headless");
 
         private final String wireName;
 
@@ -4365,7 +4364,6 @@ public final class NodeContractV1 {
 
     public enum UiModeRequest {
         AUTO("auto"),
-        GPUI("gpui"),
         WEB_UI("web_ui"),
         HEADLESS("headless"),
         WEB_VIEW_SHELL("web_view_shell");

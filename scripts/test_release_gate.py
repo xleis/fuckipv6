@@ -139,7 +139,7 @@ class ReleaseGateTests(unittest.TestCase):
 
     def test_aggregate_rejects_failed_upstream_job(self) -> None:
         results = COMPLETE_UPSTREAM_RESULTS.copy()
-        results["gpui-smoke"] = "failure"
+        results["webui-e2e"] = "failure"
 
         _, errors = GATE.aggregate_documents(
             loaded(
@@ -151,7 +151,7 @@ class ReleaseGateTests(unittest.TestCase):
             results,
         )
 
-        self.assertIn("upstream job gpui-smoke did not succeed: failure", errors)
+        self.assertIn("upstream job webui-e2e did not succeed: failure", errors)
 
     def test_aggregate_rejects_missing_upstream_job(self) -> None:
         results = COMPLETE_UPSTREAM_RESULTS.copy()

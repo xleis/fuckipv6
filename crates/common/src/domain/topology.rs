@@ -1,4 +1,4 @@
-//! Single topology model shared by GPUI, WebUI and Android.
+//! Single topology model shared by Tauri, WebUI and Android.
 //!
 //! The topology is derived data: it never owns membership identity and it can
 //! always be rebuilt from the authoritative roster plus live session

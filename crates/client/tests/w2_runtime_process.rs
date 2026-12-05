@@ -350,11 +350,11 @@ async fn control_supervises_one_node_and_ui_disconnect_leaves_it_running() -> Re
 
     // A short-lived client and an idle subscription both represent UI lifetime.
     // Dropping them must not send Shutdown or stop the node socket.
-    drop(local_ipc::connect(&node_endpoint, local_ipc::IpcRole::Gpui).await?);
+    drop(local_ipc::connect(&node_endpoint, local_ipc::IpcRole::WebUi).await?);
     assert!(matches!(
         local_ipc::request(
             &node_endpoint,
-            local_ipc::IpcRole::Gpui,
+            local_ipc::IpcRole::WebUi,
             &LocalRequest {
                 request_id: 2,
                 command: LocalCommand::Snapshot,

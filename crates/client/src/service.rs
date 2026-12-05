@@ -337,7 +337,6 @@ impl ServiceManager {
             source_binary,
             crate::ui::UiCapabilities {
                 display: crate::ui::DisplayEnvironment::Headless,
-                gpui_available: false,
             },
         )
     }
@@ -1293,14 +1292,13 @@ mod tests {
             source,
             crate::ui::UiCapabilities {
                 display: crate::ui::DisplayEnvironment::LinuxWayland,
-                gpui_available: true,
             },
         );
 
         let error = manager
             .install(8080)
             .expect_err("desktop service must fail");
-        assert!(error.to_string().contains("无桌面环境"));
+        assert!(error.to_string().contains("绑定桌面用户"));
         assert!(!manager.layout.service_file.exists());
         assert!(!manager.layout.binary.exists());
 

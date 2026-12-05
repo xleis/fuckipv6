@@ -1505,7 +1505,7 @@ impl SecurePeerState {
 
 /// Keep Rayon's synchronous worker wait off a multi-thread Tokio worker.
 ///
-/// The client production and GPUI runtimes are multi-thread runtimes. A
+/// The client production runtimes are multi-thread runtimes. A
 /// current-thread runtime cannot use `block_in_place`; it executes the batch
 /// directly and should keep batches small or move the caller to a blocking
 /// thread. No async mutex is held across an `await` in either branch.

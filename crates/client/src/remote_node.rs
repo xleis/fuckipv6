@@ -50,7 +50,7 @@ pub struct RemoteNodeSession {
 
 impl RemoteNodeSession {
     pub fn start(options: RuntimeOptions) -> Result<Self> {
-        Self::start_with_role(options, IpcRole::Gpui)
+        Self::start_with_role(options, IpcRole::WebUi)
     }
 
     /// Connect an arbitrary local UI adapter using its authenticated IPC role.
@@ -190,7 +190,7 @@ impl RemoteNodeSession {
     }
 
     /// Adapter for durable, idempotent write operations. The client borrows
-    /// the session runtime so callers never need to block the GPUI executor on
+    /// the session runtime so callers never need to block the UI executor on
     /// Tokio socket I/O.
     pub fn operations(&self) -> RemoteOperationClient {
         self.operations.clone()
@@ -231,7 +231,7 @@ impl RemoteNodeSession {
 }
 
 /// Tokio-aware wrapper around the IPC operation client. Sessions created by
-/// the synchronous GPUI entrypoint own a dedicated runtime; async sessions use
+/// the synchronous desktop entrypoint own a dedicated runtime; async sessions use
 /// the caller's runtime.
 #[derive(Clone)]
 pub struct RemoteOperationClient {

@@ -42,21 +42,17 @@ pub struct Cli {
     pub auto_connect: bool,
 
     /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-    #[arg(long, conflicts_with_all = ["webui", "gpui"])]
+    #[arg(long, conflicts_with_all = ["webui"])]
     pub headless: bool,
 
-    /// 仅无桌面环境使用浏览器托管的 WebUI；桌面环境拒绝启动
-    #[arg(long, conflicts_with_all = ["headless", "gpui"])]
+    /// 启动浏览器托管 WebUI
+    #[arg(long, conflicts_with_all = ["headless"])]
     pub webui: bool,
-
-    /// 使用原生 GPUI 桌面界面（`--gui` 为兼容别名）
-    #[arg(long, visible_alias = "gui", conflicts_with_all = ["headless", "webui"])]
-    pub gpui: bool,
 
     /// 为桌面外壳（Tauri WebView 窗口）提供本地浏览器界面；仅监听 127.0.0.1
     #[arg(
         long,
-        conflicts_with_all = ["headless", "webui", "gpui"],
+        conflicts_with_all = ["headless", "webui"],
         help_heading = "UI"
     )]
     pub webview_shell: bool,
@@ -103,16 +99,12 @@ pub enum Commands {
         is_exit_node: Option<bool>,
 
         /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui", "gpui"])]
+        #[arg(long, conflicts_with_all = ["webui"])]
         headless: bool,
 
-        /// 仅无桌面环境使用浏览器托管的 WebUI；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["headless", "gpui"])]
+        /// 启动浏览器托管 WebUI
+        #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
-
-        /// 使用原生 GPUI 桌面界面（`--gui` 为兼容别名）
-        #[arg(long, visible_alias = "gui", conflicts_with_all = ["headless", "webui"])]
-        gpui: bool,
 
         /// WebUI 监听端口 (默认 8080)
         #[arg(long, default_value = "8080")]
@@ -145,16 +137,12 @@ pub enum Commands {
         is_exit_node: Option<bool>,
 
         /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui", "gpui"])]
+        #[arg(long, conflicts_with_all = ["webui"])]
         headless: bool,
 
-        /// 仅无桌面环境使用浏览器托管的 WebUI；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["headless", "gpui"])]
+        /// 启动浏览器托管 WebUI
+        #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
-
-        /// 使用原生 GPUI 桌面界面（`--gui` 为兼容别名）
-        #[arg(long, visible_alias = "gui", conflicts_with_all = ["headless", "webui"])]
-        gpui: bool,
 
         /// WebUI 监听端口 (默认 8080)
         #[arg(long, default_value = "8080")]
@@ -188,16 +176,12 @@ pub enum Commands {
         is_exit_node: Option<bool>,
 
         /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui", "gpui"])]
+        #[arg(long, conflicts_with_all = ["webui"])]
         headless: bool,
 
-        /// 仅无桌面环境使用浏览器托管的 WebUI；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["headless", "gpui"])]
+        /// 启动浏览器托管 WebUI
+        #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
-
-        /// 使用原生 GPUI 桌面界面（`--gui` 为兼容别名）
-        #[arg(long, visible_alias = "gui", conflicts_with_all = ["headless", "webui"])]
-        gpui: bool,
 
         /// WebUI 监听端口 (默认 8080)
         #[arg(long, default_value = "8080")]
@@ -227,16 +211,12 @@ pub enum Commands {
         is_exit_node: Option<bool>,
 
         /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui", "gpui"])]
+        #[arg(long, conflicts_with_all = ["webui"])]
         headless: bool,
 
-        /// 仅无桌面环境使用浏览器托管的 WebUI；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["headless", "gpui"])]
+        /// 启动浏览器托管 WebUI
+        #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
-
-        /// 使用原生 GPUI 桌面界面（`--gui` 为兼容别名）
-        #[arg(long, visible_alias = "gui", conflicts_with_all = ["headless", "webui"])]
-        gpui: bool,
 
         /// WebUI 监听端口 (默认 8080)
         #[arg(long, default_value = "8080")]
@@ -294,16 +274,12 @@ pub enum Commands {
         is_exit_node: Option<bool>,
 
         /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui", "gpui"])]
+        #[arg(long, conflicts_with_all = ["webui"])]
         headless: bool,
 
-        /// 仅无桌面环境使用浏览器托管的 WebUI；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["headless", "gpui"])]
+        /// 启动浏览器托管 WebUI
+        #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
-
-        /// 使用原生 GPUI 桌面界面（`--gui` 为兼容别名）
-        #[arg(long, visible_alias = "gui", conflicts_with_all = ["headless", "webui"])]
-        gpui: bool,
 
         /// WebUI 监听端口 (默认 8080)
         #[arg(long, default_value = "8080")]
@@ -772,15 +748,13 @@ pub enum RecoveryReasonArg {
 fn requested_ui_mode(
     headless: bool,
     webui: bool,
-    gpui: bool,
     webview_shell: bool,
 ) -> Result<UiModeRequest, UiModeError> {
-    match (headless, webui, gpui, webview_shell) {
-        (true, false, false, false) => Ok(UiModeRequest::Headless),
-        (false, true, false, false) => Ok(UiModeRequest::WebUi),
-        (false, false, true, false) => Ok(UiModeRequest::Gpui),
-        (false, false, false, true) => Ok(UiModeRequest::WebViewShell),
-        (false, false, false, false) => Ok(UiModeRequest::Auto),
+    match (headless, webui, webview_shell) {
+        (true, false, false) => Ok(UiModeRequest::Headless),
+        (false, true, false) => Ok(UiModeRequest::WebUi),
+        (false, false, true) => Ok(UiModeRequest::WebViewShell),
+        (false, false, false) => Ok(UiModeRequest::Auto),
         _ => Err(UiModeError::ConflictingFlags),
     }
 }
@@ -798,14 +772,6 @@ impl UiLaunchPlan {
         capabilities: UiCapabilities,
     ) -> Result<Self, UiModeError> {
         let ui_mode = resolve_ui_request(requested, capabilities)?;
-        // The native desktop surface never owns a WebUI listener. Normalize the
-        // port while resolving the plan so every command path observes the same
-        // exclusive surface decision.
-        let webui_port = if ui_mode.effective.is_gpui() {
-            0
-        } else {
-            webui_port
-        };
         Ok(Self {
             ui_mode,
             webui_port,
@@ -821,10 +787,6 @@ impl UiLaunchPlan {
         let (headless, gui) = match self.ui_mode.effective {
             UiMode::Headless => (true, false),
             UiMode::WebUi | UiMode::WebViewShell => (false, true),
-            // RuntimeOptions still carries the legacy two-bit adapter shape.
-            // GPUI is neither the headless node core nor the browser-hosted
-            // `gui` adapter; the native launch decision lives in `ui_mode`.
-            UiMode::Gpui => (false, false),
         };
 
         commands::RuntimeOptions {
@@ -850,41 +812,33 @@ fn command_ui_intent(command: &Commands) -> Result<Option<CommandUiIntent>, UiMo
         Commands::Host {
             headless,
             webui,
-            gpui,
             webui_port,
             ..
         }
         | Commands::Join {
             headless,
             webui,
-            gpui,
             webui_port,
             ..
         }
         | Commands::Connect {
             headless,
             webui,
-            gpui,
             webui_port,
             ..
         }
         | Commands::Up {
             headless,
             webui,
-            gpui,
             webui_port,
             ..
         }
         | Commands::Start {
             headless,
             webui,
-            gpui,
             webui_port,
             ..
-        } => (
-            requested_ui_mode(*headless, *webui, *gpui, false)?,
-            *webui_port,
-        ),
+        } => (requested_ui_mode(*headless, *webui, false)?, *webui_port),
         _ => return Ok(None),
     };
     Ok(Some(CommandUiIntent {
@@ -903,15 +857,11 @@ fn resolve_launch_plan(
             .transpose();
     }
 
-    let requested = requested_ui_mode(cli.headless, cli.webui, cli.gpui, cli.webview_shell)?;
+    let requested = requested_ui_mode(cli.headless, cli.webui, cli.webview_shell)?;
     UiLaunchPlan::resolve(requested, cli.webui_port, capabilities).map(Some)
 }
 
 async fn run_command_ui(plan: UiLaunchPlan) -> Result<()> {
-    if plan.ui_mode.effective.is_gpui() {
-        anyhow::bail!("原生 GPUI 必须在 OS 主线程启动；请通过进程入口运行");
-    }
-
     run_default_app(
         plan,
         false,
@@ -932,29 +882,14 @@ fn async_runtime() -> Result<tokio::runtime::Runtime> {
         .context("无法创建异步运行时")
 }
 
-/// Synchronous process entrypoint. GPUI must be constructed on the OS main
-/// thread, so the exclusive launch plan is selected once before any Tokio
-/// runtime exists.
+/// Synchronous process entrypoint for the CLI and WebUI surfaces.
 pub fn run_entrypoint() -> Result<()> {
-    let mut cli = Cli::parse();
+    let cli = Cli::parse();
     let launch_plan = resolve_launch_plan(&cli, UiCapabilities::detect())?;
-
-    if launch_plan.is_some_and(|plan| plan.ui_mode.effective.is_gpui()) {
-        let plan = launch_plan.expect("checked GPUI launch plan");
-        if let Some(command) = cli.command.take() {
-            async_runtime()?.block_on(run_command(command, Some(plan)))?;
-        } else if cli.host {
-            async_runtime()?.block_on(run_top_level_host_prelude(&cli, plan))?;
-        }
-        return run_native_app(native_runtime_options(cli.is_exit_node, plan));
-    }
-
     async_runtime()?.block_on(run_parsed(cli, launch_plan))
 }
 
-/// Async compatibility entrypoint for callers that already own a runtime.
-/// The process `main` must use `run_entrypoint` so native GPUI never starts on
-/// a Tokio worker thread.
+/// Async entrypoint for callers that already own a runtime.
 pub async fn run() -> Result<()> {
     let cli = Cli::parse();
     let launch_plan = resolve_launch_plan(&cli, UiCapabilities::detect())?;
@@ -963,10 +898,6 @@ pub async fn run() -> Result<()> {
 
 async fn run_parsed(cli: Cli, launch_plan: Option<UiLaunchPlan>) -> Result<()> {
     if let Some(command) = cli.command {
-        if launch_plan.is_some_and(|plan| plan.ui_mode.effective.is_gpui()) {
-            anyhow::bail!("原生 GPUI 必须在 OS 主线程启动；请通过进程入口运行");
-        }
-
         run_command(command, launch_plan).await?;
         if let Some(plan) = launch_plan {
             run_command_ui(plan).await?;
@@ -974,9 +905,6 @@ async fn run_parsed(cli: Cli, launch_plan: Option<UiLaunchPlan>) -> Result<()> {
         Ok(())
     } else {
         let plan = launch_plan.expect("top-level startup always resolves a UI launch plan");
-        if plan.ui_mode.effective.is_gpui() {
-            anyhow::bail!("原生 GPUI 必须在 OS 主线程启动；请通过 `fuckipv6 --gpui` 运行");
-        }
         run_default_app(
             plan,
             cli.host,
@@ -989,51 +917,6 @@ async fn run_parsed(cli: Cli, launch_plan: Option<UiLaunchPlan>) -> Result<()> {
         )
         .await
     }
-}
-
-async fn run_top_level_host_prelude(cli: &Cli, plan: UiLaunchPlan) -> Result<()> {
-    network_commands::host(
-        &cli.host_name,
-        cli.host_port,
-        cli.host_relay_port,
-        cli.external_host.clone(),
-        cli.auto_connect,
-        plan.runtime_options(None, None, cli.is_exit_node),
-    )
-    .await
-}
-
-fn native_runtime_options(
-    is_exit_node: Option<bool>,
-    plan: UiLaunchPlan,
-) -> commands::RuntimeOptions {
-    debug_assert!(plan.ui_mode.effective.is_gpui());
-    plan.runtime_options(None, None, is_exit_node)
-}
-
-#[cfg(all(
-    feature = "gpui-shell",
-    any(
-        all(target_os = "linux", not(target_env = "musl")),
-        windows,
-        target_os = "macos"
-    )
-))]
-fn run_native_app(options: commands::RuntimeOptions) -> Result<()> {
-    logging::init_default()?;
-    crate::gpui_shell::run(options)
-}
-
-#[cfg(not(all(
-    feature = "gpui-shell",
-    any(
-        all(target_os = "linux", not(target_env = "musl")),
-        windows,
-        target_os = "macos"
-    )
-)))]
-fn run_native_app(_options: commands::RuntimeOptions) -> Result<()> {
-    anyhow::bail!("当前构建未包含可用的原生 GPUI 外壳")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1051,9 +934,6 @@ async fn run_default_app(
     let ui_mode = plan.ui_mode;
     let shutdown = crate::runtime_process::ShutdownSignal::register()?;
 
-    if ui_mode.effective.is_gpui() {
-        anyhow::bail!("原生 GPUI 必须在 OS 主线程启动；请通过 `fuckipv6 --gpui` 运行");
-    }
     let surface_lease = crate::ui::acquire_surface(crate::ui::UiSurfaceKind::WebUi)?;
 
     let session = crate::remote_node::RemoteNodeSession::start_with_role_async(
@@ -1097,7 +977,6 @@ async fn run_default_app(
     }
 
     match ui_mode.effective {
-        UiMode::Gpui => unreachable!("GPUI is rejected before the WebUI server starts"),
         UiMode::WebUi => crate::ui::run_webui_window(plan.webui_port).await?,
         UiMode::WebViewShell => crate::ui::run_webview_shell_bootstrap(plan.webui_port).await?,
         UiMode::Headless => {
@@ -1623,84 +1502,36 @@ mod tests {
     }
 
     #[test]
-    fn parses_explicit_webui_and_legacy_gui_modes() {
+    fn parses_webui_and_tauri_shell_modes() {
         let webui = Cli::try_parse_from(["fuckipv6", "--webui"]).unwrap();
         assert!(webui.webui);
         assert!(!webui.headless);
-        assert!(!webui.gpui);
 
-        let legacy_alias = Cli::try_parse_from(["fuckipv6", "--gui"]).unwrap();
-        assert!(!legacy_alias.webui);
-        assert!(legacy_alias.gpui);
+        let shell = Cli::try_parse_from(["fuckipv6", "--webview-shell"]).unwrap();
+        assert!(shell.webview_shell);
 
-        let gpui = Cli::try_parse_from(["fuckipv6", "--gpui"]).unwrap();
-        assert!(gpui.gpui);
-        assert!(!gpui.webui);
+        assert!(Cli::try_parse_from(["fuckipv6", "--gpui"]).is_err());
+        assert!(Cli::try_parse_from(["fuckipv6", "--gui"]).is_err());
     }
 
     #[test]
-    fn rejects_conflicting_top_level_ui_modes() {
+    fn rejects_conflicting_ui_modes() {
         for args in [
             ["fuckipv6", "--headless", "--webui"],
-            ["fuckipv6", "--headless", "--gpui"],
-            ["fuckipv6", "--webui", "--gpui"],
-            ["fuckipv6", "--headless", "--gui"],
+            ["fuckipv6", "--headless", "--webview-shell"],
+            ["fuckipv6", "--webui", "--webview-shell"],
         ] {
             let error = Cli::try_parse_from(args).expect_err("conflicting modes must fail");
             assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
         }
+
+        assert!(Cli::try_parse_from(["fuckipv6", "start", "--gpui"]).is_err());
     }
 
     #[test]
-    fn rejects_conflicting_ui_modes_on_runtime_commands() {
-        let error = Cli::try_parse_from(["fuckipv6", "host", "--headless", "--webui"])
-            .expect_err("conflicting modes must fail");
-        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
-
-        let parsed = Cli::try_parse_from(["fuckipv6", "start", "--gpui"]).unwrap();
-        match parsed.command {
-            Some(Commands::Start { gpui, webui, .. }) => {
-                assert!(gpui);
-                assert!(!webui);
-            }
-            _ => panic!("expected start command"),
-        }
-    }
-
-    #[test]
-    fn gpui_mode_is_never_silently_downgraded() {
-        let available = UiCapabilities {
-            display: crate::ui::DisplayEnvironment::LinuxX11,
-            gpui_available: true,
-        };
-        let options = UiLaunchPlan::resolve(UiModeRequest::Gpui, 8080, available)
-            .expect("available GPUI must be preserved")
-            .runtime_options(None, None, None);
-        assert!(!options.headless);
-        assert!(!options.gui);
-        assert_eq!(options.webui_port, 0);
-        assert_eq!(
-            options
-                .ui_mode
-                .expect("GPUI options must retain the resolved mode")
-                .effective,
-            UiMode::Gpui
-        );
-
-        let unavailable = UiCapabilities {
-            gpui_available: false,
-            ..available
-        };
-        let error = UiLaunchPlan::resolve(UiModeRequest::Gpui, 8080, unavailable)
-            .expect_err("unavailable native GPUI must fail explicitly");
-        assert!(error.to_string().contains("GPUI"));
-    }
-
-    #[test]
-    fn automatic_gpui_command_options_do_not_select_webui() {
+    fn desktop_auto_mode_uses_webui_runtime_options() {
         let capabilities = UiCapabilities {
             display: crate::ui::DisplayEnvironment::LinuxWayland,
-            gpui_available: true,
         };
 
         let options = UiLaunchPlan::resolve(UiModeRequest::Auto, 8080, capabilities)
@@ -1708,30 +1539,22 @@ mod tests {
             .runtime_options(None, None, None);
 
         assert!(!options.headless);
-        assert!(!options.gui);
-        assert_eq!(options.webui_port, 0);
+        assert!(options.gui);
+        assert_eq!(options.webui_port, 8080);
         assert_eq!(
-            options
-                .ui_mode
-                .expect("automatic desktop mode must retain its resolution")
-                .effective,
-            UiMode::Gpui
+            options.ui_mode.expect("resolved mode").effective,
+            UiMode::WebUi
         );
     }
 
     #[test]
     fn command_ui_intents_share_the_top_level_policy() {
-        for (display, gpui_available) in [
-            (crate::ui::DisplayEnvironment::LinuxX11, true),
-            (crate::ui::DisplayEnvironment::LinuxWayland, true),
-            (crate::ui::DisplayEnvironment::Headless, true),
-            (crate::ui::DisplayEnvironment::LinuxX11, false),
-            (crate::ui::DisplayEnvironment::Headless, false),
+        for display in [
+            crate::ui::DisplayEnvironment::LinuxX11,
+            crate::ui::DisplayEnvironment::LinuxWayland,
+            crate::ui::DisplayEnvironment::Headless,
         ] {
-            let capabilities = UiCapabilities {
-                display,
-                gpui_available,
-            };
+            let capabilities = UiCapabilities { display };
             let top_level = UiLaunchPlan::resolve(UiModeRequest::Auto, 8080, capabilities);
 
             for args in [
@@ -1757,24 +1580,28 @@ mod tests {
     }
 
     #[test]
-    fn headless_webui_maps_to_webui_runtime_options_but_desktop_rejects_it() {
-        let headless = UiCapabilities {
-            display: crate::ui::DisplayEnvironment::Headless,
-            gpui_available: false,
-        };
-        let options = UiLaunchPlan::resolve(UiModeRequest::WebUi, 8080, headless)
-            .expect("headless WebUI should resolve")
-            .runtime_options(None, None, None);
-        assert!(!options.headless);
-        assert!(options.gui);
-        assert_eq!(options.webui_port, 8080);
+    fn webui_runtime_options_are_supported_on_desktop_and_headless_hosts() {
+        for display in [
+            crate::ui::DisplayEnvironment::Headless,
+            crate::ui::DisplayEnvironment::LinuxX11,
+        ] {
+            let options =
+                UiLaunchPlan::resolve(UiModeRequest::WebUi, 8080, UiCapabilities { display })
+                    .expect("WebUI should resolve")
+                    .runtime_options(None, None, None);
+            assert!(!options.headless);
+            assert!(options.gui);
+            assert_eq!(options.webui_port, 8080);
+        }
 
-        let capabilities = UiCapabilities {
-            display: crate::ui::DisplayEnvironment::LinuxX11,
-            gpui_available: true,
-        };
-        let error = UiLaunchPlan::resolve(UiModeRequest::WebUi, 8080, capabilities)
-            .expect_err("desktop WebUI must fail closed");
+        let error = UiLaunchPlan::resolve(
+            UiModeRequest::Headless,
+            8080,
+            UiCapabilities {
+                display: crate::ui::DisplayEnvironment::LinuxX11,
+            },
+        )
+        .expect_err("headless mode must fail on desktop");
         assert!(error.to_string().contains("without a desktop"));
     }
 

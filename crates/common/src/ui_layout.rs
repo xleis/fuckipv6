@@ -3,7 +3,7 @@
 //! The native and browser shells use this module for breakpoints, stable
 //! primary-navigation semantics, region order, page command presentation,
 //! object-detail presentation, and loading behavior. Rendering remains
-//! platform-specific, but structural decisions cannot drift between GPUI,
+//! platform-specific, but structural decisions cannot drift between Tauri,
 //! WebUI, and the Android contract.
 
 use std::collections::HashSet;
@@ -146,7 +146,7 @@ impl ObjectDetailPresentation {
 
 /// One top-level product module and the manifest-backed pages reached through
 /// its local tabs. This shape is serialized in `assets/ui-navigation.json` and
-/// consumed unchanged by GPUI, React, and the browser component runtime.
+/// consumed unchanged by Tauri, React, and the browser component runtime.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct NavigationModule {
     pub id: String,

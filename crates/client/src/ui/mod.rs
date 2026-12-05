@@ -10,7 +10,7 @@ pub use mode::{
 };
 
 /// WebUI 无头控制服务入口。它只报告服务地址，不打开浏览器或第二套桌面 UI。
-/// 有桌面会话的进程必须由 GPUI 入口启动。
+/// 桌面版由独立 Tauri 外壳显示；此入口只启动 WebUI 服务。
 /// Bootstrap hook for the desktop web-view shell (Tauri). The node and its
 /// browser surface are already serving on loopback; the shell process owns the
 /// native window, so this process only reports the local endpoint. Servers are
@@ -31,7 +31,7 @@ pub async fn run_webui_window(webui_port: u16) -> anyhow::Result<()> {
     let url = format!("http://127.0.0.1:{webui_port}");
 
     println!("========================================================================");
-    println!("🚀 fuckipv6 WebUI 控制服务已启动 (无桌面环境)");
+    println!("🚀 fuckipv6 WebUI 控制服务已启动");
     println!("------------------------------------------------------------------------");
     println!("控制台地址: {url}");
     println!("不会自动打开浏览器；可从其他设备访问上述地址。");

@@ -18,7 +18,6 @@ mkdir -p "$REPORT_DIR"
 COMBINATIONS=(
     "default|"
     "no-default|--no-default-features"
-    "gpui-shell|--no-default-features --features gpui-shell"
     "secure-lock-metrics|--features secure-lock-metrics"
     "userspace-nat|--features userspace-nat-prototype"
     "all|--all-features"

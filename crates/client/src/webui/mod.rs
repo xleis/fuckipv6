@@ -255,11 +255,10 @@ fn create_app_web_router_with_mutation_limiter(
 
 fn ensure_webui_start_allowed(request: UiModeRequest, capabilities: UiCapabilities) -> Result<()> {
     let resolution =
-        resolve_ui_mode(request, capabilities).context("当前主机存在桌面会话，拒绝启动 WebUI")?;
-    // The listener exists for the browser surface (`WebUi`) and for the explicit
-    // headless control plane (`Headless`), which serves the same HTTP surface
-    // without a local window. Desktop surfaces (`Gpui`, `WebViewShell`) must not
-    // reach this boundary as a fallback.
+        resolve_ui_mode(request, capabilities).context("无法解析请求的 UI 启动模式")?;
+    // The listener serves the browser surface (`WebUi`), the headless control
+    // plane (`Headless`), or the explicit loopback endpoint requested by the
+    // Tauri shell (`WebViewShell`).
     if !matches!(
         resolution.effective,
         UiMode::WebUi | UiMode::Headless | UiMode::WebViewShell
@@ -311,9 +310,8 @@ pub(crate) async fn start_service_webui(
 ) -> Result<tokio::task::JoinHandle<()>> {
     // Keep this gate at the actual listener boundary, not only in CLI option
     // parsing, so every future caller is subject to the same desktop policy.
-    // Only an explicit embedded desktop shell (`--webview-shell`) may ask for a
-    // loopback listener while a desktop session is active; the plain headless
-    // `WebUi` request is still refused on desktop hosts.
+    // The desktop shell requests a loopback endpoint explicitly. Headless mode
+    // remains forbidden when a desktop session is detected.
     ensure_webui_start_allowed(request, UiCapabilities::detect())?;
     let (tls_config, config, public_claim) = if desktop_operator.is_some() {
         (None, WebUiConfig::loopback(port), None)
@@ -429,8 +427,8 @@ pub(crate) async fn start_service_webui(
 
     let handle = tokio::spawn(async move {
         // The caller must acquire this lease before constructing a WebUI. Keep
-        // it in the listener task so the runtime directory cannot admit GPUI or
-        // a second WebUI until this server has actually stopped.
+        // it in the listener task so the runtime directory cannot admit another
+        // WebUI until this server has actually stopped.
         let _surface_lease = surface_lease;
         let result = match (http_listener, https_server) {
             (Some(listener), None) => axum::serve(
@@ -4716,18 +4714,15 @@ mod tests {
     }
 
     #[test]
-    fn production_webui_start_is_rejected_on_desktop_hosts() {
+    fn production_webui_start_is_allowed_on_desktop_and_headless_hosts() {
         let desktop = UiCapabilities {
             display: crate::ui::DisplayEnvironment::LinuxWayland,
-            gpui_available: true,
         };
-        let error = ensure_webui_start_allowed(UiModeRequest::WebUi, desktop)
-            .expect_err("a desktop host must never expose a second WebUI surface");
-        assert!(error.to_string().contains("桌面会话"));
+        ensure_webui_start_allowed(UiModeRequest::WebUi, desktop)
+            .expect("desktop WebUI should be available to the Tauri shell or browser");
 
         let headless = UiCapabilities {
             display: crate::ui::DisplayEnvironment::Headless,
-            gpui_available: false,
         };
         ensure_webui_start_allowed(UiModeRequest::WebUi, headless)
             .expect("headless WebUI should be allowed");
@@ -4737,8 +4732,11 @@ mod tests {
         // process the moment a real runner executed it.
         ensure_webui_start_allowed(UiModeRequest::Headless, headless)
             .expect("explicit headless control must serve the same HTTP surface");
+        ensure_webui_start_allowed(UiModeRequest::WebUi, desktop)
+            .expect("explicit desktop WebUI must serve the same HTTP surface");
         ensure_webui_start_allowed(UiModeRequest::WebViewShell, desktop)
             .expect("an explicit desktop web-view shell may serve loopback");
+        assert!(ensure_webui_start_allowed(UiModeRequest::Headless, desktop).is_err());
     }
 
     #[tokio::test]

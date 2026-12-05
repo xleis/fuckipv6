@@ -2,7 +2,7 @@
 
 基于 IPv4/IPv6 双栈虚拟地址的组网软件，当前可直接用于受控环境组网。洋葱路由、Kademlia DHT 与分块传输已作为 P2P 基础设施接入，但尚未形成完整的用户产品流程。
 
-产品层只有一种身份：**节点**。只发布一个 `fuckipv6` 程序；创建、加入、托管网络、中继和 Exit Node 都是节点在某网络中的能力，不是“客户端/服务端”两种程序。控制界面严格按运行环境二选一：有桌面会话只允许 GPUI，无桌面会话才允许 headless WebUI；桌面上的显式 `--webui`/`--headless` 会被拒绝，GPUI 不可用时失败关闭而不会回退 WebUI。GPUI 信任当前操作系统登录会话，不设置应用内登录或 Passkey；应用内所有者认证只属于可能公网开放的 WebUI，且回环访问同样必须持有有效所有者会话。当前已完成单二进制入口收敛，并由 `NodeRuntimeHandler` 接通动态启动、创建、加入、按网络停止与关闭。顶层桌面入口已接入真实 GPUI 原生窗口；11 个 manifest 页面已投影真实 `NodeSnapshot` 字段，10 个 manifest 动作均映射为类型化 `NodeCommand` 并只经 `NodeCommandBus` 提交。当前仍是功能垂直切片：正式 IME/无障碍、跨平台实机、WebUI manifest 迁移、路由/角色后端闭环和 GPUI/WebUI 自动语义对等门禁尚未完成。
+产品层只有一种身份：**节点**。节点创建、加入或托管网络，以及提供中继和 Exit Node 能力；这些不是不同的程序类型。桌面客户端使用独立的 Tauri 外壳，通过操作系统服务和本机认证通道连接节点；`fuckipv6` 主程序继续提供节点运行时、CLI、系统服务和 WebUI。WebUI 可显式运行在桌面或无头主机上；`--headless` 仅用于无桌面会话。WebUI 的所有者认证及回环访问保护保持不变。桌面系统服务必须绑定实际桌面用户，不能用无头服务配置代替。
 
 ## ✨ 核心能力
 
@@ -12,15 +12,15 @@
 - 🔌 **进阶 NAT 穿透**: RFC 5780 NAT 类型检测 + RFC 6886 NAT-PMP + UPnP IGD 自动端口映射
 - 🔒 **身份与鉴权**: Ed25519 签名验证；WebUI 使用所有者会话保护控制面。本机默认无密码，公网登录需在「设置 → 所有者与安全」设置密码。公网监听仍须显式开启并配置 TLS。
 - 🌐 **跨平台 TUN**: Linux TUN、macOS utun、Windows 内嵌 WinTun + 纯 Rust IP Helper API（仍需目标平台实机验证）
-- 📊 **可观测性**: 节点 WebUI、网络服务管理面板、实时拓扑、流量监控、本地 IPC 控制台，以及带 11 个 manifest 页面和类型化动作接线的 GPUI 原生应用（IME、无障碍与完整对等仍在完善）
+- 📊 **可观测性**: 节点 WebUI、网络服务管理面板、实时拓扑、流量监控、本地 IPC 控制台，以及通过系统服务本机认证通道连接 WebUI 的 Tauri 桌面外壳
 
 ## 📌 能力状态
 
 | 状态 | 当前范围 |
 |------|----------|
-| **可直接使用** | 单一 `fuckipv6` 节点程序、节点级稳定身份、双栈 TUN 组网、UDP/QUIC P2P、QUIC/信令中继 fallback、智能分流、Linux Exit Node 内核转发/NAT、节点 CLI/WebUI、`host`/`join` 与多网络配置；Linux 桌面可启动 GPUI 原生界面并提交共享命令 |
-| **基础设施已接入（待产品化）** | GPUI 的 11 个页面、真实快照投影和 10 个 manifest 动作映射已形成垂直切片，但 WebUI manifest 迁移、GPUI/WebUI 自动语义对等、正式 IME/无障碍和跨平台实机仍待完成；路由/角色动作已接线，后端仍明确返回 `Unavailable`；统一节点动态运行时命令（启动、创建、加入、按网络停止）已接通后端处理器，但 CLI/WebUI 尚未全部迁移；多中继连接时择优、3-Hop 洋葱电路、Kademlia DHT、Blake3 分块传输已有引擎接入与单元测试，但缺少完整 UI 用户流程 |
-| **尚未产品化** | GPUI/WebUI 完整语义对等与端到端交互测试、正式 IME/无障碍、跨平台 GPUI 实机验证、路由/角色后端闭环、用户态 NAT、洋葱/DHT/分块传输的端到端产品体验，以及 Windows/macOS Exit Node 与 Linux 同等级验证 |
+| **可直接使用** | 单一 `fuckipv6` 节点程序、节点级稳定身份、双栈 TUN 组网、UDP/QUIC P2P、QUIC/信令中继 fallback、智能分流、Linux Exit Node 内核转发/NAT、节点 CLI/WebUI、`host`/`join` 与多网络配置；桌面客户端使用 Tauri 外壳连接系统服务 |
+| **基础设施已接入（待产品化）** | Tauri 桌面外壳通过本机认证通道连接系统服务，并复用 WebUI；路由/角色动作已接线，后端仍明确返回 `Unavailable`；统一节点动态运行时命令（启动、创建、加入、按网络停止）已接通后端处理器，但 CLI/WebUI 尚未全部迁移；多中继连接时择优、3-Hop 洋葱电路、Kademlia DHT、Blake3 分块传输已有引擎接入与单元测试，但缺少完整 UI 用户流程 |
+| **尚未产品化** | Tauri/WebUI 完整端到端桌面交互与跨平台实机验证、路由/角色后端闭环、用户态 NAT、洋葱/DHT/分块传输的端到端产品体验，以及 Windows/macOS Exit Node 与 Linux 同等级验证 |
 | **Linux 握手救援（实验性）** | `fuckipv6 lxt-rescue server|client` 已在正式 Rust 二进制内提供 Linux 可选子命令；它只转送真实 SYN-ACK 完成 TCP 握手，不代理后续 TCP 数据。`experimental/` 继续保存 V4–V8 的 Python 参考实现、报告与证据；真实第三方中间盒、生产可靠性和独立安全审计仍未完成 |
 
 ## 📖 快速开始
@@ -279,9 +279,8 @@ sudo ./target/release/fuckipv6 lxt-rescue client \
 - [x] `fuckipv6 host` 一键建网与 `fk://` 邀请票据
 - [x] 多网络并发、独立 TUN 与路由隔离
 - [x] 自适应 WebUI；`--webui` 仍显式启动浏览器托管界面
-- [x] 真实 GPUI 原生外壳：窗口、基础主题/导航、共享 manifest、`NodeStateStore` 订阅、`NodeCommandBus` 命令、错误提示和退出清理
-- [x] GPUI 的 11 个 manifest 页面、真实快照投影、空态/错误态与类型化动作映射垂直切片
-- [ ] GPUI/WebUI 完整语义对等测试、正式 IME/无障碍与跨平台实机验证
+- [x] Tauri 桌面外壳通过系统服务的本机认证通道显示共享 WebUI
+- [ ] Tauri 桌面流程的端到端交互测试与跨平台实机验证
 - [x] 3-Hop 洋葱路由、Kademlia DHT 与 Blake3 分块传输基础设施（引擎与测试已接入，尚无完整用户操作流程）
 
 生产发布前仍建议完成真实跨公网/跨 NAT、Windows/macOS 实机、更大规模 WAN 压测和外部安全审计。
@@ -296,7 +295,7 @@ sudo ./target/release/fuckipv6 lxt-rescue client \
   - TUN/TAP (虚拟网卡)
 - **序列化**: postcard
 - **加密**: Secure Session v2 classic（临时 X25519、Ed25519、HKDF-SHA-512、HMAC-SHA-256、ChaCha20-Poly1305 / AES-256-GCM）；后量子迁移与审计边界见 `SECURITY_PERFORMANCE_TODO.md`
-- **GUI**: GPUI 0.2（Linux 原生窗口已实机/Xvfb 冒烟；Windows/macOS 仍待目标平台验证）
+- **桌面 GUI**: Tauri 2 + 系统 WebView；Linux/macOS/Windows 的完整桌面流程仍需目标平台验证
 - **CLI**: clap
 
 ## 📊 性能目标
@@ -347,9 +346,11 @@ python3 scripts/release-gate.py run --platform linux --toolchain stable \
 
 ### Linux 桌面客户端
 
-使用有 systemd 的 Linux 时，从受信任的构建安装桌面系统服务。请在普通用户的终端执行，这样 `id -u` 取得的是日常打开桌面客户端的账号。
+使用有 systemd 的 Linux 时，分别构建节点程序和 Tauri 桌面外壳，再安装绑定桌面用户的系统服务。请在普通用户终端执行构建和启动命令，这样 `id -u` 取得的是日常打开桌面客户端的账号。
 
 ```bash
+cargo build -p fuckipv6-client
+cargo build --manifest-path src-tauri/Cargo.toml
 sudo ./target/debug/fuckipv6 service install --desktop-uid "$(id -u)"
 ./src-tauri/target/debug/fuckipv6-desktop
 ```
@@ -358,9 +359,11 @@ sudo ./target/debug/fuckipv6 service install --desktop-uid "$(id -u)"
 
 ### macOS 桌面客户端
 
-在要使用桌面的普通用户会话中安装系统 LaunchDaemon，并将该用户 UID 绑定到本机控制套接字：
+分别构建节点程序和 Tauri 桌面外壳。在要使用桌面的普通用户会话中安装系统 LaunchDaemon，并将该用户 UID 绑定到本机控制套接字：
 
 ```bash
+cargo build --release -p fuckipv6-client
+cargo build --manifest-path src-tauri/Cargo.toml --release
 sudo ./target/release/fuckipv6 service install --desktop-uid "$(id -u)"
 ./src-tauri/target/release/fuckipv6-desktop
 ```
@@ -422,4 +425,4 @@ MIT License - 详见 [LICENSE](LICENSE) 文件
 ---
 
 **当前版本**: v0.3.0（Phase 6 功能阶段）
-**最后更新**: 2026-10-31
+**最后更新**: 2026-12-06

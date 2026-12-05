@@ -6,8 +6,6 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-default = ["gpui-shell"]
-gpui-shell = ["dep:gpui", "dep:gpui-platform", "dep:gpui-base"]
 secure-lock-metrics = []
 userspace-nat-prototype = []
 
@@ -69,23 +67,8 @@ webauthn-rs = { version = "0.6.2", default-features = false }
 base64 = "0.22"
 subtle = "2"
 
-# GPUI is a native desktop dependency. Unsupported targets keep the capability
-# disabled instead of reporting a browser-hosted surface as GPUI.
 [dev-dependencies]
 rcgen = { workspace = true }
-
-[target.'cfg(any(all(target_os = "linux", not(target_env = "musl")), windows, target_os = "macos"))'.dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
-gpui-platform = { workspace = true, features = ["test-support"] }
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.9", features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
-
-[target.'cfg(any(all(target_os = "linux", not(target_env = "musl")), windows, target_os = "macos"))'.dependencies]
-gpui = { workspace = true, optional = true }
-gpui-platform = { workspace = true, optional = true }
-gpui-base = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }

@@ -2,7 +2,7 @@
 //!
 //! The browser is a renderer and input adapter only. It fetches the canonical
 //! `NodeUiManifest` and `NodeSnapshot`, and submits versioned
-//! `NodeCommandHttpRequest` DTOs through the same adapter used by GPUI and
+//! `NodeCommandHttpRequest` DTOs through the same adapter used by desktop and
 //! programmatic clients.
 
 pub(super) const NODE_APP_HTML: &str = include_str!("dist/index.html");

@@ -7493,7 +7493,7 @@
       "type": "object"
     },
     "NodeLifecycleSnapshot": {
-      "description": "Shared lifecycle snapshot consumed by CLI, IPC, WebUI, and (later) GPUI.",
+      "description": "Shared lifecycle snapshot consumed by CLI, IPC, WebUI, and Tauri.",
       "properties": {
         "active_networks": {
           "format": "uint",
@@ -9582,7 +9582,7 @@
         },
         "group": {
           "$ref": "#/$defs/NodeUiActionGroup",
-          "description": "Business intent used to group actions in both clients. This is not a\nvisual preference: it is part of the shared manifest so WebUI, GPUI and\ngenerated clients do not maintain competing action taxonomies."
+          "description": "Business intent used to group actions in both clients. This is not a\nvisual preference: it is part of the shared manifest so WebUI and Tauri\ngenerated clients do not maintain competing action taxonomies."
         },
         "group_label_key": {
           "description": "Localized heading for `group`, supplied by the manifest so every adapter\npresents the same user-facing vocabulary.",
@@ -9622,7 +9622,7 @@
       "type": "object"
     },
     "NodeUiActionBlockReason": {
-      "description": "Canonical reasons that can disable a manifest action. The enum is flat so\nWebUI, GPUI, generated bindings and Android consume the same fail-closed\nvocabulary even when their local capability snapshots have richer details.",
+      "description": "Canonical reasons that can disable a manifest action. The enum is flat so\nWebUI, Tauri, generated bindings and Android consume the same fail-closed\nvocabulary even when their local capability snapshots have richer details.",
       "enum": [
         "node_not_running",
         "node_not_stopped",
@@ -9809,7 +9809,7 @@
       "type": "string"
     },
     "NodeUiManifest": {
-      "description": "Declarative contract shared by WebUI and the future native GPUI surface.\n\nAdapters may choose different widgets and rendering, but page availability,\ncommands, fields, validation, confirmations, permission classes and backend\nmaturity come from this manifest rather than duplicated UI business logic.",
+      "description": "Declarative contract shared by WebUI and the native Tauri surface.\n\nAdapters may choose different widgets and rendering, but page availability,\ncommands, fields, validation, confirmations, permission classes and backend\nmaturity come from this manifest rather than duplicated UI business logic.",
       "properties": {
         "action_block_reasons": {
           "items": {
@@ -11920,7 +11920,7 @@
       "type": "object"
     },
     "TrafficFailureDecision": {
-      "description": "A complete, serializable failure decision. `consequence_key` is a stable\nlocalization key that both GPUI and WebUI must display before policy apply;\nno localized prose is duplicated in the domain layer.",
+      "description": "A complete, serializable failure decision. `consequence_key` is a stable\nlocalization key that both Tauri and WebUI must display before policy apply;\nno localized prose is duplicated in the domain layer.",
       "properties": {
         "consequence_key": {
           "type": "string"
@@ -13721,7 +13721,7 @@
     },
     "TrafficSessionSnapshot": {
       "additionalProperties": false,
-      "description": "The single source of truth consumed by GPUI, WebUI and protocol adapters.",
+      "description": "The single source of truth consumed by Tauri, WebUI and protocol adapters.",
       "properties": {
         "changed_at_unix_ms": {
           "default": 0,
@@ -13853,19 +13853,21 @@
       "type": "string"
     },
     "UiMode": {
-      "description": "The actual control surface selected for this node process.\n\n`WebUi` is the browser-hosted control plane for headless hosts. A process\nwith a desktop session must use `Gpui`; it must not expose the WebUI as a\nsecond desktop surface.",
+      "description": "The control surface selected for this node process.",
       "oneOf": [
         {
-          "enum": [
-            "gpui",
-            "web_ui",
-            "headless"
-          ],
+          "const": "web_ui",
+          "description": "Browser-hosted control panel. On desktop systems the Tauri application is\nthe preferred packaged client; this mode remains available to CLI users.",
           "type": "string"
         },
         {
           "const": "web_view_shell",
-          "description": "Desktop window rendered by an embedded web view. The process still\nserves the browser surface, but only on loopback and only because an\nexplicit desktop shell asked for it — it is never a headless fallback.",
+          "description": "Loopback WebUI endpoint consumed by the separately launched Tauri shell.",
+          "type": "string"
+        },
+        {
+          "const": "headless",
+          "description": "WebUI hosted by a node without a local desktop session.",
           "type": "string"
         }
       ]
@@ -13875,7 +13877,6 @@
         {
           "enum": [
             "auto",
-            "gpui",
             "web_ui",
             "headless"
           ],
@@ -13883,7 +13884,7 @@
         },
         {
           "const": "web_view_shell",
-          "description": "Explicit desktop shell request that embeds a web view (Tauri).",
+          "description": "Explicit loopback WebUI request for the Tauri shell.",
           "type": "string"
         }
       ]
@@ -13897,6 +13898,7 @@
           "$ref": "#/$defs/UiMode"
         },
         "gpui_available": {
+          "description": "Retained for v1 wire compatibility. The retired GPUI renderer is never\navailable, so new responses always set this legacy capability to false.",
           "type": "boolean"
         },
         "requested": {

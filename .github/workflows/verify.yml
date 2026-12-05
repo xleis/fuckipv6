@@ -51,7 +51,7 @@ jobs:
       - name: Install native build dependencies
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y libfontconfig1-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          sudo apt-get install -y pkg-config
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -98,7 +98,7 @@ jobs:
       - name: Install native build dependencies
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y libfontconfig1-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          sudo apt-get install -y pkg-config
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -179,7 +179,7 @@ jobs:
       - name: Install native build dependencies
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y libfontconfig1-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          sudo apt-get install -y pkg-config
 
       - name: Test public API attack surface
         run: ./scripts/test-public-api-attack-surface.sh
@@ -192,45 +192,13 @@ jobs:
           path: target/public-api-security
           if-no-files-found: warn
 
-  gpui-smoke:
-    name: Native GPUI smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100.0
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install virtual display and Vulkan
-        run: >-
-          sudo apt-get update &&
-          sudo apt-get install -y
-          xvfb libvulkan1 mesa-vulkan-drivers
-          libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
-          libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-          libfontconfig1-dev libfreetype-dev pkg-config xdotool
-
-      - name: Build native node binary
-        run: cargo build -p fuckipv6-client
-
-      - name: Verify capability gate and native X11 window
-        run: ./scripts/gpui-smoke.sh
-
-  visual-regression:
-    name: Cross-surface visual regression
+  webui-e2e:
+    name: WebUI browser E2E
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100.0
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -243,23 +211,11 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@v1
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install visual regression dependencies
-        run: >-
-          sudo apt-get update &&
-          sudo apt-get install -y
-          xvfb libvulkan1 mesa-vulkan-drivers
-          libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
-          fonts-inter libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-          libfontconfig1-dev libfreetype-dev pkg-config
+      - name: Install Xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
 
       - name: Install WebUI dependencies
         run: npm ci --prefix webui
-
-      - name: Compare GPUI and WebUI
-        run: xvfb-run -a npm run visual:regression --prefix webui
 
       - name: Playwright end-to-end workflows
         if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
@@ -294,14 +250,6 @@ jobs:
             target/topology-member-e2e/report.json
           if-no-files-found: warn
 
-      - name: Upload visual regression artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: visual-regression
-          path: target/visual-regression
-          if-no-files-found: warn
-
   linux:
     name: Linux gate
     runs-on: ubuntu-latest
@@ -318,8 +266,7 @@ jobs:
       - name: Install cross toolchains
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y mingw-w64 musl-tools
-          libfontconfig1-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config &&
+          sudo apt-get install -y mingw-w64 musl-tools pkg-config &&
           sudo ln -sf /usr/bin/musl-gcc /usr/local/bin/x86_64-linux-musl-gcc
 
       - name: Cache cargo
@@ -526,7 +473,7 @@ jobs:
   aggregate:
     name: Aggregate release decision
     if: always()
-    needs: [docs, contracts, supply-chain, api-security, gpui-smoke, visual-regression, android, linux, windows, macos]
+    needs: [docs, contracts, supply-chain, api-security, webui-e2e, android, linux, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -551,8 +498,7 @@ jobs:
             --upstream-result "contracts=${{ needs.contracts.result }}" \
             --upstream-result "supply-chain=${{ needs.supply-chain.result }}" \
             --upstream-result "api-security=${{ needs.api-security.result }}" \
-            --upstream-result "gpui-smoke=${{ needs.gpui-smoke.result }}" \
-            --upstream-result "visual-regression=${{ needs.visual-regression.result }}" \
+            --upstream-result "webui-e2e=${{ needs.webui-e2e.result }}" \
             --upstream-result "android=${{ needs.android.result }}" \
             --upstream-result "linux=${{ needs.linux.result }}" \
             --upstream-result "windows=${{ needs.windows.result }}" \

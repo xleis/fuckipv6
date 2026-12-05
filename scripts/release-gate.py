@@ -89,7 +89,7 @@ UPSTREAM_JOBS = (
     "contracts",
     "supply-chain",
     "api-security",
-    "gpui-smoke",
+    "webui-e2e",
     "android",
     "linux",
     "windows",
@@ -1276,7 +1276,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="JOB=RESULT",
         help=(
             "GitHub Actions job result; required for docs, contracts, "
-            "supply-chain, api-security, gpui-smoke, linux, windows, and macos"
+            "supply-chain, api-security, webui-e2e, linux, windows, and macos"
         ),
     )
     aggregate_parser.add_argument(

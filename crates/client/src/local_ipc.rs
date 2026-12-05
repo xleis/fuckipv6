@@ -91,7 +91,6 @@ pub enum IpcRole {
     Control,
     Node,
     Cli,
-    Gpui,
     WebUi,
 }
 
@@ -1669,7 +1668,7 @@ mod tests {
 
         let first = request(
             &endpoint,
-            IpcRole::Gpui,
+            IpcRole::WebUi,
             &LocalRequest {
                 request_id: 1,
                 command: LocalCommand::Snapshot,
@@ -1680,7 +1679,7 @@ mod tests {
 
         let response = request(
             &endpoint,
-            IpcRole::Gpui,
+            IpcRole::WebUi,
             &LocalRequest {
                 request_id: 2,
                 command: LocalCommand::Subscribe {

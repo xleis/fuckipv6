@@ -3,28 +3,26 @@
 本文记录 `.github/workflows/verify.yml` 在 2026-11-21 逐个修通时学到的依赖顺序。
 它的用途是让下一个人不必再从"第一个 crate 就失败"开始重走一遍。
 
-## 一、每个 job 真正需要的系统依赖
+## 一、当前 job 真正需要的系统依赖
+
+当前工作流已删除旧的 GPUI 原生窗口冒烟和双 UI 截图对比；桌面客户端由 Tauri 提供，桌面测试还未自动化。
 
 | job | 需要的包 | 为什么 |
 |---|---|---|
-| `docs` | 无（仅 Python） | 只跑 `check-docs.py` 与单二进制边界检查 |
-| `contracts` | `libfontconfig1-dev` `libfreetype-dev` `libxcb1-dev` `libxkbcommon-dev` `libxkbcommon-x11-dev` `pkg-config` | 它跑 `cargo test -p fuckipv6-client --lib node::contract`，客户端的测试二进制经 GPUI 平台层链接 `xcb`、`xkbcommon` |
-| `governance` | 同上 | 12 个 check 都是 `cargo test` 域测试，同样链接客户端 |
-| `api-security` | 同上 | 同上 |
-| `gpui-smoke` | 同上 + `xvfb` `libvulkan1` `mesa-vulkan-drivers` `xdotool` | 要在 Xvfb 里开真实窗口；`gpui-smoke.sh` 在启动前就检查 `xdotool` |
-| `visual-regression` | 同上 + `fonts-inter` + Chrome | 同一张页面在 GPUI 与 WebUI 两端截图比对 |
-| `linux` | 同上 + `mingw-w64` + `musl-tools` | 交叉检查 windows-gnu 与 musl，后者需要 `x86_64-linux-musl-gcc` |
+| `docs` | 无（仅 Python） | 只跑文档与单二进制边界检查 |
+| `contracts` / `governance` / `api-security` | 无额外原生 GUI 依赖 | 运行 Rust 单元测试与安全检查 |
+| `webui-e2e` | Node.js 22、Chrome、`xvfb` | 在虚拟显示中运行 WebUI 浏览器 E2E 与键盘/触控测试 |
+| `linux` | `mingw-w64`、`musl-tools`、`pkg-config` | 交叉检查 Windows GNU 与 musl；musl 需要 `x86_64-linux-musl-gcc` 命令名 |
 | `android` | JDK 21 + Android SDK 36 + Gradle 缓存 | `assembleDebug`、`testDebugUnitTest`、`lintDebug` |
-| `windows` / `macos` | 平台自带 | 只做 `release-gate.py run --platform …` |
+| `windows` / `macos` | 平台自带 | 运行 `release-gate.py run --platform …` |
 
-## 二、六个真实踩过的坑
+旧 GPUI 依赖导致的 fontconfig/freetype/XCB 链接问题只适用于此前的依赖图，不再是当前 job 的前置条件。
 
-1. **pkg-config 阶段**：`yeslogic-fontconfig-sys` 的 `build.rs` 直接 `unwrap()`，
-   runner 没有 `fontconfig.pc` 时整棵树在依赖解析就失败，断言一步都没跑到。
-2. **链接阶段**：补上 fontconfig/freetype 之后，客户端测试二进制仍在链 `-lxcb`、
-   `-lxkbcommon`、`-lxkbcommon-x11`。**运行时包（`libxcb1`）不够，要 `-dev`**。
-3. **脚本前置检查**：`gpui-smoke.sh` 先在构建之后才检查 `xdotool`，于是 job 花了
-   4 分钟编译再退出——依赖检查放在最前面能省一轮。
+## 二、历史踩坑（GPUI 依赖移除前）
+
+1. **pkg-config 阶段**：旧桌面 UI 依赖的 fontconfig 构建脚本要求 `fontconfig.pc`。
+2. **链接阶段**：旧客户端测试二进制需要 XCB/xkbcommon 开发包；运行时包不包含链接所需的头文件和元数据。
+3. **桌面冒烟检查**：旧窗口冒烟曾在构建后才检查 X11 工具，浪费了失败前的编译时间。相关 job 与脚本已删除。
 4. **交叉工具名**：`aws-lc-sys` 按名字探测 `x86_64-linux-musl-gcc`，而 `musl-tools`
    只装 `musl-gcc`，需要 `ln -sf /usr/bin/musl-gcc /usr/local/bin/x86_64-linux-musl-gcc`。
 5. **时限**：全 workspace 的 `check + test + clippy + release-build + 两条 cross-check`
@@ -75,5 +73,4 @@ release-build 818.1s · cross-check musl 169.9s · cross-check windows-gnu 185.9
 lifecycle-cleanup-route/dns/tun/exit-rules · benchmark 39.3s
 ```
 
-同一提交上 `docs`、`contracts`、`governance`、`supply-chain`、`api-security`、
-`gpui-smoke`、`android` 七个 job 也为 success。
+该历史提交上的旧 GPUI 冒烟 job 曾通过；该 job 已从当前工作流移除。

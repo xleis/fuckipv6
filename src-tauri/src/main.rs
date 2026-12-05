@@ -1,8 +1,8 @@
 //! Desktop shell for the browser surface.
 //!
-//! The node keeps its privileged runtime in `fuckipv6 --webview-shell`; this
-//! process only owns the native window and renders the same WebUI bundle the
-//! browser uses, with an OS-owned local session instead of a sign-in page.
+//! The privileged node runtime runs as an installed system service. This process
+//! owns the native window and renders the shared WebUI bundle through an
+//! OS-authenticated local bridge.
 
 mod desktop_backend;
 

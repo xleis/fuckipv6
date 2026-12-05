@@ -5344,7 +5344,7 @@
   },
   "$id": "https://relay.xlei.cc/contracts/schema/node-command-request-v1.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "One request accepted by the node command layer from CLI, IPC, WebUI or GPUI.",
+  "description": "One request accepted by the node command layer from CLI, IPC, WebUI or Tauri.",
   "properties": {
     "command": {
       "$ref": "#/$defs/NodeCommand"

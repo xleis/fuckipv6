@@ -1,7 +1,7 @@
 //! Transport-neutral design tokens shared by the native and browser surfaces.
 //!
 //! The Rust values in this module are the single source of truth. WebUI CSS is
-//! generated from them, while GPUI converts the same semantic colors into its
+//! generated from them, while Tauri renders the same semantic colors using its
 //! own color type. This keeps both surfaces from silently drifting apart.
 
 use std::sync::OnceLock;
@@ -46,7 +46,7 @@ impl Color {
         ((self.r as u32) << 16) | ((self.g as u32) << 8) | self.b as u32
     }
 
-    /// Returns the `0xRRGGBBAA` representation expected by GPUI's `rgba`.
+    /// Returns the `0xRRGGBBAA` representation expected by native rendering.
     pub const fn rgba_hex(self) -> u32 {
         ((self.r as u32) << 24) | ((self.g as u32) << 16) | ((self.b as u32) << 8) | self.a as u32
     }
@@ -131,7 +131,7 @@ pub struct ThemeColors {
 }
 
 /// Elevation values are CSS expressions because shadows are specific to the
-/// browser rendering model. GPUI may consume the same palette while rendering
+/// browser rendering model. desktop clients may consume the same palette while rendering
 /// native elevation in a later adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShadowTokens {

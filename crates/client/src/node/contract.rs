@@ -106,7 +106,7 @@ fn schema_document<T: ?Sized + JsonSchema>(artifact: &str, title: &str) -> Value
 
 /// Sort object keys recursively so contract rendering is independent of
 /// `serde_json`'s `preserve_order` feature being enabled by another target in
-/// the same dependency graph (for example, the optional GPUI shell).
+/// the same dependency graph (for example, the desktop shell).
 fn canonicalize_json_keys(value: Value) -> Value {
     match value {
         Value::Object(map) => {

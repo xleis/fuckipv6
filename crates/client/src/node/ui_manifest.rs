@@ -44,7 +44,7 @@ pub const NODE_UI_PAGE_STATES: [NodeUiPageState; 13] = [
 ];
 
 /// Canonical reasons that can disable a manifest action. The enum is flat so
-/// WebUI, GPUI, generated bindings and Android consume the same fail-closed
+/// WebUI, Tauri, generated bindings and Android consume the same fail-closed
 /// vocabulary even when their local capability snapshots have richer details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,7 +100,7 @@ impl NodeUiActionBlockReason {
     }
 }
 
-/// Declarative contract shared by WebUI and the future native GPUI surface.
+/// Declarative contract shared by WebUI and the native Tauri surface.
 ///
 /// Adapters may choose different widgets and rendering, but page availability,
 /// commands, fields, validation, confirmations, permission classes and backend
@@ -117,7 +117,7 @@ pub struct NodeUiManifest {
 }
 
 impl NodeUiManifest {
-    /// Validate the cross-surface contract before either WebUI or GPUI uses it.
+    /// Validate the cross-surface contract before either WebUI or Tauri uses it.
     ///
     /// The manifest is a compatibility boundary, not trusted configuration.
     /// A malformed manifest must fail closed instead of allowing each renderer
@@ -402,7 +402,7 @@ pub struct NodeUiAction {
     pub id: String,
     pub label_key: String,
     /// Business intent used to group actions in both clients. This is not a
-    /// visual preference: it is part of the shared manifest so WebUI, GPUI and
+    /// visual preference: it is part of the shared manifest so WebUI and Tauri
     /// generated clients do not maintain competing action taxonomies.
     pub group: NodeUiActionGroup,
     /// Localized heading for `group`, supplied by the manifest so every adapter
@@ -483,7 +483,7 @@ pub enum NodeUiAuditPolicy {
 }
 
 /// Canonical audit declaration for a backend command. Keeping this mapping in
-/// the command contract prevents WebUI and GPUI from auditing different names
+/// the command contract prevents WebUI and Tauri from auditing different names
 /// for the same operation.
 pub fn audit_for_command(command: NodeCommandKind) -> NodeUiAudit {
     match command {
@@ -4167,7 +4167,7 @@ mod tests {
     }
 
     /// Every key the manifest hands to a renderer must exist in both locales.
-    /// WebUI and GPUI translate verbatim, so a missing key shows the raw
+    /// WebUI and Tauri translate verbatim, so a missing key shows the raw
     /// identifier in the product UI.
     #[test]
     fn every_manifest_string_key_resolves_in_both_locales() {

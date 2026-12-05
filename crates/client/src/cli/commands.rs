@@ -9754,7 +9754,7 @@ pub async fn local_exit_status(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Print peers from the same canonical snapshot consumed by WebUI and GPUI.
+/// Print peers from the same canonical snapshot consumed by WebUI and Tauri.
 pub async fn node_peers() -> Result<()> {
     let session = cli_node_session().await?;
     let snapshot = session.state().snapshot().await;

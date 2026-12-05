@@ -22,7 +22,7 @@ pub enum CapabilityKind {
 }
 
 impl CapabilityKind {
-    /// Ring order is stable and shared by GPUI, WebUI and Android.
+    /// Ring order is stable and shared by Tauri, WebUI and Android.
     pub const ALL: [Self; 4] = [Self::Coordinator, Self::Relay, Self::Exit, Self::File];
 
     pub const fn wire_name(self) -> &'static str {

@@ -2,7 +2,7 @@
 //!
 //! This module is compiled only with the non-default `userspace-nat-prototype`
 //! feature. It is not wired into packet forwarding, configuration, CLI, WebUI or
-//! GPUI. The production data path must continue to fail closed when this feature
+//! Tauri. The production data path must continue to fail closed when this feature
 //! is disabled.
 
 mod packet;

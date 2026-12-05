@@ -3265,7 +3265,7 @@
       "type": "string"
     },
     "NodeLifecycleSnapshot": {
-      "description": "Shared lifecycle snapshot consumed by CLI, IPC, WebUI, and (later) GPUI.",
+      "description": "Shared lifecycle snapshot consumed by CLI, IPC, WebUI, and Tauri.",
       "properties": {
         "active_networks": {
           "format": "uint",
@@ -6829,7 +6829,7 @@
     },
     "TrafficSessionSnapshot": {
       "additionalProperties": false,
-      "description": "The single source of truth consumed by GPUI, WebUI and protocol adapters.",
+      "description": "The single source of truth consumed by Tauri, WebUI and protocol adapters.",
       "properties": {
         "changed_at_unix_ms": {
           "default": 0,
@@ -6961,19 +6961,21 @@
       "type": "string"
     },
     "UiMode": {
-      "description": "The actual control surface selected for this node process.\n\n`WebUi` is the browser-hosted control plane for headless hosts. A process\nwith a desktop session must use `Gpui`; it must not expose the WebUI as a\nsecond desktop surface.",
+      "description": "The control surface selected for this node process.",
       "oneOf": [
         {
-          "enum": [
-            "gpui",
-            "web_ui",
-            "headless"
-          ],
+          "const": "web_ui",
+          "description": "Browser-hosted control panel. On desktop systems the Tauri application is\nthe preferred packaged client; this mode remains available to CLI users.",
           "type": "string"
         },
         {
           "const": "web_view_shell",
-          "description": "Desktop window rendered by an embedded web view. The process still\nserves the browser surface, but only on loopback and only because an\nexplicit desktop shell asked for it — it is never a headless fallback.",
+          "description": "Loopback WebUI endpoint consumed by the separately launched Tauri shell.",
+          "type": "string"
+        },
+        {
+          "const": "headless",
+          "description": "WebUI hosted by a node without a local desktop session.",
           "type": "string"
         }
       ]
@@ -6983,7 +6985,6 @@
         {
           "enum": [
             "auto",
-            "gpui",
             "web_ui",
             "headless"
           ],
@@ -6991,7 +6992,7 @@
         },
         {
           "const": "web_view_shell",
-          "description": "Explicit desktop shell request that embeds a web view (Tauri).",
+          "description": "Explicit loopback WebUI request for the Tauri shell.",
           "type": "string"
         }
       ]
@@ -7005,6 +7006,7 @@
           "$ref": "#/$defs/UiMode"
         },
         "gpui_available": {
+          "description": "Retained for v1 wire compatibility. The retired GPUI renderer is never\navailable, so new responses always set this legacy capability to false.",
           "type": "boolean"
         },
         "requested": {

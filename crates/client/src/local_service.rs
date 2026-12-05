@@ -2,7 +2,7 @@
 //!
 //! The transport in [`crate::local_ipc`] owns framing, peer authentication and
 //! timeouts. This module owns connection lifecycle and delegates every command
-//! to the same [`NodeCommandBus`] used by CLI, GPUI and WebUI adapters.
+//! to the same [`NodeCommandBus`] used by CLI, desktop and WebUI adapters.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1459,7 +1459,7 @@ mod tests {
 
         let result = execute(
             &fixture.endpoint,
-            IpcRole::Gpui,
+            IpcRole::WebUi,
             NodeCommandRequest::new(7, NodeCommand::GetSnapshot),
         )
         .await?;
@@ -1530,10 +1530,10 @@ mod tests {
         let fixture = Fixture::new("diagnostics-cancel", 8).await?;
         let submitted = submit_operation(
             &fixture.endpoint,
-            IpcRole::Gpui,
+            IpcRole::WebUi,
             NodeCommandRequest::new(9, NodeCommand::GetDiagnostics),
             IdempotencyKey::from_public_key(b"ipc-diagnostics-cancel"),
-            "local_ipc:gpui".into(),
+            "local_ipc:webui".into(),
         )
         .await?;
         let operation_id = submitted.operation.operation_id.as_str().to_owned();
@@ -1541,9 +1541,9 @@ mod tests {
 
         let requested = cancel_operation(
             &fixture.endpoint,
-            IpcRole::Gpui,
+            IpcRole::WebUi,
             &operation_id,
-            "local_ipc:gpui".into(),
+            "local_ipc:webui".into(),
         )
         .await?;
         assert!(!requested.operation.state.is_terminal());
@@ -1551,7 +1551,7 @@ mod tests {
         let terminal = timeout(Duration::from_secs(2), async {
             loop {
                 let operation =
-                    lookup_operation(&fixture.endpoint, IpcRole::Gpui, &operation_id).await?;
+                    lookup_operation(&fixture.endpoint, IpcRole::WebUi, &operation_id).await?;
                 if operation.operation.state.is_terminal() {
                     return Ok::<_, anyhow::Error>(operation);
                 }
@@ -1569,9 +1569,9 @@ mod tests {
 
         let error = cancel_operation(
             &fixture.endpoint,
-            IpcRole::Gpui,
+            IpcRole::WebUi,
             &operation_id,
-            "local_ipc:gpui".into(),
+            "local_ipc:webui".into(),
         )
         .await
         .expect_err("terminal operation cancellation must conflict");
@@ -1701,7 +1701,7 @@ mod tests {
         let before_subscription = fixture
             .events
             .publish(NodeEventKind::StateChanged { revision: 0 });
-        let mut connection = connect(&fixture.endpoint, IpcRole::Gpui).await?;
+        let mut connection = connect(&fixture.endpoint, IpcRole::WebUi).await?;
         connection
             .send(
                 FrameKind::Request,
@@ -1743,7 +1743,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_closes_active_subscription_and_removes_socket() -> Result<()> {
         let fixture = Fixture::new("shutdown-subscription", 8).await?;
-        let mut connection = connect(&fixture.endpoint, IpcRole::Gpui).await?;
+        let mut connection = connect(&fixture.endpoint, IpcRole::WebUi).await?;
         connection
             .send(
                 FrameKind::Request,
@@ -1769,7 +1769,7 @@ mod tests {
     #[tokio::test]
     async fn event_buffer_lag_closes_stream_with_typed_gap_error() -> Result<()> {
         let fixture = Fixture::new("event-gap", 1).await?;
-        let mut connection = connect(&fixture.endpoint, IpcRole::Gpui).await?;
+        let mut connection = connect(&fixture.endpoint, IpcRole::WebUi).await?;
         connection
             .send(
                 FrameKind::Request,

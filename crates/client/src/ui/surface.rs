@@ -1,10 +1,4 @@
-//! Runtime-directory-wide exclusivity for the user-visible UI surface.
-//!
-//! GPUI and WebUI may attach to the same control/node authority, but they are
-//! alternative product surfaces. Keep one lock scoped to the local runtime
-//! directory so two processes cannot expose both surfaces (or two WebUI
-//! listeners) at the same time. The lock is released automatically on exit and
-//! never owns the control/node lifetime.
+//! Prevent duplicate WebUI servers for one node authority.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -17,43 +11,19 @@ const SURFACE_LOCK_FILE: &str = "ui-surface.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UiSurfaceKind {
-    /// Only a build that actually contains the native GPUI shell can construct
-    /// this variant; the module is excluded on musl and on non-desktop targets,
-    /// so the variant must be excluded with it instead of merely silenced.
-    #[cfg(all(
-        feature = "gpui-shell",
-        any(
-            all(target_os = "linux", not(target_env = "musl")),
-            windows,
-            target_os = "macos"
-        )
-    ))]
-    Gpui,
     WebUi,
 }
 
 impl UiSurfaceKind {
     fn label(self) -> &'static str {
         match self {
-            #[cfg(all(
-                feature = "gpui-shell",
-                any(
-                    all(target_os = "linux", not(target_env = "musl")),
-                    windows,
-                    target_os = "macos"
-                )
-            ))]
-            Self::Gpui => "GPUI",
             Self::WebUi => "WebUI",
         }
     }
 }
 
-/// Exclusive ownership of the local user-visible surface.
-///
-/// The lease deliberately lives outside control/node locks: closing a GPUI or
-/// WebUI process must release only the UI surface while the data plane stays
-/// alive.
+/// Exclusive ownership of the local WebUI server. The UI lease is independent
+/// from node/control locks, so closing the UI leaves the data plane running.
 #[derive(Debug)]
 pub(crate) struct SurfaceLease {
     file: File,
@@ -93,9 +63,7 @@ fn acquire_in(directory: &Path, kind: UiSurfaceKind) -> Result<SurfaceLease> {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
             let owner = read_owner(&mut file).unwrap_or_else(|| "另一个".into());
-            bail!(
-                "已有 {owner} 界面正在使用当前节点；GPUI 与 WebUI 只能启动一个，请先关闭另一个界面"
-            );
+            bail!("已有 {owner} 界面正在使用当前节点，请先关闭另一个界面");
         }
         Err(error) => {
             return Err(error).with_context(|| format!("无法锁定 UI 表面 {}", path.display()));
@@ -119,7 +87,7 @@ fn read_owner(file: &mut File) -> Option<String> {
     let mut owner = String::new();
     file.take(64).read_to_string(&mut owner).ok()?;
     let owner = owner.trim();
-    matches!(owner, "GPUI" | "WebUI").then(|| owner.to_string())
+    (owner == "WebUI").then(|| owner.to_string())
 }
 
 #[cfg(test)]
@@ -141,60 +109,21 @@ mod tests {
     }
 
     #[test]
-    fn only_one_surface_can_hold_the_runtime_lease() {
+    fn only_one_webui_surface_can_hold_the_runtime_lease() {
         let directory = temporary_directory("exclusive");
-        let webui = acquire_in(&directory, UiSurfaceKind::WebUi).expect("first surface lease");
-
-        // Only a build that contains the native GPUI shell may claim it; on other
-        // builds the variant does not exist and the second claimant is WebUI.
-        #[cfg(all(
-            feature = "gpui-shell",
-            any(
-                all(target_os = "linux", not(target_env = "musl")),
-                windows,
-                target_os = "macos"
-            )
-        ))]
-        {
-            let error = acquire_in(&directory, UiSurfaceKind::Gpui)
-                .expect_err("second surface must fail closed");
-            assert!(error.to_string().contains("WebUI"));
-            assert!(error.to_string().contains("只能启动一个"));
-
-            drop(webui);
-            let gpui = acquire_in(&directory, UiSurfaceKind::Gpui)
-                .expect("lease must be reusable after the first surface exits");
-            drop(gpui);
-        }
-
-        #[cfg(not(all(
-            feature = "gpui-shell",
-            any(
-                all(target_os = "linux", not(target_env = "musl")),
-                windows,
-                target_os = "macos"
-            )
-        )))]
-        {
-            let error = acquire_in(&directory, UiSurfaceKind::WebUi)
-                .expect_err("second WebUI surface must fail closed");
-            assert!(error.to_string().contains("WebUI"));
-            drop(webui);
-        }
-
-        let _ = std::fs::remove_dir_all(directory);
-    }
-
-    #[test]
-    fn duplicate_webui_surfaces_are_rejected_regardless_of_listener_port() {
-        let directory = temporary_directory("webui");
-        let _first = acquire_in(&directory, UiSurfaceKind::WebUi).expect("first WebUI lease");
+        let first = acquire_in(&directory, UiSurfaceKind::WebUi).expect("first WebUI lease");
 
         let error = acquire_in(&directory, UiSurfaceKind::WebUi)
-            .expect_err("a second WebUI process must not start");
+            .expect_err("second WebUI surface must fail closed");
         assert!(error.to_string().contains("WebUI"));
-        assert!(error.to_string().contains("另一个界面"));
+        assert!(
+            error.to_string().contains("只能启动一个") || error.to_string().contains("另一个界面")
+        );
 
+        drop(first);
+        let second = acquire_in(&directory, UiSurfaceKind::WebUi)
+            .expect("lease must be reusable after the first surface exits");
+        drop(second);
         let _ = std::fs::remove_dir_all(directory);
     }
 }

@@ -14,7 +14,7 @@
 
 角色属于“节点在某个网络中的成员状态”，不属于二进制类型、系统用户或权限等级。
 
-桌面环境只允许顶层 `fuckipv6 --gpui` 启动真实 GPUI 原生外壳，无桌面环境才允许 `--headless`/`--webui`。桌面会话中的 `--headless` 与 `--webui` 会被拒绝；GPUI 不可用时进程失败关闭，不能回退到 WebUI。GPUI 信任操作系统登录用户，不提供应用内登录、Passkey 会话或 WebUI 恢复入口；这些认证能力只属于可公网开放的 WebUI，且 WebUI 的受控 API 无论来自公网还是回环都要求所有者会话。GPUI 已接通共享 manifest、状态和命令总线，并完成 11 页真实快照投影与 manifest 动作接线；完整对等测试、IME/无障碍和跨平台实机仍待完成。
+桌面客户端使用 Tauri 外壳，通过绑定当前桌面用户的系统服务和本机认证通道显示 WebUI。安装桌面服务时必须提供该用户的 UID/SID；无头服务不得代替桌面用户绑定。CLI 的 `--webui` 可在桌面或无头主机显式启动浏览器界面；`--headless` 仅适用于没有桌面会话的主机。WebUI 的受控 API 无论来自公网还是回环都要求有效所有者会话。
 
 ## 目录
 
@@ -145,9 +145,9 @@ sudo fuckipv6 host \
 | `--port 6666` | WebSocket 信令监听端口 |
 | `--relay-port 6667` | QUIC 中继 UDP 端口 |
 | `--external-host` | 写入邀请票据、其他节点可达的域名或地址 |
-| `--headless` | 仅在无桌面环境使用 WebUI；桌面会话中拒绝启动 |
-| `--webui` | 仅在无桌面环境使用浏览器托管的 WebUI；桌面会话中拒绝启动 |
-| `--gpui` | 在支持的桌面显示环境中启动真实 GPUI 原生外壳；不启动 WebUI |
+| `--headless` | 在无桌面会话中使用 headless WebUI |
+| `--webui` | 显式启动浏览器托管 WebUI；可在桌面或无头主机使用 |
+| Tauri 桌面客户端 | 使用绑定桌面用户的系统服务和本机认证通道显示 WebUI |
 | `--webui-port 8080` | 本地 WebUI 监听端口 |
 
 当前 `host` 默认让本节点自动加入所创建网络。CLI 尚不能通过 `--auto-connect=false` 关闭这一行为；需要纯网络服务角色时，应等待运行时监督器完成该配置语义，不要把当前限制描述成最终设计。
@@ -306,9 +306,9 @@ sudo journalctl -u fuckipv6 -f
 `__service` 持有 control 锁，监督 node 和 WebUI；不要改成 `--headless`、`host` 或其他
 交互式子命令。网络创建、加入和默认连接应先用 CLI 写入配置，再重启服务。
 
-服务模式属于无头 WebUI 表面。`service install` 与 `__service` 启动时都会检查当前显示环境；
-检测到 X11、Wayland、Windows 或 macOS 桌面会话时会失败关闭，避免桌面主机同时运行 GPUI 与
-WebUI。桌面用户应直接运行 `fuckipv6` 使用 GPUI。
+无头 `service install` 与 `__service` 仅用于没有桌面会话的节点。桌面主机必须通过
+`--desktop-uid`（Linux/macOS）或 `--desktop-sid`（Windows）安装服务，再启动配套的
+Tauri 桌面客户端；该绑定用于验证本机服务调用者。
 
 无桌面用户会话中的长期服务使用：
 
@@ -582,5 +582,5 @@ sudo ./scripts/test-lifecycle-cleanup-netns.sh
 - [ ] WebUI/IPC 默认仅监听回环；远程 WebUI 使用显式危险开关、认证和 TLS 边界；
 - [ ] 身份与配置已纳入加密备份；
 - [ ] 日志、Peer 路径、路由和 Exit Node 策略已检查；
-- [ ] 没有把 WebUI 浏览器窗口称为 GPUI；
+- [ ] 桌面客户端使用 Tauri 外壳，并绑定到当前桌面用户的系统服务；
 - [ ] 没有宣称未经审计或基准证明的“超越 WireGuard”结论。

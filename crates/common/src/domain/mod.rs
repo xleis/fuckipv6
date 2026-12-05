@@ -2,7 +2,7 @@
 //! long-running operations.
 //!
 //! These types are transport-neutral and intentionally contain no plaintext
-//! secret material. Adapters may project them into HTTP, SSE, IPC, GPUI,
+//! secret material. Adapters may project them into HTTP, SSE, IPC, Tauri,
 //! WebUI or Android DTOs, but must not define a second state machine.
 
 use std::error::Error;

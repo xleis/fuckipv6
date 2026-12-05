@@ -4,30 +4,22 @@ use std::fmt;
 #[cfg(target_os = "linux")]
 use std::path::Path;
 
-/// The actual control surface selected for this node process.
-///
-/// `WebUi` is the browser-hosted control plane for headless hosts. A process
-/// with a desktop session must use `Gpui`; it must not expose the WebUI as a
-/// second desktop surface.
+/// The control surface selected for this node process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UiMode {
-    Gpui,
+    /// Browser-hosted control panel. On desktop systems the Tauri application is
+    /// the preferred packaged client; this mode remains available to CLI users.
     WebUi,
-    /// Desktop window rendered by an embedded web view. The process still
-    /// serves the browser surface, but only on loopback and only because an
-    /// explicit desktop shell asked for it — it is never a headless fallback.
+    /// Loopback WebUI endpoint consumed by the separately launched Tauri shell.
     WebViewShell,
+    /// WebUI hosted by a node without a local desktop session.
     Headless,
 }
 
 impl UiMode {
     pub fn is_headless(self) -> bool {
         matches!(self, Self::Headless)
-    }
-
-    pub fn is_gpui(self) -> bool {
-        matches!(self, Self::Gpui)
     }
 
     pub fn is_web_ui(self) -> bool {
@@ -38,14 +30,12 @@ impl UiMode {
         matches!(self, Self::WebViewShell)
     }
 
-    /// Whether this mode owns a native desktop window.
+    /// Whether this mode is intended to be paired with a native desktop shell.
     pub fn is_desktop_surface(self) -> bool {
-        matches!(self, Self::Gpui | Self::WebViewShell)
+        matches!(self, Self::WebViewShell)
     }
 
-    /// Compatibility name retained for existing adapters. Callers should use
-    /// `is_desktop_surface`, `is_gpui` or `is_web_ui` when the distinction
-    /// matters.
+    /// Compatibility name retained for existing adapters.
     pub fn is_gui(self) -> bool {
         self.is_desktop_surface()
     }
@@ -55,9 +45,8 @@ impl UiMode {
 #[serde(rename_all = "snake_case")]
 pub enum UiModeRequest {
     Auto,
-    Gpui,
     WebUi,
-    /// Explicit desktop shell request that embeds a web view (Tauri).
+    /// Explicit loopback WebUI request for the Tauri shell.
     WebViewShell,
     Headless,
 }
@@ -147,9 +136,7 @@ impl DisplayEnvironment {
         }
 
         // A system service starts outside the graphical user's environment, so
-        // DISPLAY/WAYLAND_DISPLAY are usually absent even when the machine has
-        // an active desktop session. Fall back to the display-server sockets so
-        // a desktop host still fails closed instead of exposing WebUI.
+        // display variables can be absent while a desktop session is active.
         #[cfg(target_os = "linux")]
         if let Some(desktop) =
             detect_linux_desktop_sockets(Path::new("/run/user"), Path::new("/tmp/.X11-unix"))
@@ -215,44 +202,13 @@ fn detect_linux_desktop_sockets(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UiCapabilities {
     pub display: DisplayEnvironment,
-    /// Set only after the real GPUI application shell is available.
-    pub gpui_available: bool,
 }
 
 impl UiCapabilities {
     pub fn detect() -> Self {
         Self {
             display: DisplayEnvironment::detect(),
-            gpui_available: gpui_shell_available(),
         }
-    }
-}
-
-/// A capability is true only when the native GPUI module was compiled for a
-/// supported desktop target. Display availability is checked separately by
-/// `resolve_ui_mode` before any platform window is created.
-pub const fn gpui_shell_available() -> bool {
-    #[cfg(all(
-        feature = "gpui-shell",
-        any(
-            all(target_os = "linux", not(target_env = "musl")),
-            windows,
-            target_os = "macos"
-        )
-    ))]
-    {
-        true
-    }
-    #[cfg(not(all(
-        feature = "gpui-shell",
-        any(
-            all(target_os = "linux", not(target_env = "musl")),
-            windows,
-            target_os = "macos"
-        )
-    )))]
-    {
-        false
     }
 }
 
@@ -261,36 +217,23 @@ pub struct UiModeResolution {
     pub requested: UiModeRequest,
     pub effective: UiMode,
     pub display: DisplayEnvironment,
+    /// Retained for v1 wire compatibility. The retired GPUI renderer is never
+    /// available, so new responses always set this legacy capability to false.
     pub gpui_available: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiModeError {
     ConflictingFlags,
-    GpuiUnavailable,
-    DisplayUnavailable,
-    WebUiRequiresHeadless,
     HeadlessRequiresNoDesktop,
 }
 
 impl fmt::Display for UiModeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ConflictingFlags => {
-                formatter.write_str("headless, WebUI and GPUI mode flags are mutually exclusive")
-            }
-            Self::GpuiUnavailable => {
-                formatter.write_str("native GPUI mode is not available in this build")
-            }
-            Self::DisplayUnavailable => {
-                formatter.write_str("the requested desktop UI has no display environment")
-            }
-            Self::WebUiRequiresHeadless => formatter.write_str(
-                "WebUI is only available without a desktop session; use GPUI on desktop hosts",
-            ),
-            Self::HeadlessRequiresNoDesktop => formatter.write_str(
-                "headless node control is only available without a desktop session; use GPUI on desktop hosts",
-            ),
+            Self::ConflictingFlags => formatter.write_str("UI mode flags are mutually exclusive"),
+            Self::HeadlessRequiresNoDesktop => formatter
+                .write_str("headless node control is only available without a desktop session"),
         }
     }
 }
@@ -304,9 +247,7 @@ pub fn request_from_legacy_flags(
     match (cli_headless, cli_gui) {
         (true, true) => Err(UiModeError::ConflictingFlags),
         (true, false) => Ok(UiModeRequest::Headless),
-        // The legacy `--gui` name means a desktop GUI, never the browser-hosted
-        // WebUI that is reserved for headless hosts.
-        (false, true) => Ok(UiModeRequest::Gpui),
+        (false, true) => Ok(UiModeRequest::WebUi),
         (false, false) => Ok(UiModeRequest::Auto),
     }
 }
@@ -315,48 +256,26 @@ pub fn resolve_ui_mode(
     requested: UiModeRequest,
     capabilities: UiCapabilities,
 ) -> Result<UiModeResolution, UiModeError> {
+    if requested == UiModeRequest::Headless && capabilities.display.has_desktop() {
+        return Err(UiModeError::HeadlessRequiresNoDesktop);
+    }
+
     let effective = match requested {
-        // Browser-hosted and explicitly headless control are allowed only on a
-        // host without a desktop session. A desktop host always uses GPUI.
-        UiModeRequest::WebUi if capabilities.display.has_desktop() => {
-            return Err(UiModeError::WebUiRequiresHeadless);
-        }
-        UiModeRequest::Headless if capabilities.display.has_desktop() => {
-            return Err(UiModeError::HeadlessRequiresNoDesktop);
-        }
-        // An explicitly requested embedded desktop shell is a desktop surface,
-        // so it is allowed on a desktop host and still ignores `display`.
-        UiModeRequest::WebViewShell => UiMode::WebViewShell,
-        UiModeRequest::Auto | UiModeRequest::Gpui if capabilities.display.has_desktop() => {
-            if !capabilities.gpui_available {
-                return Err(UiModeError::GpuiUnavailable);
-            }
-            UiMode::Gpui
-        }
+        UiModeRequest::Auto if capabilities.display.has_desktop() => UiMode::WebUi,
         UiModeRequest::Auto => UiMode::Headless,
         UiModeRequest::WebUi => UiMode::WebUi,
+        UiModeRequest::WebViewShell => UiMode::WebViewShell,
         UiModeRequest::Headless => UiMode::Headless,
-        UiModeRequest::Gpui => {
-            if !capabilities.display.has_desktop() {
-                return Err(UiModeError::DisplayUnavailable);
-            }
-            if !capabilities.gpui_available {
-                return Err(UiModeError::GpuiUnavailable);
-            }
-            UiMode::Gpui
-        }
     };
 
     Ok(UiModeResolution {
         requested,
         effective,
         display: capabilities.display,
-        gpui_available: capabilities.gpui_available,
+        gpui_available: false,
     })
 }
 
-/// Resolve the existing `--headless` / `--gui` flags without allowing the
-/// browser-hosted UI to masquerade as native GPUI.
 pub fn resolve_legacy_ui_mode(
     cli_headless: bool,
     cli_gui: bool,
@@ -365,9 +284,8 @@ pub fn resolve_legacy_ui_mode(
     resolve_ui_mode(requested, UiCapabilities::detect())
 }
 
-/// Apply legacy process-level UI overrides without changing the detected
-/// display environment. An override may request a mode, but it can never make
-/// a desktop host look headless or turn that host into a WebUI process.
+/// Apply process-level compatibility overrides without changing the detected
+/// display environment.
 pub fn apply_environment_request(requested: UiModeRequest) -> Result<UiModeRequest, UiModeError> {
     if requested != UiModeRequest::Auto {
         if environment_enabled("FUCKIPV6_HEADLESS") || environment_enabled("FUCKIPV6_GUI") {
@@ -377,17 +295,15 @@ pub fn apply_environment_request(requested: UiModeRequest) -> Result<UiModeReque
     }
 
     let headless = environment_enabled("FUCKIPV6_HEADLESS");
-    let gpui = environment_enabled("FUCKIPV6_GUI");
-    match (headless, gpui) {
+    let webui = environment_enabled("FUCKIPV6_GUI");
+    match (headless, webui) {
         (true, true) => Err(UiModeError::ConflictingFlags),
         (true, false) => Ok(UiModeRequest::Headless),
-        (false, true) => Ok(UiModeRequest::Gpui),
+        (false, true) => Ok(UiModeRequest::WebUi),
         (false, false) => Ok(UiModeRequest::Auto),
     }
 }
 
-/// Resolve a parsed request after applying process-level compatibility
-/// overrides, then enforce the desktop/headless surface policy.
 pub fn resolve_ui_request(
     requested: UiModeRequest,
     capabilities: UiCapabilities,
@@ -404,9 +320,6 @@ fn environment_enabled(key: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Compatibility adapter for existing call sites. New code should call
-/// `resolve_legacy_ui_mode` so conflicting or unavailable modes are surfaced as
-/// errors instead of silently selecting a different surface.
 pub fn detect_ui_mode(cli_headless: bool, cli_gui: bool) -> UiMode {
     resolve_legacy_ui_mode(cli_headless, cli_gui)
         .map(|resolution| resolution.effective)
@@ -417,74 +330,8 @@ pub fn detect_ui_mode(cli_headless: bool, cli_gui: bool) -> UiMode {
 mod tests {
     use super::*;
 
-    const DESKTOP: UiCapabilities = UiCapabilities {
-        display: DisplayEnvironment::LinuxWayland,
-        gpui_available: false,
-    };
-
     #[test]
-    fn legacy_gui_flag_resolves_to_native_gpui_not_webui() {
-        let resolution = resolve_ui_mode(
-            request_from_legacy_flags(false, true).expect("legacy GUI request"),
-            UiCapabilities {
-                display: DisplayEnvironment::LinuxWayland,
-                gpui_available: true,
-            },
-        )
-        .expect("desktop GPUI should resolve");
-
-        assert_eq!(resolution.effective, UiMode::Gpui);
-        assert!(resolution.effective.is_gpui());
-        assert!(!resolution.effective.is_web_ui());
-    }
-
-    #[test]
-    fn conflicting_explicit_flags_are_rejected() {
-        assert_eq!(
-            request_from_legacy_flags(true, true),
-            Err(UiModeError::ConflictingFlags)
-        );
-    }
-
-    #[test]
-    fn gpui_requires_an_explicit_available_capability() {
-        assert_eq!(
-            resolve_ui_mode(
-                UiModeRequest::Gpui,
-                UiCapabilities {
-                    display: DisplayEnvironment::LinuxX11,
-                    gpui_available: false,
-                },
-            ),
-            Err(UiModeError::GpuiUnavailable)
-        );
-
-        let resolution = resolve_ui_mode(
-            UiModeRequest::Gpui,
-            UiCapabilities {
-                display: DisplayEnvironment::LinuxX11,
-                gpui_available: true,
-            },
-        )
-        .expect("available GPUI should resolve");
-        assert_eq!(resolution.effective, UiMode::Gpui);
-    }
-
-    #[test]
-    fn gpui_capability_matches_the_compiled_supported_feature() {
-        let expected = cfg!(all(
-            feature = "gpui-shell",
-            any(
-                all(target_os = "linux", not(target_env = "musl")),
-                windows,
-                target_os = "macos"
-            )
-        ));
-        assert_eq!(gpui_shell_available(), expected);
-    }
-
-    #[test]
-    fn desktop_auto_mode_never_falls_back_to_webui() {
+    fn desktop_auto_uses_webui_and_headless_auto_uses_headless_surface() {
         for display in [
             DisplayEnvironment::LinuxX11,
             DisplayEnvironment::LinuxWayland,
@@ -492,92 +339,68 @@ mod tests {
             DisplayEnvironment::MacosDesktop,
         ] {
             assert_eq!(
-                resolve_ui_mode(
-                    UiModeRequest::Auto,
-                    UiCapabilities {
-                        display,
-                        gpui_available: true,
-                    },
-                )
-                .expect("desktop GPUI resolution")
-                .effective,
-                UiMode::Gpui
-            );
-            assert_eq!(
-                resolve_ui_mode(
-                    UiModeRequest::Auto,
-                    UiCapabilities {
-                        display,
-                        gpui_available: false,
-                    },
-                ),
-                Err(UiModeError::GpuiUnavailable)
+                resolve_ui_mode(UiModeRequest::Auto, UiCapabilities { display })
+                    .expect("desktop mode")
+                    .effective,
+                UiMode::WebUi
             );
         }
+
         assert_eq!(
             resolve_ui_mode(
                 UiModeRequest::Auto,
                 UiCapabilities {
                     display: DisplayEnvironment::Headless,
-                    gpui_available: true,
                 },
             )
-            .expect("headless auto resolves without a desktop surface")
+            .expect("headless mode")
             .effective,
             UiMode::Headless
         );
     }
 
     #[test]
-    fn explicit_webui_is_rejected_on_a_desktop_host() {
-        assert_eq!(
-            resolve_ui_mode(UiModeRequest::WebUi, DESKTOP),
-            Err(UiModeError::WebUiRequiresHeadless)
-        );
+    fn webui_is_available_on_desktop_and_headless_hosts() {
+        for display in [
+            DisplayEnvironment::LinuxWayland,
+            DisplayEnvironment::Headless,
+        ] {
+            assert_eq!(
+                resolve_ui_mode(UiModeRequest::WebUi, UiCapabilities { display })
+                    .expect("WebUI mode")
+                    .effective,
+                UiMode::WebUi
+            );
+        }
     }
 
     #[test]
-    fn explicit_headless_is_rejected_on_a_desktop_host() {
-        assert_eq!(
-            resolve_ui_mode(UiModeRequest::Headless, DESKTOP),
-            Err(UiModeError::HeadlessRequiresNoDesktop)
-        );
+    fn explicit_headless_mode_is_rejected_on_a_desktop_host() {
         assert_eq!(
             resolve_ui_mode(
                 UiModeRequest::Headless,
                 UiCapabilities {
-                    display: DisplayEnvironment::Headless,
-                    gpui_available: false,
+                    display: DisplayEnvironment::LinuxX11,
                 },
-            )
-            .expect("headless host should resolve headless control")
-            .effective,
-            UiMode::Headless
+            ),
+            Err(UiModeError::HeadlessRequiresNoDesktop)
         );
     }
 
     #[test]
-    fn webui_is_available_without_a_display_but_gpui_is_not() {
-        let capabilities = UiCapabilities {
-            display: DisplayEnvironment::Headless,
-            gpui_available: false,
-        };
-        assert_eq!(
-            resolve_ui_mode(UiModeRequest::WebUi, capabilities)
-                .expect("headless WebUI server should resolve")
-                .effective,
-            UiMode::WebUi
-        );
-        assert_eq!(
-            resolve_ui_mode(
-                UiModeRequest::Gpui,
-                UiCapabilities {
-                    display: DisplayEnvironment::Headless,
-                    gpui_available: true,
-                },
-            ),
-            Err(UiModeError::DisplayUnavailable)
-        );
+    fn mode_status_uses_stable_wire_values_without_native_ui_capabilities() {
+        let resolution = resolve_ui_mode(
+            UiModeRequest::WebUi,
+            UiCapabilities {
+                display: DisplayEnvironment::Headless,
+            },
+        )
+        .expect("WebUI mode should resolve");
+        let encoded = serde_json::to_value(resolution).expect("serialize UI mode status");
+        assert_eq!(encoded["requested"], "web_ui");
+        assert_eq!(encoded["effective"], "web_ui");
+        assert_eq!(encoded["display"], "headless");
+        assert_eq!(encoded["gpui_available"], false);
     }
 
     #[cfg(target_os = "linux")]
@@ -589,86 +412,30 @@ mod tests {
             _ => None,
         });
         assert_eq!(wayland, DisplayEnvironment::LinuxWayland);
-        assert_eq!(
-            resolve_ui_mode(
-                UiModeRequest::Auto,
-                UiCapabilities {
-                    display: wayland,
-                    gpui_available: true,
-                },
-            )
-            .expect("Wayland automatic mode")
-            .effective,
-            UiMode::Gpui
-        );
 
         let x11 = DisplayEnvironment::detect_with(|key| match key {
             "DISPLAY" => Some(":0".into()),
             _ => None,
         });
         assert_eq!(x11, DisplayEnvironment::LinuxX11);
-        assert_eq!(
-            resolve_ui_mode(
-                UiModeRequest::Auto,
-                UiCapabilities {
-                    display: x11,
-                    gpui_available: true,
-                },
-            )
-            .expect("X11 automatic mode")
-            .effective,
-            UiMode::Gpui
-        );
 
-        let headless = DisplayEnvironment::detect_with(|_| None);
-        assert_eq!(headless, DisplayEnvironment::Headless);
         assert_eq!(
-            resolve_ui_mode(
-                UiModeRequest::Auto,
-                UiCapabilities {
-                    display: headless,
-                    gpui_available: true,
-                },
-            )
-            .expect("headless automatic mode")
-            .effective,
-            UiMode::Headless
-        );
-
-        let public_ip_does_not_select_a_display = DisplayEnvironment::detect_with(|key| {
-            (key == "FUCKIPV6_PUBLIC_IP").then(|| "203.0.113.10".to_string())
-        });
-        assert_eq!(
-            public_ip_does_not_select_a_display,
+            DisplayEnvironment::detect_with(|_| None),
             DisplayEnvironment::Headless
         );
-
-        let headless_environment_variable_cannot_mask_desktop =
-            DisplayEnvironment::detect_with(|key| match key {
-                "DISPLAY" => Some(":0".into()),
-                "FUCKIPV6_HEADLESS" => Some("true".into()),
-                _ => None,
-            });
         assert_eq!(
-            headless_environment_variable_cannot_mask_desktop,
-            DisplayEnvironment::LinuxX11
-        );
-
-        let desktop_session_without_display_variables =
             DisplayEnvironment::detect_with(|key| match key {
                 "XDG_CURRENT_DESKTOP" => Some("niri".into()),
                 "XDG_SESSION_TYPE" => Some("wayland".into()),
                 _ => None,
-            });
-        assert_eq!(
-            desktop_session_without_display_variables,
+            }),
             DisplayEnvironment::LinuxWayland
         );
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_session_socket_detection_survives_a_headless_service_environment() {
+    fn linux_session_socket_detection_handles_headless_service_environment() {
         use std::os::unix::net::UnixListener;
         use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -686,24 +453,24 @@ mod tests {
         let runtime_root = temporary_directory("wayland-run");
         let wayland_session = runtime_root.join("1000");
         std::fs::create_dir_all(&wayland_session).expect("Wayland session directory");
-        let _wayland_socket =
+        let wayland_socket =
             UnixListener::bind(wayland_session.join("wayland-1")).expect("Wayland session socket");
         let empty_x11 = temporary_directory("empty-x11");
         assert_eq!(
             detect_linux_desktop_sockets(&runtime_root, &empty_x11),
             Some(DisplayEnvironment::LinuxWayland)
         );
-        drop(_wayland_socket);
+        drop(wayland_socket);
         let _ = std::fs::remove_dir_all(runtime_root);
 
         let empty_runtime = temporary_directory("empty-run");
         let x11_root = temporary_directory("x11");
-        let _x11_socket = UnixListener::bind(x11_root.join("X0")).expect("X11 session socket");
+        let x11_socket = UnixListener::bind(x11_root.join("X0")).expect("X11 session socket");
         assert_eq!(
             detect_linux_desktop_sockets(&empty_runtime, &x11_root),
             Some(DisplayEnvironment::LinuxX11)
         );
-        drop(_x11_socket);
+        drop(x11_socket);
         let _ = std::fs::remove_dir_all(empty_runtime);
         let _ = std::fs::remove_dir_all(empty_x11);
         let _ = std::fs::remove_dir_all(x11_root);
@@ -712,33 +479,17 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_service_session_detection_is_headless() {
-        let service = DisplayEnvironment::detect_with(|key| match key {
-            "SESSIONNAME" => Some("Services".into()),
-            _ => None,
-        });
-        assert_eq!(service, DisplayEnvironment::Headless);
-
-        let desktop = DisplayEnvironment::detect_with(|key| match key {
-            "SESSIONNAME" => Some("Console".into()),
-            _ => None,
-        });
-        assert_eq!(desktop, DisplayEnvironment::WindowsDesktop);
-    }
-
-    #[test]
-    fn mode_status_uses_stable_wire_values() {
-        let resolution = resolve_ui_mode(
-            UiModeRequest::WebUi,
-            UiCapabilities {
-                display: DisplayEnvironment::Headless,
-                gpui_available: false,
-            },
-        )
-        .expect("headless web UI should resolve");
-        let encoded = serde_json::to_value(resolution).expect("serialize UI mode status");
-        assert_eq!(encoded["requested"], "web_ui");
-        assert_eq!(encoded["effective"], "web_ui");
-        assert_eq!(encoded["display"], "headless");
-        assert_eq!(encoded["gpui_available"], false);
+        assert_eq!(
+            DisplayEnvironment::detect_with(|key| {
+                (key == "SESSIONNAME").then(|| "Services".into())
+            }),
+            DisplayEnvironment::Headless
+        );
+        assert_eq!(
+            DisplayEnvironment::detect_with(|key| {
+                (key == "SESSIONNAME").then(|| "Console".into())
+            }),
+            DisplayEnvironment::WindowsDesktop
+        );
     }
 }

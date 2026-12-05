@@ -15,7 +15,7 @@ pub enum NodePhase {
     Failed,
 }
 
-/// Shared lifecycle snapshot consumed by CLI, IPC, WebUI, and (later) GPUI.
+/// Shared lifecycle snapshot consumed by CLI, IPC, WebUI, and Tauri.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeLifecycleSnapshot {
     pub phase: NodePhase,

@@ -1780,7 +1780,7 @@ mod tests {
             .expect("p2p")
             .insert("connect_timeout".into(), serde_json::json!(20));
         store
-            .apply(1, &names, first, "owner", "gpui")
+            .apply(1, &names, first, "owner", "tauri")
             .expect("first apply");
         let mut second = document_map(&store, &names);
         second
@@ -1791,11 +1791,11 @@ mod tests {
             .expect("p2p")
             .insert("connect_timeout".into(), serde_json::json!(30));
         store
-            .apply(2, &names, second, "owner", "gpui")
+            .apply(2, &names, second, "owner", "tauri")
             .expect("second apply");
 
         let result = store
-            .rollback(3, 2, &names, "owner", "webui")
+            .rollback(3, 2, &names, "owner", "tauri")
             .expect("rollback");
         assert_eq!(result.previous_revision, 3);
         assert_eq!(result.revision, 4);
@@ -1831,7 +1831,7 @@ mod tests {
             .expect("log")
             .insert("level".into(), serde_json::json!("debug"));
         let result = store
-            .apply(1, &names, candidate, "owner", "webui")
+            .apply(1, &names, candidate, "owner", "tauri")
             .expect("apply");
         assert_eq!(result.revision, 2);
         let committed_path = store

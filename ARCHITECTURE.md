@@ -2,7 +2,7 @@
 
 fuckipv6 is a dual-stack overlay network built around one product identity: the node. A node creates a local TUN interface and exchanges raw IPv4/IPv6 packets over a dual-mode QUIC/UDP P2P data plane. Discovery, virtual address allocation, health cleanup, WebSocket signaling, QUIC relay discovery, and signaling-channel fallback are network-service capabilities that a node can provide for a network or consume from another node.
 
-Onion circuits, Kademlia DHT, and chunk transfer are integrated P2P infrastructure, but they are not yet complete user-facing products. The repository now publishes only the `fuckipv6` node executable; the former `fuckipv6-coordinator` user entry point has been removed and coordinator capabilities remain internal libraries. The top-level desktop entry now opens a real GPUI native shell backed by the shared node command bus and state store; it is not a browser, WebView, or `--app` window. The repository remains in a documented migration state because the GPUI business pages and automated GPUI/WebUI semantic parity tests are not complete.
+Onion circuits, Kademlia DHT, and chunk transfer are integrated P2P infrastructure, but they are not yet complete user-facing products. The repository now publishes only the `fuckipv6` node executable; the former `fuckipv6-coordinator` user entry point has been removed and coordinator capabilities remain internal libraries. The desktop client is a separate Tauri shell that connects to the authenticated system service and renders the shared WebUI bundle. It does not ship a second native UI implementation or a separate node state machine.
 
 ## Unified Node Target Architecture (UN-01)
 
@@ -28,7 +28,7 @@ User-visible language uses **node**, **network**, **member**, **service role**, 
 ```text
                     one `fuckipv6` process (local node)
 ┌─────────────────────────────────────────────────────────────────────┐
-│ UI adapters: GPUI (desktop) | WebUI HTTP/WS (headless) | CLI/IPC   │
+│ UI adapters: Tauri shell + WebUI HTTP/WS | headless WebUI | CLI/IPC   │
 ├─────────────────────────────────────────────────────────────────────┤
 │ Shared UI contract: capabilities, commands, snapshots, events,     │
 │ validation errors, confirmations, and authorization requirements   │
@@ -45,7 +45,7 @@ User-visible language uses **node**, **network**, **member**, **service role**, 
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-The GPUI and WebUI adapters are peers at the presentation boundary. Neither adapter may own a separate network state machine or invoke transport modules directly. Both send typed commands to the node command bus and render snapshots/events from the shared contract.
+The Tauri shell and WebUI are two presentation surfaces over the same WebUI bundle and node service. Neither adapter may own a separate network state machine or invoke transport modules directly. Both send typed commands to the node command bus and render snapshots/events from the shared contract.
 
 ### State ownership
 
@@ -62,7 +62,7 @@ The GPUI and WebUI adapters are peers at the presentation boundary. Neither adap
 | `coordinator` library capabilities | Retain as internal network-service actors. Its standalone user entry point has been removed. |
 | `fuckipv6` binary and node runtime | Evolve into the sole executable. Existing commands may remain as command verbs during migration, but not as client/server program choices. |
 | Existing CLI/TUI/IPC | Route through the shared command bus and shared snapshots; keep as non-GUI adapters. |
-| Browser `--app` desktop entry | Remove from the desktop path. It may remain only as an explicitly selected WebUI fallback, never as GPUI parity. |
+| Desktop shell | Use the Tauri application with the authenticated system-service bridge; render the shared WebUI rather than maintaining a second UI implementation. |
 | WebUI business logic and private state | Migrate to shared commands/snapshots, then delete duplicate mutation paths and DTO semantics. |
 | `fuckipv6-coordinator` binary, installers, and services | Retired. Single-binary packaging and workspace-target checks prevent its reintroduction. |
 | User-facing “client/server/coordinator” identity | Remove. Keep only node, network, member, service role, and the explicitly technical protocol session roles. |
@@ -72,8 +72,8 @@ The GPUI and WebUI adapters are peers at the presentation boundary. Neither adap
 1. A release exposes one user entry point, `fuckipv6`.
 2. Starting a node does not require choosing client or server mode.
 3. Creating a network and joining a network are node commands, not separate programs.
-4. GPUI starts without a browser in desktop mode; WebUI is the automatic headless surface.
-5. GPUI and WebUI declare capabilities from one manifest and are tested for page, command, field, validation, confirmation, permission, and error parity.
+4. The Tauri shell connects to the authenticated desktop service; WebUI remains available for explicit browser and headless use.
+5. Tauri and browser surfaces share the WebUI implementation and node command/state contracts.
 6. Multi-network and multiple service roles are represented per network; a node is not globally promoted to a server role.
 7. Single-binary, parity, packaging, and cross-platform gates must pass before the migration is declared complete.
 
@@ -215,7 +215,7 @@ Coordinator-side observability:
 - Packet-level ACL filtering and coordinator admission blacklist.
 - Multi-relay selection at connection time using concurrent RTT/handshake probing.
 - Internal network-service WebUI/API with optional JWT, plus node CLI and a local WebUI that defaults to loopback-only exposure.
-- The top-level desktop entry runs a real GPUI native shell with a dark theme, manifest-driven navigation, shared snapshot subscription, command submission, error banners, and timeout-bounded shutdown cleanup. The `--webui` path remains a browser-hosted surface; runtime subcommands that historically selected the desktop adapter still use the legacy WebUI adapter.
+- The desktop entry is the Tauri shell, which uses the system service’s authenticated local bridge and renders the shared WebUI. The `--webui` option starts the browser-hosted UI directly.
 - Linux Exit Node forwarding through kernel IP forwarding, policy routing, and iptables/NAT rules.
 - Multi-network saved profiles and symmetric `host`/`join` networking with an embedded coordinator.
 - Smart routing (`MeshOnly`, `BypassMainland`, `GlobalProxy`) and full Chinese runtime logging.
@@ -229,7 +229,7 @@ Coordinator-side observability:
 
 ### Not productized
 
-- GPUI business pages/action forms for the 11-page manifest, automated GPUI/WebUI semantic parity tests, and cross-platform GPUI runtime validation.
+- Automated Tauri desktop-shell end-to-end coverage and cross-platform desktop runtime validation.
 - User-space NAT; the current Exit Node path is Linux kernel-based.
 - Windows/macOS Exit Node parity with the Linux implementation.
 - Production hardening of the optional Linux LXT handshake-rescue path, including real third-party middlebox validation, MSS handling, scale/load testing, and independent security review.

@@ -116,7 +116,7 @@ pub struct TrafficSessionEvent {
     pub reason_code: Option<String>,
 }
 
-/// The single source of truth consumed by GPUI, WebUI and protocol adapters.
+/// The single source of truth consumed by Tauri, WebUI and protocol adapters.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TrafficSessionSnapshot {

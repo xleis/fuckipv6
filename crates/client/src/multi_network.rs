@@ -104,7 +104,7 @@ impl MultiNetworkSupervisor {
         embedded: Option<crate::embedded::EmbeddedContext>,
     ) -> Result<Self> {
         // UI policy belongs to the foreground entrypoint. The detached node may
-        // run inside the same desktop session as a GPUI client and must never
+        // run alongside the desktop client and must never
         // reinterpret its headless transport flag as a request for WebUI.
         let ui_mode = options.ui_mode;
         let events = NodeEventBus::default();
@@ -184,7 +184,7 @@ impl MultiNetworkSupervisor {
         self.events.clone()
     }
 
-    /// Shared command entrypoint for CLI, IPC, WebUI and future GPUI adapters.
+    /// Shared command entrypoint for CLI, IPC, WebUI and desktop adapters.
     pub fn commands(&self) -> NodeCommandBus {
         self.commands.clone()
     }
@@ -592,15 +592,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn desktop_gpui_node_does_not_reinterpret_headless_transport_flag() -> Result<()> {
-        let dir = temp_config_dir("desktop-gpui-ui-mode");
+    async fn desktop_node_does_not_reinterpret_headless_transport_flag() -> Result<()> {
+        let dir = temp_config_dir("desktop-ui-mode");
         let _ = std::fs::remove_dir_all(&dir);
         let configs = ConfigManager::new_for_dir(dir.clone())?;
         let ui_mode = crate::ui::UiModeResolution {
-            requested: crate::ui::UiModeRequest::Gpui,
-            effective: crate::ui::UiMode::Gpui,
+            requested: crate::ui::UiModeRequest::WebUi,
+            effective: crate::ui::UiMode::WebUi,
             display: crate::ui::DisplayEnvironment::LinuxX11,
-            gpui_available: true,
+            gpui_available: false,
         };
         let supervisor = MultiNetworkSupervisor::new_with_config_manager(
             RuntimeOptions {

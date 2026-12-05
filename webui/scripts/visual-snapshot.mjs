@@ -13,7 +13,7 @@ const REPO_ROOT = resolve(WEBUI_ROOT, "..");
 const DIST_ROOT = join(REPO_ROOT, "crates/client/src/webui/dist");
 const FIXTURE_ROOT = join(REPO_ROOT, "contracts/typescript/fixtures");
 const OUTPUT_ROOT = resolve(
-  process.env.VISUAL_OUTPUT_DIR ?? join(REPO_ROOT, "target/visual-regression/webui"),
+  process.env.VISUAL_OUTPUT_DIR ?? join(REPO_ROOT, "target/webui-snapshot"),
 );
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 2 };
 const FIXED_SERVER_TIME = "2026-01-01T00:00:05Z";

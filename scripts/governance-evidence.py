@@ -269,7 +269,7 @@ CHECKS = (
         1,
     ),
     CheckSpec(
-        "activity-object-links-gpui",
+        "activity-object-link-authorization",
         "activity",
         ".",
         (
@@ -310,7 +310,7 @@ CHECKS = (
         "contracts",
         ".",
         ("./scripts/check-contracts.sh",),
-        ("backend-gpui-webui-android-contract-alignment",),
+        ("backend-webui-android-contract-alignment",),
         "none",
         0,
     ),
@@ -344,10 +344,10 @@ COVERAGE = (
     ),
     CoverageSpec(
         "object-deletion-link-permission-checks",
-        ("activity-object-links-gpui", "webui-privacy-activity-contract"),
+        ("activity-object-link-authorization", "webui-privacy-activity-contract"),
     ),
     CoverageSpec(
-        "backend-gpui-webui-android-contract-alignment",
+        "backend-webui-android-contract-alignment",
         ("cross-surface-contract-alignment",),
         requires_version_alignment=True,
     ),

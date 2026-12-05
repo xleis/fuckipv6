@@ -10,7 +10,6 @@
     "typecheck": "tsc -b --pretty false",
     "test": "vitest",
     "visual:snapshot": "node scripts/visual-snapshot.mjs",
-    "visual:regression": "node scripts/visual-regression.mjs",
     "visual:topology-baseline": "node scripts/topology-visual-baseline.mjs",
     "e2e": "node scripts/e2e-workflows.mjs"
   },

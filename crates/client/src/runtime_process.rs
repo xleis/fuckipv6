@@ -224,7 +224,7 @@ enum InternalRole {
 /// Dispatch an internal process role before clap parses the public CLI.
 ///
 /// Returns `None` for every normal invocation, allowing `main` to preserve the
-/// existing public CLI and native-GPUI main-thread requirements.
+/// existing public CLI entrypoint requirements.
 pub fn internal_entrypoint() -> Option<i32> {
     let arguments = std::env::args_os().collect::<Vec<_>>();
     let role = internal_role(arguments.iter().cloned())?;
@@ -364,8 +364,11 @@ fn service_ui_resolution(
         return crate::ui::resolve_ui_mode(crate::ui::UiModeRequest::WebViewShell, capabilities)
             .map_err(Into::into);
     }
+    if capabilities.display.has_desktop() {
+        bail!("桌面主机请使用绑定桌面用户的服务安装方式");
+    }
     crate::ui::resolve_ui_mode(crate::ui::UiModeRequest::WebUi, capabilities)
-        .map_err(|error| anyhow::anyhow!("服务模式只能在无桌面环境的主机上运行: {error}"))
+        .map_err(|error| anyhow::anyhow!("无头服务模式无法启动: {error}"))
 }
 
 // Accept account SIDs only and keep the value safe to interpolate into SDDL.
@@ -1390,10 +1393,10 @@ mod tests {
     #[test]
     fn launch_options_round_trip_without_promoting_ui_mode() {
         let ui_mode = crate::ui::UiModeResolution {
-            requested: crate::ui::UiModeRequest::Gpui,
-            effective: crate::ui::UiMode::Gpui,
+            requested: crate::ui::UiModeRequest::WebViewShell,
+            effective: crate::ui::UiMode::WebViewShell,
             display: crate::ui::DisplayEnvironment::LinuxX11,
-            gpui_available: true,
+            gpui_available: false,
         };
         let runtime = RuntimeOptions {
             routing_mode: Some("global-proxy".into()),
@@ -1482,7 +1485,6 @@ mod tests {
     fn service_mode_is_explicit_webui_and_rejects_desktops() {
         let headless = crate::ui::UiCapabilities {
             display: crate::ui::DisplayEnvironment::Headless,
-            gpui_available: false,
         };
         let encoded = service_options_json(8080, headless).expect("headless service options");
         let decoded = InternalOptions::decode(&encoded).expect("decode service options");
@@ -1493,11 +1495,10 @@ mod tests {
 
         let desktop = crate::ui::UiCapabilities {
             display: crate::ui::DisplayEnvironment::LinuxWayland,
-            gpui_available: true,
         };
         let error =
             service_options_json(8080, desktop).expect_err("desktop service must fail closed");
-        assert!(error.to_string().contains("无桌面环境"));
+        assert!(error.to_string().contains("绑定桌面用户"));
     }
 
     #[test]

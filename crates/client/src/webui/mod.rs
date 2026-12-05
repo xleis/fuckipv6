@@ -1796,6 +1796,15 @@ async fn handle_owner_session_status(
         status.desktop_os_owner = true;
         return Json(status).into_response();
     }
+    if channel == OwnerBootstrapChannel::Local && !configured && session.is_none() {
+        return owner_password_authenticate(
+            owner,
+            channel,
+            OwnerPasswordRequest { password: None },
+            None,
+        )
+        .await;
+    }
     Json(owner_session_status(
         session.as_ref(),
         Some(expected_origin),
@@ -3830,7 +3839,7 @@ mod tests {
             .oneshot(request_from(
                 Request::builder()
                     .uri("/api/v1/auth/session")
-                    .header(header::COOKIE, cookie)
+                    .header(header::COOKIE, &cookie)
                     .body(Body::empty())
                     .expect("revoked owner cookie session request"),
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -3838,7 +3847,35 @@ mod tests {
             .await
             .expect("revoked owner cookie session response");
         assert_eq!(revoked.status(), StatusCode::OK);
-        assert_eq!(response_json(revoked).await["authenticated"], false);
+        let replacement_cookie = revoked
+            .headers()
+            .get(header::SET_COOKIE)
+            .expect("passwordless local session is reissued after logout")
+            .to_str()
+            .expect("replacement passwordless cookie header")
+            .to_string();
+        let revoked_payload = response_json(revoked).await;
+        assert_eq!(revoked_payload["authenticated"], true);
+        assert_eq!(revoked_payload["passwordless_login"], true);
+        let old_token = cookie
+            .split_once('=')
+            .expect("old owner cookie pair")
+            .1
+            .split(';')
+            .next()
+            .expect("old owner cookie token");
+        assert!(fixture
+            .service
+            .authenticate_session(OwnerBootstrapChannel::Local, old_token)
+            .is_err());
+        let replacement_token = replacement_cookie
+            .split_once('=')
+            .expect("replacement owner cookie pair")
+            .1
+            .split(';')
+            .next()
+            .expect("replacement owner cookie token");
+        assert_ne!(replacement_token, old_token);
     }
 
     #[tokio::test]
@@ -4755,6 +4792,57 @@ mod tests {
             .await
             .expect("authenticated status response");
         assert_eq!(authenticated.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn local_webui_opens_directly_when_no_password_has_been_configured() {
+        let (adapter, _) = node_adapter_fixture(node_ui_manifest());
+        let fixture = owner_node_app_fixture(8080, Some(adapter));
+        initialize_owner(&fixture);
+
+        let status = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                Request::builder()
+                    .uri("/api/v1/auth/session")
+                    .body(Body::empty())
+                    .expect("passwordless local session request"),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("passwordless local session response");
+        assert_eq!(status.status(), StatusCode::OK);
+        let cookie = status
+            .headers()
+            .get(header::SET_COOKIE)
+            .expect("passwordless owner session cookie")
+            .to_str()
+            .expect("passwordless owner cookie header")
+            .split(';')
+            .next()
+            .expect("passwordless owner cookie pair")
+            .to_string();
+        let payload = response_json(status).await;
+        assert_eq!(payload["authenticated"], true);
+        assert_eq!(payload["password_configured"], false);
+        assert_eq!(payload["passwordless_login"], true);
+        assert_eq!(payload["desktop_os_owner"], false);
+
+        let snapshot = fixture
+            .app
+            .clone()
+            .oneshot(request_from(
+                Request::builder()
+                    .uri("/api/node/snapshot?schema_version=1")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .expect("passwordless local snapshot request"),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ))
+            .await
+            .expect("passwordless local snapshot response");
+        assert_eq!(snapshot.status(), StatusCode::OK);
     }
 
     #[tokio::test]

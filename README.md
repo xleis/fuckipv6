@@ -345,6 +345,17 @@ python3 scripts/release-gate.py run --platform linux --toolchain stable \
 - **虚拟网络支持 IPv4/IPv6 双栈地址**，信令与 P2P endpoint 也可使用 IPv4 或 IPv6 传输
 - **NAT 类型检测依赖可访问的 STUN/RFC5780 服务器**；检测失败会标记为 `Unknown`，数据转发仍会在 P2P 失败时走 QUIC/信令中继
 
+### Linux 桌面客户端
+
+使用有 systemd 的 Linux 时，从受信任的构建安装桌面系统服务。请在普通用户的终端执行，这样 `id -u` 取得的是日常打开桌面客户端的账号。
+
+```bash
+sudo ./target/debug/fuckipv6 service install --desktop-uid "$(id -u)"
+./src-tauri/target/debug/fuckipv6-desktop
+```
+
+管理员权限用于安装和维护服务。绑定的 UID 通过本机 Unix 套接字控制节点。关闭桌面窗口会结束界面会话，已启动的节点仍由 systemd 管理。系统服务使用 `/etc/fuckipv6` 中的独立身份与配置。已有系统服务的机器应先备份原配置，再决定是否重新安装桌面模式。运行 `systemctl status fuckipv6.service` 可查看服务状态。
+
 ### 本地控制面安全
 
 WebUI/API 与 IPC 默认监听回环地址。首次启动按终端提示输入初始化码、保存恢复码，完成后默认无密码。本机可以无密码进入；在「设置 → 所有者与安全」可以设置、修改或清除密码。公网日常登录需要密码，忘记密码可在节点本机运行 `fuckipv6 recover-owner`。公网 WebUI 必须显式开启并配置 TLS：

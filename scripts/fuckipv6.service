@@ -19,12 +19,14 @@ RestartSec=5s
 KillMode=mixed
 TimeoutStopSec=75s
 NoNewPrivileges=false
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/etc/fuckipv6 /var/lib/fuckipv6 /var/log/fuckipv6 /run/fuckipv6
+
+# Host DNS recovery uses /run and can atomically replace /etc/resolv.conf.
+ReadWritePaths=/etc /run /etc/fuckipv6 /var/lib/fuckipv6 /var/log/fuckipv6 /run/fuckipv6
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=fuckipv6

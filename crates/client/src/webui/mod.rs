@@ -1,4 +1,6 @@
 pub mod controller;
+#[cfg(target_os = "linux")]
+mod linux_desktop;
 mod file_api;
 mod node_surface;
 mod public_claim;
@@ -277,16 +279,37 @@ pub(crate) async fn start_app_webui_with_node(
     surface_lease: SurfaceLease,
     request: UiModeRequest,
 ) -> Result<tokio::task::JoinHandle<()>> {
+    start_service_webui(port, controller, node_adapter, surface_lease, request, None).await
+}
+
+pub(crate) async fn start_service_webui(
+    port: u16,
+    controller: Arc<AppController>,
+    node_adapter: NodeHttpAdapter,
+    surface_lease: SurfaceLease,
+    request: UiModeRequest,
+    desktop_uid: Option<u32>,
+) -> Result<tokio::task::JoinHandle<()>> {
     // Keep this gate at the actual listener boundary, not only in CLI option
     // parsing, so every future caller is subject to the same desktop policy.
     // Only an explicit embedded desktop shell (`--webview-shell`) may ask for a
     // loopback listener while a desktop session is active; the plain headless
     // `WebUi` request is still refused on desktop hosts.
     ensure_webui_start_allowed(request, UiCapabilities::detect())?;
-    let tls_config = WebUiTlsConfig::from_process_env()?;
-    let direct_tls = tls_config.is_some();
-    let config = WebUiConfig::from_process_env_with_direct_tls(port, direct_tls)?;
-    let public_claim = PublicClaimConfig::from_process_env(direct_tls)?.map(Arc::new);
+    if desktop_uid.is_some() && !cfg!(target_os = "linux") {
+        anyhow::bail!("桌面系统服务目前仅支持 Linux");
+    }
+    let (tls_config, config, public_claim) = if desktop_uid.is_some() {
+        (None, WebUiConfig::loopback(port), None)
+    } else {
+        let tls = WebUiTlsConfig::from_process_env()?;
+        let direct_tls = tls.is_some();
+        (
+            tls,
+            WebUiConfig::from_process_env_with_direct_tls(port, direct_tls)?,
+            PublicClaimConfig::from_process_env(direct_tls)?.map(Arc::new),
+        )
+    };
     if public_claim
         .as_ref()
         .is_some_and(|claim| !claim.direct_tls())
@@ -307,18 +330,26 @@ pub(crate) async fn start_app_webui_with_node(
         (None, _) => None,
     };
     let addr = config.socket_addr();
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("WebUI 无法监听 {addr}"))?;
-    let local_addr = listener.local_addr().context("读取 WebUI 监听地址失败")?;
-    let (http_listener, https_server) = match rustls_config {
-        Some(rustls_config) => {
-            let listener = listener.into_std().context("转换为 HTTPS 监听器失败")?;
-            let server = axum_server::from_tcp_rustls(listener, rustls_config)
-                .context("创建 WebUI HTTPS 服务失败")?;
-            (None, Some(server))
+    #[cfg(target_os = "linux")]
+    let desktop_listener = desktop_uid
+        .map(|uid| linux_desktop::DesktopListener::bind(uid, addr))
+        .transpose()?;
+    let (local_addr, http_listener, https_server) = if desktop_uid.is_some() {
+        (addr, None, None)
+    } else {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("WebUI 无法监听 {addr}"))?;
+        let local_addr = listener.local_addr().context("读取 WebUI 监听地址失败")?;
+        match rustls_config {
+            Some(rustls_config) => {
+                let listener = listener.into_std().context("转换为 HTTPS 监听器失败")?;
+                let server = axum_server::from_tcp_rustls(listener, rustls_config)
+                    .context("创建 WebUI HTTPS 服务失败")?;
+                (local_addr, None, Some(server))
+            }
+            None => (local_addr, Some(listener), None),
         }
-        None => (Some(listener), None),
     };
     let owner_config = ConfigManager::new().context("无法读取节点所有者配置目录")?;
     let owner_security = OwnerSecurityService::open(
@@ -337,6 +368,20 @@ pub(crate) async fn start_app_webui_with_node(
         Arc::new(MutationRateLimiter::default()),
         Some(owner_config),
     );
+
+    #[cfg(target_os = "linux")]
+    if let Some(listener) = desktop_listener {
+        tracing::info!(path = linux_desktop::SOCKET_PATH, "桌面系统服务已就绪");
+        return Ok(tokio::spawn(async move {
+            let _surface_lease = surface_lease;
+            if let Err(error) = axum::serve(
+                listener,
+                app.layer(Extension(ConnectInfo(local_addr))),
+            ).await {
+                tracing::error!(%error, "桌面系统服务监听失败");
+            }
+        }));
+    }
 
     let displayed_url = public_claim
         .as_ref()

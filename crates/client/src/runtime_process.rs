@@ -142,6 +142,8 @@ struct InternalOptions {
     is_exit_node: Option<bool>,
     webui_port: u16,
     ui_mode: Option<crate::ui::UiModeResolution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop_uid: Option<u32>,
 }
 
 impl From<&RuntimeOptions> for InternalOptions {
@@ -152,6 +154,7 @@ impl From<&RuntimeOptions> for InternalOptions {
             is_exit_node: options.is_exit_node,
             webui_port: options.webui_port,
             ui_mode: options.ui_mode,
+            desktop_uid: None,
         }
     }
 }
@@ -292,26 +295,47 @@ pub(crate) fn service_options_json(
     webui_port: u16,
     capabilities: crate::ui::UiCapabilities,
 ) -> Result<String> {
-    let ui_mode = service_ui_resolution(capabilities)?;
+    service_options_for_desktop(webui_port, capabilities, None)
+}
+
+pub(crate) fn service_options_for_desktop(
+    webui_port: u16,
+    capabilities: crate::ui::UiCapabilities,
+    desktop_uid: Option<u32>,
+) -> Result<String> {
+    let ui_mode = service_ui_resolution(capabilities, desktop_uid)?;
     InternalOptions {
         routing_mode: None,
         exit_node: None,
         is_exit_node: None,
         webui_port,
         ui_mode: Some(ui_mode),
+        desktop_uid,
     }
     .encode()
 }
 
 fn service_ui_resolution(
     capabilities: crate::ui::UiCapabilities,
+    desktop_uid: Option<u32>,
 ) -> Result<crate::ui::UiModeResolution> {
+    if let Some(uid) = desktop_uid {
+        if !cfg!(target_os = "linux") || uid == 0 || uid == u32::MAX {
+            bail!("桌面系统服务需要 Linux 和有效的普通用户 UID");
+        }
+        return crate::ui::resolve_ui_mode(crate::ui::UiModeRequest::WebViewShell, capabilities)
+            .map_err(Into::into);
+    }
     crate::ui::resolve_ui_mode(crate::ui::UiModeRequest::WebUi, capabilities)
         .map_err(|error| anyhow::anyhow!("服务模式只能在无桌面环境的主机上运行: {error}"))
 }
 
-pub(crate) fn ensure_service_ui_available(capabilities: crate::ui::UiCapabilities) -> Result<()> {
-    service_ui_resolution(capabilities).map(|_| ())
+pub(crate) fn ensure_service_ui_available(
+    capabilities: crate::ui::UiCapabilities,
+    options_json: &str,
+) -> Result<()> {
+    let options = InternalOptions::decode(options_json)?;
+    service_ui_resolution(capabilities, options.desktop_uid).map(|_| ())
 }
 
 fn run_runtime(run: impl FnOnce(&tokio::runtime::Runtime) -> Result<()>) -> Result<()> {
@@ -518,10 +542,8 @@ async fn run_service(
     windows_shutdown: Option<watch::Receiver<bool>>,
 ) -> Result<()> {
     logging::init_default()?;
-    // A system service is the WebUI process. Re-check the live display
-    // environment instead of trusting options written at installation time or
-    // an older service.json that predates explicit UI modes.
-    options.ui_mode = Some(service_ui_resolution(crate::ui::UiCapabilities::detect())?);
+    let ui_mode = service_ui_resolution(crate::ui::UiCapabilities::detect(), options.desktop_uid)?;
+    options.ui_mode = Some(ui_mode);
     if options.webui_port == 0 {
         bail!("服务模式要求非零 WebUI 监听端口");
     }
@@ -562,12 +584,13 @@ async fn run_service(
             complete_with_timeout(
                 "WebUI 启动",
                 WEBUI_START_TIMEOUT,
-                crate::webui::start_app_webui_with_node(
+                crate::webui::start_service_webui(
                     options.webui_port,
                     controller,
                     node_http,
                     surface_lease,
-                    crate::ui::UiModeRequest::WebUi,
+                    ui_mode.requested,
+                    options.desktop_uid,
                 ),
             )
             .await?,

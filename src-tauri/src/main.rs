@@ -4,22 +4,36 @@
 //! process only owns the native window and renders the same WebUI bundle the
 //! browser uses, with an OS-owned local session instead of a sign-in page.
 
+#[cfg(target_os = "linux")]
+mod linux_backend;
+
+#[cfg(not(target_os = "linux"))]
 use std::io::{Read, Write};
+#[cfg(not(target_os = "linux"))]
 use std::net::{IpAddr, SocketAddr, TcpStream};
+#[cfg(not(target_os = "linux"))]
 use std::path::PathBuf;
+#[cfg(not(target_os = "linux"))]
 use std::process::{Child, Command, Stdio};
+#[cfg(not(target_os = "linux"))]
 use std::sync::Mutex;
+#[cfg(not(target_os = "linux"))]
 use std::thread;
+#[cfg(not(target_os = "linux"))]
 use std::time::Duration;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:8080/";
+#[cfg(not(target_os = "linux"))]
 const BACKEND_READY_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(not(target_os = "linux"))]
 const BACKEND_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+#[cfg(not(target_os = "linux"))]
 struct ShellBackend(Mutex<Option<Child>>);
 
+#[cfg(not(target_os = "linux"))]
 impl Drop for ShellBackend {
     fn drop(&mut self) {
         let Ok(mut backend) = self.0.lock() else {
@@ -35,6 +49,7 @@ impl Drop for ShellBackend {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn backend_binary() -> Result<PathBuf, &'static str> {
     let executable_name = if cfg!(windows) {
         "fuckipv6.exe"
@@ -88,6 +103,7 @@ fn backend_binary() -> Result<PathBuf, &'static str> {
         .ok_or("client service unavailable")
 }
 
+#[cfg(not(target_os = "linux"))]
 fn webui_is_ready(host: &str, port: u16) -> bool {
     let address = format!("{host}:{port}");
     let Ok(ip) = host.parse::<IpAddr>() else {
@@ -115,6 +131,7 @@ fn webui_is_ready(host: &str, port: u16) -> bool {
         .is_some_and(|status| status.starts_with("HTTP/1.") && status.contains(" 200 "))
 }
 
+#[cfg(not(target_os = "linux"))]
 fn start_backend(host: &str, port: u16) -> Result<Option<Child>, &'static str> {
     if webui_is_ready(host, port) {
         return Ok(None);
@@ -158,13 +175,18 @@ fn run() -> Result<(), &'static str> {
     let port = parsed
         .port_or_known_default()
         .ok_or("client service unavailable")?;
-    let backend = start_backend(&host, port)?;
+    #[cfg(target_os = "linux")]
+    let parsed = tauri::async_runtime::block_on(linux_backend::start(port))?;
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.manage(ShellBackend(Mutex::new(start_backend(&host, port)?)));
 
-    tauri::Builder::default()
-        .manage(ShellBackend(Mutex::new(backend)))
+    builder
         .setup(move |app| {
+            let origin = parsed.origin();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
                 .user_agent("fuckipv6-desktop-shell/1")
+                .on_navigation(move |target| target.origin() == origin)
                 .title("fuckipv6")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 640.0)
@@ -176,8 +198,20 @@ fn run() -> Result<(), &'static str> {
 }
 
 fn main() {
-    if run().is_err() {
-        eprintln!("fuckipv6 无法启动，请检查安装后重试。");
+    if let Err(error) = run() {
+        eprintln!("fuckipv6 无法启动：{error}");
+        #[cfg(target_os = "linux")]
+        if gtk::init().is_ok() {
+            use gtk::prelude::*;
+            let dialog = gtk::MessageDialog::builder()
+                .title("fuckipv6")
+                .message_type(gtk::MessageType::Error)
+                .buttons(gtk::ButtonsType::Close)
+                .text("无法启动桌面客户端")
+                .secondary_text(error)
+                .build();
+            dialog.run();
+        }
         std::process::exit(1);
     }
 }

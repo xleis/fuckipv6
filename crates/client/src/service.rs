@@ -32,6 +32,10 @@ pub struct ServiceArgs {
     /// WebUI port written only when creating a new service configuration.
     #[arg(long, default_value_t = 8080, global = true)]
     pub webui_port: u16,
+
+    /// Install a Linux system service for this local desktop user (numeric UID).
+    #[arg(long, global = true)]
+    pub desktop_uid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]
@@ -63,8 +67,17 @@ pub fn run(args: ServiceArgs) -> Result<()> {
     let source = std::env::current_exe().context("无法定位当前 fuckipv6 二进制")?;
     let manager = ServiceManager::new(layout, Arc::new(SystemCommandRunner), source);
 
+    if args.desktop_uid.is_some()
+        && (!matches!(args.action, ServiceAction::Install)
+            || manager.layout.platform != ServicePlatform::Systemd
+            || manager.layout.scope != ServiceScope::System)
+    {
+        bail!("--desktop-uid 仅用于安装 Linux 系统服务");
+    }
     match args.action {
-        ServiceAction::Install => manager.install(args.webui_port)?,
+        ServiceAction::Install => {
+            manager.install_with_desktop(args.webui_port, args.desktop_uid)?
+        }
         ServiceAction::Upgrade => manager.upgrade(args.webui_port)?,
         ServiceAction::Start => manager.start()?,
         ServiceAction::Stop => manager.stop()?,
@@ -299,21 +312,37 @@ impl ServiceManager {
         )
     }
 
+    #[cfg(test)]
     fn install(&self, webui_port: u16) -> Result<()> {
+        self.install_with_desktop(webui_port, None)
+    }
+
+    fn install_with_desktop(&self, webui_port: u16, desktop_uid: Option<u32>) -> Result<()> {
         if self.is_registered()? {
             bail!("服务已安装；升级请使用 `fuckipv6 service upgrade`");
         }
-        self.validate_ui_policy()?;
+        let default_options = crate::runtime_process::service_options_for_desktop(
+            webui_port,
+            self.capabilities,
+            desktop_uid,
+        )?;
+        if desktop_uid.is_some() && self.layout.options_file().exists() {
+            bail!("已存在服务配置；安装桌面模式前请备份并移走旧 service.json");
+        }
         self.create_layout()?;
-        self.write_default_options(webui_port)?;
+        self.write_options_if_missing(&default_options)?;
         self.install_binary()?;
         self.write_service_definition()?;
         self.register()?;
         self.start()?;
-        println!(
-            "已安装并启动 fuckipv6 {} 服务；访问 http://127.0.0.1:{webui_port}",
-            scope_name(self.layout.scope)
-        );
+        if let Some(uid) = desktop_uid {
+            println!("已安装并启动桌面系统服务；使用 UID {uid} 对应的用户打开桌面客户端");
+        } else {
+            println!(
+                "已安装并启动 fuckipv6 {} 服务；访问 http://127.0.0.1:{webui_port}",
+                scope_name(self.layout.scope)
+            );
+        }
         Ok(())
     }
 
@@ -385,7 +414,15 @@ impl ServiceManager {
     }
 
     fn validate_ui_policy(&self) -> Result<()> {
-        crate::runtime_process::ensure_service_ui_available(self.capabilities)
+        let path = self.layout.options_file();
+        let options = match fs::read_to_string(&path) {
+            Ok(options) => options,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                crate::runtime_process::service_options_json(8080, self.capabilities)?
+            }
+            Err(error) => return Err(error).context("无法读取服务配置"),
+        };
+        crate::runtime_process::ensure_service_ui_available(self.capabilities, &options)
     }
 
     fn stop(&self) -> Result<()> {
@@ -510,6 +547,14 @@ impl ServiceManager {
             return Ok(());
         }
         let encoded = crate::runtime_process::service_options_json(webui_port, self.capabilities)?;
+        self.write_options_if_missing(&encoded)
+    }
+
+    fn write_options_if_missing(&self, encoded: &str) -> Result<()> {
+        let path = self.layout.options_file();
+        if path.exists() {
+            return Ok(());
+        }
         write_atomic(&path, encoded.as_bytes(), 0o600)
     }
 
@@ -563,11 +608,13 @@ impl ServiceManager {
         );
         if self.layout.scope == ServiceScope::System {
             definition.push_str("User=root\nGroup=root\nNoNewPrivileges=false\n");
-            definition.push_str("AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW\n");
-            definition.push_str("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW\n");
-            definition.push_str("ProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\n");
+            definition.push_str("AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
+            definition.push_str("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
+            definition.push_str("ProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nRuntimeDirectory=fuckipv6 fuckipv6-desktop\nRuntimeDirectoryMode=0755\n");
+            // DNS recovery shares a host lock and backups in /run. Restoring a
+            // resolver symlink atomically requires write access to its parent.
             definition.push_str(&format!(
-                "ReadWritePaths={} {} {} {}\n",
+                "ReadWritePaths=/etc /run {} {} {} {}\n",
                 config, state, log, runtime
             ));
         }
@@ -1095,6 +1142,9 @@ mod tests {
         assert!(unit.contains("__service --options-file"));
         assert!(unit.contains("--config-dir"));
         assert!(unit.contains("KillMode=mixed"));
+        assert!(unit.contains("ProtectSystem=strict"));
+        assert!(unit.contains("ReadWritePaths=/etc /run "));
+        assert!(unit.contains("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE"));
         assert!(unit.contains("TimeoutStopSec=75s"));
         assert!(!unit.contains("WorkingDirectory=\""));
         assert!(unit.contains(&format!(
@@ -1152,17 +1202,16 @@ mod tests {
         let (root, runner, manager, source) = setup("upgrade", false);
         manager.install(8080)?;
         let options_path = manager.layout.options_file();
-        fs::write(&options_path, "operator configured values")?;
+        let configured_options =
+            crate::runtime_process::service_options_json(8081, manager.capabilities)?;
+        fs::write(&options_path, &configured_options)?;
         fs::write(&source, "binary-v2")?;
         *runner.active.lock().unwrap() = true;
 
         manager.upgrade(9999)?;
 
         assert_eq!(fs::read_to_string(&manager.layout.binary)?, "binary-v2");
-        assert_eq!(
-            fs::read_to_string(&options_path)?,
-            "operator configured values"
-        );
+        assert_eq!(fs::read_to_string(&options_path)?, configured_options);
         assert!(*runner.active.lock().unwrap());
         assert!(runner.invocations().iter().any(|invocation| {
             invocation.program == "systemctl"

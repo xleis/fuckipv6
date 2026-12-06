@@ -22,6 +22,10 @@ def binary_targets(metadata: dict[str, Any]) -> list[tuple[str, str]]:
     """Return ``(package, binary)`` pairs for every Cargo binary target."""
     targets: list[tuple[str, str]] = []
     for package in metadata.get("packages", []):
+        # Include workspace members and local path dependencies (not only the
+        # workspace root): a bundled UI crate must not smuggle in another exe.
+        if package.get("source") is not None:
+            continue
         package_name = str(package.get("name", "<unknown>"))
         for target in package.get("targets", []):
             if "bin" in target.get("kind", []):
@@ -49,7 +53,7 @@ def validate(metadata: dict[str, Any]) -> list[str]:
 
 def load_metadata(root: Path) -> dict[str, Any]:
     result = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        ["cargo", "metadata", "--locked", "--format-version", "1"],
         cwd=root,
         check=True,
         capture_output=True,

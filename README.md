@@ -49,6 +49,8 @@ sudo ./target/release/fuckipv6 host \
 
 节点启动后会输出 `fk://` 邀请票据。信令默认监听 TCP `6666`，QUIC 中继默认监听 UDP `6667`，WebUI 默认仅监听 TCP `127.0.0.1:8080`；可用 `FUCKIPV6_WEBUI_BIND=::1` 显式选择 IPv6 回环。托管网络是节点角色，不是另一个服务端程序。
 
+如需让托管节点持续参选，在该网络的 `coordinator.toml` 顶层加入 `auto_renew_local_candidate_declaration = true`，重启节点后生效。此项默认关闭。先由节点发布一份当前候选组的「愿意参选」声明，之后 `fuckipv6` 进程会在原有效期约过三分之一时续签，首次发布建议选择 15 分钟。节点身份轮换、候选组更新或改为「不愿参选」后，需要重新发布「愿意参选」声明才能恢复续期。节点进程本身负责计时和签发，部署只需启动 `fuckipv6`。
+
 ### 3. 在其他节点加入网络
 
 ```bash

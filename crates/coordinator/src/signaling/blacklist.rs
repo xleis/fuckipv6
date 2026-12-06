@@ -501,6 +501,7 @@ mod tests {
             network_record_path: None,
             owner_node_id: None,
             administrator_node_ids: Vec::new(),
+            auto_renew_local_candidate_declaration: false,
         }
     }
 

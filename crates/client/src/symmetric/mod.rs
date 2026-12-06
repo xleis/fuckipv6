@@ -129,6 +129,7 @@ pub struct EmbeddedCoordinator {
     signaling_task: Option<JoinHandle<Result<()>>>,
     signaling_shutdown: tokio::sync::watch::Sender<bool>,
     maintenance_tasks: Vec<JoinHandle<()>>,
+    candidate_renewal_task: Option<JoinHandle<()>>,
     relay_directory: RelayEndpointDirectory,
     relay_server: Option<RelayServer>,
     relay_task: Option<JoinHandle<Result<()>>>,
@@ -246,6 +247,8 @@ impl EmbeddedCoordinator {
             config.network.ip_pool = Some(pool.to_string());
             config
         };
+        let auto_renew_candidate =
+            default_coordinator_config.auto_renew_local_candidate_declaration;
         default_coordinator_config.network_record_path = Some(network_record_path.clone());
         default_coordinator_config.owner_node_id = Some(owner_node_id.clone());
         // The embedded runtime request is authoritative for listener addresses.
@@ -409,8 +412,12 @@ impl EmbeddedCoordinator {
 
         let maintenance_tasks = signaling_server.spawn_managed_timeout_cleanup(120);
         let (signaling_shutdown, shutdown) = tokio::sync::watch::channel(false);
-        let signaling_task =
-            tokio::spawn(async move { signaling_server.run_with_shutdown(shutdown).await });
+        let stop_maintenance = signaling_shutdown.clone();
+        let signaling_task = tokio::spawn(async move {
+            let result = signaling_server.run_with_shutdown(shutdown).await;
+            stop_maintenance.send_replace(true);
+            result
+        });
 
         let signaling_addr = actual_signaling_addr;
         let relay_policy_authority = Arc::new(
@@ -432,6 +439,7 @@ impl EmbeddedCoordinator {
             signaling_task: Some(signaling_task),
             signaling_shutdown,
             maintenance_tasks,
+            candidate_renewal_task: None,
             relay_directory,
             relay_server: None,
             relay_task: None,
@@ -446,6 +454,22 @@ impl EmbeddedCoordinator {
             if let Err(error) = coordinator.enable_relay().await {
                 let _ = coordinator.shutdown().await;
                 return Err(error.into());
+            }
+        }
+
+        if auto_renew_candidate {
+            if let (Some(store), Some(network_id)) = (
+                coordinator.coordinator_candidate_store.clone(),
+                coordinator.network_id.clone(),
+            ) {
+                coordinator.candidate_renewal_task = Some(spawn_candidate_renewal(
+                    config_manager.node_identity_path(),
+                    store,
+                    network_id,
+                    coordinator.relay_provider_node_id.clone(),
+                    network_name.to_owned(),
+                    coordinator.signaling_shutdown.subscribe(),
+                ));
             }
         }
 
@@ -740,6 +764,11 @@ impl EmbeddedCoordinator {
     pub async fn shutdown(&mut self) -> Result<()> {
         let mut failures = Vec::new();
         self.signaling_shutdown.send_replace(true);
+        if let Some(task) = self.candidate_renewal_task.take() {
+            if let Err(error) = task.await {
+                failures.push(format!("协调器候选声明续期任务异常: {error}"));
+            }
+        }
         for task in &self.maintenance_tasks {
             task.abort();
         }
@@ -768,6 +797,49 @@ impl EmbeddedCoordinator {
             anyhow::bail!("{}", failures.join("; "))
         }
     }
+}
+
+fn spawn_candidate_renewal(
+    identity_path: std::path::PathBuf,
+    store: Arc<CoordinatorCandidateStore>,
+    network_id: NetworkId,
+    provider_node_id: NodeId,
+    network_name: String,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        while !*shutdown.borrow() {
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => break,
+                _ = interval.tick() => {}
+            }
+            let identity_path = identity_path.clone();
+            let store = store.clone();
+            let network_id = network_id.clone();
+            let provider_node_id = provider_node_id.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let identity = Identity::load_from_file(&identity_path)?;
+                if NodeId::from_public_key(&identity.public_key()) != provider_node_id {
+                    return Ok(false);
+                }
+                store.renew_local_declaration_if_due(&identity, &network_id, now_unix_ms())
+            })
+            .await;
+            match result {
+                Ok(Ok(true)) => tracing::info!(network = %network_name, "已续期协调器候选声明"),
+                Ok(Ok(false)) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(network = %network_name, %error, "无法续期协调器候选声明")
+                }
+                Err(error) => {
+                    tracing::warn!(network = %network_name, %error, "协调器候选声明续期任务失败")
+                }
+            }
+        }
+    })
 }
 
 async fn resolve_relay_advertisement(
@@ -1016,6 +1088,125 @@ mod tests {
 
         coordinator.shutdown().await.expect("shutdown coordinator");
         let _ = std::fs::remove_dir_all(config_dir);
+    }
+
+    #[tokio::test]
+    async fn embedded_coordinator_renews_only_when_opted_in() {
+        use fuckipv6_common::domain::{
+            CapabilityKind, ExitContributionMode, ExitContributionObligation,
+            ExitContributionScope, ExitSelectionPolicy, NetworkCreateProfile, NetworkJoinMode,
+            NetworkVisibility, PublicKey,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let configs = ConfigManager::new_for_dir(dir.path().to_owned()).unwrap();
+        let identity = configs.load_node_identity().unwrap();
+        let actor = NodeId::from_public_key(&identity.public_key());
+        let name = "candidate-renewal";
+        let start_time = now_unix_ms() - 16 * 60_000;
+        let network = NetworkRecord::create_owned(
+            NetworkCreateProfile {
+                name: name.into(),
+                purpose: "Verify in-process renewal".into(),
+                icon: "network".into(),
+                language: "zh-CN".into(),
+                region: "ZZ".into(),
+                tags: Vec::new(),
+                capability_declarations: vec![CapabilityKind::Coordinator],
+                visibility: NetworkVisibility::Private,
+                join_mode: NetworkJoinMode::InviteOnly,
+                exit_contribution: ExitContributionObligation::NotRequired,
+                exit_contribution_scope: ExitContributionScope::NotApplicable,
+                exit_contribution_mode: ExitContributionMode::Disabled,
+                exit_selection_policy: ExitSelectionPolicy::default(),
+            },
+            PublicKey::from_bytes(identity.public_key_bytes()),
+            actor.clone(),
+            start_time,
+        )
+        .unwrap();
+        let network_path = configs.network_record_path(name).unwrap();
+        std::fs::create_dir_all(network_path.parent().unwrap()).unwrap();
+        std::fs::write(&network_path, serde_json::to_vec(&network).unwrap()).unwrap();
+        let store = CoordinatorCandidateStore::new(
+            network_path.with_file_name("coordinator_candidates.json"),
+            network_path,
+        )
+        .unwrap();
+        let candidate_config = CoordinatorCandidateConfig::signed(
+            network.network_id.clone(),
+            1,
+            vec![CoordinatorCandidate {
+                node_id: actor.clone(),
+                priority: 1,
+            }],
+            start_time,
+            start_time + 3_600_000,
+            &identity,
+        )
+        .unwrap();
+        store
+            .update_config(&actor, 0, candidate_config, start_time)
+            .unwrap();
+        let declaration = CoordinatorCandidateDeclaration::signed(
+            network.network_id.clone(),
+            1,
+            CoordinatorPublicReachability {
+                public_endpoint: Some("198.51.100.8:30066".parse().unwrap()),
+                reachable_via_relay: false,
+            },
+            CoordinatorCandidateResources {
+                cpu_cores: 2,
+                memory_bytes: 512 * 1024 * 1024,
+                max_connections: 128,
+            },
+            CoordinatorCandidateWillingness::Willing,
+            start_time,
+            start_time + 900_000,
+            &identity,
+        )
+        .unwrap();
+        store
+            .publish_declaration(&actor, declaration, start_time)
+            .unwrap();
+
+        let request = EmbeddedServiceStartRequest::new(name, 0, 0).with_relay_enabled(false);
+        let mut coordinator =
+            EmbeddedCoordinator::start_with_config_manager(&request, configs.clone())
+                .await
+                .unwrap();
+        assert!(coordinator.candidate_renewal_task.is_none());
+        let status = coordinator
+            .coordinator_candidate_status(actor.clone())
+            .await
+            .unwrap();
+        assert!(!status.candidates[0].eligible_for_election);
+        coordinator.shutdown().await.unwrap();
+
+        let config_path = configs.coordinator_config_path(name).unwrap();
+        let mut config = CoordinatorConfig::from_file(&config_path).unwrap();
+        config.auto_renew_local_candidate_declaration = true;
+        config.save_to_file(&config_path).unwrap();
+        let mut coordinator = EmbeddedCoordinator::start_with_config_manager(&request, configs)
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let status = coordinator
+                    .coordinator_candidate_status(actor.clone())
+                    .await
+                    .unwrap();
+                if status.candidates[0].eligible_for_election {
+                    assert!(status.current_leader.is_none());
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("node process should renew the expired declaration");
+        coordinator.shutdown().await.unwrap();
+        assert!(coordinator.candidate_renewal_task.is_none());
     }
 
     #[tokio::test]

@@ -355,6 +355,10 @@ pub struct CoordinatorConfig {
     /// network record. Client-supplied roles are never trusted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub administrator_node_ids: Vec<String>,
+
+    /// Opt in to renewal of the embedded node's own willing declaration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_renew_local_candidate_declaration: bool,
 }
 
 impl Default for CoordinatorConfig {
@@ -375,6 +379,7 @@ impl Default for CoordinatorConfig {
             network_record_path: None,
             owner_node_id: None,
             administrator_node_ids: Vec::new(),
+            auto_renew_local_candidate_declaration: false,
         }
     }
 }
@@ -1161,6 +1166,7 @@ mod tests {
             network_record_path: None,
             owner_node_id: None,
             administrator_node_ids: Vec::new(),
+            auto_renew_local_candidate_declaration: false,
         };
 
         config.validate()?;

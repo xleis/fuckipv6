@@ -2,14 +2,15 @@ use anyhow::{bail, Context, Result};
 use fs2::FileExt;
 use fuckipv6_common::domain::{
     AuditEntry, AuditId, AuditLog, AuditOutcome, ContentHash, CoordinatorCandidateConfig,
-    CoordinatorCandidateDeclaration, CoordinatorCandidateStatus, CoordinatorElectionProposal,
-    CoordinatorElectionSession, CoordinatorElectionStage, CoordinatorElectionVote,
-    CoordinatorEmergencyLeaderResponse, CoordinatorEmergencyLeaderStatus,
+    CoordinatorCandidateDeclaration, CoordinatorCandidateStatus, CoordinatorCandidateWillingness,
+    CoordinatorElectionProposal, CoordinatorElectionSession, CoordinatorElectionStage,
+    CoordinatorElectionVote, CoordinatorEmergencyLeaderResponse, CoordinatorEmergencyLeaderStatus,
     CoordinatorEmergencyWriteCredential, CoordinatorRecoveryReport, CoordinatorRecoveryResponse,
     CoordinatorRecoveryRole, CoordinatorRecoveryStage, CoordinatorRecoveryStatus, CoordinatorTerm,
     CoordinatorWriteCredential, CoordinatorWriteKind, NetworkId, NetworkMemberOnlineState,
     NetworkMemberPresence, NetworkRecord, NodeId, COORDINATOR_MAX_LEASE_DURATION_MS,
 };
+use fuckipv6_common::Identity;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -1370,8 +1371,82 @@ impl CoordinatorCandidateStore {
         let mut file = self.load_unlocked()?;
         let network = read_network_record(&self.network_record_path, &network_id)?;
 
-        let outcome = self.apply_declaration(&mut file, actor, declaration, &network, now_unix_ms);
-        match outcome {
+        self.publish_declaration_locked(&mut file, actor, declaration, &network, now_unix_ms)
+    }
+
+    /// Renew only an existing local declaration. Checking the latest willingness
+    /// and publishing under the same lock prevents overwriting a manual refusal.
+    pub fn renew_local_declaration_if_due(
+        &self,
+        identity: &Identity,
+        network_id: &NetworkId,
+        now_unix_ms: u64,
+    ) -> Result<bool> {
+        let actor = NodeId::from_public_key(&identity.public_key());
+        let _process_guard = self
+            .process_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("coordinator_candidate.error.store_lock_poisoned"))?;
+        self.ensure_parent()?;
+        let _governance_gate = lock_governance_gate(&self.path)?;
+        let _profile_lock = lock_profile(&self.network_record_path, false)?;
+        let _file_lock = lock_candidate_file(&self.path)?;
+        let mut file = self.load_unlocked()?;
+        let network = read_network_record(&self.network_record_path, network_id)?;
+        let Some(stored) = file.networks.get(network_id) else {
+            return Ok(false);
+        };
+        let Some(config) = &stored.config else {
+            return Ok(false);
+        };
+        let Some(previous) = stored.declarations.get(&actor) else {
+            return Ok(false);
+        };
+        if !network.members.contains(&actor)
+            || !config.is_effective_at(now_unix_ms)
+            || !config
+                .candidates
+                .iter()
+                .any(|candidate| candidate.node_id == actor)
+            || previous.candidate_config_revision != config.revision
+            || previous.willingness != CoordinatorCandidateWillingness::Willing
+        {
+            return Ok(false);
+        }
+        let validity_ms = previous.expires_at_unix_ms - previous.observed_at_unix_ms;
+        if now_unix_ms
+            < previous
+                .observed_at_unix_ms
+                .saturating_add((validity_ms / 3).max(1))
+        {
+            return Ok(false);
+        }
+        let expires_at_unix_ms = now_unix_ms
+            .checked_add(validity_ms)
+            .context("coordinator_candidate.error.declaration_expiry_overflow")?;
+        let declaration = CoordinatorCandidateDeclaration::signed(
+            network_id.clone(),
+            config.revision,
+            previous.public_reachability.clone(),
+            previous.resources.clone(),
+            previous.willingness,
+            now_unix_ms,
+            expires_at_unix_ms,
+            identity,
+        )?;
+        self.publish_declaration_locked(&mut file, &actor, declaration, &network, now_unix_ms)?;
+        Ok(true)
+    }
+
+    fn publish_declaration_locked(
+        &self,
+        file: &mut CoordinatorCandidateFile,
+        actor: &NodeId,
+        declaration: CoordinatorCandidateDeclaration,
+        network: &NetworkRecord,
+        now_unix_ms: u64,
+    ) -> Result<CoordinatorCandidateStatus> {
+        match self.apply_declaration(file, actor, declaration, network, now_unix_ms) {
             Ok(status) => {
                 append_audit(
                     &mut file.audit_log,
@@ -1391,7 +1466,7 @@ impl CoordinatorCandidateStore {
                             .unwrap_or_else(|| "0".into()),
                     )]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -1406,7 +1481,7 @@ impl CoordinatorCandidateStore {
                     "coordinator candidate declaration rejected",
                     BTreeMap::from([("error".into(), error.to_string())]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -2660,7 +2735,6 @@ mod tests {
         NetworkJoinMode, NetworkVisibility, PublicKey, COORDINATOR_CLOCK_SKEW_LIMIT_MS,
         COORDINATOR_ELECTION_VOTE_MAX_VALIDITY_MS,
     };
-    use fuckipv6_common::Identity;
     use std::sync::mpsc;
     use std::sync::{Arc, Barrier};
     use std::thread;
@@ -3202,6 +3276,78 @@ mod tests {
             status.candidates[0].health,
             fuckipv6_common::domain::CoordinatorCandidateHealth::Missing
         );
+    }
+
+    #[test]
+    fn auto_renewal_preserves_scope_and_respects_a_manual_refusal() {
+        let fixture = Fixture::new("auto-renewal");
+        let store = fixture.store();
+        let network_id = &fixture.network.network_id;
+        let owner_id = NodeId::from_public_key(&fixture.owner.public_key());
+        let candidate_id = NodeId::from_public_key(&fixture.candidate_one.public_key());
+        store
+            .update_config(&owner_id, 0, fixture.config_two(1), NOW)
+            .unwrap();
+        let previous = fixture.declaration(&fixture.candidate_one, 1);
+        store
+            .publish_declaration(&candidate_id, previous.clone(), NOW)
+            .unwrap();
+
+        assert!(!store
+            .renew_local_declaration_if_due(&fixture.candidate_one, network_id, NOW + 19_999)
+            .unwrap());
+        assert!(!store
+            .renew_local_declaration_if_due(&fixture.candidate_two, network_id, NOW + 65_000)
+            .unwrap());
+        // An opted-in service recovers its own declaration after downtime.
+        let renewed_at = NOW + 65_000;
+        assert!(store
+            .renew_local_declaration_if_due(&fixture.candidate_one, network_id, renewed_at)
+            .unwrap());
+        let refreshed = store.load_unlocked().unwrap();
+        let stored = &refreshed.networks[network_id];
+        let declaration = &stored.declarations[&candidate_id];
+        declaration.verify_signature().unwrap();
+        assert_eq!(declaration.observed_at_unix_ms, renewed_at);
+        assert_eq!(declaration.expires_at_unix_ms, renewed_at + 60_000);
+        assert_eq!(
+            declaration.public_reachability,
+            previous.public_reachability
+        );
+        assert_eq!(declaration.resources, previous.resources);
+        assert_eq!(declaration.candidate_config_revision, 1);
+        assert!(stored.latest_term.is_none());
+
+        let refused = CoordinatorCandidateDeclaration::signed(
+            network_id.clone(),
+            1,
+            previous.public_reachability,
+            previous.resources,
+            CoordinatorCandidateWillingness::Unwilling,
+            renewed_at + 1,
+            renewed_at + 60_001,
+            &fixture.candidate_one,
+        )
+        .unwrap();
+        store
+            .publish_declaration(&candidate_id, refused.clone(), renewed_at + 1)
+            .unwrap();
+        let later = renewed_at + 60_002;
+        assert!(!store
+            .renew_local_declaration_if_due(&fixture.candidate_one, network_id, later)
+            .unwrap());
+        let refreshed = store.load_unlocked().unwrap();
+        assert_eq!(
+            refreshed.networks[network_id].declarations[&candidate_id],
+            refused
+        );
+
+        store
+            .update_config(&owner_id, 1, fixture.config_two(2), later)
+            .unwrap();
+        assert!(!store
+            .renew_local_declaration_if_due(&fixture.candidate_one, network_id, later + 1)
+            .unwrap());
     }
 
     #[test]

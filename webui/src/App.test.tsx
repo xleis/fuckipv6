@@ -813,6 +813,20 @@ afterEach(() => {
 });
 
 describe("React WebUI shell", () => {
+  it("offers a retry when node status times out during startup", async () => {
+    authenticate();
+    vi.mocked(loadSnapshot).mockRejectedValueOnce(new HttpError(504, null));
+    renderApp();
+
+    expect(await screen.findByRole("heading", { name: "translated:state.error.title" }))
+      .toBeInTheDocument();
+    expect(screen.getByText("translated:state.error.read_timeout")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "translated:common.retry" }));
+
+    await screen.findByTestId("page-command-surface");
+    expect(screen.queryByText("translated:state.error.read_timeout")).not.toBeInTheDocument();
+  });
+
   it("shows the owner password login surface before authentication", async () => {
     vi.mocked(loadOwnerSession).mockResolvedValue({ authenticated: false });
     renderApp();

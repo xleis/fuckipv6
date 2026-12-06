@@ -71,6 +71,7 @@ pub const NODE_HTTP_MAX_CONCURRENT_COMMANDS: usize = 32;
 /// can be polled. Keep the authenticated POST open long enough to return the
 /// terminal result, but never claim success when the operation is still active.
 const NODE_HTTP_IDENTITY_ROTATION_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+const NODE_HTTP_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Metadata carried by every v1 success and error response.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
@@ -718,6 +719,7 @@ pub struct NodeHttpAdapter {
     command_slots: Arc<Semaphore>,
     command_concurrency_limit: usize,
     identity_rotation_wait_timeout: Duration,
+    snapshot_timeout: Duration,
 }
 
 impl NodeHttpAdapter {
@@ -731,6 +733,7 @@ impl NodeHttpAdapter {
             command_slots: Arc::new(Semaphore::new(NODE_HTTP_MAX_CONCURRENT_COMMANDS)),
             command_concurrency_limit: NODE_HTTP_MAX_CONCURRENT_COMMANDS,
             identity_rotation_wait_timeout: NODE_HTTP_IDENTITY_ROTATION_WAIT_TIMEOUT,
+            snapshot_timeout: NODE_HTTP_SNAPSHOT_TIMEOUT,
         }
     }
 
@@ -1263,9 +1266,16 @@ impl NodeHttpAdapter {
         &self,
         context: NodeCommandContext,
     ) -> Result<NodeSnapshot, NodeHttpAdapterError> {
-        let result = self
-            .execute_generated(context, NodeCommand::GetSnapshot)
-            .await?;
+        let result = tokio::time::timeout(
+            self.snapshot_timeout,
+            self.execute_generated(context, NodeCommand::GetSnapshot),
+        )
+        .await
+        .map_err(|_| {
+            NodeHttpAdapterError::Rejected(
+                NodeProblem::new(NodeProblemCode::TimedOut, "读取节点快照超时").retryable(true),
+            )
+        })??;
         match result.outcome {
             NodeCommandOutcome::Snapshot(snapshot) => Ok(*snapshot),
             NodeCommandOutcome::Rejected(problem) => Err(NodeHttpAdapterError::Rejected(problem)),
@@ -3649,6 +3659,40 @@ mod tests {
             NODE_UI_MANIFEST_SCHEMA_VERSION
         );
         assert_eq!(manifest.manifest.pages.len(), 14);
+    }
+
+    #[tokio::test]
+    async fn stalled_snapshot_returns_a_retryable_gateway_timeout() {
+        struct StalledSnapshot;
+
+        impl NodeCommandHandler for StalledSnapshot {
+            fn handle(&self, _request: NodeCommandRequest) -> NodeCommandFuture {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let events = NodeEventBus::new(8);
+        let state = NodeStateStore::with_events(events.clone());
+        let commands = NodeCommandBus::spawn(Arc::new(StalledSnapshot), events.clone(), 8);
+        let mut adapter = NodeHttpAdapter::new(commands, state, events);
+        adapter.snapshot_timeout = Duration::from_millis(20);
+        let response = timeout(
+            Duration::from_secs(1),
+            adapter.test_router().oneshot(
+                Request::builder()
+                    .uri("/api/v1/snapshot?schema_version=1")
+                    .body(Body::empty())
+                    .expect("snapshot request"),
+            ),
+        )
+        .await
+        .expect("snapshot request must finish")
+        .expect("snapshot response");
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body: NodeApiErrorResponse = json_body(response).await;
+        let problem = body.problem.expect("timeout problem");
+        assert_eq!(problem.code, NodeProblemCode::TimedOut);
+        assert!(problem.retryable);
     }
 
     #[tokio::test]

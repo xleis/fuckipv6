@@ -46,6 +46,13 @@ export class ContractError extends Error {
   }
 }
 
+export class NodeReadTimeoutError extends Error {
+  constructor() {
+    super("Node read timed out");
+    this.name = "NodeReadTimeoutError";
+  }
+}
+
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -60,6 +67,24 @@ export type JsonResult<T> = {
   response: Response;
   payload: T | null;
 };
+
+const NODE_READ_TIMEOUT_MS = 10_000;
+
+export async function withNodeReadDeadline<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new NodeReadTimeoutError());
+      controller.abort();
+    }, NODE_READ_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([deadline, read(controller.signal)]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 let requestSequence = Date.now() * 1000;
 
@@ -182,9 +207,10 @@ async function readWithOwnerSession<T>(read: () => Promise<T>): Promise<T> {
 }
 
 export async function loadManifest(): Promise<NodeUiManifest> {
-  const payload = await readWithOwnerSession(() => apiRequest<NodeApiManifestResponse>(
+  const payload = await withNodeReadDeadline(signal => readWithOwnerSession(() => apiRequest<NodeApiManifestResponse>(
     `/api/v1/manifest?schema_version=${NODE_CONTRACT_SCHEMA_VERSION}`,
-  ));
+    { signal },
+  )));
   return validateManifestResponse(payload);
 }
 
@@ -208,15 +234,17 @@ function normalizeSnapshot(snapshot: NodeSnapshot): NodeSnapshot {
   };
 }
 
-function loadSnapshotInline(): Promise<NodeSnapshot> {
+function loadSnapshotInline(signal: AbortSignal): Promise<NodeSnapshot> {
   return apiRequest<NodeApiSnapshotResponse>(
     `/api/v1/snapshot?schema_version=${NODE_CONTRACT_SCHEMA_VERSION}`,
+    { signal },
   )
     .then(validateSnapshotResponse)
     .then(normalizeSnapshot);
 }
 
 type PendingSnapshotRequest = {
+  signal: AbortSignal;
   resolve(result: SnapshotWorkerResponse): void;
   reject(error: unknown): void;
 };
@@ -249,15 +277,16 @@ function getSnapshotWorker(): Worker | null {
     pending.resolve(event.data);
   };
   worker.onerror = () => {
+    if (snapshotWorker !== worker) return;
     snapshotWorkerUnavailable = true;
     worker.terminate();
-    if (snapshotWorker === worker) snapshotWorker = null;
+    snapshotWorker = null;
     // Re-run the in-flight requests inline instead of surfacing a hard error:
     // the worker is an optimisation, never the only path to a snapshot.
     const pending = [...pendingSnapshotRequests.values()];
     pendingSnapshotRequests.clear();
     for (const request of pending) {
-      loadSnapshotInline().then(
+      loadSnapshotInline(request.signal).then(
         (snapshot) => request.resolve({ kind: "snapshot", snapshot } as SnapshotWorkerResponse),
         request.reject,
       );
@@ -267,18 +296,34 @@ function getSnapshotWorker(): Worker | null {
   return worker;
 }
 
-function loadSnapshotInWorker(previous?: NodeSnapshot): Promise<NodeSnapshot> {
+function loadSnapshotInWorker(signal: AbortSignal, previous?: NodeSnapshot): Promise<NodeSnapshot> {
+  if (signal.aborted) return Promise.reject(new NodeReadTimeoutError());
   const worker = getSnapshotWorker();
-  if (!worker) return loadSnapshotInline();
+  if (!worker) return loadSnapshotInline(signal);
   const requestId = ++snapshotWorkerRequestSequence;
   const baseMatches = previous !== undefined && previous === lastWorkerSnapshot;
+  const abort = () => {
+    const request = pendingSnapshotRequests.get(requestId);
+    if (!request) return;
+    pendingSnapshotRequests.delete(requestId);
+    request.reject(new NodeReadTimeoutError());
+    if (snapshotWorker === worker && pendingSnapshotRequests.size === 0) {
+      worker.terminate();
+      snapshotWorker = null;
+      lastWorkerSnapshot = null;
+    }
+  };
   return new Promise<SnapshotWorkerResponse>((resolve, reject) => {
-    pendingSnapshotRequests.set(requestId, { resolve, reject });
+    pendingSnapshotRequests.set(requestId, { signal, resolve, reject });
+    signal.addEventListener("abort", abort, { once: true });
     worker.postMessage({
       requestId,
       url: `/api/v1/snapshot?schema_version=${NODE_CONTRACT_SCHEMA_VERSION}`,
       baseToken: baseMatches ? lastWorkerSnapshotToken : undefined,
     });
+  }).finally(() => {
+    pendingSnapshotRequests.delete(requestId);
+    signal.removeEventListener("abort", abort);
   }).then((result) => {
     if (result.kind === "failure") throw new Error(result.message);
     if (result.kind === "contract") {
@@ -309,9 +354,9 @@ function loadSnapshotInWorker(previous?: NodeSnapshot): Promise<NodeSnapshot> {
 }
 
 export async function loadSnapshot(previous?: NodeSnapshot): Promise<NodeSnapshot> {
-  return readWithOwnerSession(() => typeof Worker === "undefined"
-    ? loadSnapshotInline()
-    : loadSnapshotInWorker(previous));
+  return withNodeReadDeadline(signal => readWithOwnerSession(() => typeof Worker === "undefined"
+    ? loadSnapshotInline(signal)
+    : loadSnapshotInWorker(signal, previous)));
 }
 
 export async function sendCommand(envelope: NodeCommandHttpRequest): Promise<NodeApiCommandResponse> {

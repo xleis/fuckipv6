@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NodeCommandHttpRequest } from "../../../contracts/typescript/node-contract-v1";
 import {
   AuthenticationError,
+  NodeReadTimeoutError,
   ReauthenticationRequiredError,
   cancelOperation,
+  loadManifest,
+  loadSnapshot,
   newIdempotencyKey,
   nextRequestId,
   sendCommand,
@@ -12,6 +15,45 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("node read deadlines", () => {
+  it("aborts a stalled response body", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => ({
+      json: () => new Promise(() => {}),
+    } as Response));
+    vi.stubGlobal("fetch", fetch);
+
+    const failure = expect(loadManifest()).rejects.toBeInstanceOf(NodeReadTimeoutError);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failure;
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("terminates a stalled snapshot worker and allows a retry with a fresh worker", async () => {
+    vi.useFakeTimers();
+    const workers: StalledWorker[] = [];
+    class StalledWorker {
+      postMessage = vi.fn();
+      terminate = vi.fn();
+
+      constructor() {
+        workers.push(this);
+      }
+    }
+    vi.stubGlobal("Worker", StalledWorker);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failure = expect(loadSnapshot()).rejects.toBeInstanceOf(NodeReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await failure;
+      expect(workers[attempt]?.postMessage).toHaveBeenCalledOnce();
+      expect(workers[attempt]?.terminate).toHaveBeenCalledOnce();
+    }
+    expect(workers).toHaveLength(2);
+  });
 });
 
 describe("request identities", () => {

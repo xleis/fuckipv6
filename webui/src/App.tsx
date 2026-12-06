@@ -50,6 +50,7 @@ import {
   loadSnapshot,
   newIdempotencyKey,
   nextRequestId,
+  NodeReadTimeoutError,
   sendCommand,
   waitForOperation,
 } from "./api/client";
@@ -192,6 +193,13 @@ function errorMessage(locale: Locale): string {
 
 function isControlMaintenance(error: unknown): boolean {
   return error instanceof HttpError && error.status === 503;
+}
+
+function nodeReadError(locale: Locale, error: unknown): string {
+  if (error instanceof NodeReadTimeoutError || (error instanceof HttpError && error.status === 504)) {
+    return label(locale, "state.error.read_timeout");
+  }
+  return errorMessage(locale);
 }
 
 function moduleForPage(pageId: string): ModuleDefinition {
@@ -997,7 +1005,7 @@ function AppShell({
     isControlMaintenance(snapshotFailure) ||
     isControlMaintenance(refreshFailure);
   const controlFailure = snapshotFailure ?? refreshFailure;
-  const pageErrorMessage = controlFailure ? errorMessage(locale) : null;
+  const pageErrorMessage = controlFailure ? nodeReadError(locale, controlFailure) : null;
   const pageSignals = pageStateSignals(snapshot, activePage?.id ?? "overview", {
     browserOnline,
     refreshing: controlRefreshing,
@@ -1965,7 +1973,7 @@ export function App(): JSX.Element {
       <FatalScreen
         locale={locale}
         title={label(locale, "owner_auth.session.auth_failed")}
-        detail={errorMessage(locale)}
+        detail={nodeReadError(locale, sessionQuery.error)}
         onRetry={() => void sessionQuery.refetch()}
       />
     );
@@ -1983,8 +1991,8 @@ export function App(): JSX.Element {
     return (
       <FatalScreen
         locale={locale}
-        title={label(locale, "common.operation_failed_generic")}
-        detail={errorMessage(locale)}
+        title={label(locale, "state.error.title")}
+        detail={nodeReadError(locale, manifestQuery.error ?? snapshotQuery.error)}
         onRetry={() => {
           void manifestQuery.refetch();
           void snapshotQuery.refetch();

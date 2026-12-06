@@ -55,6 +55,8 @@ use crate::traffic_policy_transaction::{
     TrafficPolicyAuthorization, TrafficPolicyTransactionError, TrafficPolicyTransactionStore,
 };
 
+const EMBEDDED_SERVICE_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
+
 #[derive(Clone)]
 struct NodeCommandAuditContext {
     actor: String,
@@ -211,11 +213,11 @@ impl NodeRuntimeHandler {
                     let (live_tun_names, runtime_problem) = match runtime.as_ref() {
                         Some(runtime) => match runtime.live_tun_names().await {
                             Ok(names) => (Some(names), None),
-                            Err(_) => (
+                            Err(error) => (
                                 None,
                                 Some(
                                     super::NodeProblem::new(
-                                        NodeProblemCode::Unavailable,
+                                        error.problem_code(),
                                         "无法从节点运行时读取活动 TUN 信息",
                                     )
                                     .with_param("operation", "live_tun_names")
@@ -237,10 +239,13 @@ impl NodeRuntimeHandler {
                     let mut snapshot = state
                         .refresh_interface_capture(capture, live_tun_names.as_ref())
                         .await;
-                    if let (Some(traffic_store), Some(runtime)) =
-                        (traffic_policy_store.as_ref(), runtime.as_ref())
+                    // Serving a snapshot must not queue behind a routing transaction.
+                    if let (Some(traffic_store), Some(runtime), Ok(_guard)) = (
+                        traffic_policy_store.as_ref(),
+                        runtime.as_ref(),
+                        traffic_policy_gate.try_lock(),
+                    )
                     {
-                        let _guard = traffic_policy_gate.lock().await;
                         if let Err(error) = refresh_traffic_policy_state(
                             &state,
                             traffic_store,
@@ -5715,10 +5720,19 @@ fn unavailable(request_id: u64, message: impl Into<String>) -> NodeCommandResult
 }
 
 async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedServiceManager) {
-    let runtime_services = match services.list().await {
-        Ok(services) => services,
-        Err(error) => {
+    let runtime_services = match tokio::time::timeout(
+        EMBEDDED_SERVICE_SNAPSHOT_TIMEOUT,
+        services.list(),
+    )
+    .await
+    {
+        Ok(Ok(services)) => services,
+        Ok(Err(error)) => {
             tracing::warn!(%error, "刷新内嵌服务状态失败，保留上一份快照");
+            return;
+        }
+        Err(_) => {
+            tracing::debug!("刷新内嵌服务状态超时，保留上一份快照");
             return;
         }
     };

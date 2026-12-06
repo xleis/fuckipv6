@@ -87,6 +87,7 @@ const LOCAL_EXIT_DRAIN_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(12);
 const LOCAL_EXIT_DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const LOCAL_EXIT_SNAPSHOT_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const LOCAL_EXIT_STATUS_REFRESH_TIMEOUT: Duration = Duration::from_secs(1);
+const SNAPSHOT_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(2);
 const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3513,12 +3514,16 @@ impl NetworkRuntimeManager {
     /// Return the exact network-to-TUN mapping owned by live runtime sessions.
     /// This is authoritative for classifying product interfaces.
     pub async fn live_tun_names(&self) -> Result<BTreeMap<String, String>, RuntimeControlError> {
-        let (reply, response) = oneshot::channel();
-        self.send(RuntimeControlCommand::LiveTunNames { reply })
-            .await?;
-        response
-            .await
-            .map_err(|_| RuntimeControlError::ActorClosed)?
+        timeout(SNAPSHOT_OBSERVATION_TIMEOUT, async {
+            let (reply, response) = oneshot::channel();
+            self.send(RuntimeControlCommand::LiveTunNames { reply })
+                .await?;
+            response
+                .await
+                .map_err(|_| RuntimeControlError::ActorClosed)?
+        })
+        .await
+        .map_err(|_| RuntimeControlError::Timeout("读取运行时 TUN 信息超时".into()))?
     }
 
     pub(crate) async fn apply_traffic_policy(
@@ -3554,17 +3559,15 @@ impl NetworkRuntimeManager {
     }
 
     pub(crate) async fn traffic_policy_observation(&self) -> TrafficRoutingObservation {
-        let (reply, response) = oneshot::channel();
-        if self
-            .send(RuntimeControlCommand::TrafficPolicyObservation { reply })
-            .await
-            .is_err()
-        {
-            return TrafficRoutingObservation::unavailable(
-                crate::traffic_policy_runtime::OBSERVATION_UNAVAILABLE_REASON,
-            );
-        }
-        response.await.unwrap_or_else(|_| {
+        let observation = timeout(SNAPSHOT_OBSERVATION_TIMEOUT, async {
+            let (reply, response) = oneshot::channel();
+            self.send(RuntimeControlCommand::TrafficPolicyObservation { reply })
+                .await
+                .ok()?;
+            response.await.ok()
+        })
+        .await;
+        observation.ok().flatten().unwrap_or_else(|| {
             TrafficRoutingObservation::unavailable(
                 crate::traffic_policy_runtime::OBSERVATION_UNAVAILABLE_REASON,
             )
@@ -3652,6 +3655,7 @@ async fn run_actor(
                         let _ = reply.send(result);
                     }
                     RuntimeControlCommand::LiveTunNames { reply } => {
+                        if reply.is_closed() { continue; }
                         let result = actor.live_tun_names().await;
                         let _ = reply.send(result);
                     }
@@ -3670,6 +3674,7 @@ async fn run_actor(
                         let _ = reply.send(result);
                     }
                     RuntimeControlCommand::TrafficPolicyObservation { reply } => {
+                        if reply.is_closed() { continue; }
                         let observation = actor.traffic_policy_observation().await;
                         let _ = reply.send(observation);
                     }

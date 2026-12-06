@@ -19,7 +19,8 @@
 
 - Linux、macOS 或 Windows；
 - Linux 需要 root 或 `CAP_NET_ADMIN` 创建 TUN、配置地址和路由；macOS 需要 sudo/root；Windows 需要管理员权限和 WinTun；
-- Rust 1.75+（从源码构建时）；
+- Rust 1.90+（从源码构建时）；
+- Linux 桌面版源码构建需安装当前发行版对应的 GTK 3、WebKitGTK 4.1、AppIndicator、librsvg 与 pkg-config 开发依赖；
 - 节点之间至少有一条可达的 IPv4 或 IPv6 传输路径。
 
 托管网络服务时通常需要允许：

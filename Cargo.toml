@@ -8,6 +8,7 @@ members = [
     "crates/ios-bridge",
     "crates/android-bridge",
 ]
+exclude = ["src-tauri"]
 
 [workspace.package]
 version = "0.3.0"

@@ -14,10 +14,12 @@ use fuckipv6_common::Identity;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const COORDINATOR_CANDIDATE_FILE_SCHEMA_VERSION: u16 = 3;
 const COORDINATOR_CANDIDATE_FILE_SCHEMA_VERSION_V2: u16 = 2;
@@ -210,6 +212,33 @@ pub struct CoordinatorCandidateStore {
     path: PathBuf,
     network_record_path: PathBuf,
     process_lock: Mutex<()>,
+    #[cfg(unix)]
+    network_cache: Mutex<Option<(LedgerStamp, Arc<CandidateNetworks>)>>,
+}
+
+type CandidateNetworks = BTreeMap<NetworkId, StoredCoordinatorCandidates>;
+
+#[cfg(unix)]
+#[derive(PartialEq, Eq)]
+struct LedgerStamp {
+    device: u64,
+    inode: u64,
+    len: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+#[cfg(unix)]
+impl From<std::fs::Metadata> for LedgerStamp {
+    fn from(metadata: std::fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            len: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
 }
 
 /// Proof that the cross-process governance gate is held for one write.
@@ -234,6 +263,8 @@ impl CoordinatorCandidateStore {
             path,
             network_record_path,
             process_lock: Mutex::new(()),
+            #[cfg(unix)]
+            network_cache: Mutex::new(None),
         })
     }
 
@@ -1500,12 +1531,12 @@ impl CoordinatorCandidateStore {
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         self.ensure_parent()?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let file = self.load_unlocked()?;
         let network = read_network_record(&self.network_record_path, network_id)?;
         if !network.members.contains(actor) {
             bail!("coordinator_candidate.error.permission_denied");
         }
-        status_from_file(&network, file.networks.get(network_id), now_unix_ms)
+        let networks = self.load_networks_unlocked()?;
+        status_from_file(&network, networks.get(network_id), now_unix_ms)
     }
 
     /// Authoritative write gate for governance operations.
@@ -1614,13 +1645,16 @@ impl CoordinatorCandidateStore {
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         self.ensure_parent()?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let mut file = self.load_unlocked()?;
-        let leased_networks = file
-            .networks
+        let leased_networks = self
+            .load_networks_unlocked()?
             .iter()
             .filter(|(_, stored)| stored.emergency_leader.is_some())
             .map(|(network_id, _)| network_id.clone())
             .collect::<Vec<_>>();
+        if leased_networks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut file = self.load_unlocked()?;
         let mut changed = Vec::new();
 
         for network_id in leased_networks {
@@ -1714,10 +1748,9 @@ impl CoordinatorCandidateStore {
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         self.ensure_parent()?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let file = self.load_unlocked()?;
+        let networks = self.load_networks_unlocked()?;
         let network = read_network_record(&self.network_record_path, network_id)?;
-        let candidates = file
-            .networks
+        let candidates = networks
             .get(network_id)
             .and_then(|stored| stored.config.as_ref())
             .map(|config| config.candidates.as_slice())
@@ -2129,9 +2162,7 @@ impl CoordinatorCandidateStore {
         // configuration invalidates it even when the candidate identities match.
         stored.emergency_leader = None;
         stored.config = Some(config);
-        let status = status_from_file(network, Some(stored), now_unix_ms)?;
-        self.persist(file)?;
-        Ok(status)
+        status_from_file(network, Some(stored), now_unix_ms)
     }
 
     fn apply_term_install(
@@ -2190,9 +2221,7 @@ impl CoordinatorCandidateStore {
         // configuration revision they observed. A successor must invalidate
         // them atomically before the new authority is persisted.
         stored.recoveries.clear();
-        let status = status_from_file(network, Some(stored), now_unix_ms)?;
-        self.persist(file)?;
-        Ok(status)
+        status_from_file(network, Some(stored), now_unix_ms)
     }
 
     fn apply_term_renewal(
@@ -2246,9 +2275,7 @@ impl CoordinatorCandidateStore {
         renewed.expires_at_unix_ms = new_expires_at_unix_ms;
         renewed.validate_definition()?;
         stored.latest_term = Some(renewed);
-        let status = status_from_file(network, Some(stored), now_unix_ms)?;
-        self.persist(file)?;
-        Ok(status)
+        status_from_file(network, Some(stored), now_unix_ms)
     }
 
     fn apply_declaration(
@@ -2296,9 +2323,7 @@ impl CoordinatorCandidateStore {
             bail!("coordinator_candidate.error.declaration_not_candidate");
         }
         stored.declarations.insert(actor.clone(), declaration);
-        let status = status_from_file(network, Some(stored), now_unix_ms)?;
-        self.persist(file)?;
-        Ok(status)
+        status_from_file(network, Some(stored), now_unix_ms)
     }
 
     fn ensure_parent(&self) -> Result<()> {
@@ -2310,10 +2335,20 @@ impl CoordinatorCandidateStore {
     }
 
     fn load_unlocked(&self) -> Result<CoordinatorCandidateFile> {
-        if !self.path.exists() {
-            return Ok(CoordinatorCandidateFile::default());
+        match File::open(&self.path) {
+            Ok(reader) => self.read_ledger(reader),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(CoordinatorCandidateFile::default())
+            }
+            Err(error) => Err(error)
+                .with_context(|| format!("无法读取协调器候选存储: {}", self.path.display())),
         }
-        let content = std::fs::read(&self.path)
+    }
+
+    fn read_ledger(&self, mut reader: File) -> Result<CoordinatorCandidateFile> {
+        let mut content = Vec::new();
+        reader
+            .read_to_end(&mut content)
             .with_context(|| format!("无法读取协调器候选存储: {}", self.path.display()))?;
         let mut file: CoordinatorCandidateFile = serde_json::from_slice(&content)
             .with_context(|| format!("无法解析协调器候选存储: {}", self.path.display()))?;
@@ -2328,10 +2363,51 @@ impl CoordinatorCandidateStore {
         Ok(file)
     }
 
+    // Callers hold the cross-process file lock. Cache only the projection from
+    // a validated ledger, and check the actual file generation on every read.
+    #[cfg(unix)]
+    fn load_networks_unlocked(&self) -> Result<Arc<CandidateNetworks>> {
+        let reader = match File::open(&self.path) {
+            Ok(reader) => reader,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Arc::default());
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("无法读取协调器候选存储: {}", self.path.display()))
+            }
+        };
+        let stamp = LedgerStamp::from(reader.metadata()?);
+        let mut cache = self
+            .network_cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("coordinator_candidate.error.store_lock_poisoned"))?;
+        if let Some((previous, networks)) = &*cache {
+            if *previous == stamp {
+                return Ok(Arc::clone(networks));
+            }
+        }
+        let networks = Arc::new(self.read_ledger(reader)?.networks);
+        *cache = Some((stamp, Arc::clone(&networks)));
+        Ok(networks)
+    }
+
+    #[cfg(not(unix))]
+    fn load_networks_unlocked(&self) -> Result<Arc<CandidateNetworks>> {
+        Ok(Arc::new(self.load_unlocked()?.networks))
+    }
+
     fn persist(&self, file: &CoordinatorCandidateFile) -> Result<()> {
         file.validate()?;
-        let content = serde_json::to_vec_pretty(file).context("无法序列化协调器候选存储")?;
-        persist_bytes_atomic(&self.path, &content)
+        let content = serde_json::to_vec(file).context("无法序列化协调器候选存储")?;
+        persist_bytes_atomic(&self.path, &content)?;
+        #[cfg(unix)]
+        if let (Ok(metadata), Ok(mut cache)) =
+            (std::fs::metadata(&self.path), self.network_cache.lock())
+        {
+            *cache = Some((metadata.into(), Arc::new(file.networks.clone())));
+        }
+        Ok(())
     }
 }
 
@@ -3121,6 +3197,45 @@ mod tests {
             )
             .unwrap()
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_cache_follows_other_writers_and_fails_closed_on_corruption() {
+        let fixture = Fixture::new("status-cache");
+        let reader = fixture.store();
+        let writer = fixture.store();
+        let actor = &fixture.network.owner;
+        let net = &fixture.network.network_id;
+        writer
+            .update_config(actor, 0, fixture.config_two(1), NOW)
+            .unwrap();
+        let initial = reader.load_networks_unlocked().unwrap();
+        let repeated = reader.load_networks_unlocked().unwrap();
+        assert!(Arc::ptr_eq(&initial, &repeated));
+
+        writer
+            .update_config(actor, 1, fixture.config_two(2), NOW)
+            .unwrap();
+        assert_eq!(
+            reader
+                .status(actor, net, NOW)
+                .unwrap()
+                .config
+                .unwrap()
+                .revision,
+            2
+        );
+        assert!(
+            !Arc::ptr_eq(&initial, &reader.load_networks_unlocked().unwrap()),
+            "an atomic replacement must invalidate the old projection"
+        );
+        assert!(!reader.audit_entries().unwrap().is_empty());
+
+        std::fs::write(&reader.path, b"not valid JSON").unwrap();
+        assert!(reader.status(actor, net, NOW).is_err());
+        std::fs::remove_file(&reader.path).unwrap();
+        assert!(reader.status(actor, net, NOW).unwrap().config.is_none());
     }
 
     #[test]

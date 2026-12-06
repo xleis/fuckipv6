@@ -1,8 +1,8 @@
-# Windows 桌面客户端安装与权限说明
+# Windows 客户端安装与权限说明
 
 ## 工作方式
 
-桌面窗口以当前登录的普通用户运行，不要用管理员身份启动桌面客户端。需要管理员权限的网络操作由 Windows Service Control Manager (SCM) 管理的 `fuckipv6` 系统服务执行；服务以 LocalSystem 身份创建 Wintun、配置接口地址，并仅通过 ACL 限定到安装时指定的 Windows 用户 SID 的本地命名管道接受桌面控制。
+客户端严格只有两种运行形态：有桌面会话时为 Tauri 桌面界面，无桌面会话时为 WebUI。两种形态共用唯一的 `fuckipv6.exe` 用户程序；CLI 子命令是同一程序的控制接口，不是第三种客户端。桌面窗口以当前登录的普通用户运行，不要以管理员身份启动。需要管理员权限的网络操作由 Windows Service Control Manager (SCM) 管理的 `fuckipv6` 系统服务执行；服务以 LocalSystem 身份创建 Wintun、配置接口地址，并仅通过 ACL 限定到安装时指定的 Windows 用户 SID 的本地命名管道接受桌面控制。
 
 管理员权限只用于首次安装、升级或卸载服务（会触发 UAC）。运行和连接网络不需要每次提权。Wintun DLL 已内嵌在节点程序中，服务将校验后的 DLL 写入仅管理员/SYSTEM 可访问的 ProgramData 缓存，不要下载或复制第三方 `wintun.dll`。
 
@@ -15,14 +15,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\setup_windows.ps1
 ```
 
-脚本构建节点和桌面 shell。也可以分开运行：
-
-```powershell
-cargo build --release
-cargo build --manifest-path src-tauri/Cargo.toml --release
-```
-
-桌面 shell 使用 `crates/client/src/webui/dist` 中的前端资源。修改 WebUI 后，先执行 `npm ci --prefix webui` 和 `npm run build --prefix webui`。需安装 Rust、Node.js 和 Windows WebView2 Runtime。
+脚本只构建一个用户入口 `target\release\fuckipv6.exe`；Tauri 是该程序的桌面实现，不会产生独立的 `fuckipv6-desktop.exe`。也可从仓库根目录运行 `cargo build --release`。程序使用 `crates/client/src/webui/dist` 中的共享前端资源。修改 WebUI 后，先执行 `npm ci --prefix webui` 和 `npm run build --prefix webui`。需安装 Rust、Node.js 和 Windows WebView2 Runtime。
 
 ## 安装并启动
 
@@ -33,7 +26,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
    ```
 
    若从源码构建，先运行 `setup_windows.ps1`；随后仍可从普通用户 PowerShell 执行同一个 `install_windows.ps1`，脚本会自动使用 `target\release\fuckipv6.exe` 并保留桌面账号 SID。
-2. 安装完毕后关闭管理员终端，从普通用户会话运行同目录的 `fuckipv6-desktop.exe`。源码构建版位于 `src-tauri\target\release\fuckipv6-desktop.exe`。
+2. 安装完毕后关闭管理员终端，从普通用户会话运行同目录的 `fuckipv6.exe`；源码构建时在仓库根目录执行 `cargo run --release`，或启动 `target\release\fuckipv6.exe`。程序按桌面环境自动显示 Tauri 界面；没有桌面会话时提供 WebUI。不要另行启动桌面外壳，也不要以管理员身份运行界面。
 
 服务默认在系统启动时启动，节点网络的创建、连接和停止由桌面界面控制。关闭桌面窗口不会自动停止已启动的网络。查询服务：
 

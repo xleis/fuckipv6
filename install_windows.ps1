@@ -36,4 +36,4 @@ Write-Host "正在为桌面用户 $DesktopSid 安装 fuckipv6 系统服务..." -
 if ($LASTEXITCODE -ne 0) {
     throw "Windows 服务安装失败 ($LASTEXITCODE)"
 }
-Write-Host "服务已安装。请关闭任何管理员终端，并从普通桌面会话启动 fuckipv6-desktop.exe。" -ForegroundColor Green
+Write-Host "服务已安装。请关闭任何管理员终端，并从普通桌面会话启动 fuckipv6.exe；该唯一程序会自动显示桌面客户端。" -ForegroundColor Green

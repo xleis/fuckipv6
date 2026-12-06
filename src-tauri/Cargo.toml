@@ -1,16 +1,18 @@
 [package]
-name = "fuckipv6-desktop"
+name = "fuckipv6-desktop-shell"
 version = "0.1.0"
 edition = "2021"
 description = "fuckipv6 desktop shell rendered by an embedded web view"
 
-[workspace]
+[lib]
+name = "fuckipv6_desktop_shell"
+path = "src/lib.rs"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "=2.12.5", features = [] }
 
 getrandom = "0.3"
 http-body-util = "0.1"

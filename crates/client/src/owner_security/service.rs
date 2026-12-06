@@ -319,10 +319,42 @@ impl OwnerSecurityService {
             service.persistence.commit_owner(&store, None)?;
         }
         service.load_complete()?;
+        service.migrate_legacy_initial_password()?;
         if let Err(error) = service.persistence.consume_bootstrap_code() {
             tracing::warn!(%error, "无法清理旧的初始化码验证器");
         }
         Ok(service)
+    }
+
+    fn migrate_legacy_initial_password(&self) -> Result<()> {
+        let password = match self.persistence.read_initial_password() {
+            Ok(Some(password)) => password,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                tracing::warn!(%error, "无法验证旧版首次登录密码，保留当前所有者密码");
+                return Ok(());
+            }
+        };
+        let current_hash = self.load_complete()?.password_hash;
+        if let Some(expected_hash) = current_hash
+            .as_deref()
+            .filter(|hash| owner_password_matches_hash(password.as_str(), hash))
+        {
+            let expected_hash = expected_hash.to_owned();
+            self.persistence.update(|store| {
+                if store.password_hash.as_deref() == Some(expected_hash.as_str()) {
+                    store.password_hash = None;
+                    store.sessions.clear();
+                    store.owner.sessions.clear();
+                }
+                Ok(())
+            })?;
+            tracing::info!("已迁移旧版自动生成的 WebUI 密码；当前节点未设置所有者密码");
+        }
+        if let Err(error) = self.persistence.remove_initial_password() {
+            tracing::warn!(%error, "无法清理旧版首次登录密码文件");
+        }
+        Ok(())
     }
 
     fn new(
@@ -1542,6 +1574,14 @@ fn expire_ceremony(state: &mut State, now: Instant) {
     }
 }
 
+fn owner_password_matches_hash(password: &str, hash: &str) -> bool {
+    PasswordHash::new(hash).is_ok_and(|parsed| {
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok()
+    })
+}
+
 fn hash_owner_password(password: &str) -> ServiceResult<String> {
     if !(8..=128).contains(&password.len()) || password.trim().is_empty() {
         return Err(OwnerSecurityError::InvalidPassword);
@@ -1866,6 +1906,62 @@ mod tests {
         assert!(reopened
             .authenticate_with_password(public, None, None)
             .is_ok());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_generated_password_is_removed_but_user_password_is_preserved() -> Result<()> {
+        let (_, _, dir) = service("legacy-password-migration")?;
+        let config = ConfigManager::new_for_dir(dir.clone())?;
+        let public_origin = Url::parse("https://node.example.com")?;
+        let service = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
+        let initial_password = "legacy generated password";
+        let prior_session =
+            service.authenticate_with_password(OwnerBootstrapChannel::Public, None, None)?;
+        service.persistence.update(|store| {
+            store.password_hash = Some(hash_owner_password(initial_password)?);
+            Ok(())
+        })?;
+        let legacy_path = dir.join("owner/webui-initial-password");
+        std::fs::write(&legacy_path, initial_password)?;
+
+        let migrated = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
+        assert!(!migrated.password_configured()?);
+        assert!(!legacy_path.exists());
+        assert!(migrated
+            .authenticate_session(OwnerBootstrapChannel::Public, &prior_session.token)
+            .is_err());
+        assert!(migrated
+            .authenticate_with_password(OwnerBootstrapChannel::Public, None, None)
+            .is_ok());
+
+        let session =
+            migrated.authenticate_with_password(OwnerBootstrapChannel::Local, None, None)?;
+        let chosen_password = "user chosen password";
+        migrated.set_password(
+            OwnerBootstrapChannel::Local,
+            &session.token,
+            None,
+            Some(chosen_password),
+        )?;
+        std::fs::write(&legacy_path, initial_password)?;
+
+        let reopened = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
+        assert!(reopened.password_configured()?);
+        assert!(!legacy_path.exists());
+        assert!(reopened
+            .authenticate_with_password(OwnerBootstrapChannel::Public, Some(chosen_password), None,)
+            .is_ok());
+        assert!(
+            reopened
+                .authenticate_with_password(
+                    OwnerBootstrapChannel::Public,
+                    Some(initial_password),
+                    None,
+                )
+                .is_err()
+        );
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

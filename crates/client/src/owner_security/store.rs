@@ -16,6 +16,7 @@ use subtle::ConstantTimeEq;
 #[cfg(test)]
 use webauthn_rs::prelude::AuthenticationResult;
 use webauthn_rs::prelude::Passkey;
+use zeroize::Zeroizing;
 
 const OWNER_SCHEMA_VERSION: u32 = 2;
 const MAX_OWNER_SESSIONS: usize = 64;
@@ -628,13 +629,35 @@ impl OwnerPersistence {
         }
     }
 
+    pub(super) fn read_initial_password(&self) -> Result<Option<Zeroizing<String>>> {
+        let path = self
+            .config_dir
+            .join(OWNER_DIR)
+            .join("webui-initial-password");
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).context("无法检查首次登录密码文件"),
+        };
+        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 128 {
+            anyhow::bail!("首次登录密码文件格式无效");
+        }
+        secure_file(&path)?;
+        let bytes = std::fs::read(&path).context("无法读取首次登录密码文件")?;
+        if !(8..=128).contains(&bytes.len()) {
+            anyhow::bail!("首次登录密码文件长度无效");
+        }
+        let password = String::from_utf8(bytes).context("首次登录密码文件编码无效")?;
+        Ok(Some(Zeroizing::new(password)))
+    }
+
     pub(super) fn remove_initial_password(&self) -> Result<()> {
         let path = self
             .config_dir
             .join(OWNER_DIR)
             .join("webui-initial-password");
         match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
+            Ok(()) => sync_directory(&self.config_dir.join(OWNER_DIR)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error).context("无法删除首次登录密码文件"),
         }

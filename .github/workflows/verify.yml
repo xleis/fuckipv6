@@ -49,7 +49,7 @@ jobs:
         uses: dtolnay/rust-toolchain@1.100.0
 
       - name: Install native build dependencies
-        run: >-
+        run: |
           sudo apt-get update &&
           sudo apt-get install -y \
             build-essential pkg-config libssl-dev curl wget file libxdo-dev \
@@ -98,7 +98,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install native build dependencies
-        run: >-
+        run: |
           sudo apt-get update &&
           sudo apt-get install -y \
             build-essential pkg-config libssl-dev curl wget file libxdo-dev \
@@ -181,7 +181,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install native build dependencies
-        run: >-
+        run: |
           sudo apt-get update &&
           sudo apt-get install -y \
             build-essential pkg-config libssl-dev curl wget file libxdo-dev \
@@ -270,7 +270,7 @@ jobs:
           targets: x86_64-unknown-linux-musl,x86_64-pc-windows-gnu
 
       - name: Install cross toolchains
-        run: >-
+        run: |
           sudo apt-get update &&
           sudo apt-get install -y \
             mingw-w64 musl-tools build-essential pkg-config libssl-dev curl wget file libxdo-dev \

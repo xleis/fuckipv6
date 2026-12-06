@@ -1,6 +1,8 @@
-# Windows 桌面快速开始
+# Windows 客户端快速开始
 
-1. 在普通 PowerShell 中构建（不需要管理员权限）：
+`fuckipv6` 只有一个用户可执行文件，客户端界面严格只有两种运行形态：有可用桌面会话时为 Tauri 桌面界面；没有桌面会话时为 WebUI。CLI 子命令只是同一节点程序的控制接口，不是第三种客户端。
+
+1. 在普通 PowerShell 中构建唯一入口（不需要管理员权限）：
 
    ```powershell
    .\setup_windows.ps1
@@ -14,6 +16,6 @@
 
    这一步会创建由 SCM 管理的 LocalSystem 服务。以后连接/断开不需要管理员权限。
 
-3. 关闭管理员终端，在普通用户会话启动 `fuckipv6-desktop.exe`。源码构建版位于 `src-tauri\target\release`。
+3. 关闭管理员终端。在仓库根目录的普通用户 PowerShell 中执行 `cargo run --release`，或直接启动发布包中的 `fuckipv6.exe`。程序会检测桌面环境并打开 Tauri 桌面界面；没有桌面会话时则启动 WebUI。不要启动 `fuckipv6-desktop.exe`，也不要以管理员身份运行桌面界面。
 
 服务状态可用 `fuckipv6.exe service status` 查看；升级需管理员权限：`fuckipv6.exe service upgrade`。

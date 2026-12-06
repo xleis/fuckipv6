@@ -159,6 +159,7 @@ const MODULES: ModuleDefinition[] = NAVIGATION_MODULES.map(
 const LANGUAGE_QUERY_KEY = ["language-preference"] as const;
 const MANIFEST_QUERY_KEY = ["node-manifest", 1] as const;
 const SNAPSHOT_QUERY_KEY = ["node-snapshot", 1] as const;
+const EVENT_FALLBACK_REFRESH_MS = 5_000;
 
 type RequestedActionMemo = {
   requestId: number;
@@ -215,10 +216,11 @@ function resolveLocale(preference: LanguagePreference | undefined): Locale {
 }
 
 type NodeEventState = {
-  status: "connecting" | "live" | "resyncing" | "reconnecting";
-  stale: boolean;
-  lastAuthoritativeAt: number | null;
+  live: boolean;
+  interruptedAt: number | null;
 };
+
+const INITIAL_EVENT_STATE: NodeEventState = { live: false, interruptedAt: null };
 
 type ReauthenticationAttempt = {
   retry(): Promise<unknown>;
@@ -258,11 +260,12 @@ function useNodeEvents(
   authenticated: boolean,
   queryClient: QueryClient,
 ): NodeEventState {
-  const [state, setState] = useState<NodeEventState>({
-    status: "connecting",
-    stale: false,
-    lastAuthoritativeAt: null,
-  });
+  const [state, setState] = useState(INITIAL_EVENT_STATE);
+  const [previousAuthentication, setPreviousAuthentication] = useState(authenticated);
+  if (authenticated !== previousAuthentication) {
+    setPreviousAuthentication(authenticated);
+    setState(INITIAL_EVENT_STATE);
+  }
 
   useEffect(() => {
     if (!authenticated) return;
@@ -271,13 +274,19 @@ function useNodeEvents(
     let messageTimer: number | null = null;
     let pendingMessage: string | null = null;
     let stopped = false;
-    let openedOnce = false;
+    let interruptedAt: number | null = null;
     const invalidateSnapshot = createCoalescedTask(() => {
       void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY });
     }, 150);
     const invalidateManifest = createCoalescedTask(() => {
       void queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY });
     }, 150);
+
+    const markLive = () => {
+      const recoveredAt = interruptedAt;
+      setState((current) => current.live ? current : { live: true, interruptedAt: recoveredAt });
+      interruptedAt = null;
+    };
 
     const processPendingMessage = () => {
       messageTimer = null;
@@ -296,52 +305,40 @@ function useNodeEvents(
           // Capabilities can change without changing the snapshot revision
           // (for example, when an administrator revokes one operation).
           invalidateManifest.schedule();
-          setState({
-            status: "live",
-            stale: false,
-            lastAuthoritativeAt: Date.now(),
-          });
+          markLive();
           return;
         }
         if (message.type === "event") {
           invalidateSnapshot.schedule();
           invalidateManifest.schedule();
+          markLive();
           return;
         }
-        if (message.type === "error") queueResync();
+        queueResync();
       } catch {
         queueResync();
       }
     };
 
     const queueResync = () => {
-      setState((current) =>
-        current.status === "resyncing" && current.stale
-          ? current
-          : { ...current, status: "resyncing", stale: true },
-      );
+      // Reconnect attempts are part of the same interruption. Once HTTP has
+      // refreshed both documents, another failed handshake must not lock the UI.
+      if (interruptedAt !== null) return;
+      interruptedAt = Date.now();
+      setState({ live: false, interruptedAt });
       invalidateSnapshot.schedule();
       invalidateManifest.schedule();
     };
 
     const connect = () => {
       if (stopped) return;
-      setState((current) => ({ ...current, status: "connecting" }));
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      socket = new WebSocket(
+      const connection = new WebSocket(
         `${protocol}//${window.location.host}/api/node/events?schema_version=1`,
       );
-      socket.addEventListener("open", () => {
-        if (openedOnce) {
-          // Events missed while disconnected cannot be replayed. Force an
-          // authoritative snapshot fetch before considering the graph live.
-          queueResync();
-        } else {
-          setState((current) => ({ ...current, status: "live" }));
-          openedOnce = true;
-        }
-      });
-      socket.addEventListener("message", (event) => {
+      socket = connection;
+      connection.addEventListener("message", (event) => {
+        if (stopped || socket !== connection) return;
         // Snapshot invalidation events are level-triggered: only the newest
         // queued frame matters. Deferring the parse keeps a 500-frame burst
         // from doing 500 JSON validations on the interaction thread.
@@ -351,15 +348,16 @@ function useNodeEvents(
           messageTimer = window.setTimeout(processPendingMessage, 0);
         }
       });
-      socket.addEventListener("close", () => {
-        setState((current) => ({
-          ...current,
-          status: stopped ? current.status : "reconnecting",
-          stale: !stopped,
-        }));
-        if (!stopped) reconnectTimer = window.setTimeout(connect, 2_000);
+      connection.addEventListener("close", () => {
+        if (stopped || socket !== connection) return;
+        socket = null;
+        if (messageTimer !== null) window.clearTimeout(messageTimer);
+        messageTimer = null;
+        pendingMessage = null;
+        queueResync();
+        reconnectTimer = window.setTimeout(connect, 2_000);
       });
-      socket.addEventListener("error", () => socket?.close());
+      connection.addEventListener("error", () => connection.close());
     };
 
     connect();
@@ -820,6 +818,10 @@ function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
           try {
             const result = await loginWithPassword(password);
             queryClient.setQueryData(SESSION_QUERY_KEY, result);
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
+              queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
+            ]);
           } catch (error) {
             setFailure(label(locale, ownerPasswordErrorKey(error)));
             void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
@@ -885,11 +887,11 @@ function AppShell({
   snapshot,
   locale,
   languagePreference,
-  eventState,
+  liveEvents,
+  stale,
   browserOnline,
-  refreshing,
   lastAuthoritativeAt,
-  snapshotFailure,
+  nodeReadFailure,
   uiSession,
   onUiSessionChange,
   queryClient,
@@ -898,11 +900,11 @@ function AppShell({
   snapshot: NodeSnapshot;
   locale: Locale;
   languagePreference: LanguagePreference;
-  eventState: NodeEventState;
+  liveEvents: boolean;
+  stale: boolean;
   browserOnline: boolean;
-  refreshing: boolean;
   lastAuthoritativeAt: number | null;
-  snapshotFailure: unknown;
+  nodeReadFailure: unknown;
   uiSession: UiSessionMemo;
   onUiSessionChange(patch: Partial<UiSessionMemo>): void;
   queryClient: QueryClient;
@@ -919,7 +921,6 @@ function AppShell({
   const [recentDiagnostics, setRecentDiagnostics] =
     useState<NodeDiagnosticsSnapshot | null>(null);
   const [localPolicyExpanded, setLocalPolicyExpanded] = useState(false);
-  const [refreshFailure, setRefreshFailure] = useState<unknown>(null);
   const [manualRefreshPending, setManualRefreshPending] = useState(false);
   const navigationLayout = useNavigationLayout();
   const [navigationDrawerOpen, setNavigationDrawerOpen] = useState(false);
@@ -1001,29 +1002,27 @@ function AppShell({
     [locale, manifest, pages, searchQuery, snapshot],
   );
   const searchOpen = searchQuery.trim().length > 0;
-  const controlRefreshing = refreshing || manualRefreshPending;
-  const maintenance =
-    isControlMaintenance(snapshotFailure) ||
-    isControlMaintenance(refreshFailure);
-  const controlFailure = snapshotFailure ?? refreshFailure;
-  const pageErrorMessage = controlFailure ? nodeReadError(locale, controlFailure) : null;
+  // Background reads should not change the page layout or move an open form.
+  const controlRefreshing = manualRefreshPending;
+  const maintenance = isControlMaintenance(nodeReadFailure);
+  const pageErrorMessage = nodeReadFailure ? nodeReadError(locale, nodeReadFailure) : null;
   const pageSignals = pageStateSignals(snapshot, activePage?.id ?? "overview", {
     browserOnline,
     refreshing: controlRefreshing,
-    stale: eventState.stale,
-    lastAuthoritativeAt: lastAuthoritativeAt ?? eventState.lastAuthoritativeAt,
+    stale,
+    lastAuthoritativeAt,
     error: maintenance ? null : pageErrorMessage,
     maintenance,
     permissionDenied: !snapshot.permissions?.permissions.includes("view_state"),
     unsupported: pageUnsupported(snapshot, activePage?.id ?? ""),
   });
-  const overviewConnected = browserOnline && !eventState.stale && !maintenance && !pageSignals.permissionDenied;
-  const overviewUnavailable = !overviewConnected || !!controlFailure;
+  const overviewConnected = browserOnline && !stale && !maintenance && !pageSignals.permissionDenied;
+  const overviewUnavailable = !overviewConnected || !!nodeReadFailure;
   const measuringOverview =
     activePage?.id === "overview" && overviewConnected &&
     snapshot.networks.some((network) => isMeasuringNetwork(network.status));
   useEffect(() => {
-    if (!measuringOverview) return;
+    if (!measuringOverview || !liveEvents) return;
     // Runtime events already deliver new counters when traffic changes. A
     // quiet network may emit no events; revalidate only during those gaps so
     // the rate settles at zero instead of retaining a previous burst.
@@ -1039,14 +1038,16 @@ function AppShell({
       }
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [measuringOverview, queryClient]);
+  }, [liveEvents, measuringOverview, queryClient]);
   const pageState = primaryPageState(pageSignals);
   const interactionBlocked = interactionBlockReason(pageSignals);
-  const syncMode = eventState.stale
-    ? "stale"
+  const syncLabel = stale || nodeReadFailure
+    ? "state.stale.title"
     : controlRefreshing
-      ? "refreshing"
-      : "live";
+      ? "state.refreshing.title"
+      : liveEvents
+        ? "common.live"
+        : "state.events.polling";
 
   useEffect(() => {
     const closeDrawerOutsideCompact = () => {
@@ -1104,28 +1105,13 @@ function AppShell({
   }
 
   async function refresh(): Promise<void> {
-    if (manualRefreshPending || refreshing) return;
+    if (manualRefreshPending) return;
     setManualRefreshPending(true);
-    setRefreshFailure(null);
     try {
-      const latest = await loadSnapshot();
-      queryClient.setQueryData(SNAPSHOT_QUERY_KEY, latest);
-    } catch (error) {
-      if (error instanceof AuthenticationError) {
-        if (desktopOsOwner) {
-          try {
-            await refreshDesktopOwnerSession();
-            const latest = await loadSnapshot();
-            queryClient.setQueryData(SNAPSHOT_QUERY_KEY, latest);
-          } catch (recoveryError) {
-            setRefreshFailure(recoveryError);
-          }
-          return;
-        }
-        queryClient.setQueryData<OwnerSession>(SESSION_QUERY_KEY, (current) => ({ ...current, authenticated: false }));
-        return;
-      }
-      setRefreshFailure(error);
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: SNAPSHOT_QUERY_KEY, type: "active" }, { cancelRefetch: false }),
+        queryClient.refetchQueries({ queryKey: MANIFEST_QUERY_KEY, type: "active" }, { cancelRefetch: false }),
+      ]);
     } finally {
       setManualRefreshPending(false);
     }
@@ -1455,15 +1441,11 @@ function AppShell({
     <>
       <span
         className={
-          syncMode === "live" ? "stale-indicator" : "stale-indicator active"
+          syncLabel === "common.live" ? "stale-indicator" : "stale-indicator active"
         }
       >
         <span aria-hidden="true" />{" "}
-        {syncMode === "stale"
-          ? label(locale, "state.stale.title")
-          : syncMode === "refreshing"
-            ? label(locale, "state.refreshing.title")
-            : label(locale, "common.live")}
+        {label(locale, syncLabel)}
       </span>
     </>
   );
@@ -1568,13 +1550,13 @@ function AppShell({
             <button
               className="icon-button"
               type="button"
-              disabled={manualRefreshPending || refreshing}
+              disabled={manualRefreshPending}
               onClick={() => void refresh()}
               aria-label={label(locale, "common.refresh")}
             >
               <RefreshCw
                 className={
-                  manualRefreshPending || refreshing ? "spin" : undefined
+                  manualRefreshPending ? "spin" : undefined
                 }
                 size={17}
               />
@@ -1632,7 +1614,7 @@ function AppShell({
                   state={pageState}
                   locale={locale}
                   lastAuthoritativeAt={
-                    lastAuthoritativeAt ?? eventState.lastAuthoritativeAt
+                    lastAuthoritativeAt
                   }
                 />
                 <PageContent
@@ -1655,7 +1637,7 @@ function AppShell({
                   selectedNetwork={selectedNetwork}
                   networkTabs={networkTabs}
                   recentDiagnostics={recentDiagnostics}
-                  lastSnapshotReceivedAt={lastAuthoritativeAt ?? eventState.lastAuthoritativeAt}
+                  lastSnapshotReceivedAt={lastAuthoritativeAt}
                   headingActions={
                     <ActionPanel
                       key={`${activePage.id}:${detailContext?.id ?? detailContext?.name ?? ""}`}
@@ -1699,7 +1681,7 @@ function AppShell({
                   overviewUnavailable={overviewUnavailable}
                   topologySignals={{
                     refreshing: controlRefreshing,
-                    stale: eventState.stale,
+                    stale,
                     offline: !browserOnline,
                     error: maintenance ? null : pageErrorMessage,
                     permissionDenied:
@@ -1707,7 +1689,7 @@ function AppShell({
                   }}
                   activitySignals={{
                     refreshing: controlRefreshing,
-                    stale: eventState.stale,
+                    stale,
                     offline: !browserOnline,
                     error: maintenance ? null : pageErrorMessage,
                     permissionDenied:
@@ -1879,6 +1861,15 @@ export function App(): JSX.Element {
       query.state.data?.desktop_os_owner ? 4 * 60 * 1000 : false,
   });
   const authenticated = sessionQuery.data?.authenticated === true;
+  const eventState = useNodeEvents(authenticated, queryClient);
+  const needsRefresh = (dataUpdatedAt: number) =>
+    eventState.interruptedAt !== null && dataUpdatedAt <= eventState.interruptedAt;
+  const fallbackRefreshInterval = ({ state }: { state: { dataUpdatedAt: number; error: unknown } }) => {
+    if (state.error instanceof AuthenticationError) return false;
+    return !eventState.live || needsRefresh(state.dataUpdatedAt) || state.error
+      ? EVENT_FALLBACK_REFRESH_MS
+      : false;
+  };
   const languageQuery = useQuery({
     queryKey: LANGUAGE_QUERY_KEY,
     queryFn: loadLanguagePreference,
@@ -1889,6 +1880,7 @@ export function App(): JSX.Element {
     queryKey: MANIFEST_QUERY_KEY,
     queryFn: loadManifest,
     enabled: authenticated,
+    refetchInterval: fallbackRefreshInterval,
     retry: false,
   });
   const snapshotQuery = useQuery({
@@ -1896,48 +1888,48 @@ export function App(): JSX.Element {
     queryFn: () =>
       loadSnapshot(queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY)),
     enabled: authenticated,
+    refetchInterval: fallbackRefreshInterval,
     retry: false,
     placeholderData: (previous) => previous,
   });
-  const eventState = useNodeEvents(authenticated, queryClient);
   const browserOnline = useBrowserOnline();
   const desktopOsOwner = sessionQuery.data?.desktop_os_owner === true;
+  const canRenewSession = desktopOsOwner || (authenticated && sessionQuery.data?.passwordless_login === true);
   const refetchOwnerSession = sessionQuery.refetch;
-  const hasDesktopAuthenticationError = desktopOsOwner && (
+  const hasRenewableAuthenticationError = canRenewSession && (
     sessionQuery.error instanceof AuthenticationError ||
     sessionQuery.data?.authenticated === false ||
     manifestQuery.error instanceof AuthenticationError ||
     snapshotQuery.error instanceof AuthenticationError
   );
-  const [desktopRecoveryError, setDesktopRecoveryError] = useState<unknown>(null);
-  const desktopRecoveryInFlight = useRef(false);
-  const recoverDesktopSession = useCallback(async () => {
+  const [sessionRecoveryError, setSessionRecoveryError] = useState<unknown>(null);
+  const sessionRecoveryInFlight = useRef(false);
+  const recoverOwnerSession = useCallback(async () => {
     const result = await refetchOwnerSession();
-    if (
-      result.error ||
-      !result.data?.authenticated ||
-      !result.data.desktop_os_owner
-    ) {
-      throw result.error ?? new AuthenticationError("desktop owner session is unavailable");
+    if (result.error) throw result.error;
+    if (desktopOsOwner && (!result.data?.authenticated || !result.data.desktop_os_owner)) {
+      throw new AuthenticationError("desktop owner session is unavailable");
     }
+    // A password may have been set on another client since the last read.
+    if (!result.data?.authenticated) return;
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
+      queryClient.refetchQueries({ queryKey: MANIFEST_QUERY_KEY, type: "active" }, { throwOnError: true }),
+      queryClient.refetchQueries({ queryKey: SNAPSHOT_QUERY_KEY, type: "active" }, { throwOnError: true }),
     ]);
-  }, [queryClient, refetchOwnerSession]);
-  const startDesktopSessionRecovery = useCallback(() => {
-    if (desktopRecoveryInFlight.current) return;
-    desktopRecoveryInFlight.current = true;
-    setDesktopRecoveryError(null);
-    void recoverDesktopSession()
-      .catch(setDesktopRecoveryError)
+  }, [desktopOsOwner, queryClient, refetchOwnerSession]);
+  const startSessionRecovery = useCallback(() => {
+    if (sessionRecoveryInFlight.current) return;
+    sessionRecoveryInFlight.current = true;
+    setSessionRecoveryError(null);
+    void recoverOwnerSession()
+      .catch(setSessionRecoveryError)
       .finally(() => {
-        desktopRecoveryInFlight.current = false;
+        sessionRecoveryInFlight.current = false;
       });
-  }, [recoverDesktopSession]);
+  }, [recoverOwnerSession]);
   useEffect(() => {
-    if (hasDesktopAuthenticationError) startDesktopSessionRecovery();
-  }, [hasDesktopAuthenticationError, startDesktopSessionRecovery]);
+    if (hasRenewableAuthenticationError) startSessionRecovery();
+  }, [hasRenewableAuthenticationError, startSessionRecovery]);
   const [uiSession, setUiSession] = useState<UiSessionMemo>(EMPTY_UI_SESSION);
   const updateUiSession = useCallback((patch: Partial<UiSessionMemo>) => {
     setUiSession((current) => ({ ...current, ...patch }));
@@ -1950,14 +1942,14 @@ export function App(): JSX.Element {
     window.FuckIPV6I18n?.applyDocument(document, locale);
   }, [locale]);
   if (sessionQuery.isPending) return <LoadingScreen locale={locale} />;
-  if (hasDesktopAuthenticationError) {
-    if (desktopRecoveryError) {
+  if (hasRenewableAuthenticationError) {
+    if (sessionRecoveryError) {
       return (
         <FatalScreen
           locale={locale}
           title={label(locale, "owner_auth.session.auth_failed")}
           detail={errorMessage(locale)}
-          onRetry={startDesktopSessionRecovery}
+          onRetry={startSessionRecovery}
         />
       );
     }
@@ -2006,21 +1998,20 @@ export function App(): JSX.Element {
   if (!manifestQuery.data || !snapshotQuery.data) {
     return <AuthenticatedLoadingShell locale={locale} />;
   }
+  const stale = needsRefresh(manifestQuery.dataUpdatedAt) || needsRefresh(snapshotQuery.dataUpdatedAt);
   return (
     <AppShell
       manifest={manifestQuery.data}
       snapshot={snapshotQuery.data}
       locale={locale}
       languagePreference={languageQuery.data ?? "system"}
-      eventState={eventState}
+      liveEvents={eventState.live}
+      stale={stale}
       browserOnline={browserOnline}
-      // Background polls must not drive any layout-affecting chrome: the
-      // refresh banner only appears for an explicit user-initiated refresh.
-      refreshing={false}
       lastAuthoritativeAt={
         snapshotQuery.dataUpdatedAt > 0 ? snapshotQuery.dataUpdatedAt : null
       }
-      snapshotFailure={snapshotQuery.error}
+      nodeReadFailure={snapshotQuery.error ?? manifestQuery.error}
       uiSession={uiSession}
       onUiSessionChange={updateUiSession}
       queryClient={queryClient}

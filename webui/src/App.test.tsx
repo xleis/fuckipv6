@@ -45,6 +45,7 @@ import {
 import {
   loadLanguagePreference,
   loadOwnerSession,
+  loginWithPassword,
   saveLanguagePreference,
   reauthenticateWithPassword,
 } from "./api/session";
@@ -129,6 +130,7 @@ vi.mock("./api/session", async (importOriginal) => {
   return {
     ...original,
     loadOwnerSession: vi.fn(),
+    loginWithPassword: vi.fn(),
     loadLanguagePreference: vi.fn(),
     saveLanguagePreference: vi.fn(),
     logoutOwnerSession: vi.fn(),
@@ -883,6 +885,22 @@ describe("React WebUI shell", () => {
     expect(
       screen.queryByRole("heading", { name: "translated:owner_auth.login.title" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("renews an expired passwordless owner session without showing owner login", async () => {
+    authenticate();
+    vi.mocked(loadOwnerSession).mockResolvedValue({
+      authenticated: true,
+      password_configured: false,
+      passwordless_login: true,
+    });
+    vi.mocked(loadManifest).mockRejectedValueOnce(new AuthenticationError());
+    renderApp();
+
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    expect(loadOwnerSession).toHaveBeenCalledTimes(2);
+    expect(loginWithPassword).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "translated:owner_auth.login.title" })).not.toBeInTheDocument();
   });
 
   it("keeps local endpoint errors out of the authentication screen", async () => {
@@ -1734,23 +1752,69 @@ describe("React WebUI shell", () => {
     },
   );
 
-  it("shows stale state after the event stream disconnects", async () => {
-    authenticate(populatedSnapshot);
+  it("keeps an open invitation draft blocked until both HTTP reads recover", async () => {
+    const user = userEvent.setup();
+    authenticate({
+      ...populatedSnapshot,
+      embedded_services: [],
+      memberships: [{
+        network_name: "home",
+        network_id: "net_home",
+        node_id: "node-visual-01",
+        state: "active",
+        role: "owner",
+        local_policy_revision: 1,
+        created_at_unix_ms: 1_700_000_000_000,
+        updated_at_unix_ms: 1_700_000_000_000,
+      }],
+    });
+    vi.mocked(sendCommand).mockImplementation(async ({ request }) => ({
+      schema_version: 1,
+      request_id: request.request_id,
+      server_time: "2026-11-04T00:00:00Z",
+      result: { request_id: request.request_id, outcome: { status: "completed", data: { message: "ok" } } },
+    }));
     const { container } = renderApp();
 
-    await screen.findByRole("heading", { name: "translated:page.overview" });
+    const joined = await showJoinedNetworks();
+    await user.click(within(joined).getByText("home"));
+    await user.click(await screen.findByRole("button", { name: "translated:action.create_invitation" }));
+    const form = await screen.findByTestId("action-card-create_invitation");
+    const maxUses = within(form).getByLabelText("translated:field.invitation_max_uses");
+    fireEvent.change(maxUses, { target: { value: "3" } });
+    const submit = actionSubmitButton(form, "create_invitation");
+    expect(submit).toBeEnabled();
+    vi.mocked(loadManifest).mockRejectedValueOnce(new HttpError(504, null));
+
     const socket = SilentWebSocket.instances.at(-1);
     if (!socket) throw new Error("WebSocket was not created");
     act(() => socket.emit("close"));
+    expect(submit).toBeDisabled();
+    expect(form).toHaveTextContent("translated:state.stale.title");
 
     await waitFor(() => {
       expect(container.querySelector("[data-page-state]")).toHaveAttribute(
         "data-page-state",
-        "stale",
+        "error",
       );
     });
-    expect(container.querySelectorAll("[data-page-state]")).toHaveLength(1);
-  });
+    await user.click(submit);
+    expect(sendCommand).not.toHaveBeenCalled();
+    await waitFor(() => expect(SilentWebSocket.instances).toHaveLength(2), { timeout: 3_000 });
+    act(() => SilentWebSocket.instances[1].emit("close"));
+
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 6_000 });
+    expect(container.querySelector(".stale-indicator")).toHaveTextContent("translated:state.events.polling");
+    expect(maxUses).toHaveValue("3");
+    await user.click(submit);
+    const confirmation = await screen.findByTestId("action-confirmation");
+    await user.click(within(confirmation).getByRole("button", { name: "translated:common.confirm_action" }));
+    await waitFor(() => expect(sendCommand).toHaveBeenCalledOnce());
+    expect(vi.mocked(sendCommand).mock.calls[0][0].request.command).toMatchObject({
+      command: "create_invitation",
+      payload: { network_id: "net_home", max_uses: 3 },
+    });
+  }, 10_000);
 
   it("fetches an authoritative snapshot after the event stream reconnects", async () => {
     authenticate(populatedSnapshot);
@@ -1783,6 +1847,7 @@ describe("React WebUI shell", () => {
       expect(loadManifest).toHaveBeenCalledTimes(2);
     });
     await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-77"]')).toBeInTheDocument());
+    expect(container.querySelector(".stale-indicator")).toHaveTextContent("translated:state.events.polling");
 
     act(() =>
       reconnectSocket.emit(
@@ -1930,6 +1995,8 @@ describe("React WebUI shell", () => {
   it("keeps an unsaved configuration draft across an expired session", async () => {
     const user = userEvent.setup();
     authenticate(populatedSnapshot);
+    vi.mocked(loadOwnerSession).mockResolvedValue({ authenticated: true, password_configured: true });
+    vi.mocked(loginWithPassword).mockResolvedValue({ authenticated: true, password_configured: true });
     mockConfigurationCommands();
     const { queryClient } = renderApp();
 
@@ -1954,9 +2021,8 @@ describe("React WebUI shell", () => {
       }),
     ).toBeInTheDocument();
 
-    act(() => {
-      queryClient.setQueryData(["owner-session"], { authenticated: true });
-    });
+    await user.type(screen.getByLabelText("translated:owner_auth.password.label"), "owner-password");
+    await user.click(screen.getByRole("button", { name: "translated:owner_auth.password.login" }));
 
     expect(
       await screen.findByRole("heading", { name: "translated:page.configuration" }),

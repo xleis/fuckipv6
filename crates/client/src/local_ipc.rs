@@ -33,7 +33,7 @@ use crate::node::{
 };
 use fuckipv6_common::domain::IdempotencyKey;
 
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1528,7 +1528,7 @@ mod tests {
 
     #[test]
     fn protocol_version_is_explicit() {
-        assert_eq!(PROTOCOL_VERSION, 5);
+        assert_eq!(PROTOCOL_VERSION, 6);
         const { assert!(MAX_FRAME_BYTES <= 16 * 1024 * 1024) };
     }
 
@@ -1617,7 +1617,8 @@ mod tests {
             &mut stream,
             FrameKind::ClientHello,
             &ClientHello {
-                protocol_version: PROTOCOL_VERSION + 1,
+                // Version 5 predates the Tauri-only UI mode schema.
+                protocol_version: PROTOCOL_VERSION - 1,
                 role: IpcRole::Cli,
             },
         )

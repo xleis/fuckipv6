@@ -42,6 +42,27 @@ class CheckSingleBinaryTests(unittest.TestCase):
         errors = CHECK.validate(data)
         self.assertTrue(any("unexpected user-facing binary" in error for error in errors))
 
+    def test_rejects_binary_hidden_in_local_path_dependency(self) -> None:
+        data = metadata(
+            ("fuckipv6-client", "fuckipv6", ["bin"]),
+            ("fuckipv6-desktop-shell", "fuckipv6-desktop", ["bin"]),
+        )
+
+        errors = CHECK.validate(data)
+        self.assertTrue(any("unexpected user-facing binary" in error for error in errors))
+
+    def test_ignores_registry_packages(self) -> None:
+        data = metadata(("fuckipv6-client", "fuckipv6", ["bin"]))
+        data["packages"].append(
+            {
+                "name": "third-party-tool",
+                "source": "registry+https://example.invalid/index",
+                "targets": [{"name": "tool", "kind": ["bin"]}],
+            }
+        )
+
+        self.assertEqual(CHECK.validate(data), [])
+
     def test_requires_node_binary(self) -> None:
         data = metadata(("fuckipv6-coordinator", "fuckipv6_coordinator", ["lib"]))
 

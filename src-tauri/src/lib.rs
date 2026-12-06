@@ -1,8 +1,7 @@
-//! Desktop shell for the browser surface.
+//! Tauri presentation shell embedded into the single `fuckipv6` executable.
 //!
-//! The privileged node runtime runs as an installed system service. This process
-//! owns the native window and renders the shared WebUI bundle through an
-//! OS-authenticated local bridge.
+//! The shell only adapts the authenticated system-service WebUI into a native
+//! window; it does not own a second node runtime or executable entry point.
 
 mod desktop_backend;
 
@@ -10,7 +9,7 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:8080/";
 
-fn run() -> Result<(), &'static str> {
+fn run_inner() -> Result<(), &'static str> {
     let url = std::env::var("FUCKIPV6_WEBUI_URL").unwrap_or_else(|_| DEFAULT_WEBUI_URL.to_string());
     let parsed = url
         .parse::<tauri::Url>()
@@ -39,8 +38,9 @@ fn run() -> Result<(), &'static str> {
         .map_err(|_| "desktop client unavailable")
 }
 
-fn main() {
-    if let Err(error) = run() {
+/// Open the native Tauri presentation in the current desktop session.
+pub fn run() {
+    if let Err(error) = run_inner() {
         eprintln!("fuckipv6 无法启动：{error}");
         #[cfg(target_os = "linux")]
         if gtk::init().is_ok() {

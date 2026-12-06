@@ -217,7 +217,7 @@ export async function loadManifest(): Promise<NodeUiManifest> {
 
 /** The node omits empty optional collections; fill them once so every
  *  consumer can iterate without null checks. */
-function normalizeSnapshot(snapshot: NodeSnapshot): NodeSnapshot {
+export function normalizeSnapshot(snapshot: NodeSnapshot): NodeSnapshot {
   return {
     ...snapshot,
     networks: snapshot.networks ?? [],

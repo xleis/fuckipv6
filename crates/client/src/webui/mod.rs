@@ -356,7 +356,6 @@ pub(crate) async fn start_service_webui(
     };
     let owner_config = ConfigManager::new().context("无法读取节点所有者配置目录")?;
     let mut renewal = None;
-    let mut fallback_host = None;
     if config.is_remote() && public_claim.is_none() {
         match AutomaticTls::discover(local_addr, owner_config.config_dir()) {
             Ok(Some(automatic)) => match automatic.load_or_issue().await {
@@ -366,7 +365,6 @@ pub(crate) async fn start_service_webui(
                     renewal = Some((automatic, tls, expires));
                 }
                 Err(error) => {
-                    fallback_host = Some(automatic.claim.host().to_owned());
                     tracing::warn!(%error, "自动 TLS 不可用，改用公网 HTTP");
                 }
             },
@@ -434,14 +432,7 @@ pub(crate) async fn start_service_webui(
         };
     }
 
-    let display_http = public_http_url(
-        local_addr,
-        fallback_host.as_deref().or_else(|| {
-            renewal
-                .as_ref()
-                .map(|(automatic, _, _)| automatic.claim.host())
-        }),
-    );
+    let display_http = public_http_url(local_addr);
     let displayed_url = if let Some(claim) = &public_claim {
         claim.origin_string().to_owned()
     } else if fallback.is_some() {
@@ -517,11 +508,10 @@ pub(crate) async fn start_service_webui(
     Ok(handle)
 }
 
-fn public_http_url(addr: SocketAddr, host: Option<&str>) -> String {
-    if let Some(host) = host {
-        format!("http://{host}:{}", addr.port())
-    } else if addr.ip().is_unspecified() {
-        format!("http://<服务器IP或域名>:{}", addr.port())
+fn public_http_url(addr: SocketAddr) -> String {
+    // A hostname that has previously served HTTPS may still be subject to HSTS.
+    if addr.ip().is_unspecified() {
+        format!("http://<服务器IP>:{}", addr.port())
     } else {
         http_url(addr)
     }
@@ -3309,6 +3299,17 @@ mod tests {
             response_text(legacy_page).await,
             node_surface::NODE_APP_HTML
         );
+    }
+
+    #[test]
+    fn public_http_fallback_uses_an_ip_instead_of_the_tls_hostname() {
+        for (listener, url) in [
+            ("0.0.0.0:41868", "http://<服务器IP>:41868"),
+            ("192.0.2.10:8080", "http://192.0.2.10:8080"),
+            ("[2001:db8::1]:41868", "http://[2001:db8::1]:41868"),
+        ] {
+            assert_eq!(public_http_url(listener.parse().unwrap()), url);
+        }
     }
 
     #[tokio::test]

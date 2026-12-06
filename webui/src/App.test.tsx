@@ -1803,6 +1803,35 @@ describe("React WebUI shell", () => {
     });
   });
 
+  it("renders live snapshots that omit empty collections", async () => {
+    authenticate(populatedSnapshot);
+    renderApp();
+
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    const socket = SilentWebSocket.instances.at(-1);
+    if (!socket) throw new Error("WebSocket was not created");
+
+    act(() =>
+      socket.emit(
+        "message",
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            schema_version: 1,
+            type: "snapshot",
+            snapshot: {
+              ...populatedSnapshot,
+              networks: undefined,
+              peers: undefined,
+              logs: undefined,
+              recent_activity: [activityAt(78)],
+            },
+          }),
+        }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-78"]')).toBeInTheDocument());
+  });
+
   it("refreshes snapshot and capability manifest on authoritative events", async () => {
     authenticate(populatedSnapshot);
     renderApp();

@@ -856,7 +856,11 @@ impl OwnerSecurityService {
                     }
                 }
                 store.prune_expired_sessions(now);
-                store.insert_session(stored)?;
+                if hash.is_none() && previous.is_none() {
+                    store.insert_passwordless_session(stored)?;
+                } else {
+                    store.insert_session(stored)?;
+                }
                 Ok(())
             })
             .map_err(map_owner_update_error)?;
@@ -1718,6 +1722,7 @@ fn map_owner_update_error(error: anyhow::Error) -> OwnerSecurityError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::owner_security::store::MAX_OWNER_SESSIONS;
     use crate::owner_security::store::{fixture_passkey, fixture_passkey_with_id};
     use fuckipv6_common::Identity;
     use std::path::PathBuf;
@@ -1963,6 +1968,31 @@ mod tests {
                 .is_err()
         );
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn passwordless_http_login_replaces_the_oldest_session_at_capacity() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let config = ConfigManager::new_for_dir(directory.path().to_path_buf())?;
+        let service = OwnerSecurityService::open(&config, 41868, None, None)?;
+        let origin = Url::parse("http://192.0.2.10:41868")?;
+        let scope = OwnerSessionScope::PublicHttp(&origin);
+        let oldest = service.authenticate_with_password(scope, None, None)?;
+        let second = service.authenticate_with_password(scope, None, None)?;
+        for _ in 2..MAX_OWNER_SESSIONS {
+            service.authenticate_with_password(scope, None, None)?;
+        }
+
+        let fresh = service.authenticate_with_password(scope, None, None)?;
+        assert_eq!(service.load_complete()?.sessions.len(), MAX_OWNER_SESSIONS);
+        assert!(matches!(
+            service.authenticate_session(scope, &oldest.token),
+            Err(OwnerSecurityError::InvalidSession)
+        ));
+        service.authenticate_session(scope, &second.token)?;
+        service.authenticate_session(scope, &fresh.token)?;
+        assert!(!service.password_configured()?);
         Ok(())
     }
 

@@ -19,7 +19,7 @@ use webauthn_rs::prelude::Passkey;
 use zeroize::Zeroizing;
 
 const OWNER_SCHEMA_VERSION: u32 = 2;
-const MAX_OWNER_SESSIONS: usize = 64;
+pub(super) const MAX_OWNER_SESSIONS: usize = 64;
 const OWNER_DIR: &str = "owner";
 const OWNER_FILE: &str = "owner.json";
 const RECOVERY_VERIFIER_FILE: &str = "recovery.verifier";
@@ -347,6 +347,22 @@ impl OwnerStore {
         self.owner.sessions.push(session.reference.clone());
         self.sessions.push(session);
         Ok(())
+    }
+
+    pub(super) fn insert_passwordless_session(&mut self, session: StoredSession) -> Result<()> {
+        anyhow::ensure!(self.password_hash.is_none(), "所有者已设置密码");
+        // A browser without a cookie must still be able to open a passwordless node.
+        if self.sessions.len() == MAX_OWNER_SESSIONS {
+            let oldest = self
+                .sessions
+                .iter()
+                .min_by_key(|stored| stored.created_at_unix_ms)
+                .expect("full session store cannot be empty")
+                .reference
+                .clone();
+            self.remove_session(&oldest);
+        }
+        self.insert_session(session)
     }
 
     pub(crate) fn session(&self, reference: &SessionRef) -> Option<&StoredSession> {

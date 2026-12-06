@@ -4,7 +4,8 @@ All notable changes are documented here. The project follows semantic versioning
 
 ## Unreleased
 
-- WebUI 所有者 Passkey 暂停使用；新节点默认允许本机无密码登录，密码可在设置中设置、修改或清除。公网登录仍需密码，现有 Passkey 数据保留。
+- WebUI 未设置所有者密码时，浏览器可直接进入，无论通过回环还是对外监听地址访问。修复免密会话达到上限后新浏览器无法进入，以及空网络列表的实时状态更新导致页面白屏的问题。自动 HTTPS 不可用时，启动日志提示使用服务器 IP 直接访问同一端口的 HTTP。
+- WebUI 所有者 Passkey 暂停使用；现有 Passkey 数据保留。
 
 ### Android
 - **W16 原生嵌入式 Rust 节点桥接与真机验证（`crates/android-bridge` / Galaxy S24）**: 新增 `crates/android-bridge`（`libfuckipv6_android.so`，ARM64 release strip 后 31 MiB）与 `scripts/build-android-native.sh`，在进程内托管权威 `EmbeddedNodeRuntime`、全双工 Unix TUN 包泵（`poll(2)` + 自管道即时退出）、256-bit 随机 Bearer 令牌保护的回环 HTTP/File REST API 与 Android Exit readiness 失败关闭状态机；Android 侧完成前台 `FuckIpv6VpnService`（`addDisallowedApplication` 防回环、`stop_node` 保留控制面、`BootRecoveryReceiver`）、`PasskeyController`（Credential Manager + 5 分钟近期重认证 + 来源校验 + 撤销清缓存）、`SafShareManager`（持久化目录授权、撤销中断与配额）、`TrafficPolicySurface`（7 条权威命令与窄屏 `FlowRow` 编辑器，关闭 W11-08 第 7 条）、`DevicePolicyMonitor`（Doze/低电量/高热/漫游策略与真实系统设置引导）、`NetworkRecoveryCoordinator`（最多 3 次/10s 硬超时有界恢复）以及 1,000 节点 / 5,000 连接 Compose 虚拟化拓扑（关闭 W9-08 第 7 条）。在真实三星 Galaxy S24（`SM-S9210`，Android 16 / SDK 36，`arm64-v8a`）上通过全部 3 项真机 instrumentation 测试（`AndroidShellAndAccessibilityTest` 5 模块 48dp 触控与无障碍、`NativeEmbeddedNodeDeviceTest` 真机加载 `libfuckipv6_android.so` 回环 API 与 `stop_node` 保活控制面、`TopologyCapacity1kDeviceTest` 1k/5k 拓扑首帧 121 ms / 滚动 74 ms / 堆 24.4 MiB）；同时修复实机测出的 `CommandJson` `idempotency_key` 契约编码（规范化为 `^idem_[A-Za-z0-9_-]{43}$`）与 `NodeCommandClient` 接收 `202 Accepted` 异步操作响应两处真实缺陷。Android 能力矩阵已增至 39/77 挂载；真机实网 VPN Exit/Doze/长时间移动网稳定性留待下次连接真机补测。

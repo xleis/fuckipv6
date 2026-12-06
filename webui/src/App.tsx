@@ -51,6 +51,7 @@ import {
   newIdempotencyKey,
   nextRequestId,
   NodeReadTimeoutError,
+  normalizeSnapshot,
   sendCommand,
   waitForOperation,
 } from "./api/client";
@@ -290,7 +291,7 @@ function useNodeEvents(
           return;
         }
         if (message.type === "snapshot" || message.type === "resync") {
-          const snapshot = validateSnapshot(message.snapshot as NodeSnapshot);
+          const snapshot = normalizeSnapshot(validateSnapshot(message.snapshot));
           queryClient.setQueryData(SNAPSHOT_QUERY_KEY, snapshot);
           // Capabilities can change without changing the snapshot revision
           // (for example, when an administrator revokes one operation).

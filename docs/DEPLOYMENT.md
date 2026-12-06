@@ -41,7 +41,7 @@
 - 操作系统：Linux、macOS 或 Windows；
 - IPv4 或 IPv6 传输路径至少一条可达；
 - Linux 需要 root 或 `CAP_NET_ADMIN`；macOS 需要 sudo/root；Windows 需要管理员权限和 WinTun；
-- 构建源码需要 Rust 1.75+。
+- 构建源码需要 Rust 1.90+。
 
 ### 托管网络服务的节点
 

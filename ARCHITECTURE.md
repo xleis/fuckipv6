@@ -2,7 +2,7 @@
 
 fuckipv6 is a dual-stack overlay network built around one product identity: the node. A node creates a local TUN interface and exchanges raw IPv4/IPv6 packets over a dual-mode QUIC/UDP P2P data plane. Discovery, virtual address allocation, health cleanup, WebSocket signaling, QUIC relay discovery, and signaling-channel fallback are network-service capabilities that a node can provide for a network or consume from another node.
 
-Onion circuits, Kademlia DHT, and chunk transfer are integrated P2P infrastructure, but they are not yet complete user-facing products. The repository now publishes only the `fuckipv6` node executable; the former `fuckipv6-coordinator` user entry point has been removed and coordinator capabilities remain internal libraries. The desktop client is a separate Tauri shell that connects to the authenticated system service and renders the shared WebUI bundle. It does not ship a second native UI implementation or a separate node state machine.
+Onion circuits, Kademlia DHT, and chunk transfer are integrated P2P infrastructure, but they are not yet complete user-facing products. The repository publishes exactly one user executable, `fuckipv6`; coordinator capabilities remain internal libraries. That one executable selects exactly one of two client presentation forms from the runtime environment: Tauri desktop UI when a usable desktop session exists, or WebUI when it does not. Tauri is an implementation dependency, never a separate user-facing executable. CLI subcommands and flags are node-control interfaces, not a third client form.
 
 ## Unified Node Target Architecture (UN-01)
 
@@ -28,7 +28,8 @@ User-visible language uses **node**, **network**, **member**, **service role**, 
 ```text
                     one `fuckipv6` process (local node)
 ┌─────────────────────────────────────────────────────────────────────┐
-│ UI adapters: Tauri shell + WebUI HTTP/WS | headless WebUI | CLI/IPC   │
+│ Client form: Tauri desktop (desktop session) | WebUI (headless)    │
+│ Node controls: CLI commands and authenticated local IPC            │
 ├─────────────────────────────────────────────────────────────────────┤
 │ Shared UI contract: capabilities, commands, snapshots, events,     │
 │ validation errors, confirmations, and authorization requirements   │
@@ -69,13 +70,14 @@ The Tauri shell and WebUI are two presentation surfaces over the same WebUI bund
 
 ### Non-negotiable acceptance rules
 
-1. A release exposes one user entry point, `fuckipv6`.
-2. Starting a node does not require choosing client or server mode.
-3. Creating a network and joining a network are node commands, not separate programs.
-4. The Tauri shell connects to the authenticated desktop service; WebUI remains available for explicit browser and headless use.
-5. Tauri and browser surfaces share the WebUI implementation and node command/state contracts.
-6. Multi-network and multiple service roles are represented per network; a node is not globally promoted to a server role.
-7. Single-binary, parity, packaging, and cross-platform gates must pass before the migration is declared complete.
+1. A release and a source workspace expose one user executable, `fuckipv6`; the Tauri shell is not independently built, packaged, or launched as a product binary.
+2. The single `fuckipv6` process chooses exactly one client form from the runtime environment: Tauri desktop UI with a usable desktop session, otherwise WebUI.
+3. Running `cargo run` at the repository root starts the environment-selected client form; developers do not need a second manifest path or binary name.
+4. CLI commands and flags are management/automation interfaces to the node, not an additional client form or a UI-mode selection requirement.
+5. Starting a node does not require choosing client or server mode; creating and joining networks are node commands, not separate programs.
+6. Desktop UI and headless WebUI consume shared node commands, snapshots, validation, and error semantics.
+7. Multi-network and multiple service roles are represented per network; a node is not globally promoted to a server role.
+8. Single-binary, surface-selection, parity, packaging, and cross-platform gates must pass before the migration is declared complete.
 
 ## Components
 
@@ -215,7 +217,7 @@ Coordinator-side observability:
 - Packet-level ACL filtering and coordinator admission blacklist.
 - Multi-relay selection at connection time using concurrent RTT/handshake probing.
 - Internal network-service WebUI/API with optional JWT, plus node CLI and a local WebUI that defaults to loopback-only exposure.
-- The desktop entry is the Tauri shell, which uses the system service’s authenticated local bridge and renders the shared WebUI. The `--webui` option starts the browser-hosted UI directly.
+- `fuckipv6` is the only client executable. It chooses the Tauri desktop presentation when a desktop session is available and the WebUI presentation otherwise; `cargo run` at the repository root exercises this same selection. CLI subcommands remain control operations rather than a third client form.
 - Linux Exit Node forwarding through kernel IP forwarding, policy routing, and iptables/NAT rules.
 - Multi-network saved profiles and symmetric `host`/`join` networking with an embedded coordinator.
 - Smart routing (`MeshOnly`, `BypassMainland`, `GlobalProxy`) and full Chinese runtime logging.

@@ -36,6 +36,11 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.100.0
 
+      - name: Install Tauri Linux build dependencies
+        run: >-
+          sudo apt-get update &&
+          sudo apt-get install -y pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
@@ -177,13 +182,10 @@ jobs:
           npm ci --prefix webui
           FUCKIPV6_BUILD_COMMIT="${GITHUB_SHA}" npm run build --prefix webui
 
-      - name: Build node service
-        run: cargo build --release --workspace --target x86_64-pc-windows-gnu
-
-      - name: Build desktop shell
+      - name: Build the single Windows client executable
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-pc-windows-gnu
+        run: cargo build --release --workspace --target x86_64-pc-windows-gnu
 
       - name: Package
         shell: bash
@@ -193,7 +195,6 @@ jobs:
           package="fuckipv6-windows-x86_64-${version}"
           mkdir -p "dist/${package}"
           cp target/x86_64-pc-windows-gnu/release/fuckipv6.exe "dist/${package}/"
-          cp src-tauri/target/x86_64-pc-windows-gnu/release/fuckipv6-desktop.exe "dist/${package}/"
           cp install_windows.ps1 README_WINDOWS.md QUICKSTART_WINDOWS.md WINDOWS_TEST_CHECKLIST.md "dist/${package}/"
           cp examples/node.toml.example "dist/${package}/"
           (cd dist && zip -r "${package}.zip" "${package}")

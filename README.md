@@ -2,7 +2,7 @@
 
 基于 IPv4/IPv6 双栈虚拟地址的组网软件，当前可直接用于受控环境组网。洋葱路由、Kademlia DHT 与分块传输已作为 P2P 基础设施接入，但尚未形成完整的用户产品流程。
 
-产品层只有一种身份：**节点**。节点创建、加入或托管网络，以及提供中继和 Exit Node 能力；这些不是不同的程序类型。桌面客户端使用独立的 Tauri 外壳，通过操作系统服务和本机认证通道连接节点；`fuckipv6` 主程序继续提供节点运行时、CLI、系统服务和 WebUI。WebUI 可显式运行在桌面或无头主机上；`--headless` 仅用于无桌面会话。WebUI 的所有者认证及回环访问保护保持不变。桌面系统服务必须绑定实际桌面用户，不能用无头服务配置代替。
+产品层只有一种身份：**节点**，只提供一个用户可执行文件 `fuckipv6`。客户端运行形态严格只有两种：检测到桌面会话时显示 Tauri 桌面界面；没有桌面会话时启动 WebUI。根目录执行 `cargo run` 会按当前运行环境自动选择这两种界面，CLI 参数和子命令只是同一节点程序的控制接口，不是第三种客户端形态；不得要求用户另行启动 `fuckipv6-desktop`。桌面界面和 WebUI 共用节点服务、状态与业务逻辑。桌面系统服务必须绑定实际桌面用户，不能用无头服务配置代替。
 
 ## ✨ 核心能力
 
@@ -25,13 +25,15 @@
 
 ## 📖 快速开始
 
-### 1. 编译
+### 1. 构建并启动客户端
 
 ```bash
 git clone https://github.com/yourusername/fuckipv6
 cd fuckipv6
-cargo build --release
+cargo run
 ```
+
+根目录 `cargo run` 是统一启动入口：有桌面会话时打开 Tauri 桌面界面；无桌面会话时提供 WebUI。生产构建使用 `cargo build --release`，仍只生成 `fuckipv6` 一个用户可执行文件。CLI 子命令用于节点操作和自动化，不代表第三种客户端形态。
 
 ### 2. 在可达节点上创建网络
 
@@ -346,27 +348,29 @@ python3 scripts/release-gate.py run --platform linux --toolchain stable \
 
 ### Linux 桌面客户端
 
-使用有 systemd 的 Linux 时，分别构建节点程序和 Tauri 桌面外壳，再安装绑定桌面用户的系统服务。请在普通用户终端执行构建和启动命令，这样 `id -u` 取得的是日常打开桌面客户端的账号。
+使用有 systemd 的 Linux 时，构建唯一的 `fuckipv6` 程序，并安装绑定桌面用户的系统服务。请在普通用户终端执行构建和启动命令，这样 `id -u` 取得的是日常打开桌面客户端的账号。
 
 ```bash
-cargo build -p fuckipv6-client
-cargo build --manifest-path src-tauri/Cargo.toml
+cargo build
 sudo ./target/debug/fuckipv6 service install --desktop-uid "$(id -u)"
-./src-tauri/target/debug/fuckipv6-desktop
+cargo run
 ```
+
+`cargo run` 根据当前会话自动显示桌面 Tauri 界面；没有桌面会话时则启动 WebUI。两者是同一程序的两种界面形态，不单独构建或启动第二个桌面二进制。
 
 管理员权限用于安装和维护服务。绑定的 UID 通过本机 Unix 套接字控制节点。关闭桌面窗口会结束界面会话，已启动的节点仍由 systemd 管理。系统服务使用 `/etc/fuckipv6` 中的独立身份与配置。已有系统服务的机器应先备份原配置，再决定是否重新安装桌面模式。运行 `systemctl status fuckipv6.service` 可查看服务状态。
 
 ### macOS 桌面客户端
 
-分别构建节点程序和 Tauri 桌面外壳。在要使用桌面的普通用户会话中安装系统 LaunchDaemon，并将该用户 UID 绑定到本机控制套接字：
+构建唯一的 `fuckipv6` 程序。在要使用桌面的普通用户会话中安装系统 LaunchDaemon，并将该用户 UID 绑定到本机控制套接字：
 
 ```bash
-cargo build --release -p fuckipv6-client
-cargo build --manifest-path src-tauri/Cargo.toml --release
+cargo build --release
 sudo ./target/release/fuckipv6 service install --desktop-uid "$(id -u)"
-./src-tauri/target/release/fuckipv6-desktop
+cargo run --release
 ```
+
+`cargo run --release` 按运行环境自动打开桌面界面；无桌面会话时运行 WebUI。CLI 子命令仅是该程序的控制接口。
 
 安装/升级需要管理员确认；桌面和节点操作不需要 sudo。首次部署请使用本机可信构建，并在系统提示时授权必要的网络能力。macOS 当前只支持 MeshOnly；系统全局路由/DNS 尚未接入。
 

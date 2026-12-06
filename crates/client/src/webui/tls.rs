@@ -48,18 +48,26 @@ impl WebUiTlsConfig {
             .await
             .with_context(|| format!("无法读取 WebUI TLS 私钥: {}", self.key_path.display()))?;
 
-        let certs = parse_certificates(&cert_pem)?;
-        validate_leaf_certificate(&certs[0], public_host, SystemTime::now())?;
-        let key = parse_private_key(&key_pem)?;
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .context("WebUI TLS 无法启用安全的默认协议版本")?
-            .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .context("WebUI TLS 证书和私钥不匹配或无法用于服务端 TLS")?;
-        Ok(RustlsConfig::from_config(Arc::new(config)))
+        Ok(config_from_pem(&cert_pem, &key_pem, public_host)?.0)
     }
+}
+
+pub(super) fn config_from_pem(
+    cert_pem: &[u8],
+    key_pem: &[u8],
+    public_host: &str,
+) -> Result<(RustlsConfig, SystemTime)> {
+    let certs = parse_certificates(cert_pem)?;
+    let expires = validate_leaf_certificate(&certs[0], public_host, SystemTime::now())?;
+    let key = parse_private_key(key_pem)?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .context("WebUI TLS 无法启用安全的默认协议版本")?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .context("WebUI TLS 证书和私钥不匹配或无法用于服务端 TLS")?;
+    Ok((RustlsConfig::from_config(Arc::new(config)), expires))
 }
 
 fn parse_certificates(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>> {
@@ -82,7 +90,7 @@ fn validate_leaf_certificate(
     cert: &CertificateDer<'_>,
     public_host: &str,
     now: SystemTime,
-) -> Result<()> {
+) -> Result<SystemTime> {
     let (remaining, certificate) =
         x509_parser::parse_x509_certificate(cert.as_ref()).context("WebUI TLS 证书无法解析")?;
     if !remaining.is_empty() {
@@ -120,7 +128,10 @@ fn validate_leaf_certificate(
     }) {
         anyhow::bail!("WebUI TLS 证书不包含公网 origin 主机 {public_host}");
     }
-    Ok(())
+    let expires = certificate.validity().not_after.timestamp().try_into()?;
+    UNIX_EPOCH
+        .checked_add(std::time::Duration::from_secs(expires))
+        .context("WebUI TLS 证书到期时间无效")
 }
 
 fn dns_name_matches(pattern: &str, host: &str) -> bool {

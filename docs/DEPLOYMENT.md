@@ -48,7 +48,7 @@
 - 建议具有稳定的公网 IPv4/IPv6 地址或可转发端口；
 - 开放 TCP `6666`（WebSocket 信令）；
 - 开放 UDP `6667`（QUIC 中继）；
-- WebUI 默认只监听回环地址 `127.0.0.1:8080`；公网管理必须使用内置 HTTPS 或受信 TLS 反向代理；
+- 无桌面 WebUI 默认对外开放 TCP `41868`，Tauri 后端仅监听回环；
 - 如果网络服务位于 NAT 后，应配置 TCP/UDP 端口映射。
 
 IPv6 普及后，普通成员之间可以优先使用公网 IPv6 直连；但信令、NAT 穿透和中继仍可能需要可达端点。不要把“每个设备都有公网 IPv6”当作所有网络环境都已成立的假设。
@@ -113,7 +113,7 @@ launchd 标签为 `cc.xlei.fuckipv6`，由 `service install --scope system` 生�
 在管理员终端运行：
 
 ```powershell
-fuckipv6.exe service install --scope system --webui-port 8080
+fuckipv6.exe service install --scope system --webui-port 41868
 fuckipv6.exe service status
 ```
 
@@ -134,7 +134,7 @@ sudo fuckipv6 host \
   --relay-port 6667 \
   --external-host 2001:db8::10 \
   --headless \
-  --webui-port 8080
+  --webui-port 41868
 ```
 
 参数说明：
@@ -148,7 +148,7 @@ sudo fuckipv6 host \
 | 客户端界面 | 根据运行环境自动选择：桌面会话使用 Tauri，无桌面会话使用 WebUI |
 | CLI 子命令/参数 | 同一节点程序的控制接口，不构成第三种客户端形态 |
 | `--headless` | 供无桌面部署和自动化使用；不是独立程序或可选 UI 产品 |
-| `--webui-port 8080` | 本地 WebUI 监听端口 |
+| `--webui-port 41868` | WebUI 监听端口 |
 
 当前 `host` 默认让本节点自动加入所创建网络。CLI 尚不能通过 `--auto-connect=false` 关闭这一行为；需要纯网络服务角色时，应等待运行时监督器完成该配置语义，不要把当前限制描述成最终设计。
 
@@ -161,7 +161,7 @@ sudo fuckipv6 host \
 ```bash
 sudo fuckipv6 \
   --headless \
-  --webui-port 8080 \
+  --webui-port 41868 \
   --host \
   --host-name home \
   --host-port 6666 \
@@ -183,14 +183,14 @@ sudo fuckipv6 join "fk://..." \
   --name home \
   --start \
   --headless \
-  --webui-port 8080
+  --webui-port 41868
 ```
 
 或分开保存与启动：
 
 ```bash
 fuckipv6 join "fk://..." --name home
-sudo fuckipv6 connect home --headless --webui-port 8080
+sudo fuckipv6 connect home --headless --webui-port 41868
 ```
 
 连接多个网络：
@@ -214,33 +214,22 @@ fuckipv6 leave home
 
 ## 运行 WebUI
 
-Tauri 桌面客户端和无头 WebUI 都默认通过本机回环访问。首次启动直接进入主界面，不需要初始化码或恢复码。密码默认不设置，可在「设置 → 所有者与安全」中启用；公网登录必须先设置密码。WebUI 地址：
+无桌面节点默认监听 `0.0.0.0:41868`。放行 TCP `41868` 后，公网浏览器可以直接连接。IPv6 可设置 `FUCKIPV6_WEBUI_BIND=::`，仅本机管理可设置 `FUCKIPV6_WEBUI_BIND=127.0.0.1`。Tauri 后端仅监听回环。
 
-```text
-http://127.0.0.1:8080
-```
+程序优先使用自动签发的证书。默认尝试使用系统主机名（须为完整公网域名），也可设置 `FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com:41868`。自动签发使用 Let's Encrypt ACME HTTP-01，域名需解析到节点，公网 TCP `80` 需能到达进程，且进程必须能绑定该端口。条件不足或启动时签发失败（最多等待 30 秒）时，在同一个 WebUI 端口提供 HTTP，下次启动会再尝试签发。有效证书会缓存并自动续期；续期失败时继续使用尚未到期的证书，过期后回退到 HTTP。按日志选择 `https://服务器域名:41868` 或 `http://服务器IP或域名:41868`。浏览器已有的 HSTS 策略可能强制使用 HTTPS，这种情况下可以用公网 IP 访问 HTTP。
 
-本机管理仍优先使用回环访问或 SSH 隧道：
+如果还没有所有者密码，首次对外启动时会生成随机密码并记录凭据文件的路径。以节点运行账户在服务器本机读取该文件，登录后可在「设置 → 所有者与安全」更换密码。HTTP 会明文传输密码与会话。任何传输方式都要求所有者登录，高位端口仍可被扫描。
 
-```bash
-ssh -L 8080:127.0.0.1:8080 user@node
-```
+用 `--webui-port` 覆盖默认值。已安装服务在升级后沿用 `service.json` 中的 `webui_port`。如需迁移，将该字段改为 `41868`，更新防火墙规则后重启服务。旧桌面服务若继续使用 `8080`，启动新版桌面客户端前可设置 `FUCKIPV6_WEBUI_URL=http://127.0.0.1:8080/`。
 
-生产环境如需公网访问，只能在以下两种互斥方案中选择一种：
-
-1. WebUI 使用内置 TLS 直接提供 HTTPS；
-2. WebUI 仅监听回环，由受信 TLS 反向代理终止 HTTPS。
-
-禁止把明文 HTTP WebUI 直接暴露到公网。
-
-### 直接 HTTPS
+### 手工配置直接 HTTPS
 
 直接 HTTPS 时必须同时设置证书、私钥和公网 origin。需要远程管理时还应配置认证变量：
 
 ```bash
 export FUCKIPV6_WEBUI_BIND=0.0.0.0       # IPv6 可用 ::
 export FUCKIPV6_WEBUI_ALLOW_REMOTE=1
-export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com
+export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com:41868
 export FUCKIPV6_WEBUI_TLS_CERT=/etc/fuckipv6/tls/fullchain.pem
 export FUCKIPV6_WEBUI_TLS_KEY=/etc/fuckipv6/tls/privkey.pem
 export FUCKIPV6_WEBUI_USERNAME=admin
@@ -254,13 +243,12 @@ export FUCKIPV6_WEBUI_JWT_SECRET='使用足够长的随机签名密钥'
 - 证书/私钥应只允许 `root` 或专用服务用户读取，例如 `root:root`、目录 `0700`、文件 `0600`；运行用户必须保留可读权限；
 - 直接 TLS 与 `FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS` 互斥；直接 TLS 会拒绝 `Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto` 和 `X-Real-IP`；
 - 证书续期失败或新证书不匹配时，下次启动会失败关闭，不会回退到 HTTP；
-- 启用直接 TLS 之前，先使用同一个配置目录在本机启动 WebUI 并设置所有者密码。未设置所有者密码时，公网不会签发所有者会话。
 
-非回环监听必须显式设置 `FUCKIPV6_WEBUI_ALLOW_REMOTE=1`。上面的环境变量为旧 API 配置认证，不代替 WebUI 的所有者密码。
+上面的认证环境变量适用于旧 API。WebUI 登录使用节点所有者密码。
 
 ### 受信反向代理
 
-反向代理方案要求 WebUI 仍只监听回环，由代理连接 `127.0.0.1:8080`：
+反向代理方案要求 WebUI 仍只监听回环，由代理连接 `127.0.0.1:41868`：
 
 ```bash
 export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://relay.example.com
@@ -277,7 +265,7 @@ export FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 ### 会话与安全响应头
 
 - 所有者认证请求的最终 HTTP 状态写入配置目录下的安全审计，不记录密码、请求体或请求头；
-- 已验证的 HTTPS 边界返回 `Strict-Transport-Security: max-age=31536000; includeSubDomains`；本机 HTTP 或未通过来源校验的请求不会误发 HSTS；
+- 手工配置的直接 HTTPS 和受信代理返回 HSTS。自动 TLS 不设置 HSTS，以免浏览器在 HTTP 回退时继续强制使用 HTTPS；
 - 主界面的 CSP 只允许同源脚本和样式表，并允许组件使用运行时 `style` 属性；同时返回 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 与同源隔离响应头。
 
 本地 IPC 默认监听 `127.0.0.1:6668`，可用 `FUCKIPV6_IPC_ADDR=[::1]:6668` 选择 IPv6 回环。由于 IPC 尚无认证握手，`FUCKIPV6_IPC_ALLOW_REMOTE=1` 只表示显式确认危险意图，非回环地址仍会拒绝启动；远程操作请使用 SSH 隧道。
@@ -289,7 +277,7 @@ export FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 推荐通过统一管理命令操作服务：
 
 ```bash
-sudo fuckipv6 service install --scope system --webui-port 8080
+sudo fuckipv6 service install --scope system --webui-port 41868
 sudo fuckipv6 service status
 sudo fuckipv6 service restart
 sudo fuckipv6 service stop
@@ -314,7 +302,7 @@ sudo journalctl -u fuckipv6 -f
 无桌面用户会话中的长期服务使用：
 
 ```bash
-fuckipv6 service install --scope user --webui-port 8080
+fuckipv6 service install --scope user --webui-port 41868
 fuckipv6 service status --scope user
 ```
 
@@ -374,8 +362,8 @@ sudo find /var/backups/fuckipv6 -type f -mtime +30 -delete
 
 ### 网络暴露面
 
-- WebUI/API 默认只监听回环；远程监听必须显式开启危险开关并配置管理员密码，否则拒绝启动；
-- WebUI/API 支持内置 TLS；默认回环模式是 HTTP，公网暴露必须使用内置 HTTPS 或受信 TLS 终止反向代理，禁止明文直接暴露；
+- 无桌面 WebUI 默认对外监听，远程管理需要所有者密码；
+- WebUI 优先使用自动 TLS，失败时提供 HTTP，也支持手工证书和受信 TLS 反向代理；
 - IPC 默认只监听回环且没有认证协议，远程 IPC 始终 fail-closed；
 - 网络服务需开放的端口应只对预期成员地址开放；
 - TLS client/server、握手 Initiator/Responder 是协议角色，不是节点权限等级；
@@ -426,7 +414,7 @@ WebUI 提供在线成员、连接拓扑、流量、系统日志和网络操作�
 ```bash
 systemctl status fuckipv6
 ps -o pid,%cpu,%mem,rss,cmd -C fuckipv6
-ss -tlnp | grep -E ':(6666|8080)'
+ss -tlnp | grep -E ':(6666|41868)'
 ss -ulnp | grep 6667
 ip -6 addr show fuckipv6
 ip -6 route show
@@ -480,8 +468,8 @@ sudo ss -ulnp | grep 6667
 ### WebUI 无法访问
 
 ```bash
-ss -tlnp | grep 8080
-curl -v http://127.0.0.1:8080/api/status
+ss -tlnp | grep 41868
+curl -v http://127.0.0.1:41868/
 ```
 
 检查服务状态和生成的 service.json：
@@ -521,7 +509,7 @@ sudo systemctl daemon-reload
 5. 检查服务状态、WebUI 和节点数据面。
 
 ```bash
-sudo ./target/release/fuckipv6 service upgrade --webui-port 8080
+sudo ./target/release/fuckipv6 service upgrade --webui-port 41868
 sudo fuckipv6 service status
 ```
 
@@ -580,7 +568,7 @@ sudo ./scripts/test-lifecycle-cleanup-netns.sh
 - [ ] 仅安装了 `fuckipv6` 一个用户程序；
 - [ ] systemd/launchd 中只有 `fuckipv6.service` 或 `cc.xlei.fuckipv6`；
 - [ ] 网络通过 `fk://` 票据或统一节点配置加入；
-- [ ] WebUI/IPC 默认仅监听回环；远程 WebUI 使用显式危险开关、认证和 TLS 边界；
+- [ ] 桌面后端与 IPC 仅监听回环，已验证公网 WebUI 的所有者登录和实际传输方式；
 - [ ] 身份与配置已纳入加密备份；
 - [ ] 日志、Peer 路径、路由和 Exit Node 策略已检查；
 - [ ] 桌面客户端使用 Tauri 外壳，并绑定到当前桌面用户的系统服务；

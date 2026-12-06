@@ -56,6 +56,29 @@ impl OwnerBootstrapChannel {
     }
 }
 
+/// The HTTP fallback uses password sessions bound to the verified request
+/// origin. WebAuthn and the existing HTTPS/local scopes keep their fixed origins.
+#[derive(Clone, Copy)]
+pub(crate) enum OwnerSessionScope<'a> {
+    Channel(OwnerBootstrapChannel),
+    PublicHttp(&'a Url),
+}
+
+impl OwnerSessionScope<'_> {
+    fn channel(self) -> OwnerBootstrapChannel {
+        match self {
+            Self::Channel(channel) => channel,
+            Self::PublicHttp(_) => OwnerBootstrapChannel::Public,
+        }
+    }
+}
+
+impl From<OwnerBootstrapChannel> for OwnerSessionScope<'_> {
+    fn from(channel: OwnerBootstrapChannel) -> Self {
+        Self::Channel(channel)
+    }
+}
+
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -291,7 +314,9 @@ impl OwnerSecurityService {
     ) -> Result<Self> {
         let service = Self::new(config, port, public_origin, audit)?;
         if matches!(service.persistence.load()?, OwnerLoad::Uninitialized) {
-            let display_name = config.node_display_name()?.unwrap_or_else(|| "本机所有者".into());
+            let display_name = config
+                .node_display_name()?
+                .unwrap_or_else(|| "本机所有者".into());
             let store = OwnerStore::without_password(service.node_id.clone(), display_name)?;
             service.persistence.commit_owner(&store, None)?;
         }
@@ -300,6 +325,25 @@ impl OwnerSecurityService {
             tracing::warn!(%error, "无法清理旧的初始化码验证器");
         }
         Ok(service)
+    }
+
+    pub(crate) fn ensure_public_password(&self) -> Result<Option<std::path::PathBuf>> {
+        if self.load_complete()?.password_hash.is_some() {
+            return Ok(self.persistence.existing_initial_password_path());
+        }
+        self.persistence.update(|store| {
+            if store.password_hash.is_none() {
+                let password = generate_secret()?;
+                let hash = hash_owner_password(password.as_str())?;
+                // Deliver the credential before making the hash authoritative.
+                // A restart can safely replace the file if this update fails.
+                self.persistence.write_initial_password(password.as_str())?;
+                store.password_hash = Some(hash);
+                store.sessions.clear();
+                store.owner.sessions.clear();
+            }
+            Ok(self.persistence.existing_initial_password_path())
+        })
     }
 
     fn new(
@@ -366,15 +410,15 @@ impl OwnerSecurityService {
         self.audit.health()
     }
 
-    pub(crate) fn export_audit(
-        &self,
-        channel: OwnerBootstrapChannel,
+    pub(crate) fn export_audit<'a>(
+        &'a self,
+        scope: impl Into<OwnerSessionScope<'a>>,
         session_token: &str,
         confirmed: bool,
         filter: &AuditExportFilter,
     ) -> ServiceResult<AuditExportBundle> {
         let now_unix_ms = unix_time_ms()?;
-        let session = self.authenticate_session_at(channel, session_token, now_unix_ms)?;
+        let session = self.authenticate_session_at(scope.into(), session_token, now_unix_ms)?;
         if !session.recently_authenticated(now_unix_ms) {
             return Err(OwnerSecurityError::RecentAuthenticationRequired);
         }
@@ -402,8 +446,27 @@ impl OwnerSecurityService {
         self.status_for(OwnerBootstrapChannel::Local)
     }
 
-    pub(crate) fn origin_for(&self, channel: OwnerBootstrapChannel) -> ServiceResult<&str> {
-        Ok(self.webauthn_for(channel)?.origin())
+    pub(crate) fn origin_for<'a>(
+        &'a self,
+        scope: impl Into<OwnerSessionScope<'a>>,
+    ) -> ServiceResult<&'a str> {
+        self.session_binding(scope.into()).map(|(_, origin)| origin)
+    }
+
+    fn session_binding<'a>(
+        &'a self,
+        scope: OwnerSessionScope<'a>,
+    ) -> ServiceResult<(&'a str, &'a str)> {
+        match scope {
+            OwnerSessionScope::Channel(channel) => {
+                let webauthn = self.webauthn_for(channel)?;
+                Ok((webauthn.rp_id(), webauthn.origin()))
+            }
+            OwnerSessionScope::PublicHttp(origin) => Ok((
+                origin.host_str().ok_or(OwnerSecurityError::CorruptState)?,
+                origin.as_str(),
+            )),
+        }
     }
 
     #[cfg(test)]
@@ -629,7 +692,8 @@ impl OwnerSecurityService {
         // password. Unauthenticated public visitors cannot obtain a session.
         let mut candidate = candidate.clone();
         let issued = if candidate.passkeys.is_empty() && channel == OwnerBootstrapChannel::Public {
-            let (token, stored) = self.new_password_session(channel, unix_time_ms()?, None)?;
+            let (token, stored) =
+                self.new_password_session(channel.into(), unix_time_ms()?, None)?;
             let session = authenticated_session(stored.clone());
             candidate.insert_session(stored)?;
             Some(IssuedOwnerSession { token, session })
@@ -699,7 +763,7 @@ impl OwnerSecurityService {
             .transpose()?;
         let now = unix_time_ms()?;
         let (token, stored) = self.new_password_session(
-            OwnerBootstrapChannel::Local,
+            OwnerBootstrapChannel::Local.into(),
             now,
             previous.as_ref().map(|session| session.expires_at_unix_ms),
         )?;
@@ -723,11 +787,11 @@ impl OwnerSecurityService {
 
     fn new_password_session(
         &self,
-        channel: OwnerBootstrapChannel,
+        scope: OwnerSessionScope<'_>,
         now: u64,
         expires_at: Option<u64>,
     ) -> ServiceResult<(Zeroizing<String>, StoredSession)> {
-        let webauthn = self.webauthn_for(channel)?;
+        let (rp_id, origin) = self.session_binding(scope)?;
         let expires_at_unix_ms = expires_at.unwrap_or(
             now.checked_add(duration_millis(OWNER_SESSION_TTL)?)
                 .context("所有者会话过期时间溢出")?,
@@ -738,9 +802,9 @@ impl OwnerSecurityService {
             StoredSession {
                 reference,
                 credential_id: None,
-                channel: session_channel(channel),
-                rp_id: webauthn.rp_id().to_string(),
-                origin: webauthn.origin().to_string(),
+                channel: session_channel(scope.channel()),
+                rp_id: rp_id.to_string(),
+                origin: origin.to_string(),
                 created_at_unix_ms: now,
                 expires_at_unix_ms,
                 last_authenticated_at_unix_ms: now,
@@ -748,14 +812,16 @@ impl OwnerSecurityService {
         ))
     }
 
-    pub(crate) fn authenticate_with_password(
-        &self,
-        channel: OwnerBootstrapChannel,
+    pub(crate) fn authenticate_with_password<'a>(
+        &'a self,
+        scope: impl Into<OwnerSessionScope<'a>>,
         password: Option<&str>,
         previous_token: Option<&str>,
     ) -> ServiceResult<IssuedOwnerSession> {
+        let scope = scope.into();
+        let channel = scope.channel();
         let previous = previous_token
-            .map(|token| self.authenticate_session(channel, token))
+            .map(|token| self.authenticate_session(scope, token))
             .transpose()?;
         let hash = self.load_complete()?.password_hash;
         if hash.is_none() && channel == OwnerBootstrapChannel::Public {
@@ -764,7 +830,7 @@ impl OwnerSecurityService {
         self.verify_password(channel, hash.as_deref(), password)?;
         let now = unix_time_ms()?;
         let (token, stored) = self.new_password_session(
-            channel,
+            scope,
             now,
             previous.as_ref().map(|session| session.expires_at_unix_ms),
         )?;
@@ -789,34 +855,22 @@ impl OwnerSecurityService {
         Ok(IssuedOwnerSession { token, session })
     }
 
-    pub(crate) fn set_password(
-        &self,
-        channel: OwnerBootstrapChannel,
+    pub(crate) fn set_password<'a>(
+        &'a self,
+        scope: impl Into<OwnerSessionScope<'a>>,
         session_token: &str,
         current_password: Option<&str>,
         new_password: Option<&str>,
     ) -> ServiceResult<Option<IssuedOwnerSession>> {
-        let previous = self.authenticate_session(channel, session_token)?;
+        let scope = scope.into();
+        let channel = scope.channel();
+        let previous = self.authenticate_session(scope, session_token)?;
         let hash = self.load_complete()?.password_hash;
         self.verify_password(channel, hash.as_deref(), current_password)?;
-        let new_hash = new_password
-            .map(|password| {
-                if !(8..=128).contains(&password.len()) || password.trim().is_empty() {
-                    return Err(OwnerSecurityError::InvalidPassword);
-                }
-                Argon2::default()
-                    .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
-                    .map(|hash| hash.to_string())
-                    .map_err(|_| {
-                        OwnerSecurityError::Internal(anyhow::anyhow!(
-                            "owner password hashing failed"
-                        ))
-                    })
-            })
-            .transpose()?;
+        let new_hash = new_password.map(hash_owner_password).transpose()?;
         let now = unix_time_ms()?;
         let replacement = if channel == OwnerBootstrapChannel::Local || new_hash.is_some() {
-            Some(self.new_password_session(channel, now, Some(previous.expires_at_unix_ms))?)
+            Some(self.new_password_session(scope, now, Some(previous.expires_at_unix_ms))?)
         } else {
             None
         };
@@ -839,6 +893,9 @@ impl OwnerSecurityService {
                 Ok(())
             })
             .map_err(map_owner_update_error)?;
+        if let Err(error) = self.persistence.remove_initial_password() {
+            tracing::warn!(%error, "无法删除已经失效的首次登录密码文件");
+        }
         Ok(replacement.map(|(token, stored)| IssuedOwnerSession {
             token,
             session: authenticated_session(stored),
@@ -1035,17 +1092,17 @@ impl OwnerSecurityService {
         }
     }
 
-    pub(crate) fn authenticate_session(
-        &self,
-        channel: OwnerBootstrapChannel,
+    pub(crate) fn authenticate_session<'a>(
+        &'a self,
+        scope: impl Into<OwnerSessionScope<'a>>,
         token: &str,
     ) -> ServiceResult<AuthenticatedOwnerSession> {
-        self.authenticate_session_at(channel, token, unix_time_ms()?)
+        self.authenticate_session_at(scope.into(), token, unix_time_ms()?)
     }
 
-    fn authenticate_session_at(
-        &self,
-        channel: OwnerBootstrapChannel,
+    fn authenticate_session_at<'a>(
+        &'a self,
+        scope: impl Into<OwnerSessionScope<'a>>,
         token: &str,
         now_unix_ms: u64,
     ) -> ServiceResult<AuthenticatedOwnerSession> {
@@ -1056,7 +1113,9 @@ impl OwnerSecurityService {
             .session(&reference)
             .cloned()
             .ok_or(OwnerSecurityError::InvalidSession)?;
-        if session.channel != session_channel(channel) || now_unix_ms >= session.expires_at_unix_ms
+        let scope = scope.into();
+        if session.channel != session_channel(scope.channel())
+            || now_unix_ms >= session.expires_at_unix_ms
         {
             if now_unix_ms >= session.expires_at_unix_ms {
                 let expired = reference.clone();
@@ -1069,8 +1128,8 @@ impl OwnerSecurityService {
             }
             return Err(OwnerSecurityError::InvalidSession);
         }
-        let webauthn = self.webauthn_for(channel)?;
-        if session.rp_id != webauthn.rp_id() || session.origin != webauthn.origin() {
+        let (rp_id, origin) = self.session_binding(scope)?;
+        if session.rp_id != rp_id || session.origin != origin {
             return Err(OwnerSecurityError::InvalidSession);
         }
         if session
@@ -1094,9 +1153,9 @@ impl OwnerSecurityService {
         Ok(store.owner.passkeys.clone())
     }
 
-    pub(crate) fn logout(
-        &self,
-        channel: OwnerBootstrapChannel,
+    pub(crate) fn logout<'a>(
+        &'a self,
+        scope: impl Into<OwnerSessionScope<'a>>,
         session_token: &str,
     ) -> ServiceResult<bool> {
         let reference = session_reference_from_token(session_token)
@@ -1105,7 +1164,12 @@ impl OwnerSecurityService {
         let Some(session) = store.session(&reference) else {
             return Ok(false);
         };
-        if session.channel != session_channel(channel) {
+        let scope = scope.into();
+        let (rp_id, origin) = self.session_binding(scope)?;
+        if session.channel != session_channel(scope.channel())
+            || session.rp_id != rp_id
+            || session.origin != origin
+        {
             return Ok(false);
         }
         self.persistence
@@ -1507,6 +1571,16 @@ fn expire_ceremony(state: &mut State, now: Instant) {
     if now.saturating_duration_since(*started_at) >= CEREMONY_TTL {
         *state = State::NoOwner;
     }
+}
+
+fn hash_owner_password(password: &str) -> ServiceResult<String> {
+    if !(8..=128).contains(&password.len()) || password.trim().is_empty() {
+        return Err(OwnerSecurityError::InvalidPassword);
+    }
+    Argon2::default()
+        .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
+        .map(|hash| hash.to_string())
+        .map_err(|_| OwnerSecurityError::Internal(anyhow::anyhow!("owner password hashing failed")))
 }
 
 pub(super) fn generate_secret() -> Result<Zeroizing<String>> {

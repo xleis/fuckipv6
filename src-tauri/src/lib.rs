@@ -7,7 +7,7 @@ mod desktop_backend;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:8080/";
+const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:41868/";
 
 fn run_inner() -> Result<(), &'static str> {
     let url = std::env::var("FUCKIPV6_WEBUI_URL").unwrap_or_else(|_| DEFAULT_WEBUI_URL.to_string());

@@ -86,10 +86,7 @@ pub(crate) struct OwnerStore {
 }
 
 impl OwnerStore {
-    pub(crate) fn without_password(
-        node_id: NodeId,
-        display_name: String,
-    ) -> Result<Self> {
+    pub(crate) fn without_password(node_id: NodeId, display_name: String) -> Result<Self> {
         let store = Self {
             schema_version: OWNER_SCHEMA_VERSION,
             owner: NodeOwner {
@@ -631,6 +628,29 @@ impl OwnerPersistence {
         }
     }
 
+    fn initial_password_path(&self) -> PathBuf {
+        self.config_dir
+            .join(OWNER_DIR)
+            .join("webui-initial-password")
+    }
+
+    pub(super) fn existing_initial_password_path(&self) -> Option<PathBuf> {
+        let path = self.initial_password_path();
+        path.is_file().then_some(path)
+    }
+
+    pub(super) fn write_initial_password(&self, password: &str) -> Result<()> {
+        write_private_secret(&self.initial_password_path(), password.as_bytes())
+    }
+
+    pub(super) fn remove_initial_password(&self) -> Result<()> {
+        match std::fs::remove_file(self.initial_password_path()) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).context("无法删除首次登录密码文件"),
+        }
+    }
+
     /// Verify that an initialized owner belongs to the identity about to be
     /// replaced. Rotation is allowed before owner initialization, but never
     /// over an owner record for an unrelated node.
@@ -891,6 +911,18 @@ fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&temporary);
     }
     write_result
+}
+
+pub(crate) fn write_private_secret(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("受保护文件缺少父目录")?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(windows)]
+    crate::service::windows_service_storage::restrict_secret_file(file.path())?;
+    secure_file(file.path())?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    sync_directory(parent)
 }
 
 fn secure_directory(path: &Path) -> Result<()> {

@@ -37,7 +37,7 @@ if [ -z "${BINARY}" ]; then
     exit 1
 fi
 
-WEBUI_PORT="${FUCKIPV6_WEBUI_PORT:-8080}"
+WEBUI_PORT="${FUCKIPV6_WEBUI_PORT:-41868}"
 "${BINARY}" service install --scope system --webui-port "${WEBUI_PORT}"
 ln -sfn /usr/local/fuckipv6/fuckipv6 /usr/local/bin/fuckipv6
 

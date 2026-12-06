@@ -44,10 +44,10 @@ sudo ./target/release/fuckipv6 host \
   --port 6666 \
   --relay-port 6667 \
   --headless \
-  --webui-port 8080
+  --webui-port 41868
 ```
 
-节点启动后会输出 `fk://` 邀请票据。信令默认监听 TCP `6666`，QUIC 中继默认监听 UDP `6667`，WebUI 默认仅监听 TCP `127.0.0.1:8080`；可用 `FUCKIPV6_WEBUI_BIND=::1` 显式选择 IPv6 回环。托管网络是节点角色，不是另一个服务端程序。
+节点启动后会输出 `fk://` 邀请票据。信令默认监听 TCP `6666`，QUIC 中继默认监听 UDP `6667`，无桌面 WebUI 默认对外监听 TCP `41868`，桌面 Tauri 后端只监听回环。托管网络是节点角色，不是另一个服务端程序。
 
 如需让托管节点持续参选，在该网络的 `coordinator.toml` 顶层加入 `auto_renew_local_candidate_declaration = true`，重启节点后生效。此项默认关闭。先由节点发布一份当前候选组的「愿意参选」声明，之后 `fuckipv6` 进程会在原有效期约过三分之一时续签，首次发布建议选择 15 分钟。节点身份轮换、候选组更新或改为「不愿参选」后，需要重新发布「愿意参选」声明才能恢复续期。节点进程本身负责计时和签发，部署只需启动 `fuckipv6`。
 
@@ -59,7 +59,7 @@ sudo ./target/release/fuckipv6 join "fk://..." \
   --name home \
   --start \
   --headless \
-  --webui-port 8080
+  --webui-port 41868
 ```
 
 也可以先用 `fuckipv6 join "fk://..." --name home` 保存配置，再运行 `sudo fuckipv6 connect home --headless`。所有加入者使用同一个 `fuckipv6` 程序。
@@ -235,7 +235,7 @@ sudo ./target/release/fuckipv6 lxt-rescue client \
 - `fuckipv6 route` / `fuckipv6 logs` 查看路由和服务日志
 - `fuckipv6 logs --service memory` 查看运行中节点聚合的最近 warn/error；网络服务 API 支持 `/api/logs?service=memory`
 - `fuckipv6 join/list/default/connect/leave` 管理并切换多个已保存网络配置
-- `http://127.0.0.1:8080` 通过 Web UI/API/WebSocket 查看在线节点、连接拓扑、实时流量和系统日志
+- `http://127.0.0.1:41868` 通过 Web UI/API/WebSocket 查看在线节点、连接拓扑、实时流量和系统日志
 
 ### ✅ Phase 2 - 传输与穿透（可直接使用）
 
@@ -376,19 +376,11 @@ cargo run --release
 
 安装/升级需要管理员确认；桌面和节点操作不需要 sudo。首次部署请使用本机可信构建，并在系统提示时授权必要的网络能力。macOS 当前只支持 MeshOnly；系统全局路由/DNS 尚未接入。
 
-### 本地控制面安全
+### WebUI 访问与所有者登录
 
-WebUI/API 与 IPC 默认监听回环地址。首次启动按终端提示输入初始化码、保存恢复码，完成后默认无密码。本机可以无密码进入；在「设置 → 所有者与安全」可以设置、修改或清除密码。公网日常登录需要密码，忘记密码可在节点本机运行 `fuckipv6 recover-owner`。公网 WebUI 必须显式开启并配置 TLS：
+在无桌面服务器上运行 `cargo run`，放行 TCP `41868`，在浏览器中打开启动日志给出的地址。自动 TLS 可用时访问 `https://服务器域名:41868`，否则访问 `http://服务器IP或域名:41868`。首次对外启动时，如果所有者还没有密码，程序会生成随机密码并在启动日志中提示本机凭据文件的位置。用该密码登录后即可配置节点，也可以在「设置 → 所有者与安全」更换密码。
 
-```bash
-export FUCKIPV6_WEBUI_BIND=0.0.0.0
-export FUCKIPV6_WEBUI_ALLOW_REMOTE=1
-export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com
-export FUCKIPV6_WEBUI_TLS_CERT=/etc/fuckipv6/tls/fullchain.pem
-export FUCKIPV6_WEBUI_TLS_KEY=/etc/fuckipv6/tls/privkey.pem
-```
-
-禁止把明文 WebUI 直接暴露到公网。IPC 尚无认证协议，`FUCKIPV6_IPC_ALLOW_REMOTE=1` 也不会放行非回环监听，请使用 SSH 隧道。
+HTTP 会明文传输管理请求和会话。自动签发条件、自定义端口和已有服务的迁移方法见 [部署指南](docs/DEPLOYMENT.md#运行-webui)。Tauri 后端和 IPC 仅监听回环。
 
 ## FAQ
 

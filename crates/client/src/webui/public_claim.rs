@@ -1,10 +1,7 @@
-//! Public owner-claim exposure policy.
+//! Public WebUI origin and transport policy.
 //!
-//! This module accepts public bootstrap traffic only when it arrives through a
-//! configured TLS-terminating reverse proxy. The security decision binds the
-//! TCP peer to an explicit CIDR allowlist and requires an internally consistent
-//! external host, HTTPS scheme, origin, and client address. Ambiguous forwarding
-//! headers fail closed instead of being interpreted.
+//! Direct listeners reject proxy headers. The reverse proxy path requires an
+//! allowlisted TCP peer and a consistent forwarded client address and origin.
 
 use super::tls::ENV_WEBUI_TLS_CERT;
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -28,6 +25,7 @@ pub(super) struct PublicClaimConfig {
     origin_string: String,
     authority: String,
     exposure: PublicClaimExposure,
+    hsts: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,10 +51,9 @@ impl PublicClaimRejection {
 
 impl PublicClaimConfig {
     pub(super) fn from_process_env(direct_tls: bool) -> anyhow::Result<Option<Self>> {
-        let origin = optional_env(ENV_WEBUI_PUBLIC_ORIGIN)?;
         let trusted_proxies = optional_env(ENV_WEBUI_TRUSTED_PROXY_CIDRS)?;
         if direct_tls {
-            let Some(origin) = origin else {
+            let Some(origin) = optional_env(ENV_WEBUI_PUBLIC_ORIGIN)? else {
                 anyhow::bail!("{ENV_WEBUI_TLS_CERT} 已启用，但 {ENV_WEBUI_PUBLIC_ORIGIN} 未设置");
             };
             if trusted_proxies.is_some() {
@@ -66,16 +63,15 @@ impl PublicClaimConfig {
             }
             return Self::new_direct_tls(&origin).map(Some);
         }
-        match (origin, trusted_proxies) {
-            (None, None) => Ok(None),
-            (None, Some(_)) => anyhow::bail!(
+        let Some(proxies) = trusted_proxies else {
+            return Ok(None);
+        };
+        let Some(origin) = optional_env(ENV_WEBUI_PUBLIC_ORIGIN)? else {
+            anyhow::bail!(
                 "{ENV_WEBUI_TRUSTED_PROXY_CIDRS} 已设置，但 {ENV_WEBUI_PUBLIC_ORIGIN} 未设置"
-            ),
-            (Some(_), None) => anyhow::bail!(
-                "{ENV_WEBUI_PUBLIC_ORIGIN} 已设置，但 {ENV_WEBUI_TRUSTED_PROXY_CIDRS} 未设置"
-            ),
-            (Some(origin), Some(proxies)) => Self::new(&origin, &proxies).map(Some),
-        }
+            );
+        };
+        Self::new(&origin, &proxies).map(Some)
     }
 
     pub(super) fn new(origin: &str, trusted_proxies: &str) -> anyhow::Result<Self> {
@@ -102,6 +98,7 @@ impl PublicClaimConfig {
             origin_string,
             authority,
             exposure: PublicClaimExposure::ReverseProxy(trusted_proxies),
+            hsts: true,
         })
     }
 
@@ -112,7 +109,19 @@ impl PublicClaimConfig {
             origin_string,
             authority,
             exposure: PublicClaimExposure::DirectTls,
+            hsts: true,
         })
+    }
+
+    pub(super) fn new_automatic_tls(host: &str, port: u16) -> anyhow::Result<Self> {
+        let mut config = Self::new_direct_tls(&format!("https://{host}:{port}"))?;
+        // HSTS would prevent browsers from using HTTP after an automatic fallback.
+        config.hsts = false;
+        Ok(config)
+    }
+
+    pub(super) fn use_hsts(&self) -> bool {
+        self.hsts
     }
 
     pub(super) fn origin_string(&self) -> &str {
@@ -171,16 +180,7 @@ impl PublicClaimConfig {
                 }
             }
             PublicClaimExposure::DirectTls => {
-                if [
-                    "forwarded",
-                    "x-forwarded-for",
-                    "x-forwarded-host",
-                    "x-forwarded-proto",
-                    "x-real-ip",
-                ]
-                .iter()
-                .any(|name| headers.contains_key(*name))
-                {
+                if has_forwarding_headers(headers) {
                     return Err(PublicClaimRejection::BadRequest(
                         "直接 HTTPS 模式拒绝代理转发头",
                     ));
@@ -240,7 +240,7 @@ impl PublicClaimConfig {
     }
 }
 
-fn optional_env(name: &str) -> anyhow::Result<Option<String>> {
+pub(super) fn optional_env(name: &str) -> anyhow::Result<Option<String>> {
     match std::env::var(name) {
         Ok(value) if value.trim().is_empty() => anyhow::bail!("{name} 不能为空"),
         Ok(value) => Ok(Some(value)),
@@ -249,7 +249,7 @@ fn optional_env(name: &str) -> anyhow::Result<Option<String>> {
     }
 }
 
-fn parse_origin(origin: &str) -> anyhow::Result<(Url, String, String)> {
+pub(super) fn parse_origin(origin: &str) -> anyhow::Result<(Url, String, String)> {
     let origin =
         Url::parse(origin).map_err(|error| anyhow::anyhow!("公网 origin 无效: {error}"))?;
     if origin.scheme() != "https" {
@@ -267,12 +267,67 @@ fn parse_origin(origin: &str) -> anyhow::Result<(Url, String, String)> {
     let host = origin
         .host_str()
         .ok_or_else(|| anyhow::anyhow!("公网 origin 缺少主机名"))?;
-    if host.eq_ignore_ascii_case("localhost") || IpAddr::from_str(host).is_ok() {
+    if host.eq_ignore_ascii_case("localhost") || origin.domain().is_none() {
         anyhow::bail!("公网 origin 必须使用可验证的 DNS 主机名");
     }
     let origin_string = origin.origin().ascii_serialization();
     let authority = authority_for(&origin, host)?;
     Ok((origin, origin_string, authority))
+}
+
+pub(super) fn direct_http_origin(
+    port: u16,
+    headers: &HeaderMap,
+    require_origin: bool,
+) -> Result<Url, PublicClaimRejection> {
+    if has_forwarding_headers(headers) {
+        return Err(PublicClaimRejection::BadRequest(
+            "直接 HTTP 模式拒绝代理转发头",
+        ));
+    }
+    let invalid_host = PublicClaimRejection::BadRequest("WebUI Host 无效或端口不匹配");
+    let host = single_header(headers, header::HOST.as_str())?;
+    let authority = host
+        .parse::<axum::http::uri::Authority>()
+        .map_err(|_| invalid_host)?;
+    let origin = Url::parse(&format!("http://{host}")).map_err(|_| invalid_host)?;
+    if authority.port_u16().unwrap_or(80) != port
+        || origin.port_or_known_default() != Some(port)
+        || !origin
+            .host_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(authority.host()))
+        || !origin.username().is_empty()
+        || origin.password().is_some()
+        || origin.path() != "/"
+        || origin.host_str().is_some_and(|name| name.len() > 253)
+    {
+        return Err(invalid_host);
+    }
+    if require_origin || headers.contains_key(header::ORIGIN) {
+        let request_origin = single_header(headers, header::ORIGIN.as_str())?;
+        if request_origin != origin.origin().ascii_serialization() {
+            return Err(PublicClaimRejection::Forbidden("WebUI 拒绝跨站请求"));
+        }
+    }
+    if headers.contains_key("sec-fetch-site")
+        && require_origin
+        && !single_header(headers, "sec-fetch-site")?.eq_ignore_ascii_case("same-origin")
+    {
+        return Err(PublicClaimRejection::Forbidden("WebUI 拒绝跨站请求"));
+    }
+    Ok(origin)
+}
+
+pub(super) fn has_forwarding_headers(headers: &HeaderMap) -> bool {
+    [
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-real-ip",
+    ]
+    .iter()
+    .any(|name| headers.contains_key(*name))
 }
 
 fn authority_for(origin: &Url, host: &str) -> anyhow::Result<String> {

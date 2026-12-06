@@ -57,8 +57,8 @@ pub struct Cli {
     )]
     pub webview_shell: bool,
 
-    /// 统一控制中心 WebUI 监听端口 (默认 8080)
-    #[arg(long, default_value = "8080")]
+    /// 统一控制中心 WebUI 监听端口 (默认 41868)
+    #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
     pub webui_port: u16,
 }
 
@@ -106,8 +106,8 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
 
-        /// WebUI 监听端口 (默认 8080)
-        #[arg(long, default_value = "8080")]
+        /// WebUI 监听端口 (默认 41868)
+        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
         webui_port: u16,
     },
 
@@ -144,8 +144,8 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
 
-        /// WebUI 监听端口 (默认 8080)
-        #[arg(long, default_value = "8080")]
+        /// WebUI 监听端口 (默认 41868)
+        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
         webui_port: u16,
     },
 
@@ -183,8 +183,8 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
 
-        /// WebUI 监听端口 (默认 8080)
-        #[arg(long, default_value = "8080")]
+        /// WebUI 监听端口 (默认 41868)
+        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
         webui_port: u16,
     },
 
@@ -218,8 +218,8 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
 
-        /// WebUI 监听端口 (默认 8080)
-        #[arg(long, default_value = "8080")]
+        /// WebUI 监听端口 (默认 41868)
+        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
         webui_port: u16,
     },
 
@@ -281,8 +281,8 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["headless"])]
         webui: bool,
 
-        /// WebUI 监听端口 (默认 8080)
-        #[arg(long, default_value = "8080")]
+        /// WebUI 监听端口 (默认 41868)
+        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
         webui_port: u16,
     },
 
@@ -931,7 +931,6 @@ async fn run_default_app(
     is_exit_node: Option<bool>,
 ) -> Result<()> {
     logging::init_default()?;
-    let ui_mode = plan.ui_mode;
     let shutdown = crate::runtime_process::ShutdownSignal::register()?;
 
     let surface_lease = crate::ui::acquire_surface(crate::ui::UiSurfaceKind::WebUi)?;
@@ -973,29 +972,6 @@ async fn run_default_app(
             .await
         {
             tracing::warn!("启动协调网络服务失败: {e:#}");
-        }
-    }
-
-    match ui_mode.effective {
-        UiMode::WebUi => crate::ui::run_webui_window(plan.webui_port).await?,
-        UiMode::WebViewShell => crate::ui::run_webview_shell_bootstrap(plan.webui_port).await?,
-        UiMode::Headless => {
-            println!("========================================================================");
-            println!("🚀 fuckipv6 统一控制中心已就绪 (无头模式)");
-            println!("------------------------------------------------------------------------");
-            println!("控制中心访问地址 (客户端 + 协调中枢 + 智能分流):");
-            println!("  👉 本地访问: http://127.0.0.1:{}", plan.webui_port);
-            println!(
-                "  👉 局域网/公网访问: http://<你的服务器IP>:{}",
-                plan.webui_port
-            );
-            println!();
-            println!("在浏览器中打开上述地址，即可在一个界面完成：");
-            println!("  - 加入对等网络 / 连接节点 (支持 fk:// 邀请票据)");
-            println!("  - 原生智能分流规则 (绕过大陆/全局代理) 与出境网关配置");
-            println!("  - 开启/管理网络协调中枢、QUIC中继与在线客户端管控");
-            println!("  - 查看实时网络拓扑、延时指标与控制台日志");
-            println!("========================================================================");
         }
     }
 
@@ -1534,13 +1510,17 @@ mod tests {
             display: crate::ui::DisplayEnvironment::LinuxWayland,
         };
 
-        let options = UiLaunchPlan::resolve(UiModeRequest::Auto, 8080, capabilities)
-            .expect("automatic desktop mode")
-            .runtime_options(None, None, None);
+        let options = UiLaunchPlan::resolve(
+            UiModeRequest::Auto,
+            crate::webui::DEFAULT_WEBUI_PORT,
+            capabilities,
+        )
+        .expect("automatic desktop mode")
+        .runtime_options(None, None, None);
 
         assert!(!options.headless);
         assert!(options.gui);
-        assert_eq!(options.webui_port, 8080);
+        assert_eq!(options.webui_port, crate::webui::DEFAULT_WEBUI_PORT);
         assert_eq!(
             options.ui_mode.expect("resolved mode").effective,
             UiMode::WebUi
@@ -1555,7 +1535,11 @@ mod tests {
             crate::ui::DisplayEnvironment::Headless,
         ] {
             let capabilities = UiCapabilities { display };
-            let top_level = UiLaunchPlan::resolve(UiModeRequest::Auto, 8080, capabilities);
+            let top_level = UiLaunchPlan::resolve(
+                UiModeRequest::Auto,
+                crate::webui::DEFAULT_WEBUI_PORT,
+                capabilities,
+            );
 
             for args in [
                 vec!["fuckipv6", "host"],
@@ -1585,18 +1569,21 @@ mod tests {
             crate::ui::DisplayEnvironment::Headless,
             crate::ui::DisplayEnvironment::LinuxX11,
         ] {
-            let options =
-                UiLaunchPlan::resolve(UiModeRequest::WebUi, 8080, UiCapabilities { display })
-                    .expect("WebUI should resolve")
-                    .runtime_options(None, None, None);
+            let options = UiLaunchPlan::resolve(
+                UiModeRequest::WebUi,
+                crate::webui::DEFAULT_WEBUI_PORT,
+                UiCapabilities { display },
+            )
+            .expect("WebUI should resolve")
+            .runtime_options(None, None, None);
             assert!(!options.headless);
             assert!(options.gui);
-            assert_eq!(options.webui_port, 8080);
+            assert_eq!(options.webui_port, crate::webui::DEFAULT_WEBUI_PORT);
         }
 
         let error = UiLaunchPlan::resolve(
             UiModeRequest::Headless,
-            8080,
+            crate::webui::DEFAULT_WEBUI_PORT,
             UiCapabilities {
                 display: crate::ui::DisplayEnvironment::LinuxX11,
             },

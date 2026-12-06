@@ -1,3 +1,4 @@
+mod automatic_tls;
 pub mod controller;
 mod file_api;
 mod node_surface;
@@ -15,10 +16,11 @@ use crate::node::{
 };
 use crate::owner_security::service::{
     AuthenticatedOwnerSession, IssuedOwnerSession, OwnerBootstrapChannel, OwnerSecurityError,
-    OwnerSecurityService,
+    OwnerSecurityService, OwnerSessionScope,
 };
 use crate::ui::{resolve_ui_mode, SurfaceLease, UiCapabilities, UiMode, UiModeRequest};
 use anyhow::{Context, Result};
+use automatic_tls::AutomaticTls;
 #[cfg(test)]
 use axum::extract::Path as AxumPath;
 use axum::{
@@ -142,9 +144,6 @@ fn create_app_web_router_with_mutation_limiter(
     language_config: Option<ConfigManager>,
 ) -> Router {
     let auth = Arc::new(auth);
-    let direct_tls = public_claim
-        .as_ref()
-        .is_some_and(|claim| claim.direct_tls());
     let protected = Router::new()
         .route("/api/status", get(handle_status))
         .route("/api/peers", get(handle_peers))
@@ -210,7 +209,6 @@ fn create_app_web_router_with_mutation_limiter(
     let protected = protected.route_layer(middleware::from_fn_with_state(
         ApiAuthState {
             auth: auth.clone(),
-            direct_tls,
             owner: owner_security.clone(),
             public_claim: public_claim.clone(),
             mutation_limiter,
@@ -237,15 +235,13 @@ fn create_app_web_router_with_mutation_limiter(
             "/assets/topology-layout-worker.js",
             get(handle_topology_worker_js),
         )
-        .route("/api/auth/login", post(handle_login))
         .merge(protected);
     if let Some(owner_routes) = owner_routes {
         app = app.merge(owner_routes);
+    } else {
+        app = app.route("/api/auth/login", post(handle_login));
     }
-    let security_headers = SecurityHeadersState {
-        direct_tls,
-        public_claim,
-    };
+    let security_headers = SecurityHeadersState { public_claim };
     app.layer(Extension(auth))
         .layer(middleware::from_fn_with_state(
             security_headers,
@@ -308,20 +304,25 @@ pub(crate) async fn start_service_webui(
     request: UiModeRequest,
     desktop_operator: Option<DesktopOperator<'_>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    // Keep this gate at the actual listener boundary, not only in CLI option
-    // parsing, so every future caller is subject to the same desktop policy.
-    // The desktop shell requests a loopback endpoint explicitly. Headless mode
-    // remains forbidden when a desktop session is detected.
-    ensure_webui_start_allowed(request, UiCapabilities::detect())?;
-    let (tls_config, config, public_claim) = if desktop_operator.is_some() {
+    let capabilities = UiCapabilities::detect();
+    ensure_webui_start_allowed(request, capabilities)?;
+    let desktop = desktop_operator.is_some()
+        || capabilities.display.has_desktop()
+        || request == UiModeRequest::WebViewShell;
+    let (tls_config, config, mut public_claim) = if desktop {
         (None, WebUiConfig::loopback(port), None)
     } else {
         let tls = WebUiTlsConfig::from_process_env()?;
-        let direct_tls = tls.is_some();
+        let claim = PublicClaimConfig::from_process_env(tls.is_some())?;
+        let bind = if claim.as_ref().is_some_and(|claim| !claim.direct_tls()) {
+            DEFAULT_WEBUI_BIND
+        } else {
+            IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
+        };
         (
             tls,
-            WebUiConfig::from_process_env_with_direct_tls(port, direct_tls)?,
-            PublicClaimConfig::from_process_env(direct_tls)?.map(Arc::new),
+            WebUiConfig::from_process_env_with_exposure(port, bind, true)?,
+            claim.map(Arc::new),
         )
     };
     if public_claim
@@ -334,7 +335,7 @@ pub(crate) async fn start_service_webui(
         );
     }
     config.validate_runtime_exposure()?;
-    let rustls_config = match (&tls_config, &public_claim) {
+    let mut rustls_config = match (&tls_config, &public_claim) {
         (Some(tls), Some(claim)) => Some(
             tls.rustls_config(claim.host())
                 .await
@@ -344,24 +345,35 @@ pub(crate) async fn start_service_webui(
         (None, _) => None,
     };
     let addr = config.socket_addr();
-    let (local_addr, http_listener, https_server) = if desktop_operator.is_some() {
-        (addr, None, None)
+    let (local_addr, listener) = if desktop_operator.is_some() {
+        (addr, None)
     } else {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("WebUI 无法监听 {addr}"))?;
         let local_addr = listener.local_addr().context("读取 WebUI 监听地址失败")?;
-        match rustls_config {
-            Some(rustls_config) => {
-                let listener = listener.into_std().context("转换为 HTTPS 监听器失败")?;
-                let server = axum_server::from_tcp_rustls(listener, rustls_config)
-                    .context("创建 WebUI HTTPS 服务失败")?;
-                (local_addr, None, Some(server))
-            }
-            None => (local_addr, Some(listener), None),
-        }
+        (local_addr, Some(listener))
     };
     let owner_config = ConfigManager::new().context("无法读取节点所有者配置目录")?;
+    let mut renewal = None;
+    let mut fallback_host = None;
+    if config.is_remote() && public_claim.is_none() {
+        match AutomaticTls::discover(local_addr, owner_config.config_dir()) {
+            Ok(Some(automatic)) => match automatic.load_or_issue().await {
+                Ok((tls, expires)) => {
+                    public_claim = Some(Arc::new(automatic.claim.clone()));
+                    rustls_config = Some(tls.clone());
+                    renewal = Some((automatic, tls, expires));
+                }
+                Err(error) => {
+                    fallback_host = Some(automatic.claim.host().to_owned());
+                    tracing::warn!(%error, "自动 TLS 不可用，改用公网 HTTP");
+                }
+            },
+            Ok(None) => tracing::info!("没有可供自动签发的公网域名，使用 HTTP"),
+            Err(error) => tracing::warn!(%error, "自动 TLS 配置不可用，改用公网 HTTP"),
+        }
+    }
     let owner_security = OwnerSecurityService::open(
         &owner_config,
         local_addr.port(),
@@ -369,11 +381,36 @@ pub(crate) async fn start_service_webui(
         node_adapter.durable_audit(),
     )
     .context("无法读取节点所有者配置")?;
+    if config.is_remote() || public_claim.is_some() {
+        if let Some(path) = owner_security.ensure_public_password()? {
+            tracing::info!("首次 WebUI 登录密码文件: {}", path.display());
+        }
+    }
+    let owner = Arc::new(owner_security);
+    let fallback = if renewal.is_some() || (config.is_remote() && public_claim.is_none()) {
+        Some(
+            create_app_web_router_with_mutation_limiter(
+                controller.clone(),
+                config.auth().clone(),
+                Some(node_adapter.clone()),
+                Some(owner.clone()),
+                None,
+                Arc::new(MutationRateLimiter::default()),
+                Some(owner_config.clone()),
+            )
+            .layer(middleware::from_fn_with_state(
+                local_addr.port(),
+                verify_public_http_origin,
+            )),
+        )
+    } else {
+        None
+    };
     let app = create_app_web_router_with_mutation_limiter(
         controller.clone(),
         config.auth().clone(),
         Some(node_adapter),
-        Some(Arc::new(owner_security)),
+        Some(owner),
         public_claim.clone(),
         Arc::new(MutationRateLimiter::default()),
         Some(owner_config),
@@ -402,47 +439,81 @@ pub(crate) async fn start_service_webui(
         };
     }
 
-    let displayed_url = public_claim
-        .as_ref()
-        .map(|claim| claim.origin_string().to_string())
-        .unwrap_or_else(|| http_url(local_addr));
+    let display_http = public_http_url(
+        local_addr,
+        fallback_host.as_deref().or_else(|| {
+            renewal
+                .as_ref()
+                .map(|(automatic, _, _)| automatic.claim.host())
+        }),
+    );
+    let displayed_url = if let Some(claim) = &public_claim {
+        claim.origin_string().to_owned()
+    } else if fallback.is_some() {
+        display_http.clone()
+    } else {
+        http_url(local_addr)
+    };
     tracing::info!(
         listen = %local_addr,
-        remote = config.is_remote(),
-        authentication = if config.auth().is_required() { "required" } else { "disabled" },
-        public_claim = public_claim
-            .as_ref()
-            .map(|claim| if claim.direct_tls() { "direct-https" } else { "verified-reverse-proxy" }),
         "fuckipv6 统一控制台已启动: {displayed_url}"
     );
-
-    // 定期刷新在线 Peers 状态
-    let ctrl = controller.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            ctrl.refresh_peers().await;
-        }
-    });
+    if public_claim.is_none() && fallback.is_some() {
+        tracing::warn!("公网 WebUI 使用明文 HTTP，密码和会话不会加密");
+    }
+    let listener = listener.context("缺少 WebUI 监听器")?;
+    let listeners = if let Some(tls) = rustls_config {
+        let listener = listener.into_std()?;
+        let http = if renewal.is_some() {
+            Some(listener.try_clone()?)
+        } else {
+            None
+        };
+        let handle = axum_server::Handle::new();
+        let https = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone());
+        (None, Some((https, handle, http)))
+    } else {
+        (Some(listener), None)
+    };
 
     let handle = tokio::spawn(async move {
         // The caller must acquire this lease before constructing a WebUI. Keep
         // it in the listener task so the runtime directory cannot admit another
         // WebUI until this server has actually stopped.
         let _surface_lease = surface_lease;
-        let result = match (http_listener, https_server) {
-            (Some(listener), None) => axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
+        let result = async {
+            if let Some((server, stop, http)) = listeners.1 {
+                let https = server.serve(app.into_make_service_with_connect_info::<SocketAddr>());
+                if let (Some((automatic, live, expires)), Some(http), Some(fallback)) =
+                    (renewal, http, fallback)
+                {
+                    tokio::pin!(https);
+                    tokio::select! {
+                        result = &mut https => return result,
+                        () = automatic.renew(live, expires) => {}
+                    }
+                    stop.shutdown();
+                    https.await?;
+                    tracing::warn!(
+                        "自动 TLS 证书已经过期，公网 WebUI 改用明文 HTTP: {display_http}"
+                    );
+                    return axum::serve(
+                        tokio::net::TcpListener::from_std(http)?,
+                        fallback.into_make_service_with_connect_info::<SocketAddr>(),
+                    )
+                    .await;
+                }
+                return https.await;
+            }
+            axum::serve(
+                listeners.0.expect("HTTP listener"),
+                fallback
+                    .unwrap_or(app)
+                    .into_make_service_with_connect_info::<SocketAddr>(),
             )
             .await
-            .map_err(|error| error.to_string()),
-            (None, Some(server)) => server
-                .serve(app.into_make_service_with_connect_info::<SocketAddr>())
-                .await
-                .map_err(|error| error.to_string()),
-            _ => Err("WebUI 监听器配置无效".to_string()),
-        };
+        }
+        .await;
         if let Err(err) = result {
             tracing::error!("WebUI 服务发生错误: {err}");
         }
@@ -451,10 +522,19 @@ pub(crate) async fn start_service_webui(
     Ok(handle)
 }
 
+fn public_http_url(addr: SocketAddr, host: Option<&str>) -> String {
+    if let Some(host) = host {
+        format!("http://{host}:{}", addr.port())
+    } else if addr.ip().is_unspecified() {
+        format!("http://<服务器IP或域名>:{}", addr.port())
+    } else {
+        http_url(addr)
+    }
+}
+
 #[derive(Clone)]
 struct ApiAuthState {
     auth: Arc<WebUiAuth>,
-    direct_tls: bool,
     owner: Option<Arc<OwnerSecurityService>>,
     public_claim: Option<Arc<PublicClaimConfig>>,
     mutation_limiter: Arc<MutationRateLimiter>,
@@ -493,29 +573,28 @@ async fn require_api_auth(
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(remote)| remote.ip());
-    let has_forwarding = request_has_forwarding_headers(&request);
-    let is_public =
-        has_forwarding || (state.direct_tls && connect_ip.is_none_or(|ip| !ip.is_loopback()));
+    let is_public = (state.owner.is_some() || state.public_claim.is_some())
+        && is_public_request(state.public_claim.as_deref(), connect_ip, &request);
     let is_mutation = request_is_mutation(&request);
 
     if is_public {
-        let Some(public_claim) = &state.public_claim else {
-            return unauthorized_response("公网管理 API 需要已验证的 HTTPS 边界和所有者认证");
-        };
         let Some(peer) = connect_ip else {
             return unauthorized_response("公网管理 API 缺少可信来源");
         };
-        let client_ip = match public_claim.authorize(peer, request.method(), request.headers()) {
-            Ok(client_ip) => client_ip,
-            Err(_) => return unauthorized_response("公网管理 API 来源校验失败"),
-        };
+        let client_ip =
+            match authorize_public_request(state.public_claim.as_deref(), peer, &request) {
+                Ok(client_ip) => client_ip,
+                Err(_) => return unauthorized_response("公网管理 API 来源校验失败"),
+            };
         let Some(owner) = &state.owner else {
             return unauthorized_response("公网管理 API 需要节点所有者会话");
         };
-        let Some(token) = owner_session_cookie(request.headers()) else {
+        let http_origin = request.extensions().get::<PublicHttpOrigin>();
+        let scope = owner_session_scope(OwnerBootstrapChannel::Public, http_origin);
+        let Some(token) = owner_session_cookie_for(request.headers(), http_origin.is_some()) else {
             return unauthorized_response("公网管理 API 需要节点所有者会话");
         };
-        let session = match owner.authenticate_session(OwnerBootstrapChannel::Public, token) {
+        let session = match owner.authenticate_session(scope, token) {
             Ok(session) => session,
             Err(_) => return unauthorized_response("节点所有者会话无效或已过期"),
         };
@@ -619,12 +698,7 @@ fn local_mutation_has_same_origin(state: &ApiAuthState, request: &axum::extract:
         return false;
     }
 
-    let expected_origin = if state.direct_tls {
-        let Some(public_claim) = &state.public_claim else {
-            return false;
-        };
-        public_claim.origin().origin().ascii_serialization()
-    } else if let Some(owner) = &state.owner {
+    let expected_origin = if let Some(owner) = &state.owner {
         return local_password_request_allowed(owner, request);
     } else {
         let Some(host) = single_header_value(headers, header::HOST.as_str()) else {
@@ -654,6 +728,11 @@ fn single_header_value<'a>(headers: &'a HeaderMap, name: &'static str) -> Option
 const OWNER_SESSION_COOKIE: &str = "fuckipv6_owner_session";
 
 fn owner_session_cookie(headers: &HeaderMap) -> Option<&str> {
+    owner_session_cookie_for(headers, false)
+}
+
+fn owner_session_cookie_for(headers: &HeaderMap, public_http: bool) -> Option<&str> {
+    let cookie_name = owner_cookie_name(public_http);
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -661,17 +740,31 @@ fn owner_session_cookie(headers: &HeaderMap) -> Option<&str> {
         .flat_map(|value| value.split(';'))
         .find_map(|part| {
             let (name, value) = part.trim().split_once('=')?;
-            (name == OWNER_SESSION_COOKIE && !value.is_empty()).then_some(value)
+            (name == cookie_name && !value.is_empty()).then_some(value)
         })
 }
 
-fn owner_session_cookie_header(token: &str, channel: OwnerBootstrapChannel) -> HeaderValue {
-    let attributes = match channel {
-        OwnerBootstrapChannel::Local => "",
-        OwnerBootstrapChannel::Public => "; Max-Age=43200; Secure",
+fn owner_cookie_name(public_http: bool) -> &'static str {
+    if public_http {
+        "fuckipv6_owner_http"
+    } else {
+        OWNER_SESSION_COOKIE
+    }
+}
+
+fn owner_session_cookie_header(
+    token: &str,
+    channel: OwnerBootstrapChannel,
+    public_http: bool,
+) -> HeaderValue {
+    let attributes = match (channel, public_http) {
+        (OwnerBootstrapChannel::Local, _) => "",
+        (OwnerBootstrapChannel::Public, true) => "; Max-Age=43200",
+        (OwnerBootstrapChannel::Public, false) => "; Max-Age=43200; Secure",
     };
+    let name = owner_cookie_name(public_http);
     HeaderValue::from_str(&format!(
-        "{OWNER_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/{attributes}"
+        "{name}={token}; HttpOnly; SameSite=Strict; Path=/{attributes}"
     ))
     .expect("owner session token is cookie-safe")
 }
@@ -764,7 +857,6 @@ fn mutation_rate_limited_response(retry_after: Duration) -> Response {
 
 #[derive(Clone)]
 struct SecurityHeadersState {
-    direct_tls: bool,
     public_claim: Option<Arc<PublicClaimConfig>>,
 }
 
@@ -810,12 +902,12 @@ fn request_uses_https_transport(
     state: &SecurityHeadersState,
     request: &axum::extract::Request,
 ) -> bool {
-    if state.direct_tls {
-        return true;
-    }
     let Some(public_claim) = &state.public_claim else {
         return false;
     };
+    if public_claim.direct_tls() {
+        return public_claim.use_hsts();
+    }
     let Some(ConnectInfo(remote)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
         return false;
     };
@@ -1067,18 +1159,11 @@ async fn authorize_owner_access(
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(remote_addr)| remote_addr.ip());
-    let has_forwarding = request_has_forwarding_headers(&request);
-    let direct_public_host = access.public_claim.as_ref().is_some_and(|claim| {
-        claim.direct_tls()
-            && single_header_value(request.headers(), header::HOST.as_str())
-                .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
-                .is_some_and(|host| host.host().eq_ignore_ascii_case(claim.host()))
-    });
     let channel_hint = connect_ip.map(|ip| {
-        if ip.is_loopback() && !has_forwarding && !direct_public_host {
-            OwnerBootstrapChannel::Local
-        } else {
+        if is_public_request(access.public_claim.as_deref(), Some(ip), &request) {
             OwnerBootstrapChannel::Public
+        } else {
+            OwnerBootstrapChannel::Local
         }
     });
 
@@ -1118,52 +1203,44 @@ async fn authorize_owner_access(
         }
         (OwnerBootstrapChannel::Local, remote_ip)
     } else {
-        let Some(public_claim) = &access.public_claim else {
-            return finish_owner_response(
-                &access,
-                Some(remote_ip),
-                Some(OwnerBootstrapChannel::Public),
-                &method,
-                &path,
-                owner_api_error(StatusCode::FORBIDDEN, "本机登录仅允许回环访问"),
-            );
-        };
-        let client_ip = match public_claim.authorize(remote_ip, request.method(), request.headers())
-        {
-            Ok(client_ip) => client_ip,
-            Err(rejection) => {
-                return finish_owner_response(
-                    &access,
-                    Some(remote_ip),
-                    Some(OwnerBootstrapChannel::Public),
-                    &method,
-                    &path,
-                    owner_api_error(rejection.status(), rejection.message()),
-                );
-            }
-        };
+        let client_ip =
+            match authorize_public_request(access.public_claim.as_deref(), remote_ip, &request) {
+                Ok(client_ip) => client_ip,
+                Err(rejection) => {
+                    return finish_owner_response(
+                        &access,
+                        Some(remote_ip),
+                        Some(OwnerBootstrapChannel::Public),
+                        &method,
+                        &path,
+                        owner_api_error(rejection.status(), rejection.message()),
+                    );
+                }
+            };
         #[cfg(test)]
-        match access.owner.status_for(OwnerBootstrapChannel::Public) {
-            Ok(status) if status.initialized && path.starts_with("/api/v1/auth/bootstrap") => {
-                return finish_owner_response(
-                    &access,
-                    Some(client_ip),
-                    Some(OwnerBootstrapChannel::Public),
-                    &method,
-                    &path,
-                    owner_api_error(StatusCode::GONE, "公网认领入口已永久关闭"),
-                );
-            }
-            Ok(_) => {}
-            Err(error) => {
-                return finish_owner_response(
-                    &access,
-                    Some(client_ip),
-                    Some(OwnerBootstrapChannel::Public),
-                    &method,
-                    &path,
-                    owner_service_error(error),
-                );
+        if request.extensions().get::<PublicHttpOrigin>().is_none() {
+            match access.owner.status_for(OwnerBootstrapChannel::Public) {
+                Ok(status) if status.initialized && path.starts_with("/api/v1/auth/bootstrap") => {
+                    return finish_owner_response(
+                        &access,
+                        Some(client_ip),
+                        Some(OwnerBootstrapChannel::Public),
+                        &method,
+                        &path,
+                        owner_api_error(StatusCode::GONE, "公网认领入口已永久关闭"),
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return finish_owner_response(
+                        &access,
+                        Some(client_ip),
+                        Some(OwnerBootstrapChannel::Public),
+                        &method,
+                        &path,
+                        owner_service_error(error),
+                    );
+                }
             }
         }
         (OwnerBootstrapChannel::Public, client_ip)
@@ -1268,16 +1345,63 @@ fn owner_audit_outcome(status: StatusCode) -> &'static str {
     }
 }
 
-fn request_has_forwarding_headers(request: &axum::extract::Request) -> bool {
-    [
-        "forwarded",
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "x-forwarded-proto",
-        "x-real-ip",
-    ]
-    .iter()
-    .any(|name| request.headers().contains_key(*name))
+#[derive(Clone)]
+struct PublicHttpOrigin(Url);
+
+fn owner_session_scope<'a>(
+    channel: OwnerBootstrapChannel,
+    origin: Option<&'a PublicHttpOrigin>,
+) -> OwnerSessionScope<'a> {
+    origin.map_or_else(
+        || channel.into(),
+        |origin| OwnerSessionScope::PublicHttp(&origin.0),
+    )
+}
+
+fn is_public_request(
+    claim: Option<&PublicClaimConfig>,
+    peer: Option<IpAddr>,
+    request: &axum::extract::Request,
+) -> bool {
+    request.extensions().get::<PublicHttpOrigin>().is_some()
+        || claim.is_some_and(PublicClaimConfig::direct_tls)
+        || public_claim::has_forwarding_headers(request.headers())
+        || peer.is_some_and(|ip| !ip.to_canonical().is_loopback())
+}
+
+fn authorize_public_request(
+    claim: Option<&PublicClaimConfig>,
+    peer: IpAddr,
+    request: &axum::extract::Request,
+) -> std::result::Result<IpAddr, public_claim::PublicClaimRejection> {
+    if request.extensions().get::<PublicHttpOrigin>().is_some() {
+        return Ok(peer);
+    }
+    claim
+        .ok_or(public_claim::PublicClaimRejection::Forbidden(
+            "公网管理需要已验证的传输边界",
+        ))?
+        .authorize(peer, request.method(), request.headers())
+}
+
+async fn verify_public_http_origin(
+    State(port): State<u16>,
+    mut request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let result = public_claim::direct_http_origin(
+        port,
+        request.headers(),
+        request_is_mutation(&request)
+            || request.uri().path() == "/ws"
+            || request.headers().contains_key(header::UPGRADE),
+    );
+    let origin = match result {
+        Ok(origin) => origin,
+        Err(error) => return owner_api_error(error.status(), error.message()),
+    };
+    request.extensions_mut().insert(PublicHttpOrigin(origin));
+    next.run(request).await
 }
 
 async fn owner_no_store(request: axum::extract::Request, next: Next) -> Response {
@@ -1583,7 +1707,11 @@ fn issued_owner_session_response(
     password_configured: bool,
     desktop_os_owner: bool,
 ) -> Response {
-    let cookie = owner_session_cookie_header(issued.token.as_str(), channel);
+    let cookie = owner_session_cookie_header(
+        issued.token.as_str(),
+        channel,
+        channel == OwnerBootstrapChannel::Public && expected_origin.starts_with("http://"),
+    );
     let mut body = owner_session_status(
         Some(&issued.session),
         Some(expected_origin),
@@ -1611,39 +1739,57 @@ struct OwnerPasswordChangeRequest {
 async fn handle_owner_password_login(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    http_origin: Option<Extension<PublicHttpOrigin>>,
     Json(request): Json<OwnerPasswordRequest>,
 ) -> Response {
-    owner_password_authenticate(owner, channel, request, None).await
+    owner_password_authenticate(
+        owner,
+        channel,
+        http_origin.map(|Extension(origin)| origin),
+        request,
+        None,
+    )
+    .await
 }
 
 async fn handle_owner_password_reauth(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    http_origin: Option<Extension<PublicHttpOrigin>>,
     headers: HeaderMap,
     Json(request): Json<OwnerPasswordRequest>,
 ) -> Response {
-    let Some(token) = owner_session_cookie(&headers) else {
+    let Some(token) = owner_session_cookie_for(&headers, http_origin.is_some()) else {
         return owner_service_error(OwnerSecurityError::InvalidSession);
     };
-    owner_password_authenticate(owner, channel, request, Some(token.to_owned())).await
+    owner_password_authenticate(
+        owner,
+        channel,
+        http_origin.map(|Extension(origin)| origin),
+        request,
+        Some(token.to_owned()),
+    )
+    .await
 }
 
 async fn owner_password_authenticate(
     owner: Arc<OwnerSecurityService>,
     channel: OwnerBootstrapChannel,
+    http_origin: Option<PublicHttpOrigin>,
     request: OwnerPasswordRequest,
     token: Option<String>,
 ) -> Response {
     run_owner_password_operation(move || {
+        let scope = owner_session_scope(channel, http_origin.as_ref());
         let issued = owner.authenticate_with_password(
-            channel,
+            scope,
             request.password.as_deref(),
             token.as_deref(),
         )?;
         Ok(issued_owner_session_response(
             channel,
             issued,
-            owner.origin_for(channel)?,
+            owner.origin_for(scope)?,
             owner.password_configured()?,
             false,
         ))
@@ -1654,10 +1800,13 @@ async fn owner_password_authenticate(
 async fn handle_owner_password_change(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    http_origin: Option<Extension<PublicHttpOrigin>>,
     headers: HeaderMap,
     Json(request): Json<OwnerPasswordChangeRequest>,
 ) -> Response {
-    let Some(token) = owner_session_cookie(&headers).map(ToOwned::to_owned) else {
+    let Some(token) =
+        owner_session_cookie_for(&headers, http_origin.is_some()).map(ToOwned::to_owned)
+    else {
         return owner_service_error(OwnerSecurityError::InvalidSession);
     };
     run_owner_password_operation(move || {
@@ -1665,9 +1814,9 @@ async fn handle_owner_password_change(
             return Err(OwnerSecurityError::InvalidPassword);
         };
         let configured = !new_password.is_empty();
-        let origin = owner.origin_for(channel)?;
+        let origin = owner.origin_for(owner_session_scope(channel, http_origin.as_deref()))?;
         let issued = owner.set_password(
-            channel,
+            owner_session_scope(channel, http_origin.as_deref()),
             &token,
             request.current_password.as_deref(),
             configured.then_some(new_password),
@@ -1679,7 +1828,7 @@ async fn handle_owner_password_change(
         } else {
             let mut response =
                 Json(owner_session_status(None, Some(origin), channel, false)).into_response();
-            clear_owner_session_cookie(&mut response, channel);
+            clear_owner_session_cookie(&mut response, channel, http_origin.is_some());
             Ok(response)
         }
     })
@@ -1696,12 +1845,17 @@ async fn run_owner_password_operation(
     }
 }
 
-fn clear_owner_session_cookie(response: &mut Response, channel: OwnerBootstrapChannel) {
-    let secure = matches!(channel, OwnerBootstrapChannel::Public)
+fn clear_owner_session_cookie(
+    response: &mut Response,
+    channel: OwnerBootstrapChannel,
+    public_http: bool,
+) {
+    let secure = (matches!(channel, OwnerBootstrapChannel::Public) && !public_http)
         .then_some("; Secure")
         .unwrap_or_default();
+    let name = owner_cookie_name(public_http);
     let cookie = HeaderValue::from_str(&format!(
-        "{OWNER_SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}"
+        "{name}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}"
     ))
     .expect("owner session clear cookie is valid");
     response.headers_mut().insert(header::SET_COOKIE, cookie);
@@ -1779,12 +1933,15 @@ async fn handle_owner_reauthentication_finish(
 async fn handle_owner_audit_health(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    http_origin: Option<Extension<PublicHttpOrigin>>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(token) = owner_session_cookie(&headers) else {
+    let Some(token) = owner_session_cookie_for(&headers, http_origin.is_some()) else {
         return owner_api_error(StatusCode::UNAUTHORIZED, "所有者会话缺失或已过期");
     };
-    if let Err(error) = owner.authenticate_session(channel, token) {
+    if let Err(error) =
+        owner.authenticate_session(owner_session_scope(channel, http_origin.as_deref()), token)
+    {
         return owner_service_error(error);
     }
     (StatusCode::OK, Json(owner.audit_health())).into_response()
@@ -1793,13 +1950,19 @@ async fn handle_owner_audit_health(
 async fn handle_owner_audit_export(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    http_origin: Option<Extension<PublicHttpOrigin>>,
     headers: HeaderMap,
     Json(request): Json<AuditExportRequest>,
 ) -> Response {
-    let Some(token) = owner_session_cookie(&headers) else {
+    let Some(token) = owner_session_cookie_for(&headers, http_origin.is_some()) else {
         return owner_api_error(StatusCode::UNAUTHORIZED, "所有者会话缺失或已过期");
     };
-    match owner.export_audit(channel, token, request.confirmed, &request.filter) {
+    match owner.export_audit(
+        owner_session_scope(channel, http_origin.as_deref()),
+        token,
+        request.confirmed,
+        &request.filter,
+    ) {
         Ok(bundle) => {
             let mut response = (StatusCode::OK, Json(bundle)).into_response();
             response.headers_mut().insert(
@@ -1817,15 +1980,20 @@ async fn handle_owner_audit_export(
 async fn handle_owner_session_status(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    http_origin: Option<Extension<PublicHttpOrigin>>,
     Extension(DesktopOsOwner(local_os_owner)): Extension<DesktopOsOwner>,
     headers: HeaderMap,
 ) -> Response {
-    let session = owner_session_cookie(&headers)
-        .and_then(|token| owner.authenticate_session(channel, token).ok());
-    let expected_origin = match owner.origin_for(channel) {
-        Ok(origin) => origin,
-        Err(error) => return owner_service_error(error),
-    };
+    let session = owner_session_cookie_for(&headers, http_origin.is_some()).and_then(|token| {
+        owner
+            .authenticate_session(owner_session_scope(channel, http_origin.as_deref()), token)
+            .ok()
+    });
+    let expected_origin =
+        match owner.origin_for(owner_session_scope(channel, http_origin.as_deref())) {
+            Ok(origin) => origin,
+            Err(error) => return owner_service_error(error),
+        };
     let configured = match owner.password_configured() {
         Ok(configured) => configured,
         Err(OwnerSecurityError::NotInitialized) => false,
@@ -1838,7 +2006,7 @@ async fn handle_owner_session_status(
         if !desktop_session_is_fresh {
             let previous_token = session
                 .as_ref()
-                .and_then(|_| owner_session_cookie(&headers));
+                .and_then(|_| owner_session_cookie_for(&headers, http_origin.is_some()));
             let issued = match owner.issue_local_os_owner_session(previous_token) {
                 Ok(issued) => issued,
                 Err(error) => return owner_service_error(error),
@@ -1860,6 +2028,7 @@ async fn handle_owner_session_status(
         return owner_password_authenticate(
             owner,
             channel,
+            None,
             OwnerPasswordRequest { password: None },
             None,
         )
@@ -1877,15 +2046,16 @@ async fn handle_owner_session_status(
 async fn handle_owner_logout(
     State(owner): State<Arc<OwnerSecurityService>>,
     Extension(channel): Extension<OwnerBootstrapChannel>,
+    http_origin: Option<Extension<PublicHttpOrigin>>,
     headers: HeaderMap,
 ) -> Response {
-    let result = owner_session_cookie(&headers)
-        .map(|token| owner.logout(channel, token))
+    let result = owner_session_cookie_for(&headers, http_origin.is_some())
+        .map(|token| owner.logout(owner_session_scope(channel, http_origin.as_deref()), token))
         .transpose();
     match result {
         Ok(_) => {
             let mut response = StatusCode::NO_CONTENT.into_response();
-            clear_owner_session_cookie(&mut response, channel);
+            clear_owner_session_cookie(&mut response, channel, http_origin.is_some());
             response
         }
         Err(error) => owner_service_error(error),
@@ -1970,7 +2140,7 @@ async fn handle_owner_passkey_revoke(
             )
                 .into_response();
             if current_session_revoked {
-                clear_owner_session_cookie(&mut response, channel);
+                clear_owner_session_cookie(&mut response, channel, false);
             }
             response
         }
@@ -2574,7 +2744,7 @@ mod tests {
             .issue_session_for_test(OwnerBootstrapChannel::Local)
             .expect("owner test session");
         let cookie =
-            owner_session_cookie_header(issued.token.as_str(), OwnerBootstrapChannel::Local)
+            owner_session_cookie_header(issued.token.as_str(), OwnerBootstrapChannel::Local, false)
                 .to_str()
                 .expect("owner session cookie")
                 .to_string();
@@ -3158,6 +3328,57 @@ mod tests {
             response_text(legacy_page).await,
             node_surface::NODE_APP_HTML
         );
+    }
+
+    #[tokio::test]
+    async fn public_http_owner_session_requires_the_login_origin() {
+        let fixture = owner_app_fixture(DEFAULT_WEBUI_PORT);
+        initialize_owner(&fixture);
+        let password_file = fixture.service.ensure_public_password().unwrap().unwrap();
+        let password = zeroize::Zeroizing::new(std::fs::read_to_string(password_file).unwrap());
+        let app = fixture.app.clone().layer(middleware::from_fn_with_state(
+            DEFAULT_WEBUI_PORT,
+            verify_public_http_origin,
+        ));
+        let host = format!("node.example.com:{DEFAULT_WEBUI_PORT}");
+        let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let login = Request::post("/api/v1/auth/password/login")
+            .header(header::HOST, &host)
+            .header(header::ORIGIN, format!("http://{host}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "password": &*password }).to_string(),
+            ))
+            .unwrap();
+        let response = app
+            .clone()
+            .oneshot(request_from(login, peer))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = response_header(&response, "set-cookie");
+        assert!(cookie.contains("HttpOnly"));
+        assert!(!cookie.contains("Secure"));
+
+        let other_host = format!("other.example.com:{DEFAULT_WEBUI_PORT}");
+        for (host, expected) in [
+            (host, StatusCode::OK),
+            (other_host, StatusCode::UNAUTHORIZED),
+        ] {
+            let request = Request::get("/api/status")
+                .header(header::HOST, host)
+                .header(header::COOKIE, cookie.split(';').next().unwrap())
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                app.clone()
+                    .oneshot(request_from(request, peer))
+                    .await
+                    .unwrap()
+                    .status(),
+                expected
+            );
+        }
     }
 
     #[tokio::test]
@@ -4843,7 +5064,7 @@ mod tests {
             .issue_session_for_test(OwnerBootstrapChannel::Local)
             .expect("owner local session");
         let cookie =
-            owner_session_cookie_header(issued.token.as_str(), OwnerBootstrapChannel::Local);
+            owner_session_cookie_header(issued.token.as_str(), OwnerBootstrapChannel::Local, false);
         let authenticated = fixture
             .app
             .clone()
@@ -5486,7 +5707,7 @@ mod tests {
 
     #[test]
     fn owner_session_cookie_is_http_only_strict_and_secure_on_public_channel() {
-        let local = owner_session_cookie_header("fv1_local", OwnerBootstrapChannel::Local);
+        let local = owner_session_cookie_header("fv1_local", OwnerBootstrapChannel::Local, false);
         let local = local.to_str().expect("local cookie header");
         assert!(local.contains("HttpOnly"));
         assert!(local.contains("SameSite=Strict"));
@@ -5494,7 +5715,8 @@ mod tests {
         assert!(!local.contains("Max-Age="));
         assert!(!local.contains("Secure"));
 
-        let public = owner_session_cookie_header("fv1_public", OwnerBootstrapChannel::Public);
+        let public =
+            owner_session_cookie_header("fv1_public", OwnerBootstrapChannel::Public, false);
         let public = public.to_str().expect("public cookie header");
         assert!(public.contains("HttpOnly"));
         assert!(public.contains("SameSite=Strict"));

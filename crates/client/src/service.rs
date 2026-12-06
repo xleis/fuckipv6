@@ -34,7 +34,7 @@ pub struct ServiceArgs {
     pub scope: ServiceScope,
 
     /// WebUI port written only when creating a new service configuration.
-    #[arg(long, default_value_t = 8080, global = true)]
+    #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT, global = true)]
     pub webui_port: u16,
 
     /// Install a Linux or macOS system service for this desktop user (numeric UID).
@@ -375,7 +375,7 @@ impl ServiceManager {
             println!("已安装并启动桌面系统服务；使用指定的用户打开桌面客户端");
         } else {
             println!(
-                "已安装并启动 fuckipv6 {} 服务；访问 http://127.0.0.1:{webui_port}",
+                "已安装并启动 fuckipv6 {} 服务；WebUI 访问地址和首次密码文件请查看服务日志",
                 scope_name(self.layout.scope)
             );
         }
@@ -456,7 +456,10 @@ impl ServiceManager {
         let options = match fs::read_to_string(&path) {
             Ok(options) => options,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                crate::runtime_process::service_options_json(8080, self.capabilities)?
+                crate::runtime_process::service_options_json(
+                    crate::webui::DEFAULT_WEBUI_PORT,
+                    self.capabilities,
+                )?
             }
             Err(error) => return Err(error).context("无法读取服务配置"),
         };

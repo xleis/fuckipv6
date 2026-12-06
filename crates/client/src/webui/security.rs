@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_WEBUI_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-pub const DEFAULT_WEBUI_PORT: u16 = 8080;
+pub const DEFAULT_WEBUI_PORT: u16 = 41868;
 pub const ENV_WEBUI_BIND: &str = "FUCKIPV6_WEBUI_BIND";
 pub const ENV_WEBUI_ALLOW_REMOTE: &str = "FUCKIPV6_WEBUI_ALLOW_REMOTE";
 pub const ENV_WEBUI_USERNAME: &str = "FUCKIPV6_WEBUI_USERNAME";
@@ -458,35 +458,36 @@ pub struct WebUiConfig {
     bind: IpAddr,
     port: u16,
     allow_remote: bool,
-    direct_tls_bootstrap: bool,
+    owner_session_required: bool,
     auth: WebUiAuth,
 }
 
 impl WebUiConfig {
     pub fn from_process_env(port: u16) -> Result<Self> {
-        Self::from_process_env_with_direct_tls(port, false)
+        Self::from_process_env_with_exposure(port, DEFAULT_WEBUI_BIND, false)
     }
 
-    pub(crate) fn from_process_env_with_direct_tls(
+    pub(super) fn from_process_env_with_exposure(
         port: u16,
-        direct_tls_bootstrap: bool,
+        default_bind: IpAddr,
+        owner_session_required: bool,
     ) -> Result<Self> {
         let bind = match std::env::var(ENV_WEBUI_BIND) {
             Ok(value) if value.is_empty() => anyhow::bail!("{ENV_WEBUI_BIND} 不能为空"),
             Ok(value) => value
                 .parse::<IpAddr>()
                 .with_context(|| format!("{ENV_WEBUI_BIND} 不是有效 IP 地址: {value}"))?,
-            Err(std::env::VarError::NotPresent) => DEFAULT_WEBUI_BIND,
+            Err(std::env::VarError::NotPresent) => default_bind,
             Err(std::env::VarError::NotUnicode(_)) => {
                 anyhow::bail!("{ENV_WEBUI_BIND} 必须是有效的 UTF-8")
             }
         };
-        let allow_remote = parse_bool_env(ENV_WEBUI_ALLOW_REMOTE)?;
+        let allow_remote = parse_bool_env(ENV_WEBUI_ALLOW_REMOTE, owner_session_required)?;
         Self::new_inner(
             bind,
             port,
             allow_remote,
-            direct_tls_bootstrap,
+            owner_session_required,
             WebUiAuth::from_process_env()?,
         )
     }
@@ -503,7 +504,7 @@ impl WebUiConfig {
         bind: IpAddr,
         port: u16,
         allow_remote: bool,
-        direct_tls_bootstrap: bool,
+        owner_session_required: bool,
         auth: WebUiAuth,
     ) -> Result<Self> {
         if !bind.is_loopback() && !allow_remote {
@@ -511,7 +512,7 @@ impl WebUiConfig {
                 "拒绝监听非回环地址 {bind}:{port}；远程 WebUI/API 必须显式设置 {ENV_WEBUI_ALLOW_REMOTE}=1"
             );
         }
-        if !bind.is_loopback() && !auth.is_required() && !direct_tls_bootstrap {
+        if !bind.is_loopback() && !auth.is_required() && !owner_session_required {
             anyhow::bail!(
                 "拒绝启动远程 WebUI/API：{bind}:{port} 不是回环地址，但未配置认证；请设置 {ENV_WEBUI_PASSWORD}（可选 {ENV_WEBUI_USERNAME}）"
             );
@@ -520,7 +521,7 @@ impl WebUiConfig {
             bind,
             port,
             allow_remote,
-            direct_tls_bootstrap,
+            owner_session_required,
             auth,
         })
     }
@@ -530,7 +531,7 @@ impl WebUiConfig {
             bind: DEFAULT_WEBUI_BIND,
             port,
             allow_remote: false,
-            direct_tls_bootstrap: false,
+            owner_session_required: false,
             auth: WebUiAuth::disabled(),
         }
     }
@@ -565,15 +566,15 @@ impl WebUiConfig {
             if !self.allow_remote {
                 anyhow::bail!("远程 WebUI/API 缺少显式危险开关，拒绝启动");
             }
-            if !self.auth.is_required() && !self.direct_tls_bootstrap {
+            if !self.auth.is_required() && !self.owner_session_required {
                 anyhow::bail!("远程 WebUI/API 未配置认证，拒绝启动");
             }
             tracing::warn!(
                 listen = %addr,
-                authentication = if self.auth.is_required() { "required" } else { "bootstrap-only" },
-                direct_tls_bootstrap = self.direct_tls_bootstrap,
+                authentication = "required",
+                owner_session_required = self.owner_session_required,
                 dangerous_remote_bind = true,
-                "危险：WebUI/API 正在监听非回环地址；远程匿名访问仅开放一次性所有者初始化"
+                "WebUI/API 正在监听非回环地址"
             );
         } else {
             tracing::info!(
@@ -599,7 +600,7 @@ impl fmt::Debug for WebUiConfig {
             .field("bind", &self.bind)
             .field("port", &self.port)
             .field("allow_remote", &self.allow_remote)
-            .field("direct_tls_bootstrap", &self.direct_tls_bootstrap)
+            .field("owner_session_required", &self.owner_session_required)
             .field("auth", &self.auth)
             .finish()
     }
@@ -623,14 +624,14 @@ fn optional_env(name: &str) -> Result<Option<String>> {
     }
 }
 
-fn parse_bool_env(name: &str) -> Result<bool> {
+fn parse_bool_env(name: &str, default: bool) -> Result<bool> {
     match std::env::var(name) {
         Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" => Ok(true),
             "0" | "false" | "no" | "off" => Ok(false),
             _ => anyhow::bail!("{name} 必须是 1/true/yes/on 或 0/false/no/off"),
         },
-        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotPresent) => Ok(default),
         Err(std::env::VarError::NotUnicode(_)) => {
             anyhow::bail!("{name} 必须是有效的 UTF-8")
         }
@@ -712,7 +713,7 @@ mod tests {
         assert_eq!(default.bind(), IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert!(default.bind().is_loopback());
         assert!(!default.is_remote());
-        assert_eq!(default.url(), "http://127.0.0.1:8080");
+        assert_eq!(default.url(), "http://127.0.0.1:41868");
 
         let ipv6 = WebUiConfig::new(
             IpAddr::V6(Ipv6Addr::LOCALHOST),

@@ -13,7 +13,7 @@
 
 协议和 TLS 代码中的 client/server、Initiator/Responder 只是会话术语，不是产品身份。
 
-客户端运行形态严格只有两种：有桌面会话时显示 Tauri 桌面界面，没有桌面会话时启动 WebUI。根目录的 `cargo run` 自动按环境选择；CLI 子命令和参数只是同一 `fuckipv6` 节点程序的控制接口，不是第三种客户端形态，也不需要用户另行启动桌面外壳。桌面服务必须绑定桌面用户；WebUI 所有者认证与回环访问保护保持不变。
+客户端运行形态严格只有两种：有桌面会话时显示 Tauri 桌面界面，没有桌面会话时启动 WebUI。根目录的 `cargo run` 自动按环境选择；CLI 子命令和参数只是同一 `fuckipv6` 节点程序的控制接口，不是第三种客户端形态，也不需要用户另行启动桌面外壳。桌面服务必须绑定桌面用户；桌面后端只监听回环，无桌面 WebUI 默认对外监听并要求所有者登录。
 
 ## 前置要求
 
@@ -27,7 +27,7 @@
 
 - TCP `6666`：WebSocket 信令；
 - UDP `6667`：QUIC 中继；
-- TCP `8080`：WebUI；公网访问必须使用内置 TLS 或受信认证反向代理。
+- TCP `41868`：无桌面 WebUI，自动 TLS 不可用时可直接用 HTTP。
 
 ## 编译
 
@@ -54,7 +54,7 @@ sudo ./target/release/fuckipv6 host \
   --relay-port 6667 \
   --external-host 2001:db8::10 \
   --headless \
-  --webui-port 8080
+  --webui-port 41868
 ```
 
 说明：
@@ -76,14 +76,14 @@ sudo ./target/release/fuckipv6 join "fk://..." \
   --name home \
   --start \
   --headless \
-  --webui-port 8080
+  --webui-port 41868
 ```
 
 也可以把“保存配置”和“启动”拆开：
 
 ```bash
 ./target/release/fuckipv6 join "fk://..." --name home
-sudo ./target/release/fuckipv6 connect home --headless --webui-port 8080
+sudo ./target/release/fuckipv6 connect home --headless --webui-port 41868
 ```
 
 常用网络操作：
@@ -96,53 +96,13 @@ fuckipv6 connect --all        # 连接所有已保存网络
 fuckipv6 leave home           # 删除网络配置和该网络使用的身份材料
 ```
 
-## 第三步：访问节点界面
+## 从浏览器管理无桌面节点
 
-无桌面节点的 WebUI 默认只在本机回环地址监听。回环地址不是认证捷径：完成所有者初始化后，普通受控 API 仍要求有效的节点所有者 Passkey 会话。本机访问：
+1. 在服务器上运行 `cargo run` 或启动发布包里的 `fuckipv6`，放行防火墙和云安全组的 TCP `41868`。
+2. 如果日志显示自动 TLS 已启用，打开 `https://服务器域名:41868`。否则打开 `http://服务器IP或域名:41868`。
+3. 使用已有所有者密码登录。首次对外启动时，程序会为没有密码的所有者生成随机密码，并在日志中输出凭据文件路径。在服务器本机以运行节点的账户读取文件，登录后即可配置节点。
 
-```text
-http://127.0.0.1:8080
-```
-
-本机管理优先直接访问回环；远程管理可使用 SSH 隧道：
-
-```bash
-ssh -L 8080:127.0.0.1:8080 user@node
-```
-
-随后在操作机打开 `http://127.0.0.1:8080`。
-
-需要公网访问时，只能在以下两种互斥方案中选择一种：
-
-### 内置直接 HTTPS
-
-```bash
-export FUCKIPV6_WEBUI_BIND=0.0.0.0
-export FUCKIPV6_WEBUI_ALLOW_REMOTE=1
-export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com
-export FUCKIPV6_WEBUI_TLS_CERT=/etc/fuckipv6/tls/fullchain.pem
-export FUCKIPV6_WEBUI_TLS_KEY=/etc/fuckipv6/tls/privkey.pem
-export FUCKIPV6_WEBUI_USERNAME=admin
-export FUCKIPV6_WEBUI_PASSWORD='使用足够长的随机密码'
-export FUCKIPV6_WEBUI_JWT_SECRET='使用足够长的随机签名密钥'
-```
-
-证书必须当前有效、SAN 匹配公网域名、可供 `serverAuth` 使用，并与私钥匹配；配置错误时节点拒绝启动，不会回退到 HTTP。建议证书/私钥由 `root` 或专用服务用户独占读取，例如目录 `0700`、文件 `0600`，同时保证运行用户可读。
-
-### 受信 TLS 反向代理
-
-```bash
-export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://relay.example.com
-export FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
-```
-
-WebUI 必须继续监听回环，代理应连接 `127.0.0.1:8080`。代理必须覆盖 `Host`、`X-Forwarded-Host`、`X-Forwarded-Proto: https` 和单个 `X-Forwarded-For`；POST 必须保留精确匹配的 `Origin`。`Forwarded`、`X-Real-IP`、重复转发头和 HTTP 降级都会被拒绝。直接 TLS 与可信代理 CIDR 不能同时配置。
-
-已验证 HTTPS 边界返回一年期 HSTS；生产 node surface 使用动态 CSP nonce，并返回 `X-Frame-Options: DENY`、`nosniff`、`no-referrer` 和同源隔离响应头。本机 HTTP 不返回 HSTS。完整变量、证书限制和代理配置见[部署指南](DEPLOYMENT.md#运行-webui)。
-
-IPC 默认监听 `127.0.0.1:6668`，也可用 `FUCKIPV6_IPC_ADDR=[::1]:6668` 选择 IPv6 回环。IPC 当前没有认证协议，因此即使设置 `FUCKIPV6_IPC_ALLOW_REMOTE=1` 也不会允许非回环监听。
-
-从源码启动统一客户端时，在仓库根目录运行 `cargo run`：桌面会话自动打开 Tauri 桌面界面；无桌面会话自动启动 WebUI。部署桌面系统服务时，请按[部署指南](DEPLOYMENT.md)将服务绑定到当前桌面用户，再以普通用户运行 `cargo run`。`--headless` 是无桌面部署/自动化使用的运行参数，不是另一种程序；WebUI 的受控 API 无论来自公网还是回环都要求有效所有者会话。
+自动签发需要可验证的域名和能从公网访问的 TCP `80`。HTTP 会明文传输密码和会话。可以使用 `--webui-port` 更换端口，或用 `FUCKIPV6_WEBUI_BIND=127.0.0.1` 限定访问范围。详见 [部署指南](DEPLOYMENT.md#运行-webui)。
 
 ## 使用传统配置文件启动
 
@@ -261,7 +221,7 @@ sudo fuckipv6 service status
 Windows 在管理员终端运行同一个二进制：
 
 ```powershell
-fuckipv6.exe service install --scope system --webui-port 8080
+fuckipv6.exe service install --scope system --webui-port 41868
 fuckipv6.exe service status
 ```
 

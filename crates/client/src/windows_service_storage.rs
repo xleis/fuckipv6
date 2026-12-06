@@ -51,6 +51,34 @@ impl Drop for SecurityDescriptor {
     }
 }
 
+pub(crate) fn restrict_secret_file(path: &Path) -> Result<()> {
+    use windows_sys::Win32::Security::{SetFileSecurityW, PROTECTED_DACL_SECURITY_INFORMATION};
+
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let acl: Vec<u16> = "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)\0"
+        .encode_utf16()
+        .collect();
+    let mut descriptor = SecurityDescriptor(null_mut());
+    // SAFETY: The strings are NUL terminated and the descriptor lives through both calls.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            acl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor.0,
+            null_mut(),
+        ) == 0
+            || SetFileSecurityW(
+                name.as_ptr(),
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                descriptor.0,
+            ) == 0
+        {
+            return Err(io::Error::last_os_error()).context("无法限制凭据文件访问权限");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn prepare_private_directory(path: &Path) -> Result<()> {
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let acl: Vec<u16> = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)\0"

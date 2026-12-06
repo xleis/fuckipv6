@@ -47,6 +47,8 @@ rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 webpki-roots = { workspace = true }
 rustls-pemfile = "2"
+instant-acme = { version = "0.8.6", default-features = false, features = ["hyper-rustls", "rcgen", "ring"] }
+hostname = "0.4"
 x509-parser = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 tokio-tungstenite = { workspace = true }

@@ -24,5 +24,5 @@ WORKDIR /var/lib/fuckipv6
 USER fuckipv6
 
 ENTRYPOINT ["/usr/local/bin/fuckipv6"]
-EXPOSE 8080/tcp 6666/tcp 6667/udp
-CMD ["--headless", "--webui-port", "8080"]
+EXPOSE 41868/tcp 6666/tcp 6667/udp
+CMD ["--headless"]

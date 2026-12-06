@@ -45,7 +45,8 @@ const NODE_UNHEALTHY_TIMEOUT: Duration = Duration::from_secs(20);
 const NODE_IPC_BIND_TIMEOUT: Duration = Duration::from_secs(5);
 const NODE_STATE_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 const REMOTE_SESSION_START_TIMEOUT: Duration = Duration::from_secs(15);
-const WEBUI_START_TIMEOUT: Duration = Duration::from_secs(15);
+// Allow the WebUI to finish a bounded ACME attempt and start its HTTP fallback.
+const WEBUI_START_TIMEOUT: Duration = Duration::from_secs(40);
 // The node first drains data-plane work, then drains its IPC service. Keep the
 // supervisor's grace period longer than both inner deadlines so it does not
 // SIGKILL a node that is still making legitimate shutdown progress.

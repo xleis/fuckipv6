@@ -51,7 +51,7 @@ jobs:
       - name: Install native build dependencies
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y pkg-config
+          sudo apt-get install -y pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -98,7 +98,7 @@ jobs:
       - name: Install native build dependencies
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y pkg-config
+          sudo apt-get install -y pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -179,7 +179,7 @@ jobs:
       - name: Install native build dependencies
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y pkg-config
+          sudo apt-get install -y pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Test public API attack surface
         run: ./scripts/test-public-api-attack-surface.sh
@@ -266,7 +266,7 @@ jobs:
       - name: Install cross toolchains
         run: >-
           sudo apt-get update &&
-          sudo apt-get install -y mingw-w64 musl-tools pkg-config &&
+          sudo apt-get install -y mingw-w64 musl-tools pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev &&
           sudo ln -sf /usr/bin/musl-gcc /usr/local/bin/x86_64-linux-musl-gcc
 
       - name: Cache cargo
@@ -317,8 +317,8 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Check Windows desktop shell
-        run: cargo check --manifest-path src-tauri/Cargo.toml --locked
+      - name: Check the unified Windows executable and desktop surface
+        run: cargo check -p fuckipv6-client --bin fuckipv6 --locked --all-features
 
       - name: Run release gate
         run: >-

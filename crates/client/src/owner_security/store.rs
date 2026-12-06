@@ -628,23 +628,12 @@ impl OwnerPersistence {
         }
     }
 
-    fn initial_password_path(&self) -> PathBuf {
-        self.config_dir
-            .join(OWNER_DIR)
-            .join("webui-initial-password")
-    }
-
-    pub(super) fn existing_initial_password_path(&self) -> Option<PathBuf> {
-        let path = self.initial_password_path();
-        path.is_file().then_some(path)
-    }
-
-    pub(super) fn write_initial_password(&self, password: &str) -> Result<()> {
-        write_private_secret(&self.initial_password_path(), password.as_bytes())
-    }
-
     pub(super) fn remove_initial_password(&self) -> Result<()> {
-        match std::fs::remove_file(self.initial_password_path()) {
+        let path = self
+            .config_dir
+            .join(OWNER_DIR)
+            .join("webui-initial-password");
+        match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error).context("无法删除首次登录密码文件"),

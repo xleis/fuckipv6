@@ -787,9 +787,8 @@ function FatalScreen({
   );
 }
 
-function LoginScreen({ locale, session }: { locale: Locale; session?: OwnerSession }): JSX.Element {
+function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
   const queryClient = useQueryClient();
-  const unavailable = session?.password_configured === false && !session.passwordless_login;
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState("");
@@ -799,45 +798,37 @@ function LoginScreen({ locale, session }: { locale: Locale; session?: OwnerSessi
       <section className="auth-card" aria-labelledby="auth-title">
         <span className="eyebrow">fuckipv6</span>
         <h1 id="auth-title">{label(locale, "owner_auth.login.title")}</h1>
-        {unavailable ? (
-          <div className="inline-notice warning" role="alert">
-            <AlertCircle size={16} />
-            <span>{label(locale, "owner_auth.password.public_required")}</span>
-          </div>
-        ) : null}
         {failure ? (
           <div className="inline-notice danger" role="alert">
             {failure}
           </div>
         ) : null}
-        {!unavailable && (
-          <form onSubmit={async (event) => {
-            event.preventDefault();
-            if (pending) return;
-            setPending(true);
-            setFailure("");
-            try {
-              const result = await loginWithPassword(password);
-              queryClient.setQueryData(SESSION_QUERY_KEY, result);
-            } catch (error) {
-              setFailure(label(locale, ownerPasswordErrorKey(error)));
-              void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
-            } finally {
-              setPassword("");
-              setPending(false);
-            }
-          }}>
-            <label className="form-field">
-              <span>{label(locale, "owner_auth.password.label")}</span>
-              <input type="password" autoComplete="current-password" value={password}
-                onChange={(event) => setPassword(event.target.value)} required autoFocus />
-            </label>
-            <button className="primary-button auth-submit" type="submit" disabled={pending || !password}>
-              <KeyRound size={16} />
-              {label(locale, "owner_auth.password.login")}
-            </button>
-          </form>
-        )}
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          if (pending) return;
+          setPending(true);
+          setFailure("");
+          try {
+            const result = await loginWithPassword(password);
+            queryClient.setQueryData(SESSION_QUERY_KEY, result);
+          } catch (error) {
+            setFailure(label(locale, ownerPasswordErrorKey(error)));
+            void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+          } finally {
+            setPassword("");
+            setPending(false);
+          }
+        }}>
+          <label className="form-field">
+            <span>{label(locale, "owner_auth.password.label")}</span>
+            <input type="password" autoComplete="current-password" value={password}
+              onChange={(event) => setPassword(event.target.value)} required autoFocus />
+          </label>
+          <button className="primary-button auth-submit" type="submit" disabled={pending || !password}>
+            <KeyRound size={16} />
+            {label(locale, "owner_auth.password.login")}
+          </button>
+        </form>
       </section>
     </main>
   );
@@ -1967,7 +1958,7 @@ export function App(): JSX.Element {
     sessionQuery.error instanceof AuthenticationError ||
     sessionQuery.data?.authenticated === false
   ) {
-    return <LoginScreen locale={locale} session={sessionQuery.data} />;
+    return <LoginScreen locale={locale} />;
   }
   if (sessionQuery.error) {
     return (
@@ -1983,7 +1974,7 @@ export function App(): JSX.Element {
     manifestQuery.error instanceof AuthenticationError ||
     snapshotQuery.error instanceof AuthenticationError
   ) {
-    return <LoginScreen locale={locale} session={sessionQuery.data} />;
+    return <LoginScreen locale={locale} />;
   }
   if (
     (manifestQuery.error || snapshotQuery.error) &&

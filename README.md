@@ -10,7 +10,7 @@
 - 🔄 **Multi-Relay 与连接时择优**: 并发探测多个候选中继并按 RTT/握手耗时选择；目前不是持续迁移或动态负载均衡
 - 🛡️ **安全与 ACL 策略**: Secure Session v2 classic 使用临时 X25519 + Ed25519、双向 key confirmation、计数 Nonce 与 4096 包重放窗口保护 UDP/TUN 数据；QUIC 与中继仅承载同一 v2 密文。QUIC 中继当前强制 Ed25519 客户端证书，并将证书 SPKI、Relay Register 应用身份、双 pin 与 TLS exporter 绑定，生产配置禁用 0-RTT；Coordinator 运行期黑名单已在 relay 注册和双向转发路径强制执行，但证书层 CA/allowlist/CRL/OCSP 与网络级授权仍未实现。该 profile 尚未完成独立密码学审计；可选 `pq` feature 已实现 X-Wing draft-11、Ed25519 + ML-DSA-65 复合身份和实验性两消息混合 `HELLO/ACCEPT`，但尚未接入生产控制通道或数据面，且上游后量子 crate 未独立审计，不能据此宣称已具备后量子安全或超越 WireGuard。另有声明式入出站 ACL 与 Coordinator 准入黑名单
 - 🔌 **进阶 NAT 穿透**: RFC 5780 NAT 类型检测 + RFC 6886 NAT-PMP + UPnP IGD 自动端口映射
-- 🔒 **身份与鉴权**: Ed25519 签名验证；WebUI 使用所有者会话保护控制面。本机默认无密码，公网登录需在「设置 → 所有者与安全」设置密码。公网监听仍须显式开启并配置 TLS。
+- 🔒 **身份与鉴权**: Ed25519 签名验证；WebUI 使用所有者会话保护控制面。未设置所有者密码时直接进入 WebUI，设置密码后才需要登录。
 - 🌐 **跨平台 TUN**: Linux TUN、macOS utun、Windows 内嵌 WinTun + 纯 Rust IP Helper API（仍需目标平台实机验证）
 - 📊 **可观测性**: 节点 WebUI、网络服务管理面板、实时拓扑、流量监控、本地 IPC 控制台，以及通过系统服务本机认证通道连接 WebUI 的 Tauri 桌面外壳
 
@@ -378,7 +378,7 @@ cargo run --release
 
 ### WebUI 访问与所有者登录
 
-在无桌面服务器上运行 `cargo run`，放行 TCP `41868`，在浏览器中打开启动日志给出的地址。自动 TLS 可用时访问 `https://服务器域名:41868`，否则访问 `http://服务器IP或域名:41868`。首次对外启动时，如果所有者还没有密码，程序会生成随机密码并在启动日志中提示本机凭据文件的位置。用该密码登录后即可配置节点，也可以在「设置 → 所有者与安全」更换密码。
+在无桌面服务器上运行 `cargo run`，放行 TCP `41868`，在浏览器中打开启动日志给出的地址。自动 TLS 可用时访问 `https://服务器域名:41868`，否则访问 `http://服务器IP或域名:41868`。未设置所有者密码时，打开地址即可配置节点。可以在「设置 → 所有者与安全」设置密码，之后新会话需要用该密码登录。
 
 HTTP 会明文传输管理请求和会话。自动签发条件、自定义端口和已有服务的迁移方法见 [部署指南](docs/DEPLOYMENT.md#运行-webui)。Tauri 后端和 IPC 仅监听回环。
 

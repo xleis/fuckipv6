@@ -35,5 +35,5 @@ sleep 1
 systemctl is-active --quiet fuckipv6.service && echo "节点服务已启动"
 REMOTESCRIPT
 
-echo "部署完成。请在服务日志中查看 WebUI 地址与首次登录密码文件路径："
+echo "部署完成。请在服务日志中查看 WebUI 地址。"
 $SSH_CMD 'journalctl -u fuckipv6.service -n 30 --no-pager'

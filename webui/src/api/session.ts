@@ -15,7 +15,6 @@ export function ownerPasswordErrorKey(error: unknown): string {
     switch (error.message) {
       case "incorrect_password": return "owner_auth.password.incorrect";
       case "invalid_password": return "owner_auth.password.invalid";
-      case "public_password_required": return "owner_auth.password.public_required";
       case "rate_limited": return "owner_auth.password.rate_limited";
     }
   }

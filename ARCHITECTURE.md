@@ -8,7 +8,7 @@ Onion circuits, Kademlia DHT, and chunk transfer are integrated P2P infrastructu
 
 Status: accepted architecture baseline; implementation tracked by `UNIFIED_NODE_TODO.md`.
 
-The WebUI owner service stores a salted Argon2id password hash in the existing private owner record. Setup and the trusted desktop shell may issue sessions without a Passkey. Public password login still requires the configured HTTPS origin; loopback passwordless login remains isolated from public sessions.
+The WebUI owner service stores a salted Argon2id password hash in the existing private owner record. When no password is configured, both the loopback and public WebUI can issue owner sessions without credentials after validating the request origin. Setting a password requires browser logins to supply that password and revokes earlier owner sessions. Public cookies remain bound to their issuing origin.
 
 ### Product model
 
@@ -172,10 +172,9 @@ Coordinator-side observability:
 
 1. **Node control-plane JWT authentication**:
    - Lightweight RFC 2104 HMAC-SHA256 token manager with token expiration and claims.
-   - Coordinator and local-node protected REST endpoints require Bearer Token authorization; browser WebSocket upgrades may use a token query parameter.
-   - The local WebUI/API binds to `127.0.0.1` by default and supports explicit IPv6 loopback. Non-loopback binding requires a separate danger switch and configured administrator password, otherwise startup fails closed.
-   - The local IPC endpoint also binds to loopback by default. It has no authentication handshake, so non-loopback IPC binding remains rejected even when the danger switch is present.
-   - Zero-dependency login flow supporting admin passwords and dynamic secret rotation.
+   - The coordinator JWT API uses Bearer Token authorization. The WebUI control API and its WebSocket use owner sessions.
+   - The Tauri WebUI backend binds to loopback. Headless startup defaults to `0.0.0.0:41868` and falls back to HTTP on the same port if automatic TLS is unavailable.
+   - Local IPC binds only to loopback.
 
 2. **Access Control Lists (ACL)**:
    - Declarative policy rules with action (`allow`/`deny`), direction (`inbound`/`outbound`/`both`), protocols (`tcp`/`udp`/`icmp`/`icmpv6`/`any`), CIDR filtering, and port ranges.

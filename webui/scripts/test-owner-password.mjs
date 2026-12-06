@@ -16,21 +16,22 @@ try {
   });
   page.on("pageerror", (error) => console.error(error.message));
   const status = async () => (await context.request.get(`${url}/api/v1/auth/session`)).json();
-  const loginResponse = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/v1/auth/password/login",
-  );
   await page.goto(url);
-  assert.equal((await loginResponse).status(), 200);
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  assert.equal((await status()).authenticated, true);
   const oldCookie = (await context.cookies()).find((cookie) => cookie.httpOnly);
   assert(oldCookie);
 
   async function settings() {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    return page.locator(".owner-password-form");
+    const section = page.locator('[data-settings-group="owner-security"]');
+    await section.locator("summary").click();
+    return section.locator(".owner-password-form");
   }
   async function signOut() {
-    const result = await context.request.post(`${url}/api/v1/auth/logout`);
+    const result = await context.request.post(`${url}/api/v1/auth/logout`, {
+      headers: { Origin: new URL(url).origin },
+    });
     assert.equal(result.status(), 204);
     await page.reload();
   }
@@ -68,7 +69,7 @@ try {
 
   await form.getByLabel("Current password").fill("changed test password");
   await submitPassword("Clear password");
-  await form.getByText("Password cleared. Local sign-in no longer requires a password.").waitFor();
+  await form.getByText("Password cleared. The WebUI now opens directly.").waitFor();
   assert.equal((await status()).password_configured, false);
   await signOut();
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();

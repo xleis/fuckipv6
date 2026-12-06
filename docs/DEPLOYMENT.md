@@ -218,23 +218,21 @@ fuckipv6 leave home
 
 程序优先使用自动签发的证书。默认尝试使用系统主机名（须为完整公网域名），也可设置 `FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com:41868`。自动签发使用 Let's Encrypt ACME HTTP-01，域名需解析到节点，公网 TCP `80` 需能到达进程，且进程必须能绑定该端口。条件不足或启动时签发失败（最多等待 30 秒）时，在同一个 WebUI 端口提供 HTTP，下次启动会再尝试签发。有效证书会缓存并自动续期；续期失败时继续使用尚未到期的证书，过期后回退到 HTTP。按日志选择 `https://服务器域名:41868` 或 `http://服务器IP或域名:41868`。浏览器已有的 HSTS 策略可能强制使用 HTTPS，这种情况下可以用公网 IP 访问 HTTP。
 
-如果还没有所有者密码，首次对外启动时会生成随机密码并记录凭据文件的路径。以节点运行账户在服务器本机读取该文件，登录后可在「设置 → 所有者与安全」更换密码。HTTP 会明文传输密码与会话。任何传输方式都要求所有者登录，高位端口仍可被扫描。
+未设置所有者密码时，任何能访问 WebUI 的浏览器都可以直接进入并配置节点，启动时不生成初始密码。在「设置 → 所有者与安全」设置密码后，新会话必须使用该密码登录。清除密码后恢复直接访问。HTTP 会明文传输密码与会话，高位端口仍可被扫描。
+
+升级时保留已经写入的所有者密码。如果旧版曾生成 `owner/webui-initial-password`，可用该文件中的密码登录，再到「设置 → 所有者与安全」清除密码。
 
 用 `--webui-port` 覆盖默认值。已安装服务在升级后沿用 `service.json` 中的 `webui_port`。如需迁移，将该字段改为 `41868`，更新防火墙规则后重启服务。旧桌面服务若继续使用 `8080`，启动新版桌面客户端前可设置 `FUCKIPV6_WEBUI_URL=http://127.0.0.1:8080/`。
 
 ### 手工配置直接 HTTPS
 
-直接 HTTPS 时必须同时设置证书、私钥和公网 origin。需要远程管理时还应配置认证变量：
+手动启用 HTTPS 时同时设置证书、私钥和公网 origin。
 
 ```bash
 export FUCKIPV6_WEBUI_BIND=0.0.0.0       # IPv6 可用 ::
-export FUCKIPV6_WEBUI_ALLOW_REMOTE=1
 export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com:41868
 export FUCKIPV6_WEBUI_TLS_CERT=/etc/fuckipv6/tls/fullchain.pem
 export FUCKIPV6_WEBUI_TLS_KEY=/etc/fuckipv6/tls/privkey.pem
-export FUCKIPV6_WEBUI_USERNAME=admin
-export FUCKIPV6_WEBUI_PASSWORD='使用足够长的随机密码'
-export FUCKIPV6_WEBUI_JWT_SECRET='使用足够长的随机签名密钥'
 ```
 
 - `FUCKIPV6_WEBUI_TLS_CERT` 与 `FUCKIPV6_WEBUI_TLS_KEY` 必须同时设置；任一缺失、PEM 损坏或私钥不匹配都会使节点拒绝启动；
@@ -244,13 +242,14 @@ export FUCKIPV6_WEBUI_JWT_SECRET='使用足够长的随机签名密钥'
 - 直接 TLS 与 `FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS` 互斥；直接 TLS 会拒绝 `Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto` 和 `X-Real-IP`；
 - 证书续期失败或新证书不匹配时，下次启动会失败关闭，不会回退到 HTTP；
 
-上面的认证环境变量适用于旧 API。WebUI 登录使用节点所有者密码。
+手动 HTTPS 与自动 HTTPS 使用相同的所有者密码设置。
 
 ### 受信反向代理
 
 反向代理方案要求 WebUI 仍只监听回环，由代理连接 `127.0.0.1:41868`：
 
 ```bash
+export FUCKIPV6_WEBUI_BIND=127.0.0.1
 export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://relay.example.com
 export FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 ```

@@ -128,8 +128,6 @@ pub(crate) enum OwnerSecurityError {
     IncorrectPassword,
     #[error("密码须为 8 至 128 字节，且不能全为空白")]
     InvalidPassword,
-    #[error("请先在本机设置所有者密码，再使用公网登录")]
-    PublicPasswordRequired,
     #[error("该操作需要最近五分钟内确认所有者身份")]
     RecentAuthenticationRequired,
     #[error("导出安全审计前必须显式确认")]
@@ -325,25 +323,6 @@ impl OwnerSecurityService {
             tracing::warn!(%error, "无法清理旧的初始化码验证器");
         }
         Ok(service)
-    }
-
-    pub(crate) fn ensure_public_password(&self) -> Result<Option<std::path::PathBuf>> {
-        if self.load_complete()?.password_hash.is_some() {
-            return Ok(self.persistence.existing_initial_password_path());
-        }
-        self.persistence.update(|store| {
-            if store.password_hash.is_none() {
-                let password = generate_secret()?;
-                let hash = hash_owner_password(password.as_str())?;
-                // Deliver the credential before making the hash authoritative.
-                // A restart can safely replace the file if this update fails.
-                self.persistence.write_initial_password(password.as_str())?;
-                store.password_hash = Some(hash);
-                store.sessions.clear();
-                store.owner.sessions.clear();
-            }
-            Ok(self.persistence.existing_initial_password_path())
-        })
     }
 
     fn new(
@@ -824,9 +803,6 @@ impl OwnerSecurityService {
             .map(|token| self.authenticate_session(scope, token))
             .transpose()?;
         let hash = self.load_complete()?.password_hash;
-        if hash.is_none() && channel == OwnerBootstrapChannel::Public {
-            return Err(OwnerSecurityError::PublicPasswordRequired);
-        }
         self.verify_password(channel, hash.as_deref(), password)?;
         let now = unix_time_ms()?;
         let (token, stored) = self.new_password_session(
@@ -861,7 +837,7 @@ impl OwnerSecurityService {
         session_token: &str,
         current_password: Option<&str>,
         new_password: Option<&str>,
-    ) -> ServiceResult<Option<IssuedOwnerSession>> {
+    ) -> ServiceResult<IssuedOwnerSession> {
         let scope = scope.into();
         let channel = scope.channel();
         let previous = self.authenticate_session(scope, session_token)?;
@@ -869,11 +845,9 @@ impl OwnerSecurityService {
         self.verify_password(channel, hash.as_deref(), current_password)?;
         let new_hash = new_password.map(hash_owner_password).transpose()?;
         let now = unix_time_ms()?;
-        let replacement = if channel == OwnerBootstrapChannel::Local || new_hash.is_some() {
-            Some(self.new_password_session(scope, now, Some(previous.expires_at_unix_ms))?)
-        } else {
-            None
-        };
+        let (token, stored) =
+            self.new_password_session(scope, now, Some(previous.expires_at_unix_ms))?;
+        let session = authenticated_session(stored.clone());
         self.persistence
             .update(|store| {
                 if now >= previous.expires_at_unix_ms
@@ -887,19 +861,14 @@ impl OwnerSecurityService {
                 store.password_hash = new_hash;
                 store.sessions.clear();
                 store.owner.sessions.clear();
-                if let Some((_, session)) = &replacement {
-                    store.insert_session(session.clone())?;
-                }
+                store.insert_session(stored)?;
                 Ok(())
             })
             .map_err(map_owner_update_error)?;
         if let Err(error) = self.persistence.remove_initial_password() {
             tracing::warn!(%error, "无法删除已经失效的首次登录密码文件");
         }
-        Ok(replacement.map(|(token, stored)| IssuedOwnerSession {
-            token,
-            session: authenticated_session(stored),
-        }))
+        Ok(IssuedOwnerSession { token, session })
     }
 
     fn verify_password(
@@ -1819,20 +1788,23 @@ mod tests {
         let service = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
         assert!(!service.persistence.bootstrap_verifier_path().exists());
         assert!(!dir.join("owner/recovery.verifier").exists());
+        assert!(!dir.join("owner/webui-initial-password").exists());
         assert!(!service.password_configured()?);
         assert!(service.load_complete()?.passkeys.is_empty());
-        assert!(matches!(
-            service.authenticate_with_password(public, None, None),
-            Err(OwnerSecurityError::PublicPasswordRequired)
-        ));
+        let public_session = service.authenticate_with_password(public, None, None)?;
+        assert!(service
+            .authenticate_session(public, &public_session.token)
+            .is_ok());
         let local_session = service.authenticate_with_password(local, None, None)?;
         assert!(local_session.session.credential_id.is_none());
 
         let initial_password = "first testing password";
         let changed_password = "second testing password";
-        let renewed = service
-            .set_password(local, &local_session.token, None, Some(initial_password))?
-            .unwrap();
+        let renewed =
+            service.set_password(local, &local_session.token, None, Some(initial_password))?;
+        assert!(service
+            .authenticate_session(public, &public_session.token)
+            .is_err());
         assert!(service
             .authenticate_session(local, &local_session.token)
             .is_err());
@@ -1865,14 +1837,12 @@ mod tests {
             service.set_password(local, &renewed.token, Some("incorrect"), None),
             Err(OwnerSecurityError::IncorrectPassword)
         ));
-        let changed = service
-            .set_password(
-                local,
-                &renewed.token,
-                Some(initial_password),
-                Some(changed_password),
-            )?
-            .unwrap();
+        let changed = service.set_password(
+            local,
+            &renewed.token,
+            Some(initial_password),
+            Some(changed_password),
+        )?;
         assert!(service.authenticate_session(public, &reauth.token).is_err());
         assert!(service
             .authenticate_with_password(public, Some(initial_password), None)
@@ -1880,14 +1850,22 @@ mod tests {
         let reopened = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
         assert!(reopened.password_configured()?);
         assert!(reopened.authenticate_session(local, &changed.token).is_ok());
-        service.set_password(local, &changed.token, Some(changed_password), None)?;
+        let public_login =
+            service.authenticate_with_password(public, Some(changed_password), None)?;
+        let cleared =
+            service.set_password(public, &public_login.token, Some(changed_password), None)?;
+        assert!(service.authenticate_session(public, &cleared.token).is_ok());
         assert!(service
+            .authenticate_session(public, &public_login.token)
+            .is_err());
+        let reopened = OwnerSecurityService::open(&config, 8080, Some(&public_origin), None)?;
+        assert!(!reopened.password_configured()?);
+        assert!(reopened
             .authenticate_with_password(local, None, None)
             .is_ok());
-        assert!(matches!(
-            service.authenticate_with_password(public, None, None),
-            Err(OwnerSecurityError::PublicPasswordRequired)
-        ));
+        assert!(reopened
+            .authenticate_with_password(public, None, None)
+            .is_ok());
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

@@ -381,11 +381,6 @@ pub(crate) async fn start_service_webui(
         node_adapter.durable_audit(),
     )
     .context("无法读取节点所有者配置")?;
-    if config.is_remote() || public_claim.is_some() {
-        if let Some(path) = owner_security.ensure_public_password()? {
-            tracing::info!("首次 WebUI 登录密码文件: {}", path.display());
-        }
-    }
     let owner = Arc::new(owner_security);
     let fallback = if renewal.is_some() || (config.is_remote() && public_claim.is_none()) {
         Some(
@@ -1440,9 +1435,7 @@ fn owner_service_error(error: OwnerSecurityError) -> Response {
         | OwnerSecurityError::AuthenticationCeremonyMissing
         | OwnerSecurityError::PasskeyNotFound => StatusCode::NOT_FOUND,
         OwnerSecurityError::InvalidSession => StatusCode::UNAUTHORIZED,
-        OwnerSecurityError::IncorrectPassword | OwnerSecurityError::PublicPasswordRequired => {
-            StatusCode::FORBIDDEN
-        }
+        OwnerSecurityError::IncorrectPassword => StatusCode::FORBIDDEN,
         OwnerSecurityError::InvalidPassword => StatusCode::BAD_REQUEST,
         OwnerSecurityError::RecentAuthenticationRequired
         | OwnerSecurityError::AuditExportConfirmationRequired => StatusCode::FORBIDDEN,
@@ -1470,7 +1463,6 @@ fn owner_service_error(error: OwnerSecurityError) -> Response {
         OwnerSecurityError::InvalidSession => "invalid_session",
         OwnerSecurityError::IncorrectPassword => "incorrect_password",
         OwnerSecurityError::InvalidPassword => "invalid_password",
-        OwnerSecurityError::PublicPasswordRequired => "public_password_required",
         OwnerSecurityError::RecentAuthenticationRequired => "recent_authentication_required",
         OwnerSecurityError::AuditExportConfirmationRequired => "audit_export_confirmation_required",
         OwnerSecurityError::PasskeyNotFound => "passkey_not_found",
@@ -1668,14 +1660,13 @@ struct RevokedPasskeyResponse {
 fn owner_session_status(
     session: Option<&AuthenticatedOwnerSession>,
     expected_origin: Option<&str>,
-    channel: OwnerBootstrapChannel,
     password_configured: bool,
 ) -> OwnerSessionStatusResponse {
     match session {
         Some(session) => OwnerSessionStatusResponse {
             authenticated: true,
             password_configured,
-            passwordless_login: channel == OwnerBootstrapChannel::Local && !password_configured,
+            passwordless_login: !password_configured,
             desktop_os_owner: false,
             expected_origin: expected_origin.map(ToString::to_string),
             credential_id: session
@@ -1689,7 +1680,7 @@ fn owner_session_status(
         None => OwnerSessionStatusResponse {
             authenticated: false,
             password_configured,
-            passwordless_login: channel == OwnerBootstrapChannel::Local && !password_configured,
+            passwordless_login: !password_configured,
             desktop_os_owner: false,
             expected_origin: expected_origin.map(ToString::to_string),
             credential_id: None,
@@ -1715,7 +1706,6 @@ fn issued_owner_session_response(
     let mut body = owner_session_status(
         Some(&issued.session),
         Some(expected_origin),
-        channel,
         password_configured,
     );
     body.desktop_os_owner = desktop_os_owner;
@@ -1821,16 +1811,9 @@ async fn handle_owner_password_change(
             request.current_password.as_deref(),
             configured.then_some(new_password),
         )?;
-        if let Some(issued) = issued {
-            Ok(issued_owner_session_response(
-                channel, issued, origin, configured, false,
-            ))
-        } else {
-            let mut response =
-                Json(owner_session_status(None, Some(origin), channel, false)).into_response();
-            clear_owner_session_cookie(&mut response, channel, http_origin.is_some());
-            Ok(response)
-        }
+        Ok(issued_owner_session_response(
+            channel, issued, origin, configured, false,
+        ))
     })
     .await
 }
@@ -2019,8 +2002,7 @@ async fn handle_owner_session_status(
                 true,
             );
         }
-        let mut status =
-            owner_session_status(session.as_ref(), Some(expected_origin), channel, configured);
+        let mut status = owner_session_status(session.as_ref(), Some(expected_origin), configured);
         status.desktop_os_owner = true;
         return Json(status).into_response();
     }
@@ -2037,7 +2019,6 @@ async fn handle_owner_session_status(
     Json(owner_session_status(
         session.as_ref(),
         Some(expected_origin),
-        channel,
         configured,
     ))
     .into_response()
@@ -3334,31 +3315,55 @@ mod tests {
     async fn public_http_owner_session_requires_the_login_origin() {
         let fixture = owner_app_fixture(DEFAULT_WEBUI_PORT);
         initialize_owner(&fixture);
-        let password_file = fixture.service.ensure_public_password().unwrap().unwrap();
-        let password = zeroize::Zeroizing::new(std::fs::read_to_string(password_file).unwrap());
         let app = fixture.app.clone().layer(middleware::from_fn_with_state(
             DEFAULT_WEBUI_PORT,
             verify_public_http_origin,
         ));
         let host = format!("node.example.com:{DEFAULT_WEBUI_PORT}");
         let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
-        let login = Request::post("/api/v1/auth/password/login")
+        let status = Request::get("/api/v1/auth/session")
             .header(header::HOST, &host)
-            .header(header::ORIGIN, format!("http://{host}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::json!({ "password": &*password }).to_string(),
-            ))
+            .body(Body::empty())
             .unwrap();
         let response = app
             .clone()
-            .oneshot(request_from(login, peer))
+            .oneshot(request_from(status, peer))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let cookie = response_header(&response, "set-cookie");
+        let status = response_json(response).await;
+        assert_eq!(status["authenticated"], false);
+        assert_eq!(status["password_configured"], false);
+        assert_eq!(status["passwordless_login"], true);
+
+        let login = |origin: &str| {
+            Request::post("/api/v1/auth/password/login")
+                .header(header::HOST, &host)
+                .header(header::ORIGIN, origin)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap()
+        };
+        let response = app
+            .clone()
+            .oneshot(request_from(login("http://other.example.com"), peer))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+
+        let response = app
+            .clone()
+            .oneshot(request_from(login(&format!("http://{host}")), peer))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = response_header(&response, "set-cookie").to_owned();
         assert!(cookie.contains("HttpOnly"));
         assert!(!cookie.contains("Secure"));
+        let status = response_json(response).await;
+        assert_eq!(status["authenticated"], true);
+        assert_eq!(status["passwordless_login"], true);
 
         let other_host = format!("other.example.com:{DEFAULT_WEBUI_PORT}");
         for (host, expected) in [

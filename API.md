@@ -356,30 +356,26 @@ Snapshot shape:
 
 ## Node WebUI / Control API
 
-The node starts an embedded Axum WebUI when WebUI or headless mode is selected. The default listener is `127.0.0.1:8080`; override the port with `--webui-port <PORT>`.
+Headless startup serves the embedded WebUI on `0.0.0.0:41868` by default. The Tauri backend listens on loopback. Override the listener port with `--webui-port <PORT>`. The headless listener uses HTTP on the same port if automatic TLS is unavailable.
 
-Configuration is process-environment based so the protected CLI startup paths do not need to change:
+The following environment variables configure the listener.
 
 | Variable | Purpose |
 |----------|---------|
-| `FUCKIPV6_WEBUI_BIND` | Listener IP; default `127.0.0.1`, IPv6 loopback is `::1` |
-| `FUCKIPV6_WEBUI_ALLOW_REMOTE` | Explicit danger switch required for any non-loopback IP |
+| `FUCKIPV6_WEBUI_BIND` | Headless listener IP. Set `::` for IPv6 or `127.0.0.1` for local-only access. |
 | `FUCKIPV6_WEBUI_PUBLIC_ORIGIN` | Explicit HTTPS origin for public WebUI access |
 | `FUCKIPV6_WEBUI_TLS_CERT`, `FUCKIPV6_WEBUI_TLS_KEY` | Certificate and key for direct HTTPS |
 
-> **Security boundary:** protected REST APIs and WebSocket upgrades require the same-origin HttpOnly owner session, including on loopback. A node initially has no owner password; passwordless sign-in is restricted to loopback. Public sign-in requires HTTPS and a password set in Settings. A successful public setup-code claimant receives a session to set the first password. Never send credentials in URL query strings.
+Protected REST APIs and WebSocket upgrades require a valid owner session. HTTP and HTTPS WebUI sessions use same-origin HttpOnly cookies. Without a configured owner password, the WebUI automatically obtains a session on both public and loopback listeners. Once a password is set, new browser sessions require it. Never send credentials in URL query strings.
 
 ### Owner authentication
 
 | Method | Path | Request / behavior |
 |--------|------|--------------------|
-| `GET` | `/api/v1/auth/bootstrap` | Setup state and expected origin |
-| `POST` | `/api/v1/auth/bootstrap/initialize` | `{"code":"…"}`; returns the new recovery code without committing setup |
-| `POST` | `/api/v1/auth/bootstrap/recovery-confirm` | `{"confirmed":true,"recovery_code":"…"}`; commits setup without a password |
 | `GET` | `/api/v1/auth/session` | Session state, `password_configured`, and `passwordless_login` |
-| `POST` | `/api/v1/auth/password/login` | `{"password":"…"}`; omit the password for local passwordless login |
+| `POST` | `/api/v1/auth/password/login` | `{"password":"…"}`. Send `{}` when no owner password is configured. |
 | `POST` | `/api/v1/auth/password/reauth` | Same body, with an existing session; rotates the cookie without extending expiry |
-| `PUT` | `/api/v1/auth/password` | Authenticated; `{"current_password":"…","new_password":"…"}`. Use an empty `new_password` to clear; omit `current_password` if unset. Invalidates other owner sessions. |
+| `PUT` | `/api/v1/auth/password` | Authenticated; `{"current_password":"…","new_password":"…"}`. Use an empty `new_password` to clear the password. Omit `current_password` if unset. Invalidates other owner sessions. |
 | `POST` | `/api/v1/auth/logout` | Revokes the current owner session and clears its cookie |
 
 The Passkey authentication and registration endpoints are retired. Existing Passkey records remain readable.

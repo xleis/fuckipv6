@@ -18,6 +18,12 @@ use tokio::time::{timeout, Instant};
 const TUN_COMMAND_TIMEOUT: Duration = Duration::from_secs(1);
 const TUN_ADDRESS_DELETE_TIMEOUT: Duration = Duration::from_millis(250);
 const TUN_DELETE_TIMEOUT: Duration = Duration::from_secs(2);
+const TUN_TX_QUEUE_LENGTH: u32 = 128;
+// Missing from some libc releases even when the running Linux kernel supports
+// it. This asks TUN to stop its queue when the userspace ring is full so the
+// attached qdisc can apply backpressure rather than bypassing it and dropping.
+const IFF_NAPI: libc::c_int = 0x0010;
+const IFF_BACKPRESSURE: libc::c_int = 0x0080;
 
 pub struct LinuxTun {
     reader: Arc<AsyncFd<File>>,
@@ -638,27 +644,41 @@ async fn run_tuntap_add(name: &str) -> Result<std::process::Output> {
 }
 
 async fn configure_link(name: &str, mtu: u16) -> Result<()> {
+    let mtu = mtu.to_string();
+    let tx_queue_length = TUN_TX_QUEUE_LENGTH.to_string();
     let mtu_output = tokio::process::Command::new("ip")
-        .args(["link", "set", name, "mtu", &mtu.to_string()])
+        .args([
+            "link",
+            "set",
+            name,
+            "mtu",
+            &mtu,
+            "txqueuelen",
+            &tx_queue_length,
+        ])
         .output()
         .await
         .map_err(|error| {
             anyhow::Error::new(NetworkSetupError::new(
                 NetworkSetupStage::RouteSetup,
-                format!("set TUN MTU: {error}"),
+                format!("set TUN MTU and transmit queue length: {error}"),
             ))
         })?;
 
     if !mtu_output.status.success() {
         let stderr = String::from_utf8_lossy(&mtu_output.stderr);
         tracing::error!("设置 TUN MTU 失败: {}", stderr);
-        return Err(anyhow::Error::new(network_setup::command_failure(
+        return Err(anyhow::Error::new(NetworkSetupError::new(
             NetworkSetupStage::RouteSetup,
-            stderr.as_ref(),
+            format!("set TUN MTU and transmit queue length: {}", stderr.trim()),
         )));
     }
 
-    tracing::debug!("TUN 设备 MTU 已设置为 {}", mtu);
+    tracing::debug!(
+        "TUN 设备 MTU 已设置为 {}，发送队列长度为 {}",
+        mtu,
+        TUN_TX_QUEUE_LENGTH
+    );
     Ok(())
 }
 
@@ -859,20 +879,65 @@ async fn configure_ipv4_route(name: &str, ip: Ipv4Addr, prefix_len: u8) -> Resul
 async fn open_tun_device(name: &str) -> Result<(File, bool, bool)> {
     let name = name.to_owned();
     tokio::task::spawn_blocking(move || {
+        let backpressure = std::env::var_os("FUCKIPV6_DISABLE_TUN_BACKPRESSURE").is_none();
+        let napi = std::env::var_os("FUCKIPV6_ENABLE_TUN_NAPI").is_some();
         if std::env::var_os("FUCKIPV6_DISABLE_TUN_OFFLOAD").is_none() {
-            match attach_tun(&name, true) {
+            match attach_tun_with_features(&name, true, backpressure, napi) {
                 Ok((file, udp_offload)) => return Ok((file, true, udp_offload)),
                 Err(error) => tracing::debug!(%error, "TUN offload unavailable"),
             }
         }
-        attach_tun(&name, false).map(|(file, _)| (file, false, false))
+        attach_tun_with_features(&name, false, backpressure, napi)
+            .map(|(file, _)| (file, false, false))
     })
     .await
     .context("TUN open blocking task failed to join")?
     .context("打开 TUN 设备失败")
 }
 
-fn attach_tun(name: &str, vnet: bool) -> io::Result<(File, bool)> {
+fn attach_tun_with_features(
+    name: &str,
+    vnet: bool,
+    enable_backpressure: bool,
+    enable_napi: bool,
+) -> io::Result<(File, bool)> {
+    if enable_napi {
+        match attach_tun(name, vnet, enable_backpressure, true) {
+            Ok(attached) => {
+                tracing::info!(tun = name, "TUN NAPI enabled");
+                if enable_backpressure {
+                    tracing::info!(tun = name, "TUN qdisc backpressure enabled");
+                }
+                return Ok(attached);
+            }
+            Err(error) => {
+                // Older kernels may not support the optional NAPI flags. Retry
+                // with backpressure preserved before falling back further.
+                tracing::debug!(tun = name, %error, "TUN NAPI unavailable");
+            }
+        }
+    }
+
+    if !enable_backpressure {
+        return attach_tun(name, vnet, false, false);
+    }
+
+    match attach_tun(name, vnet, true, false) {
+        Ok(attached) => {
+            tracing::info!(tun = name, "TUN qdisc backpressure enabled");
+            Ok(attached)
+        }
+        Err(error) => {
+            // IFF_BACKPRESSURE is not available on older kernels. Retain the
+            // existing TUN behavior there instead of making the interface
+            // unusable; offload negotiation is retried independently.
+            tracing::debug!(tun = name, %error, "TUN qdisc backpressure unavailable");
+            attach_tun(name, vnet, false, false)
+        }
+    }
+}
+
+fn attach_tun(name: &str, vnet: bool, backpressure: bool, napi: bool) -> io::Result<(File, bool)> {
     if name.len() >= libc::IFNAMSIZ || name.as_bytes().contains(&0) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -890,8 +955,7 @@ fn attach_tun(name: &str, vnet: bool) -> io::Result<(File, bool)> {
     for (out, byte) in request.ifr_name.iter_mut().zip(name.bytes()) {
         *out = byte as libc::c_char;
     }
-    let flags = libc::IFF_TUN | libc::IFF_NO_PI | if vnet { libc::IFF_VNET_HDR } else { 0 };
-    request.ifr_ifru.ifru_flags = flags as libc::c_short;
+    request.ifr_ifru.ifru_flags = tun_ifreq_flags(vnet, backpressure, napi);
     let fd = file.as_raw_fd();
     // SAFETY: fd is live and request is a writable ifreq.
     if unsafe { libc::ioctl(fd, libc::TUNSETIFF, &mut request) } < 0 {
@@ -918,6 +982,16 @@ fn attach_tun(name: &str, vnet: bool) -> io::Result<(File, bool)> {
         let _ = unsafe { libc::ioctl(fd, libc::TUNSETOFFLOAD, 0 as libc::c_ulong) };
     }
     Ok((file, false))
+}
+
+fn tun_ifreq_flags(vnet: bool, backpressure: bool, napi: bool) -> libc::c_short {
+    // IFF_NAPI_FRAGS is TAP-only; TUN supports IFF_NAPI but rejects FRAGS.
+    let flags = libc::IFF_TUN
+        | libc::IFF_NO_PI
+        | if vnet { libc::IFF_VNET_HDR } else { 0 }
+        | if napi { IFF_NAPI } else { 0 }
+        | if backpressure { IFF_BACKPRESSURE } else { 0 };
+    flags as libc::c_short
 }
 
 fn command_time_remaining(deadline: Instant) -> Duration {
@@ -1003,6 +1077,12 @@ fn delete_link_sync_bounded(name: &str, time_limit: Duration) -> Result<()> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn tun_flags_enable_napi_without_tap_only_frag_mode() {
+        assert_eq!(tun_ifreq_flags(true, true, true) as u16, 0x5091);
+        assert_eq!(tun_ifreq_flags(false, false, false) as u16, 0x1001);
+    }
 
     #[test]
     fn classify_permission_error() {

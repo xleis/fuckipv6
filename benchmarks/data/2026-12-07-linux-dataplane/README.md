@@ -134,3 +134,8 @@ TCP 单流和 8 流的 cycles/byte 中位数从 `194.7` 与 `180.7` 降至 `48.9
 短跑结果同时包含两个 TCP 8 流开启组样本。所有保存样本均满足直连和零回退检查。首次两种配置均在走中继时开始采样，复测在两端报告直连后开始计时。两组共享 CPU 绑核和测量设置，宿主负载随样本保存。
 
 TCP 8 流另采集了 `perf record -g` 调用栈。调用栈符号化超时，本文的 CPU 量化使用 `perf stat` 和数据面计数。
+
+
+## TUN 背压和 NAPI 探索（2026-12-08）
+
+[`backpressure-smoke-2026-12-08.json`](backpressure-smoke-2026-12-08.json)记录了 TUN `IFF_BACKPRESSURE` 与 `txqueuelen=128` 的 1 × 8 秒短 A/B，以及 `IFF_NAPI` 的一次有效探索样本。背压样本表明在该拓扑下，开启背压时 64 B 饱和 UDP 的接收端丢包和 ICMP 探针丢失显著低于关闭背压时；但 1 个样本不足以验收吞吐变化，且接收 UDP socket 仍记录 `Udp6RcvbufErrors`。TUN NAPI 的短样本未显示可重复的 TCP/延迟收益，因此目前仅保留为显式 opt-in，不默认启用。该文件明确区分 TUN/P2P 丢包计数与 iperf 接收 socket 丢包。

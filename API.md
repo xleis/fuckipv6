@@ -433,6 +433,12 @@ versions, unknown commands, unknown action names, request-ID mismatches, and
 malformed manifests; they must not perform best-effort downgrade or infer a
 command from an action label.
 
+A command receipt can include `warning: "activity_not_saved"` when the node
+could not save the post-execution activity record. Use `outcome` and the
+operation state to determine what happened. The warning alone does not make an
+operation retryable. Commands that require a record before making a change
+still enforce that requirement within the command itself.
+
 Regenerate and verify the complete contract surface with:
 
 ```bash

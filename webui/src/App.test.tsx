@@ -1003,7 +1003,7 @@ describe("React WebUI shell", () => {
     ).toBeInTheDocument();
   });
 
-  it("renames the local identity through the existing node command", async () => {
+  it.each([false, true])("keeps a successful rename when the activity record could not be saved (polled: %s)", async (polled) => {
     const current = { ...populatedSnapshot, embedded_services: [] };
     authenticate(current);
     const renamed = {
@@ -1011,12 +1011,23 @@ describe("React WebUI shell", () => {
       revision: populatedSnapshot.revision + 1,
       identity: { ...populatedSnapshot.identity!, display_name: "Travel node" },
     };
-    vi.mocked(sendCommand).mockImplementationOnce(async ({ request }) => ({
-      schema_version: 1,
-      request_id: request.request_id,
-      server_time: "2026-12-03T00:00:00Z",
-      result: { request_id: request.request_id, outcome: { status: "snapshot", data: renamed } as unknown as ProjectedNodeCommandOutcome },
-    }));
+    vi.mocked(sendCommand).mockImplementationOnce(async ({ request }) => {
+      const result = {
+        request_id: request.request_id,
+        outcome: { status: "snapshot", data: renamed } as unknown as ProjectedNodeCommandOutcome,
+        warning: "activity_not_saved" as const,
+      };
+      const operation = operationFixture({ operation_id: "op-rename", result });
+      if (polled) vi.mocked(waitForOperation).mockResolvedValueOnce(operation);
+      return {
+        schema_version: 1,
+        request_id: request.request_id,
+        server_time: "2026-12-03T00:00:00Z",
+        ...(polled
+          ? { operation: { ...operation, state: "running", result: undefined } }
+          : { result }),
+      };
+    });
     const user = userEvent.setup();
     renderApp();
     await screen.findByRole("heading", { name: "translated:page.overview" });
@@ -1032,6 +1043,12 @@ describe("React WebUI shell", () => {
       command: "set_node_display_name", payload: { display_name: "Travel node" },
     });
     expect(await screen.findByRole("heading", { name: "Travel node" })).toBeInTheDocument();
+    expect(screen.getByText("translated:operation.activity_not_saved").closest('[role="status"]')).toBeInTheDocument();
+    if (polled) {
+      expect(screen.getByTestId("operation-status")).toHaveTextContent("translated:operation.state.succeeded");
+      expect(screen.queryByRole("button", { name: "translated:operation.retry" })).not.toBeInTheDocument();
+    }
+    expect(sendCommand).toHaveBeenCalledTimes(1);
   });
 
   it("applies a one-POST identity rotation without polling or a stale refresh", async () => {

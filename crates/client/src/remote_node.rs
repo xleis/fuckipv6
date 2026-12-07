@@ -21,9 +21,9 @@ use crate::local_ipc::{
     LocalRequest, LocalResponse,
 };
 use crate::node::{
-    NodeCommandBus, NodeCommandFuture, NodeCommandHandler, NodeCommandOutcome, NodeCommandRequest,
-    NodeCommandResult, NodeControlHealth, NodeEventBus, NodeEventKind, NodeOperationSnapshot,
-    NodeProblem, NodeProblemCode, NodeStateStore, OperationClient, OperationClientError,
+    NodeCommandBus, NodeCommandFuture, NodeCommandHandler, NodeCommandRequest, NodeCommandResult,
+    NodeControlHealth, NodeEventBus, NodeEventKind, NodeOperationSnapshot, NodeProblem,
+    NodeProblemCode, NodeStateStore, OperationClient, OperationClientError,
 };
 use crate::owner_security::audit::OwnerSecurityAudit;
 use crate::runtime_process;
@@ -502,10 +502,9 @@ impl NodeCommandHandler for RemoteNodeHandler {
             let request_id = request.request_id;
             match local_ipc::execute(&endpoint, role, request).await {
                 Ok(result) => result,
-                Err(error) => NodeCommandResult {
-                    request_id,
-                    outcome: NodeCommandOutcome::Rejected(remote_problem(request_id, error)),
-                },
+                Err(error) => {
+                    NodeCommandResult::rejected(request_id, remote_problem(request_id, error))
+                }
             }
         })
     }

@@ -577,12 +577,12 @@
         },
         {
           "const": "joining_members",
-          "description": "New members accept the obligation when they join. Existing members are\nnotified but retain their previously acknowledged scope.",
+          "description": "New members accept the obligation when they join. Existing members\nretain their previously acknowledged scope.",
           "type": "string"
         },
         {
           "const": "all_members",
-          "description": "Every member must acknowledge the current obligation. This is used for\na policy migration that expands contribution to the existing roster.",
+          "description": "Extends the obligation to existing members. Members who have not\naccepted that scope must consent before contributing Exit.",
           "type": "string"
         }
       ]

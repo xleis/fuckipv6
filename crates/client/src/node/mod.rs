@@ -32,7 +32,7 @@ pub use command::{
     NodeCleanupFailureReason, NodeCleanupFailureSnapshot, NodeCleanupStepSnapshot,
     NodeCleanupStepStatus, NodeClientBlacklistCommand, NodeCommand, NodeCommandBus,
     NodeCommandBusError, NodeCommandFuture, NodeCommandHandler, NodeCommandKind,
-    NodeCommandOutcome, NodeCommandRequest, NodeCommandResult,
+    NodeCommandOutcome, NodeCommandRequest, NodeCommandResult, NodeCommandWarning,
     NodeCoordinatorCandidateStatusCommand, NodeCreateInvitationCommand, NodeCreateNetworkCommand,
     NodeCreatedNetwork, NodeDiagnosticCheck, NodeDiagnosticLayer, NodeDiagnosticRecoveryAction,
     NodeDiagnosticState, NodeDiagnosticsSnapshot, NodeExecuteAdminRecoveryCommand,

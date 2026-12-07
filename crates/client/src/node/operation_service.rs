@@ -28,9 +28,9 @@ use tokio::sync::watch;
 use crate::local_ipc::{self, IpcRole, LocalEndpoint, LocalError};
 use crate::node::{
     NodeCommand, NodeCommandBus, NodeCommandBusError, NodeCommandContext, NodeCommandOutcome,
-    NodeCommandRequest, NodeCommandResult, NodeErrorCategory, NodeEventBus, NodeEventKind,
-    NodeMemberLifecycleBatchOutcome, NodeMemberLifecycleBatchResult, NodeProblem, NodeProblemCode,
-    NodeSnapshot, NodeStateStore,
+    NodeCommandRequest, NodeCommandResult, NodeCommandWarning, NodeErrorCategory, NodeEventBus,
+    NodeEventKind, NodeMemberLifecycleBatchOutcome, NodeMemberLifecycleBatchResult, NodeProblem,
+    NodeProblemCode, NodeSnapshot, NodeStateStore,
 };
 
 const STORE_FILE: &str = "operations.json";
@@ -143,17 +143,22 @@ struct OperationRegistry {
 struct MembershipBatchReceipt {
     request_id: u64,
     batch: NodeMemberLifecycleBatchResult,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    warning: Option<NodeCommandWarning>,
 }
 
 impl OperationRegistry {
     fn result(&self, id: &str) -> Option<NodeCommandResult> {
         self.results.get(id).cloned().or_else(|| {
-            self.membership_receipts.get(id).map(|receipt| {
-                NodeCommandResult::completed(
-                    receipt.request_id,
-                    NodeCommandOutcome::MemberLifecycleBatch(Box::new(receipt.batch.clone())),
-                )
-            })
+            self.membership_receipts
+                .get(id)
+                .map(|receipt| NodeCommandResult {
+                    request_id: receipt.request_id,
+                    outcome: NodeCommandOutcome::MemberLifecycleBatch(Box::new(
+                        receipt.batch.clone(),
+                    )),
+                    warning: receipt.warning,
+                })
         })
     }
 }
@@ -511,7 +516,6 @@ impl OperationService {
                     }
                     NodeCommandBusError::Closed => (NodeProblemCode::Unavailable, true),
                     NodeCommandBusError::ResponseDropped(_) => (NodeProblemCode::Unavailable, true),
-                    NodeCommandBusError::AuditUnavailable(_) => (NodeProblemCode::Internal, false),
                 };
                 let message = format!("request_id={request_id} 的节点命令执行中断");
                 let problem = NodeProblem::new(code, message).retryable(retryable);
@@ -614,6 +618,7 @@ impl OperationService {
                             MembershipBatchReceipt {
                                 request_id: result.request_id,
                                 batch: *batch,
+                                warning: result.warning,
                             },
                         );
                     }
@@ -1728,6 +1733,78 @@ mod tests {
         let terminal = wait_for_terminal(&service, first.operation.operation_id.as_str()).await;
         assert_eq!(terminal.operation.state, OperationState::Succeeded);
         assert_eq!(write_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn audit_failure_preserves_operation_success_and_idempotent_receipt() {
+        use fuckipv6_common::domain::AuditRetentionPolicy;
+
+        let directory = TestDirectory::new("audit-full");
+        let store_path = directory.path.join(STORE_FILE);
+        let events = NodeEventBus::new(64);
+        let state = NodeStateStore::with_events(events.clone());
+        let writes = Arc::new(AtomicUsize::new(0));
+        let ledger = OwnerSecurityAudit::new_with_retention_policy_for_test(
+            &directory.path,
+            NodeId::from_public_key(b"local-operation-audit"),
+            AuditRetentionPolicy {
+                minimum_retention_days: 1,
+                segment_records: 1,
+                max_segments: 1,
+            },
+        )
+        .unwrap();
+        let commands = NodeCommandBus::spawn_with_state_and_durable_audit(
+            Arc::new(TestHandler {
+                write_count: writes.clone(),
+                invitation_ticket: "ticket".into(),
+            }),
+            events.clone(),
+            8,
+            state.clone(),
+            Arc::new(ledger),
+        );
+        let context = context(&state).await;
+        assert_eq!(
+            commands
+                .execute(
+                    context.clone(),
+                    NodeCommandRequest::new(1, NodeCommand::StartNode)
+                )
+                .await
+                .unwrap()
+                .warning,
+            None
+        );
+        let service =
+            OperationService::with_store_path(commands, state, events, store_path).unwrap();
+        let key = IdempotencyKey::from_public_key(b"local-operation-audit");
+        let (submitted, created) = service
+            .submit(
+                context.clone(),
+                create_network_request(2, "audit-full"),
+                key.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(created);
+        let terminal = wait_for_terminal(&service, submitted.diagnostic_id()).await;
+        assert_eq!(terminal.operation.state, OperationState::Succeeded);
+        assert!(terminal.operation.error.is_none());
+        let receipt = terminal.result.as_ref().unwrap();
+        assert_eq!(receipt.request_id, 2);
+        assert_eq!(receipt.warning, Some(NodeCommandWarning::ActivityNotSaved));
+        assert!(
+            matches!(&receipt.outcome, NodeCommandOutcome::NetworkCreated(created)
+            if created.network_name == "audit-full" && created.invitation_ticket == "ticket")
+        );
+        let (replayed, created) = service
+            .submit(context, create_network_request(3, "audit-full"), key)
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(replayed, terminal);
+        assert_eq!(writes.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

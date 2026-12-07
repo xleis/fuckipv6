@@ -1916,7 +1916,10 @@ export type NodeCommandRequest = {
 export type NodeCommandResult = {
   "outcome": NodeCommandOutcome;
   "request_id": number;
+  "warning"?: NodeCommandWarning | null;
 };
+
+export type NodeCommandWarning = "activity_not_saved";
 
 export type NodeConfigurationSnapshot = {
   "networks": Array<NodeNetworkConfigSnapshot>;
@@ -3410,6 +3413,7 @@ export type ProjectedNodeCommandOutcome = {
 export type ProjectedNodeCommandResult = {
   "outcome": ProjectedNodeCommandOutcome;
   "request_id": number;
+  "warning"?: NodeCommandWarning | null;
 };
 
 export type ProjectedNodeEmbeddedServiceSnapshot = {
@@ -4300,6 +4304,7 @@ export const NETWORK_VISIBILITY_VALUES = ["public", "unlisted", "private"] as co
 export const NODE_ACCESS_MODEL_VALUES = ["trusted_control_plane"] as const;
 export const NODE_CLEANUP_FAILURE_REASON_VALUES = ["still_running", "owner_unavailable", "timed_out", "incomplete", "unknown"] as const;
 export const NODE_CLEANUP_STEP_STATUS_VALUES = ["removed", "not_owned", "deferred", "failed", "unknown"] as const;
+export const NODE_COMMAND_WARNING_VALUES = ["activity_not_saved"] as const;
 export const NODE_CONTROL_HEALTH_VALUES = ["unknown", "available", "unavailable"] as const;
 export const NODE_DIAGNOSTIC_LAYER_VALUES = ["network", "dns", "tun", "coordinator", "relay", "exit"] as const;
 export const NODE_DIAGNOSTIC_STATE_VALUES = ["not_tested", "passed", "failed", "unsupported", "no_permission"] as const;

@@ -2162,7 +2162,7 @@ revision 更新只替换权威行，不改变用户当前阅读位置；断线�
 导出按闭区间时间、actor、动作、网络、对象类型和对象 ID 过滤，并在服务端重新验证完整链；调用者必须具有近期认证的所有者会话且
 显式二次确认，普通读取和预览不进入长期账本。命令审计只保留稳定 reason code 和类型化 allowlist 字段，拒绝自由文本 `reason_detail`；
 测试覆盖邀请码、凭据、请求正文和私钥等秘密不进入持久记录。磁盘满、写/同步失败、容量耗尽、时钟回退、checkpoint 恢复和完整性
-校验失败都会进入健康告警；安全命令的审计写入失败会返回 `AuditUnavailable`，不会把业务成功结果交给调用方。
+校验失败都会进入健康告警。命令执行结束后的记录写入失败会随真实回执返回 `activity_not_saved` 提示。
 
 **验证通过（2026-11-08）**：`cargo fmt --all -- --check`、
 `cargo test -p fuckipv6-client --all-features --lib`（939 passed，3 ignored）、

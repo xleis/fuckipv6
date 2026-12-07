@@ -916,6 +916,7 @@ function AppShell({
   const searchQuery = uiSession.searchQuery;
   const requestedAction = uiSession.requestedAction;
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [activityNotSaved, setActivityNotSaved] = useState(false);
   const [activeOperation, setActiveOperation] =
     useState<{ pageId: string; operation: NodeOperationSnapshot } | null>(null);
   const [recentDiagnostics, setRecentDiagnostics] =
@@ -1300,6 +1301,8 @@ function AppShell({
       if (submission.operation) {
         rememberOperation(submission.operation);
       }
+      const receipt = response.result ?? submission.operation?.result;
+      if (receipt?.warning === "activity_not_saved") setActivityNotSaved(true);
       if (submission.outcome?.status === "diagnostics") {
         setRecentDiagnostics(submission.outcome.data);
       } else if (submission.outcome?.status === "identity_rotated") {
@@ -1610,6 +1613,20 @@ function AppShell({
           {activePage ? (
             <>
               <div className="page-content-stack" data-ui-region="content">
+                {activityNotSaved ? (
+                  <div className="inline-notice warning" role="status">
+                    <AlertCircle size={15} aria-hidden="true" />
+                    <span>{label(locale, "operation.activity_not_saved")}</span>
+                    <button
+                      className="icon-button"
+                      type="button"
+                      aria-label={label(locale, "common.close")}
+                      onClick={() => setActivityNotSaved(false)}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                ) : null}
                 <StateNotice
                   state={pageState}
                   locale={locale}

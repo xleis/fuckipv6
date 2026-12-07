@@ -26,10 +26,11 @@ use fuckipv6_common::ExitNodeCapabilities;
 
 use super::authorization::NodeCommandContext;
 use super::command::{
-    NodeBlacklistSnapshot, NodeCommandOutcome, NodeCommandResult, NodeCreatedNetwork,
-    NodeDiagnosticsSnapshot, NodeIdentityRotationSnapshot, NodeJoinRequestListResult,
-    NodeJoinRequestReviewAck, NodeMemberLifecycleBatchResult, NodeNetworkAllocationSnapshot,
-    NodeNetworkJoinPreview, NodePeerProbeSnapshot, NodeResidualCleanupResult,
+    NodeBlacklistSnapshot, NodeCommandOutcome, NodeCommandResult, NodeCommandWarning,
+    NodeCreatedNetwork, NodeDiagnosticsSnapshot, NodeIdentityRotationSnapshot,
+    NodeJoinRequestListResult, NodeJoinRequestReviewAck, NodeMemberLifecycleBatchResult,
+    NodeNetworkAllocationSnapshot, NodeNetworkJoinPreview, NodePeerProbeSnapshot,
+    NodeResidualCleanupResult,
 };
 use super::event::{NodeEvent, NodeEventKind};
 use super::state::{
@@ -259,6 +260,8 @@ impl ProjectedNetworkMemberDirectory {
 pub struct ProjectedNodeCommandResult {
     pub request_id: u64,
     pub outcome: ProjectedNodeCommandOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<NodeCommandWarning>,
 }
 
 #[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
@@ -563,6 +566,7 @@ pub fn project_node_command_result(
             if context.privacy_viewer_for(None).local_owner {
                 return Ok(ProjectedNodeCommandResult {
                     request_id: result.request_id,
+                    warning: result.warning,
                     outcome: ProjectedNodeCommandOutcome::NetworkMembers(Box::new(
                         ProjectedNetworkMemberDirectory(directory.as_ref().clone()),
                     )),
@@ -693,6 +697,7 @@ pub fn project_node_command_result(
     Ok(ProjectedNodeCommandResult {
         request_id: result.request_id,
         outcome,
+        warning: result.warning,
     })
 }
 

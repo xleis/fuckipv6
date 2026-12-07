@@ -3967,6 +3967,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v1_operation_keeps_success_and_reuses_receipt_when_audit_is_full() {
+        use crate::node::NodeCommandWarning;
+        use crate::owner_security::audit::OwnerSecurityAudit;
+        use fuckipv6_common::domain::AuditRetentionPolicy;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Arc::new(
+            OwnerSecurityAudit::new_with_retention_policy_for_test(
+                dir.path(),
+                NodeId::from_public_key(b"http-operation-audit"),
+                AuditRetentionPolicy {
+                    minimum_retention_days: 1,
+                    segment_records: 1,
+                    max_segments: 1,
+                },
+            )
+            .unwrap(),
+        );
+        let events = NodeEventBus::new(32);
+        let state = NodeStateStore::with_events(events.clone());
+        let writes = Arc::new(AtomicUsize::new(0));
+        let commands = NodeCommandBus::spawn_with_durable_audit(
+            Arc::new(StubHandler {
+                state: state.clone(),
+                manifest: node_ui_manifest(),
+                write_behavior: StubWriteBehavior::Completed,
+                write_delay: Duration::ZERO,
+                write_count: writes.clone(),
+            }),
+            events.clone(),
+            8,
+            ledger,
+        );
+        assert_eq!(
+            commands
+                .execute_test(NodeCommandRequest::new(1, NodeCommand::StartNode))
+                .await
+                .unwrap()
+                .warning,
+            None
+        );
+        let adapter = NodeHttpAdapter::new(commands, state, events);
+        let payload = NodeCommandHttpRequest {
+            schema_version: NODE_HTTP_SCHEMA_VERSION,
+            request: NodeCommandRequest::new(2, NodeCommand::StartNode),
+            idempotency_key: Some(IdempotencyKey::from_public_key(b"http-operation-audit")),
+        };
+        let response = post_v1_command(adapter.clone(), &payload).await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let submitted: NodeApiCommandResponse = json_body(response).await;
+        let submitted = submitted.operation.unwrap();
+        let completed =
+            wait_for_terminal_operation(&adapter, submitted.operation.operation_id.as_str()).await;
+        assert_eq!(
+            completed.operation.operation.state,
+            OperationState::Succeeded
+        );
+        assert!(completed.operation.operation.error.is_none());
+        let receipt = completed.operation.result.unwrap();
+        assert_eq!(receipt.request_id, 2);
+        assert_eq!(receipt.warning, Some(NodeCommandWarning::ActivityNotSaved));
+        assert!(matches!(
+            receipt.outcome,
+            ProjectedNodeCommandOutcome::Completed { .. }
+        ));
+
+        let replay = NodeCommandHttpRequest {
+            request: NodeCommandRequest::new(3, NodeCommand::StartNode),
+            ..payload
+        };
+        let response = post_v1_command(adapter, &replay).await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let replayed: NodeApiCommandResponse = json_body(response).await;
+        let replayed = replayed.operation.unwrap();
+        assert_eq!(
+            replayed.operation.operation_id,
+            submitted.operation.operation_id
+        );
+        assert_eq!(replayed.result, Some(receipt));
+        assert_eq!(writes.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn diagnostics_submit_as_cancellable_operations_and_cancel_is_idempotent() {
         let (adapter, _state, _events, writes) = adapter_fixture_with_write(
             node_ui_manifest(),

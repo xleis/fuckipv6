@@ -2610,10 +2610,19 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeCommandWarning {
+    ActivityNotSaved,
+}
+
 #[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeCommandResult {
     pub request_id: u64,
     pub outcome: NodeCommandOutcome,
+    /// Failure to save the activity record after determining the outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<NodeCommandWarning>,
 }
 
 impl NodeCommandResult {
@@ -2621,6 +2630,7 @@ impl NodeCommandResult {
         Self {
             request_id,
             outcome,
+            warning: None,
         }
     }
 
@@ -4069,11 +4079,9 @@ impl NodeCommandBus {
         Self::spawn_with_activity_state(handler, events, capacity, None, None)
     }
 
-    /// Spawn a command bus whose security-relevant operations are committed to
-    /// the durable owner audit chain before a result is returned. Production
-    /// interactive sessions use this constructor; in-memory-only buses are
-    /// reserved for isolated tests and the internal data-plane executor whose
-    /// authenticated front-end bus records the same outcome.
+    /// Record security-relevant outcomes in the owner audit chain before
+    /// returning the receipt. A write failure adds a warning to the receipt.
+    /// A record required before a mutation belongs in that command's handler.
     pub(crate) fn spawn_with_durable_audit<H>(
         handler: Arc<H>,
         events: NodeEventBus,
@@ -4234,20 +4242,21 @@ impl NodeCommandBus {
             context.attach_verified_groups(&network_id, groups);
         };
         if let Err(denial) = authorization {
-            let result = denied(request_id, &denial);
+            let mut result = denied(request_id, &denial);
             self.events.publish(NodeEventKind::CommandCompleted {
                 request_id,
                 success: false,
             });
-            self.record_and_publish_activity(
-                &context,
-                &request,
-                Some(&result),
-                AuditOutcome::Denied,
-                &denial.code,
-                Some(&denial.reason),
-            )
-            .await?;
+            result.warning = self
+                .record_and_publish_activity(
+                    &context,
+                    &request,
+                    Some(&result),
+                    AuditOutcome::Denied,
+                    &denial.code,
+                    Some(&denial.reason),
+                )
+                .await;
             return Ok(result);
         }
 
@@ -4267,20 +4276,23 @@ impl NodeCommandBus {
             return Err(NodeCommandBusError::Closed);
         }
         match receiver.await {
-            Ok(result) => {
-                self.record_and_publish_activity(
-                    &context,
-                    &audit_request,
-                    Some(&result),
-                    if result.is_success() {
-                        AuditOutcome::Succeeded
-                    } else {
-                        AuditOutcome::Failed
-                    },
-                    "failed",
-                    None,
-                )
-                .await?;
+            Ok(mut result) => {
+                let outcome = if result.is_success() {
+                    AuditOutcome::Succeeded
+                } else {
+                    AuditOutcome::Failed
+                };
+                result.warning = self
+                    .record_and_publish_activity(
+                        &context,
+                        &audit_request,
+                        Some(&result),
+                        outcome,
+                        "failed",
+                        None,
+                    )
+                    .await
+                    .or(result.warning);
                 Ok(result)
             }
             Err(_) => {
@@ -4292,7 +4304,7 @@ impl NodeCommandBus {
                     "response_dropped",
                     None,
                 )
-                .await?;
+                .await;
                 Err(NodeCommandBusError::ResponseDropped(request_id))
             }
         }
@@ -4306,35 +4318,41 @@ impl NodeCommandBus {
         outcome: AuditOutcome,
         reason: &str,
         reason_detail: Option<&str>,
-    ) -> Result<(), NodeCommandBusError> {
+    ) -> Option<NodeCommandWarning> {
         // Policy tests are read-only simulations. Do not append audit/activity
         // state, and do not republish the snapshot merely because the test
         // command completed. Denials are simulated too: no candidate policy is
         // being applied, so there is no durable security transition to record.
         if request.command.kind() == NodeCommandKind::TestPolicy {
-            return Ok(());
+            return None;
         }
         let snapshot = match &self.activity_state {
             Some(state) => Some(state.snapshot().await),
             None => None,
         };
         let reason = activity_reason_code(result, outcome, reason);
-        self.audit
-            .record(
-                context,
-                request,
-                result,
-                snapshot.as_ref(),
-                outcome,
-                (&reason, reason_detail),
-            )
-            .map_err(|error| NodeCommandBusError::AuditUnavailable(format!("{error:#}")))?;
+        if let Err(error) = self.audit.record(
+            context,
+            request,
+            result,
+            snapshot.as_ref(),
+            outcome,
+            (&reason, reason_detail),
+        ) {
+            tracing::error!(
+                request_id = request.request_id,
+                command = request.command.kind().as_str(),
+                %error,
+                "无法保存节点命令的操作记录"
+            );
+            return Some(NodeCommandWarning::ActivityNotSaved);
+        }
         if let Some(state) = &self.activity_state {
             state
                 .merge_recent_activity(self.audit.recent_activity())
                 .await;
         }
-        Ok(())
+        None
     }
 
     /// Read the sanitized authorization/execution audit trail. This is used by
@@ -4425,8 +4443,6 @@ pub enum NodeCommandBusError {
     Closed,
     #[error("节点命令 {0} 的结果通道已关闭")]
     ResponseDropped(u64),
-    #[error("安全审计写入失败，命令结果不可用: {0}")]
-    AuditUnavailable(String),
 }
 
 #[cfg(test)]
@@ -7172,8 +7188,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn durable_audit_failure_withholds_successful_command_result() {
-        let dir = durable_audit_dir("fail-closed");
+    async fn durable_audit_failure_preserves_successful_command_result() {
+        let dir = durable_audit_dir("record-unavailable");
         let policy = AuditRetentionPolicy {
             minimum_retention_days: 1,
             segment_records: 1,
@@ -7187,21 +7203,38 @@ mod tests {
             )
             .expect("capacity-limited audit"),
         );
+        let calls = Arc::new(AtomicUsize::new(0));
+        let events = NodeEventBus::default();
         let bus = NodeCommandBus::spawn_with_durable_audit(
-            Arc::new(EchoHandler),
-            NodeEventBus::default(),
+            Arc::new(CountingHandler {
+                calls: calls.clone(),
+            }),
+            events.clone(),
             8,
             ledger.clone(),
         );
 
-        bus.execute_test(NodeCommandRequest::new(10, NodeCommand::StartNode))
+        let first = bus
+            .execute_test(NodeCommandRequest::new(10, NodeCommand::StartNode))
             .await
             .expect("first audited command");
-        let error = bus
+        assert_eq!(first.warning, None);
+        let mut event_rx = events.subscribe();
+        let result = bus
             .execute_test(NodeCommandRequest::new(11, NodeCommand::StartNode))
             .await
-            .expect_err("audit failure must not return command success");
-        assert!(matches!(error, NodeCommandBusError::AuditUnavailable(_)));
+            .expect("command result survives audit failure");
+        assert_eq!(result.request_id, 11);
+        assert_eq!(result.outcome, first.outcome);
+        assert_eq!(result.warning, Some(NodeCommandWarning::ActivityNotSaved));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            event_rx.try_recv().expect("completion event").kind,
+            NodeEventKind::CommandCompleted {
+                request_id: 11,
+                success: true,
+            }
+        );
         assert_eq!(
             ledger
                 .export(&AuditExportFilter::default())
@@ -7211,6 +7244,27 @@ mod tests {
             1
         );
         assert!(!ledger.health().healthy);
+
+        let denied = bus
+            .execute(
+                NodeCommandContext::untrusted("test"),
+                NodeCommandRequest::new(12, NodeCommand::StartNode),
+            )
+            .await
+            .expect("denial survives audit failure");
+        assert!(
+            matches!(denied.outcome, NodeCommandOutcome::Rejected(ref problem)
+            if problem.code == NodeProblemCode::PermissionDenied)
+        );
+        assert_eq!(denied.warning, Some(NodeCommandWarning::ActivityNotSaved));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            event_rx.try_recv().expect("denial completion event").kind,
+            NodeEventKind::CommandCompleted {
+                request_id: 12,
+                success: false,
+            }
+        );
 
         drop(bus);
         drop(ledger);

@@ -2065,6 +2065,29 @@ public final class NodeContractV1 {
         }
     }
 
+    public enum NodeCommandWarning {
+        ACTIVITY_NOT_SAVED("activity_not_saved");
+
+        private final String wireName;
+
+        NodeCommandWarning(String wireName) {
+            this.wireName = wireName;
+        }
+
+        public String wireName() {
+            return wireName;
+        }
+
+        public static NodeCommandWarning fromWireName(String value) {
+            for (NodeCommandWarning candidate : values()) {
+                if (candidate.wireName.equals(value)) {
+                    return candidate;
+                }
+            }
+            throw new IllegalArgumentException("unknown NodeCommandWarning wire value: " + value);
+        }
+    }
+
     public enum NodeControlHealth {
         UNKNOWN("unknown"),
         AVAILABLE("available"),
@@ -6876,10 +6899,12 @@ public final class NodeContractV1 {
     public static final class NodeCommandResult {
         public final NodeCommandOutcome outcome;
         public final Long request_id;
+        public final NodeCommandWarning warning;
 
-        public NodeCommandResult(NodeCommandOutcome outcome, Long request_id) {
+        public NodeCommandResult(NodeCommandOutcome outcome, Long request_id, NodeCommandWarning warning) {
             this.outcome = outcome;
             this.request_id = request_id;
+            this.warning = warning;
         }
     }
 
@@ -9173,10 +9198,12 @@ public final class NodeContractV1 {
     public static final class ProjectedNodeCommandResult {
         public final ProjectedNodeCommandOutcome outcome;
         public final Long request_id;
+        public final NodeCommandWarning warning;
 
-        public ProjectedNodeCommandResult(ProjectedNodeCommandOutcome outcome, Long request_id) {
+        public ProjectedNodeCommandResult(ProjectedNodeCommandOutcome outcome, Long request_id, NodeCommandWarning warning) {
             this.outcome = outcome;
             this.request_id = request_id;
+            this.warning = warning;
         }
     }
 

@@ -11,7 +11,7 @@
 - [x] **03 状态查询只读。** 成员、策略、服务观测和系统接口枚举改由生产者或刷新任务维护，查询只读取已有快照。数据源异常时其余状态仍可读取。Rust 定向测试与全量状态读取回归通过。 [状态查询](../crates/client/src/node/runtime_handler.rs)
 - [x] **04 Coordinator 检查按命令实际影响范围执行。** 本机改名和身份轮换保留本机授权，不受 Coordinator 冻结拦截。网络管理写入按命令目标网络检查，配置与策略操作解析实际网络范围，多网络操作任一目标冻结时才阻止。补充了 Rust 授权回归和 WebUI 目标网络回归，`node::authorization::tests` 38 项、WebUI 合约 48 项及类型检查通过。 [前端判断](../webui/src/contract/invariants.ts) · [后端授权](../crates/client/src/node/authorization.rs)
 - [x] **05 可选功能缺失只影响对应入口。** 前后端不再要求页面、动作全集或固定展示顺序，保留版本、未知项、命令映射、权限及结构校验。翻译缺失显示本地化的“暂不可用”，桌面和移动菜单只呈现清单中存在的页面。WebUI 定向 55 项测试、类型检查及 Rust 清单测试 26 项通过。HTTP adapter 正向测试验证缺少页面和动作并重排后仍可读取，负向测试继续拒绝未知页面。 [前端检查](../webui/src/contract/invariants.ts) · [菜单过滤](../webui/src/navigation.ts) · [后端清单](../crates/client/src/node/http_adapter.rs)
-- [ ] **06 批量审批与成员变更一致。** 给批量审批实现逐项回执或可恢复提交，取舍需随事务方案批准。注入第二项失败，核对申请、成员、反馈及重试。 [批量审批](../crates/coordinator/src/signaling/join_requests.rs)
+- [x] **06 批量审批与成员变更一致。** 保留可恢复提交，失败时恢复审批请求文件，已完成的成员变更由稳定幂等键识别。注入第二项成员变更失败后核对请求、成员，并重试整批，最终两份持久状态一致。 [批量审批](../crates/coordinator/src/signaling/join_requests.rs)
 - [ ] **07 回滚读取区分原文件缺失和读失败。** 复查邀请、入网申请、成员生命周期和管理员恢复的文件锁及回滚。备份读失败时保留原始数据和真实原因。验收覆盖一次性读错、确实缺文件、并行写入和恢复再次失败。 [邀请回滚](../crates/coordinator/src/signaling/invitations.rs) · [成员生命周期](../crates/coordinator/src/signaling/member_lifecycle.rs) · [管理员恢复](../crates/coordinator/src/signaling/admin_recovery.rs)
 - [ ] **08 让部署更新 systemd 实际执行的文件。** 清理旧路径、全局同名进程强杀和仅检查 active 的做法，统一到安装与更新入口。用隔离环境验证实际运行的构建及 WebUI 可用性，远程发布另按用户指示执行。 [部署脚本](../scripts/deploy_remote.sh) · [安装脚本](../scripts/install-node.sh) · [服务单元](../scripts/fuckipv6.service)
 

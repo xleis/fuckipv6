@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -86,9 +88,11 @@ impl NetworkRoster {
 /// Durable, atomic approval-request store owned by one Coordinator.
 ///
 /// The file lock covers the complete read-modify-write transaction. A batch is
-/// validated and mutated in memory first, then written once; any failure leaves
-/// the previous file untouched. Roster data is re-read for every authorization
-/// and review so demoting an administrator takes effect immediately.
+/// validated and written once before its lifecycle effects run. If a later
+/// effect fails, the request file is restored. Retrying replays completed
+/// effects through their stable idempotency keys and continues the batch.
+/// Roster data is re-read for every authorization and review so demoting an
+/// administrator takes effect immediately.
 pub struct JoinRequestStore {
     path: PathBuf,
     network_record_path: Option<PathBuf>,
@@ -97,6 +101,8 @@ pub struct JoinRequestStore {
     member_lifecycle_store: Option<Arc<MemberLifecycleStore>>,
     coordinator_candidate_store: Option<Arc<CoordinatorCandidateStore>>,
     process_lock: Mutex<()>,
+    #[cfg(test)]
+    fail_lifecycle_effect_at: AtomicUsize,
 }
 
 impl JoinRequestStore {
@@ -129,6 +135,8 @@ impl JoinRequestStore {
             member_lifecycle_store: None,
             coordinator_candidate_store: None,
             process_lock: Mutex::new(()),
+            #[cfg(test)]
+            fail_lifecycle_effect_at: AtomicUsize::new(0),
         })
     }
 
@@ -434,9 +442,17 @@ impl JoinRequestStore {
 
             candidate.validate()?;
             self.persist(&candidate)?;
-            for (source_key, applicant, action) in effects {
-                let effect = match action {
-                    fuckipv6_common::domain::JoinRequestReviewAction::Approve => lifecycle
+            for (index, (source_key, applicant, action)) in effects.into_iter().enumerate() {
+                #[cfg(test)]
+                let injected_failure = self
+                    .fail_lifecycle_effect_at
+                    .compare_exchange(index + 1, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok();
+                #[cfg(not(test))]
+                let injected_failure = false;
+                let effect = match (injected_failure, action) {
+                    (true, _) => Err(anyhow::anyhow!("injected member lifecycle failure")),
+                    (false, fuckipv6_common::domain::JoinRequestReviewAction::Approve) => lifecycle
                         .admit_with_governance(
                             reviewer,
                             network_id,
@@ -447,7 +463,7 @@ impl JoinRequestStore {
                             permit,
                         )
                         .map(|_| ()),
-                    fuckipv6_common::domain::JoinRequestReviewAction::Reject => lifecycle
+                    (false, fuckipv6_common::domain::JoinRequestReviewAction::Reject) => lifecycle
                         .reject_admission_with_governance(
                             reviewer,
                             network_id,
@@ -457,7 +473,10 @@ impl JoinRequestStore {
                             permit,
                         )
                         .map(|_| ()),
-                    fuckipv6_common::domain::JoinRequestReviewAction::RequestInformation => Ok(()),
+                    (
+                        false,
+                        fuckipv6_common::domain::JoinRequestReviewAction::RequestInformation,
+                    ) => Ok(()),
                 };
                 if let Err(error) = effect {
                     let restore = restore_request_file(&self.path, old_request_bytes.as_deref());
@@ -1180,6 +1199,78 @@ mod tests {
         let roster = read_network_record(&dir.join("network.json"), &network_id()).unwrap();
         assert!(!roster.members.contains(&first_applicant));
         assert!(!roster.members.contains(&second_applicant));
+    }
+
+    #[test]
+    fn batch_review_retries_after_a_later_lifecycle_effect_fails() {
+        let dir = test_dir("retry-partial-batch");
+        let store = test_store(&dir);
+        let first_seed = "retry-first";
+        let second_seed = "retry-second";
+        let first_applicant = applicant(first_seed);
+        let second_applicant = applicant(second_seed);
+        let first = request(first_seed, "retry-first", 1_000);
+        let second = request(second_seed, "retry-second", 1_000);
+        for (seed, applicant, join_request) in [
+            (first_seed, &first_applicant, &first),
+            (second_seed, &second_applicant, &second),
+        ] {
+            store
+                .submit(
+                    &network_id(),
+                    applicant,
+                    seed.as_bytes(),
+                    join_request.clone(),
+                    1_001,
+                )
+                .unwrap();
+        }
+
+        let reviews = vec![
+            JoinRequestBatchReviewItem {
+                request_id: first.request_id.clone(),
+                expected_revision: 1,
+                action: JoinRequestReviewAction::Approve,
+                note: None,
+            },
+            JoinRequestBatchReviewItem {
+                request_id: second.request_id.clone(),
+                expected_revision: 1,
+                action: JoinRequestReviewAction::Approve,
+                note: None,
+            },
+        ];
+        store.fail_lifecycle_effect_at.store(2, Ordering::SeqCst);
+
+        let error = store
+            .review(&network_id(), &owner(), reviews.clone(), 1_002)
+            .expect_err("the injected second effect must fail the batch");
+        assert!(error
+            .to_string()
+            .contains("injected member lifecycle failure"));
+
+        let requests = store.list(&network_id(), &owner(), 1_003).unwrap();
+        assert!(requests
+            .iter()
+            .all(|request| request.state == JoinRequestState::Pending));
+        let roster = read_network_record(&dir.join("network.json"), &network_id()).unwrap();
+        assert!(roster.members.contains(&first_applicant));
+        assert!(!roster.members.contains(&second_applicant));
+
+        let results = store
+            .review(&network_id(), &owner(), reviews, 1_004)
+            .expect("the batch retry must resume from the first unapplied effect");
+        assert_eq!(results.len(), 2);
+        assert!(results
+            .iter()
+            .all(|result| result.state == JoinRequestState::Approved));
+        let requests = store.list(&network_id(), &owner(), 1_005).unwrap();
+        assert!(requests
+            .iter()
+            .all(|request| request.state == JoinRequestState::Approved));
+        let roster = read_network_record(&dir.join("network.json"), &network_id()).unwrap();
+        assert!(roster.members.contains(&first_applicant));
+        assert!(roster.members.contains(&second_applicant));
     }
 
     #[test]

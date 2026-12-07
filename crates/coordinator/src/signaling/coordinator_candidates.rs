@@ -213,10 +213,8 @@ pub struct CoordinatorCandidateStore {
     network_record_path: PathBuf,
     process_lock: Mutex<()>,
     #[cfg(unix)]
-    network_cache: Mutex<Option<(LedgerStamp, Arc<CandidateNetworks>)>>,
+    ledger_cache: Mutex<Option<(LedgerStamp, Arc<CoordinatorCandidateFile>)>>,
 }
-
-type CandidateNetworks = BTreeMap<NetworkId, StoredCoordinatorCandidates>;
 
 #[cfg(unix)]
 #[derive(PartialEq, Eq)]
@@ -264,7 +262,7 @@ impl CoordinatorCandidateStore {
             network_record_path,
             process_lock: Mutex::new(()),
             #[cfg(unix)]
-            network_cache: Mutex::new(None),
+            ledger_cache: Mutex::new(None),
         })
     }
 
@@ -985,8 +983,8 @@ impl CoordinatorCandidateStore {
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         self.ensure_parent()?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let mut file = self.load_unlocked()?;
         let network = read_network_record(&self.network_record_path, &network_id)?;
+        let mut file = self.load_cached_unlocked()?;
         let audit_sequence_before = network_audit_sequence(&file, &network_id);
 
         // A network whose authority has not been installed yet has nothing to
@@ -1020,28 +1018,34 @@ impl CoordinatorCandidateStore {
                 authoritative_audit_sequence: audit_sequence_before,
                 reason_code: "coordinator.recovery.bootstrap_pending".into(),
             };
-            append_audit(
-                &mut file.audit_log,
-                actor,
-                &network.network_id,
-                "coordinator.recovery.bootstrap_pending",
-                format!("network/{}/recovery/{actor}", network.network_id),
-                AuditOutcome::Succeeded,
-                now_unix_ms,
-                "network has no authoritative term yet; recovery stays read-only and the data plane is allowed",
-                recovery_audit_details(
-                    actor,
-                    &report,
-                    Some(CoordinatorRecoveryStage::ReadOnly),
-                    None,
-                ),
-            )?;
-            // Recovery records are validated against an authoritative term on
-            // load, so a bootstrap projection is deliberately not persisted. The
-            // caller's cursor therefore stays at zero until a term exists, which
-            // replays the whole bounded journal afterwards.
             let status = status_from_file(&network, file.networks.get(&network_id), now_unix_ms)?;
-            self.persist(&file)?;
+            // Bootstrap projections cannot be stored as recovery records: those
+            // records require an installed term. Audit the first observation per
+            // actor, including across restarts, without rewriting on every poll.
+            let already_audited = file.audit_log.entries().iter().rev().any(|entry| {
+                entry.action == "coordinator.recovery.bootstrap_pending"
+                    && entry.network_id.as_ref() == Some(&network_id)
+                    && entry.actor == *actor
+            });
+            if !already_audited {
+                append_audit(
+                    &mut Arc::make_mut(&mut file).audit_log,
+                    actor,
+                    &network_id,
+                    "coordinator.recovery.bootstrap_pending",
+                    format!("network/{network_id}/recovery/{actor}"),
+                    AuditOutcome::Succeeded,
+                    now_unix_ms,
+                    "network has no authoritative term yet; recovery stays read-only and the data plane is allowed",
+                    recovery_audit_details(
+                        actor,
+                        &report,
+                        Some(CoordinatorRecoveryStage::ReadOnly),
+                        None,
+                    ),
+                )?;
+                self.persist_recovery(file)?;
+            }
             return Ok(CoordinatorRecoveryResponse {
                 status,
                 recovery,
@@ -1098,7 +1102,7 @@ impl CoordinatorCandidateStore {
             Ok(current) => current,
             Err(error) => {
                 append_audit(
-                    &mut file.audit_log,
+                    &mut Arc::make_mut(&mut file).audit_log,
                     actor,
                     &network_id,
                     "coordinator.recovery.rejected",
@@ -1108,7 +1112,7 @@ impl CoordinatorCandidateStore {
                     "coordinator recovery validation rejected",
                     recovery_audit_details(actor, &report, None, None),
                 )?;
-                self.persist(&file)?;
+                self.persist_recovery(file)?;
                 return Err(error);
             }
         };
@@ -1174,9 +1178,24 @@ impl CoordinatorCandidateStore {
             .networks
             .get(&network_id)
             .and_then(|stored| stored.recoveries.get(actor));
-        if previous != Some(&recovery_before_audit) {
+        let audit_changed = previous.is_none_or(|previous| {
+            let mut previous = previous.clone();
+            previous.authoritative_audit_sequence = audit_sequence_before;
+            // Catching up and rejoining both validated the same snapshot.
+            // Auditing replay progress would generate more work for every peer.
+            if previous.stage != CoordinatorRecoveryStage::ReadOnly
+                && stage != CoordinatorRecoveryStage::ReadOnly
+            {
+                previous.stage = stage;
+                previous
+                    .reason_code
+                    .clone_from(&recovery_before_audit.reason_code);
+            }
+            previous != recovery_before_audit
+        });
+        if audit_changed {
             append_audit(
-                &mut file.audit_log,
+                &mut Arc::make_mut(&mut file).audit_log,
                 actor,
                 &network_id,
                 if old_leader {
@@ -1206,13 +1225,19 @@ impl CoordinatorCandidateStore {
             .saturating_add(audit_entries.len() as u64);
         let mut recovery = recovery_before_audit;
         recovery.authoritative_audit_sequence = recovered_through;
-        file.networks
-            .entry(network_id.clone())
-            .or_default()
-            .recoveries
-            .insert(actor.clone(), recovery.clone());
-        let status = status_from_file(&network, file.networks.get(&network_id), now_unix_ms)?;
-        self.persist(&file)?;
+        let stored = file.networks.get(&network_id);
+        let status = status_from_file(&network, stored, now_unix_ms)?;
+        if audit_changed
+            || stored.and_then(|stored| stored.recoveries.get(actor)) != Some(&recovery)
+        {
+            Arc::make_mut(&mut file)
+                .networks
+                .entry(network_id)
+                .or_default()
+                .recoveries
+                .insert(actor.clone(), recovery.clone());
+            self.persist_recovery(file)?;
+        }
         Ok(CoordinatorRecoveryResponse {
             status,
             recovery,
@@ -1535,8 +1560,8 @@ impl CoordinatorCandidateStore {
         if !network.members.contains(actor) {
             bail!("coordinator_candidate.error.permission_denied");
         }
-        let networks = self.load_networks_unlocked()?;
-        status_from_file(&network, networks.get(network_id), now_unix_ms)
+        let file = self.load_cached_unlocked()?;
+        status_from_file(&network, file.networks.get(network_id), now_unix_ms)
     }
 
     /// Authoritative write gate for governance operations.
@@ -1646,7 +1671,8 @@ impl CoordinatorCandidateStore {
         self.ensure_parent()?;
         let _file_lock = lock_candidate_file(&self.path)?;
         let leased_networks = self
-            .load_networks_unlocked()?
+            .load_cached_unlocked()?
+            .networks
             .iter()
             .filter(|(_, stored)| stored.emergency_leader.is_some())
             .map(|(network_id, _)| network_id.clone())
@@ -1748,9 +1774,10 @@ impl CoordinatorCandidateStore {
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         self.ensure_parent()?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let networks = self.load_networks_unlocked()?;
+        let file = self.load_cached_unlocked()?;
         let network = read_network_record(&self.network_record_path, network_id)?;
-        let candidates = networks
+        let candidates = file
+            .networks
             .get(network_id)
             .and_then(|stored| stored.config.as_ref())
             .map(|config| config.candidates.as_slice())
@@ -2363,10 +2390,10 @@ impl CoordinatorCandidateStore {
         Ok(file)
     }
 
-    // Callers hold the cross-process file lock. Cache only the projection from
-    // a validated ledger, and check the actual file generation on every read.
+    // Callers hold the cross-process file lock. Reuse the validated snapshot
+    // only while the actual file generation matches.
     #[cfg(unix)]
-    fn load_networks_unlocked(&self) -> Result<Arc<CandidateNetworks>> {
+    fn load_cached_unlocked(&self) -> Result<Arc<CoordinatorCandidateFile>> {
         let reader = match File::open(&self.path) {
             Ok(reader) => reader,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -2379,33 +2406,38 @@ impl CoordinatorCandidateStore {
         };
         let stamp = LedgerStamp::from(reader.metadata()?);
         let mut cache = self
-            .network_cache
+            .ledger_cache
             .lock()
             .map_err(|_| anyhow::anyhow!("coordinator_candidate.error.store_lock_poisoned"))?;
-        if let Some((previous, networks)) = &*cache {
+        if let Some((previous, file)) = &*cache {
             if *previous == stamp {
-                return Ok(Arc::clone(networks));
+                return Ok(Arc::clone(file));
             }
         }
-        let networks = Arc::new(self.read_ledger(reader)?.networks);
-        *cache = Some((stamp, Arc::clone(&networks)));
-        Ok(networks)
+        *cache = None;
+        let file = Arc::new(self.read_ledger(reader)?);
+        *cache = Some((stamp, Arc::clone(&file)));
+        Ok(file)
     }
 
     #[cfg(not(unix))]
-    fn load_networks_unlocked(&self) -> Result<Arc<CandidateNetworks>> {
-        Ok(Arc::new(self.load_unlocked()?.networks))
+    fn load_cached_unlocked(&self) -> Result<Arc<CoordinatorCandidateFile>> {
+        Ok(Arc::new(self.load_unlocked()?))
     }
 
     fn persist(&self, file: &CoordinatorCandidateFile) -> Result<()> {
         file.validate()?;
         let content = serde_json::to_vec(file).context("无法序列化协调器候选存储")?;
-        persist_bytes_atomic(&self.path, &content)?;
+        persist_bytes_atomic(&self.path, &content)
+    }
+
+    fn persist_recovery(&self, file: Arc<CoordinatorCandidateFile>) -> Result<()> {
+        self.persist(&file)?;
         #[cfg(unix)]
         if let (Ok(metadata), Ok(mut cache)) =
-            (std::fs::metadata(&self.path), self.network_cache.lock())
+            (std::fs::metadata(&self.path), self.ledger_cache.lock())
         {
-            *cache = Some((metadata.into(), Arc::new(file.networks.clone())));
+            *cache = Some((metadata.into(), file));
         }
         Ok(())
     }
@@ -3210,8 +3242,8 @@ mod tests {
         writer
             .update_config(actor, 0, fixture.config_two(1), NOW)
             .unwrap();
-        let initial = reader.load_networks_unlocked().unwrap();
-        let repeated = reader.load_networks_unlocked().unwrap();
+        let initial = reader.load_cached_unlocked().unwrap();
+        let repeated = reader.load_cached_unlocked().unwrap();
         assert!(Arc::ptr_eq(&initial, &repeated));
 
         writer
@@ -3227,7 +3259,7 @@ mod tests {
             2
         );
         assert!(
-            !Arc::ptr_eq(&initial, &reader.load_networks_unlocked().unwrap()),
+            !Arc::ptr_eq(&initial, &reader.load_cached_unlocked().unwrap()),
             "an atomic replacement must invalidate the old projection"
         );
         assert!(!reader.audit_entries().unwrap().is_empty());
@@ -6072,6 +6104,65 @@ mod tests {
     }
 
     #[test]
+    fn repeated_recovery_of_two_peers_stops_growing_and_rewriting_the_ledger() {
+        let fixture = Fixture::new("recovery-two-peers");
+        let store = fixture.store();
+        let owner = &fixture.network.owner;
+        let leader = NodeId::from_public_key(&fixture.candidate_one.public_key());
+        store
+            .update_config(owner, 0, fixture.config_two(1), NOW)
+            .unwrap();
+        store
+            .install_term(
+                &leader,
+                fixture.term(2, 20, &fixture.candidate_one, NOW, NOW + 60_000),
+                NOW,
+            )
+            .unwrap();
+        let mut cursors = [0, 0];
+        let mut poll = |now| {
+            let mut stage = CoordinatorRecoveryStage::ReadOnly;
+            for (actor, cursor) in [owner, &leader].into_iter().zip(&mut cursors) {
+                let status = store
+                    .status(actor, &fixture.network.network_id, now)
+                    .unwrap();
+                let result = store
+                    .recover(
+                        actor,
+                        CoordinatorRecoveryReport::from_status(&status, *cursor),
+                        now,
+                    )
+                    .unwrap();
+                assert!(!result.recovery.governance_writable);
+                *cursor = result.recovery.authoritative_audit_sequence;
+                stage = result.recovery.stage;
+            }
+            stage
+        };
+        poll(NOW + 1);
+        poll(NOW + 2);
+        assert_eq!(poll(NOW + 3), CoordinatorRecoveryStage::Rejoined);
+        let ledger = std::fs::read(&store.path).unwrap();
+        #[cfg(unix)]
+        let inode = std::fs::metadata(&store.path).unwrap().ino();
+        for step in 4..10 {
+            assert_eq!(poll(NOW + step), CoordinatorRecoveryStage::Rejoined);
+        }
+        assert_eq!(std::fs::read(&store.path).unwrap(), ledger);
+        #[cfg(unix)]
+        assert_eq!(std::fs::metadata(&store.path).unwrap().ino(), inode);
+        assert_eq!(
+            store
+                .audit_entries()
+                .unwrap()
+                .iter()
+                .filter(|entry| entry.action == "coordinator.recovery.validated")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn rejoin_as_member_when_config_changes_candidate_group() {
         let fixture = Fixture::new("recovery-member-role");
         let store = fixture.store();
@@ -6370,21 +6461,25 @@ mod tests {
         let fixture = Fixture::new("fresh-recovery");
         let store = fixture.store();
         let candidate_one_id = NodeId::from_public_key(&fixture.candidate_one.public_key());
+        let report = CoordinatorRecoveryReport {
+            network_id: fixture.network.network_id.clone(),
+            observed_term: None,
+            observed_fencing_token: None,
+            observed_leader: None,
+            observed_candidate_config_revision: None,
+            observed_audit_sequence: 0,
+        };
 
         let response = store
-            .recover(
-                &candidate_one_id,
-                CoordinatorRecoveryReport {
-                    network_id: fixture.network.network_id.clone(),
-                    observed_term: None,
-                    observed_fencing_token: None,
-                    observed_leader: None,
-                    observed_candidate_config_revision: None,
-                    observed_audit_sequence: 0,
-                },
-                NOW,
-            )
+            .recover(&candidate_one_id, report.clone(), NOW)
             .expect("a network without an installed term must still answer recovery");
+        let ledger = std::fs::read(&store.path).unwrap();
+        let repeated = fixture
+            .store()
+            .recover(&candidate_one_id, report, NOW + 1)
+            .unwrap();
+        assert_eq!(repeated.recovery.stage, CoordinatorRecoveryStage::ReadOnly);
+        assert_eq!(std::fs::read(&store.path).unwrap(), ledger);
 
         assert_eq!(response.recovery.stage, CoordinatorRecoveryStage::ReadOnly);
         assert_eq!(

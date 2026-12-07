@@ -1,10 +1,7 @@
 import SwiftUI
 
-/// Minimal developer host: configure, connect, disconnect, inspect status.
-/// Product UI is deliberately out of scope (P5).
 struct RootView: View {
     @StateObject private var controller = VPNController()
-    @State private var ipcReply: String?
 
     var body: some View {
         NavigationStack {
@@ -13,19 +10,19 @@ struct RootView: View {
                     TextField("网络名称", text: $controller.configuration.networkName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("Coordinator URL", text: $controller.configuration.coordinatorURL)
+                    TextField("网络连接地址", text: $controller.configuration.coordinatorURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    TextField("DNS（逗号分隔）", text: Binding(
-                        get: { controller.configuration.dnsServers.joined(separator: ",") },
-                        set: { controller.configuration.dnsServers = $0
-                            .split(separator: ",")
-                            .map { $0.trimmingCharacters(in: .whitespaces) }
-                            .filter { !$0.isEmpty } }
-                    ))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    Picker("DNS", selection: $controller.configuration.dnsServers) {
+                        Text("自动").tag([String]())
+                        Text("Cloudflare").tag(["1.1.1.1", "1.0.0.1"])
+                        Text("Quad9").tag(["9.9.9.9", "149.112.112.112"])
+                        if ![[], ["1.1.1.1", "1.0.0.1"], ["9.9.9.9", "149.112.112.112"]]
+                            .contains(controller.configuration.dnsServers) {
+                            Text("已保存的 DNS").tag(controller.configuration.dnsServers)
+                        }
+                    }
                 }
 
                 Section("操作") {
@@ -44,7 +41,6 @@ struct RootView: View {
 
                 Section("VPN 状态") {
                     LabeledContent("连接状态", value: statusText)
-                    LabeledContent("隧道阶段", value: controller.tunnelStatus?.phase.rawValue ?? "unknown")
                     if let message = controller.tunnelStatus?.message {
                         Text(message).font(.footnote).foregroundStyle(.secondary)
                     }
@@ -56,32 +52,9 @@ struct RootView: View {
                     }
                 }
 
-                Section("节点快照") {
-                    ScrollView {
-                        Text(controller.tunnelStatus?.snapshotJSON ?? "尚无快照")
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 240)
-                }
-                Section("Provider IPC") {
-                    Button("查询状态") {
-                        Task { ipcReply = await controller.sendProviderMessage(["v": 1, "cmd": "status"]) }
-                    }
-                    .disabled(!controller.isConnected)
-                    Button("读取快照") {
-                        Task { ipcReply = await controller.sendProviderMessage(["v": 1, "cmd": "snapshot"]) }
-                    }
-                    .disabled(!controller.isConnected)
-                    ScrollView {
-                        Text(ipcReply ?? "尚无回复")
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 200)
-                }
+
             }
-            .navigationTitle("fuckipv6 P3")
+            .navigationTitle("fuckipv6")
             .task { await controller.refresh() }
             .refreshable { await controller.refresh() }
         }
@@ -89,13 +62,13 @@ struct RootView: View {
 
     private var statusText: String {
         switch controller.vpnStatus {
-        case .invalid: return "invalid"
-        case .disconnected: return "disconnected"
-        case .connecting: return "connecting"
-        case .connected: return "connected"
-        case .reasserting: return "reasserting"
-        case .disconnecting: return "disconnecting"
-        @unknown default: return "unknown"
+        case .invalid: return "未配置"
+        case .disconnected: return "已断开"
+        case .connecting: return "正在连接"
+        case .connected: return "已连接"
+        case .reasserting: return "正在重新连接"
+        case .disconnecting: return "正在断开"
+        @unknown default: return "无法读取连接状态"
         }
     }
 }

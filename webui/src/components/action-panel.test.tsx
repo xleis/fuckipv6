@@ -1,5 +1,7 @@
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -228,8 +230,6 @@ const joinRequestReviewActions = [
   batchReviewJoinRequests,
 ];
 const currentFingerprint = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const nextFingerprint = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
-const editedFingerprint = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
 const memberDirectory: NetworkMemberDirectory = {
   network_id: "net_stable_home",
   generated_at_unix_ms: 1_700_000_100_000,
@@ -633,7 +633,7 @@ function renderPanel(
       snapshot={snapshot}
       selectedNetwork=""
       locale="zh-CN"
-      pendingAction={null}
+
       interactionBlocked={interactionBlocked}
       requestedAction={null}
       operation={null}
@@ -666,7 +666,7 @@ describe("action panel command lifecycle gates", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -712,7 +712,7 @@ describe("action panel Exit confirmations", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -767,7 +767,7 @@ describe("action panel Exit confirmations", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -838,7 +838,7 @@ describe("action panel interaction gate", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked="stale"
         requestedAction={null}
         operation={null}
@@ -859,11 +859,9 @@ describe("action panel interaction gate", () => {
 
 describe("action panel Coordinator governance gate", () => {
   const governanceWriteActions = [
-    "change_member_lifecycle",
     "create_invitation",
     "update_coordinator_candidates",
     "apply_configuration",
-    "rotate_node_identity",
   ].map(manifestAction);
 
   it("does not add governance noise to an empty action panel", () => {
@@ -874,7 +872,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("status_missing")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -904,7 +902,7 @@ describe("action panel Coordinator governance gate", () => {
         selectedNetwork="home"
         locale="en"
         pageId="networks"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -939,7 +937,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot(status)}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -980,7 +978,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_pending")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1005,7 +1003,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("none")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1035,7 +1033,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_pending")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_join_requests",
@@ -1070,7 +1068,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_expired")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_invitations",
@@ -1112,7 +1110,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("all_candidates_unavailable")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_invitation",
@@ -1160,81 +1158,47 @@ describe("action panel Coordinator governance gate", () => {
   });
 });
 
-describe("action panel field synchronization", () => {
-  it("adopts a refreshed fingerprint until the owner edits the field", async () => {
+describe("action panel identity rotation", () => {
+  it("confirms the identity shown when rotation was opened", async () => {
     const user = userEvent.setup();
-    const view = render(
-      <ActionPanel
-        actions={[rotate]}
-        actionGroups={actionGroups}
-        snapshot={identitySnapshot}
-        selectedNetwork=""
-        locale="zh-CN"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={vi.fn(async (): Promise<ActionSubmission> => ({
-          outcome: { status: "completed", data: {} } as NodeCommandOutcome,
-        }))}
-      />,
-    );
+    const onSubmit = vi.fn(async (): Promise<ActionSubmission> => ({
+      outcome: { status: "completed", data: {} } as NodeCommandOutcome,
+    }));
+    function panel(state: NodeSnapshot) {
+      return (
+        <ActionPanel
+          actions={[rotate]}
+          actionGroups={actionGroups}
+          snapshot={state}
+          selectedNetwork=""
+          locale="zh-CN"
 
-    await openAction(user, manifestAction("rotate_node_identity"));
-    const input = screen.getByRole("textbox", {
-      name: "translated:field.expected_fingerprint",
-    });
-    expect(input).toHaveValue(currentFingerprint);
+          interactionBlocked={null}
+          requestedAction={null}
+          operation={null}
+          onRequestedActionOpened={() => {}}
+          onCancel={vi.fn(async () => {})}
+          onSubmit={onSubmit}
+        />
+      );
+    }
+    const view = render(panel(identitySnapshot));
 
-    view.rerender(
-      <ActionPanel
-        actions={[rotate]}
-        actionGroups={actionGroups}
-        snapshot={{
-          ...identitySnapshot,
-          identity: {
-            ...identitySnapshot.identity!,
-            public_key_fingerprint: nextFingerprint,
-          },
-        }}
-        selectedNetwork=""
-        locale="zh-CN"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={vi.fn(async (): Promise<ActionSubmission> => ({
-          outcome: { status: "completed", data: {} } as NodeCommandOutcome,
-        }))}
-      />,
+    await user.click(await commandMenuItem(user, rotate));
+    const confirmation = await screen.findByTestId("action-confirmation");
+    expect(within(confirmation).queryByRole("textbox")).not.toBeInTheDocument();
+    const initialIdentity = identitySnapshot.identity!;
+    view.rerender(panel({
+      ...identitySnapshot,
+      identity: { ...initialIdentity, public_key_fingerprint: "B".repeat(43) },
+    }));
+    await user.click(
+      within(confirmation).getByRole("button", { name: confirmationButtonName }),
     );
-    expect(input).toHaveValue(nextFingerprint);
-
-    await user.clear(input);
-    await user.type(input, editedFingerprint);
-    view.rerender(
-      <ActionPanel
-        actions={[rotate]}
-        actionGroups={actionGroups}
-        snapshot={identitySnapshot}
-        selectedNetwork=""
-        locale="zh-CN"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={vi.fn(async (): Promise<ActionSubmission> => ({
-          outcome: { status: "completed", data: {} } as NodeCommandOutcome,
-        }))}
-      />,
-    );
-    expect(input).toHaveValue(editedFingerprint);
+    expect(onSubmit.mock.calls).toHaveLength(1);
+    expect(onSubmit).toHaveBeenCalledWith(rotate, {
+      expected_fingerprint: initialIdentity.public_key_fingerprint,
+    }, expect.any(Function));
   });
 });
 
@@ -1251,7 +1215,7 @@ describe("action panel selected network synchronization", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1272,7 +1236,7 @@ describe("action panel selected network synchronization", () => {
         snapshot={snapshot}
         selectedNetwork="studio"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1317,7 +1281,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={operation}
@@ -1377,7 +1341,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={operation}
@@ -1402,7 +1366,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={{ ...operation, state: "cancelled" }}
@@ -1442,7 +1406,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={operation}
@@ -1482,7 +1446,7 @@ describe("action panel operation status", () => {
         snapshot={profileSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1543,7 +1507,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_join_network",
@@ -1577,21 +1541,9 @@ describe("action panel operation status", () => {
       name: "translated:join.confirm",
     });
     expect(confirm).toBeDisabled();
-    const terms = within(preview).getByRole("checkbox", {
-      name: "translated:join.terms_checkbox",
-    });
     const exitConsent = within(preview).getByRole("checkbox", {
       name: "translated:join.exit.consent",
     });
-    await user.click(terms);
-    expect(confirm).toBeDisabled();
-    await user.click(
-      within(preview).getByRole("checkbox", {
-        name: "translated:join.terms_checkbox",
-      }),
-    );
-    await user.click(terms);
-    expect(confirm).toBeDisabled();
     await user.click(exitConsent);
     expect(confirm).toBeEnabled();
     expect(preview).toHaveTextContent("translated:join.exit.local_not_enabled");
@@ -1665,7 +1617,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_join_network",
@@ -1680,13 +1632,9 @@ describe("action panel operation status", () => {
 
     await user.click(actionSubmitButton(previewJoin));
     const preview = await screen.findByTestId("network-join-preview");
-    const checkbox = within(preview).getByRole("checkbox", {
-      name: "translated:join.terms_checkbox",
-    });
     const exitConsent = within(preview).getByRole("checkbox", {
       name: "translated:join.exit.consent",
     });
-    await user.click(checkbox);
     await user.click(exitConsent);
     await user.click(
       within(preview).getByRole("button", {
@@ -1698,7 +1646,6 @@ describe("action panel operation status", () => {
       "translated:join.error.preview_changed",
     );
     expect(screen.getByTestId("network-join-preview")).toBeInTheDocument();
-    expect(checkbox).toBeChecked();
     expect(exitConsent).toBeChecked();
 
     await user.click(
@@ -1711,13 +1658,11 @@ describe("action panel operation status", () => {
     expect(onSubmit.mock.calls[2]?.[1]).toEqual({
       network_id: "network-family",
     });
-    await waitFor(() => expect(checkbox).not.toBeChecked());
     expect(exitConsent).not.toBeChecked();
     expect(
       within(preview).getByRole("button", { name: "translated:join.confirm" }),
     ).toBeDisabled();
 
-    await user.click(checkbox);
     await user.click(exitConsent);
     await user.click(
       within(preview).getByRole("button", { name: "translated:join.confirm" }),
@@ -1740,7 +1685,7 @@ describe("action panel operation status", () => {
         snapshot={profileSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1829,7 +1774,7 @@ describe("action panel private invitation workflows", () => {
         }}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1962,7 +1907,7 @@ describe("action panel private invitation workflows", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2040,7 +1985,7 @@ describe("action panel private invitation workflows", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_invitations",
@@ -2112,6 +2057,43 @@ describe("action panel private invitation workflows", () => {
     );
   });
 
+  it("expires an open invite at its deadline and rechecks the expiry on another preview", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-08T08:00:00Z"));
+      const expiresAt = Date.now() + 3_000;
+      const onSubmit = vi.fn<(action: NodeUiAction, values: ActionValues) => Promise<ActionSubmission>>()
+        .mockResolvedValueOnce({ outcome: { status: "invitation_preview", data: { ...invitationPreview, expires_at_unix_ms: expiresAt } } })
+        .mockResolvedValueOnce({ outcome: { status: "invitation_preview", data: { ...invitationPreview, expires_at_unix_ms: 0 } } });
+      render(<ActionPanel actions={[previewInvitation, redeemInvitation]} actionGroups={actionGroups}
+        snapshot={snapshot} selectedNetwork="home" locale="zh-CN" interactionBlocked={null}
+        requestedAction={{ actionId: "preview_invitation", values: {
+          network_id: invitationNetworkId, coordinator_url: "wss://coordinator.example.test/signaling", code: invitationCode,
+        } }} operation={null} onRequestedActionOpened={() => {}} onCancel={vi.fn()} onSubmit={onSubmit} />);
+      fireEvent.click(actionSubmitButton(previewInvitation));
+      const confirmation = screen.getByTestId("action-confirmation");
+      await act(async () => {
+        fireEvent.click(within(confirmation).getByRole("button", { name: confirmationButtonName }));
+      });
+      const preview = screen.getByTestId("invitation-preview");
+      const button = () => within(preview).queryByRole("button", { name: "translated:invitations.accept" });
+      expect(button()).toBeEnabled();
+      act(() => vi.advanceTimersByTime(expiresAt - Date.now() - 1));
+      expect(button()).toBeEnabled();
+      act(() => vi.advanceTimersByTime(1));
+      expect(preview).toHaveTextContent("translated:invitation.error.expired");
+      expect(button()).not.toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(within(preview).getByRole("button", { name: "translated:invitations.preview_again" }));
+      });
+      expect(screen.getByTestId("invitation-preview")).toHaveTextContent("translated:invitations.no_expiry");
+      expect(screen.getByRole("button", { name: "translated:invitations.accept" })).toBeEnabled();
+      expect(onSubmit).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])("redeems a non-expiring invitation (connection fails: %s)", async (connectionFails) => {
     const user = userEvent.setup();
     const now = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_123);
@@ -2163,7 +2145,7 @@ describe("action panel private invitation workflows", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_invitation",
@@ -2200,14 +2182,9 @@ describe("action panel private invitation workflows", () => {
     expect(preview).toHaveTextContent("translated:invitations.terms.exit_not_required");
     expect(document.body).not.toHaveTextContent(invitationCode);
 
-    const checkbox = within(preview).getByRole("checkbox", {
-      name: "translated:invitations.terms_checkbox",
-    });
     const accept = within(preview).getByRole("button", {
       name: "translated:invitations.accept",
     });
-    expect(accept).toBeDisabled();
-    await user.click(checkbox);
     expect(accept).toBeEnabled();
     await user.click(accept);
 
@@ -2289,7 +2266,7 @@ describe("action panel private invitation workflows", () => {
           snapshot={renderSnapshot}
           selectedNetwork="home"
           locale="zh-CN"
-          pendingAction={null}
+
           interactionBlocked={null}
           requestedAction={{
             actionId: "preview_invitation",
@@ -2328,17 +2305,12 @@ describe("action panel private invitation workflows", () => {
     expect(supportedCard).toHaveTextContent(
       "translated:join.exit.cannot_join_without_local_exit",
     );
-    const terms = within(supportedCard).getByRole("checkbox", {
-      name: "translated:invitations.terms_checkbox",
-    });
     const exitConsent = within(supportedCard).getByRole("checkbox", {
       name: "translated:join.exit.consent",
     });
     const accept = within(supportedCard).getByRole("button", {
       name: "translated:invitations.accept",
     });
-    expect(accept).toBeDisabled();
-    await supported.user.click(terms);
     expect(accept).toBeDisabled();
     await supported.user.click(exitConsent);
     expect(accept).toBeEnabled();
@@ -2388,7 +2360,7 @@ describe("action panel private invitation workflows", () => {
     ).toBeDisabled();
     expect(
       within(unsupported.previewCard).getByRole("checkbox", {
-        name: "translated:invitations.terms_checkbox",
+        name: "translated:join.exit.consent",
       }),
     ).toBeDisabled();
     expect(unsupported.onSubmit).toHaveBeenCalledTimes(1);
@@ -2457,7 +2429,7 @@ describe("action panel private invitation workflows", () => {
           snapshot={snapshot}
           selectedNetwork="home"
           locale="zh-CN"
-          pendingAction={null}
+
           interactionBlocked={null}
           requestedAction={{
             actionId: "preview_invitation",
@@ -2494,11 +2466,7 @@ describe("action panel private invitation workflows", () => {
         return;
       }
       expect(preview).toHaveTextContent("translated:invitations.cannot_accept");
-      expect(
-        within(preview).getByRole("checkbox", {
-          name: "translated:invitations.terms_checkbox",
-        }),
-      ).toBeDisabled();
+      expect(within(preview).queryByRole("checkbox")).not.toBeInTheDocument();
       expect(
         within(preview).getByRole("button", {
           name: "translated:invitations.accept",
@@ -2556,7 +2524,7 @@ describe("action panel join request review list", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2599,7 +2567,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2645,7 +2613,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="studio"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2668,7 +2636,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2728,7 +2696,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2847,7 +2815,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2954,7 +2922,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3037,7 +3005,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3072,7 +3040,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3124,7 +3092,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3151,7 +3119,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="studio"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3346,7 +3314,7 @@ describe("action panel member governance", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3431,7 +3399,7 @@ describe("action panel member governance", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_pending")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_network_members",
@@ -3480,7 +3448,7 @@ describe("action panel member governance", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3508,85 +3476,6 @@ describe("action panel member governance", () => {
     expect(onSubmit.mock.calls[0][1]).toEqual({
       network_id: "net_stable_home",
       target_node_id: governedNodeId,
-    });
-  });
-
-  it("keeps the lifecycle card open after a confirmed change", async () => {
-    const user = userEvent.setup();
-    const onSubmit = vi.fn(
-      async (
-        submitted: NodeUiAction,
-        values: ActionValues,
-      ): Promise<ActionSubmission> => {
-        void submitted;
-        void values;
-        return {
-          outcome: {
-            status: "member_lifecycle_changed",
-            data: {
-              ...lifecycleChange,
-              action: "suspend",
-              status: "suspended",
-            },
-          },
-        };
-      },
-    );
-    render(
-      <ActionPanel
-        actions={[changeMemberLifecycle]}
-        actionGroups={actionGroups}
-        snapshot={memberSnapshot}
-        selectedNetwork="home"
-        locale="en"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={onSubmit}
-      />,
-    );
-
-    await openAction(user, manifestAction("change_member_lifecycle"));
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.network_id"),
-      "net_stable_home",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.target_node_id"),
-      governedNodeId,
-    );
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.member_lifecycle_action"),
-      "suspend",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.membership_role"),
-      "member",
-    );
-    await user.type(
-      screen.getByLabelText("translated:field.expected_revision"),
-      "3",
-    );
-    await user.click(actionSubmitButton(changeMemberLifecycle));
-    const dialog = await screen.findByTestId("action-confirmation");
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: confirmationButtonName,
-      }),
-    );
-
-    expect(
-      await screen.findByText("translated:outcome.member_lifecycle_changed"),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("action-card-change_member_lifecycle")).toBeInTheDocument();
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][1]).toMatchObject({
-      action: "suspend",
-      expected_revision: "3",
-      role: "member",
     });
   });
 });

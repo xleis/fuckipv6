@@ -97,6 +97,52 @@ fn settings_reject_small_mtu() {
 }
 
 #[test]
+fn ffi_prepare_network_preserves_existing_configuration_and_reports_storage_errors() {
+    use fuckipv6_client::config_manager::ConfigManager;
+
+    let dir = std::env::temp_dir().join(format!("fv6-prepare-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let prepare = |path: &std::path::Path, url: &str| {
+        let root = c_string(path.to_str().unwrap());
+        let name = c_string("mesh");
+        let url = c_string(url);
+        let mut message = [0; 1024];
+        let mut len = 0;
+        let status = unsafe {
+            fv6_prepare_network(
+                root.as_ptr(),
+                name.as_ptr(),
+                url.as_ptr(),
+                1,
+                message.as_mut_ptr(),
+                message.len(),
+                &mut len,
+            )
+        };
+        (
+            status,
+            String::from_utf8_lossy(&message[..len]).into_owned(),
+        )
+    };
+    let url = "ws://127.0.0.1:9000";
+    assert_eq!(prepare(&dir, url), (Fv6Status::Ok.as_i32(), String::new()));
+    let before = std::fs::read(dir.join("networks.json")).unwrap();
+    assert_eq!(prepare(&dir, "ws://127.0.0.1:9001"), (13, String::new()));
+    assert_eq!(std::fs::read(dir.join("networks.json")).unwrap(), before);
+    let manager = ConfigManager::new_for_dir(dir.clone()).unwrap();
+    assert_eq!(
+        manager.read_network_config("mesh").unwrap().coordinator_url,
+        url
+    );
+    let file = dir.join("not-a-directory");
+    std::fs::write(&file, "file").unwrap();
+    let (status, message) = prepare(&file, url);
+    assert_eq!(status, Fv6Status::Io.as_i32());
+    assert!(!message.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ffi_null_handles_report_invalid_handle() {
     assert_eq!(
         unsafe { fv6_runtime_start(ptr::null_mut(), 1000) },

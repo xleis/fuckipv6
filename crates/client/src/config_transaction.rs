@@ -246,7 +246,10 @@ impl ConfigurationTransactionStore {
         let mut network_names = self.configured_names()?;
         let state = self.ensure_initialized_locked(&network_names)?;
         if network_names.iter().any(|name| name == network_name) {
-            anyhow::bail!("网络配置已存在: {}", network_name);
+            return Err(crate::config_manager::NetworkCreationError::DuplicateName(
+                network_name.to_owned(),
+            )
+            .into());
         }
 
         let current_configs = self.read_generation_configs(&state.generation, &network_names)?;

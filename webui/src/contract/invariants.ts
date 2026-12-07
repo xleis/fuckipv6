@@ -50,6 +50,7 @@ import type {
   NodeSnapshot,
   NodeUiAction,
   NodeUiActionBlockReason,
+  NodeUiActionGroup,
   NodeUiField,
   NodeJoinRequestReviewItem,
   NodeMemberLifecycleBatchTarget,
@@ -136,6 +137,17 @@ const PAGE_STATES = [
   "ready",
 ] as const satisfies readonly NodeUiPageState[];
 
+const ACTION_GROUPS = [
+  "create_and_join",
+  "members_and_invitations",
+  "discovery",
+  "runtime",
+  "routing",
+  "security",
+  "configuration",
+  "inspect",
+] as const satisfies readonly NodeUiActionGroup[];
+
 const ACTION_BLOCK_REASONS = [
   "node_not_running",
   "node_not_stopped",
@@ -152,7 +164,7 @@ const ACTION_BLOCK_REASONS = [
   "backend_unavailable",
 ] as const satisfies readonly NodeUiActionBlockReason[];
 
-export const REQUIRED_PAGES = [
+const KNOWN_PAGE_IDS = [
   "overview",
   "networks",
   "peers",
@@ -312,6 +324,7 @@ const OUTCOME_STATUSES = new Set([
   "traffic_policy_history",
   "traffic_policy_rolled_back",
   "traffic_policy_test",
+  "coordinator_candidates",
   "admin_recovery_status",
   "admin_recoveries",
   "identity_rotated",
@@ -457,8 +470,26 @@ export function i18n(): I18nRuntime {
   return window.FuckIPV6I18n;
 }
 
+function readableLabelFallback(locale: Locale): string {
+  return locale === "zh-CN" ? "暂不可用" : "Unavailable";
+}
+
 export function label(locale: Locale, key: string): string {
-  return i18n().t(locale, key);
+  const text = i18n().t(locale, key);
+  return text && text !== key ? text : readableLabelFallback(locale);
+}
+
+function validateVocabulary(
+  value: unknown,
+  expected: readonly string[],
+  name: string,
+): void {
+  const values = arrayValue(value, `${name} must be an array`).map((entry) =>
+    stringValue(entry, `${name} contains a non-string value`, true),
+  );
+  unique(values, name);
+  if (values.some((entry) => !expected.includes(entry)) || values.length !== expected.length)
+    fail(`${name} vocabulary mismatch`);
 }
 
 export function validateManifestResponse(
@@ -471,53 +502,30 @@ export function validateManifestResponse(
   const manifest = response.manifest as unknown as NodeUiManifest;
   if (manifest.schema_version !== MANIFEST_SCHEMA_VERSION)
     fail("manifest schema mismatch");
-  if (JSON.stringify(manifest.page_states) !== JSON.stringify(PAGE_STATES))
-    fail("page state vocabulary mismatch");
-  if (
-    JSON.stringify(manifest.action_block_reasons) !==
-    JSON.stringify(ACTION_BLOCK_REASONS)
-  )
-    fail("action block reason vocabulary mismatch");
+  validateVocabulary(manifest.page_states, PAGE_STATES, "page state");
+  validateVocabulary(manifest.action_block_reasons, ACTION_BLOCK_REASONS, "action block reason");
+  validateVocabulary(manifest.action_groups, ACTION_GROUPS, "action group");
   if (!Array.isArray(manifest.pages)) fail("manifest pages must be an array");
-  const pageIds = manifest.pages.map((page) => page.id);
-  unique(pageIds, "page id");
-  if (JSON.stringify(pageIds) !== JSON.stringify(REQUIRED_PAGES))
-    fail("page set/order mismatch");
 
   const seenActions = new Set<string>();
+  const pageIds: string[] = [];
   for (const page of manifest.pages) {
     if (!record(page)) fail(`page ${String(page)} is invalid`);
-    if (!REQUIRED_PAGES.includes(page.id as (typeof REQUIRED_PAGES)[number]))
+    stringValue(page.id, "page id missing", true);
+    pageIds.push(page.id);
+    if (!KNOWN_PAGE_IDS.includes(page.id as (typeof KNOWN_PAGE_IDS)[number]))
       fail(`unknown page ${page.id}`);
     stringValue(page.nav_label_key, "page nav label key missing", true);
     stringValue(page.title_key, "page title key missing", true);
     if (!Array.isArray(page.actions)) fail(`page actions invalid: ${page.id}`);
-    const pageActionIds = page.actions.map((action) => action.id);
+    const pageActionIds = page.actions.map((action) => {
+      if (!record(action)) fail(`action on ${page.id} is invalid`);
+      return stringValue(action.id, `action id missing for ${page.id}`, true);
+    });
     unique(pageActionIds, `action id for ${page.id}`);
     for (const action of page.actions) validateAction(action, seenActions);
   }
-  const expected = Object.keys(EXPECTED_ACTIONS).sort();
-  const actual = [...seenActions].sort();
-  if (JSON.stringify(actual) !== JSON.stringify(expected))
-    fail("action set mismatch");
-
-  const keys = manifest.pages.flatMap((page) => [
-    page.nav_label_key,
-    page.title_key,
-    ...page.actions.flatMap((action) => [
-      action.label_key,
-      ...action.fields.map((field) => field.label_key),
-      ...(action.confirmation
-        ? [action.confirmation.title_key, action.confirmation.consequence_key]
-        : []),
-    ]),
-  ]);
-  for (const locale of i18n().locales) {
-    for (const key of new Set(keys)) {
-      const text = label(locale, key);
-      if (!text || text === key) fail(`missing ${locale} label: ${key}`);
-    }
-  }
+  unique(pageIds, "page id");
   return manifest;
 }
 
@@ -1198,29 +1206,20 @@ export function defaultFieldValue(
   if (field.input === "admin_recovery_request_json") return "";
   if (field.input === "admin_recovery_request_id") return "";
   if (field.input === "admin_recovery_reason") return "";
-  if (field.id === "candidates_json") {
+  if (action.id === "update_coordinator_candidates") {
     const status = snapshot.embedded_services?.find(
       (service) => service.network_name === network,
     )?.coordinator_candidates;
-    return JSON.stringify(status?.config?.candidates ?? []);
-  }
-  if (field.id === "expected_revision") {
-    const status = snapshot.embedded_services?.find(
-      (service) => service.network_name === network,
-    )?.coordinator_candidates;
-    if (status?.config) return String(status.config.revision);
-  }
-  if (field.id === "effective_from_unix_ms") {
-    const status = snapshot.embedded_services?.find(
-      (service) => service.network_name === network,
-    )?.coordinator_candidates;
-    return status?.config ? String(status.config.effective_from_unix_ms) : "";
-  }
-  if (field.id === "expires_at_unix_ms") {
-    const status = snapshot.embedded_services?.find(
-      (service) => service.network_name === network,
-    )?.coordinator_candidates;
-    return status?.config ? String(status.config.expires_at_unix_ms) : "";
+    if (field.id === "candidates_json") return JSON.stringify(status?.config?.candidates ?? []);
+    if (field.id === "expected_revision") {
+      return status?.config ? String(status.config.revision) : status?.config_state === "missing" ? "0" : "";
+    }
+    if (field.id === "effective_from_unix_ms") {
+      return status?.config ? String(status.config.effective_from_unix_ms) : "";
+    }
+    if (field.id === "expires_at_unix_ms") {
+      return status?.config ? String(status.config.expires_at_unix_ms) : "";
+    }
   }
   if (field.id === "willingness") return "willing";
   if (field.id === "cpu_cores") return "1";
@@ -2782,6 +2781,31 @@ function parseExitSelectionPolicyJson(
   return parsed;
 }
 
+function isValidFingerprint(value: unknown, fieldId: string): boolean {
+  const fingerprint = String(value);
+  const prefix =
+    fieldId === "invitation_id"
+      ? "inv_"
+      : ["preview_digest", "terms_hash", "expected_terms_hash"].includes(
+            fieldId,
+          )
+        ? "hash_"
+        : "";
+  const encoded = prefix ? fingerprint.slice(prefix.length) : fingerprint;
+  if (
+    (prefix && !fingerprint.startsWith(prefix)) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(encoded)
+  ) {
+    return false;
+  }
+  try {
+    const decoded = atob(encoded.replace(/-/g, "+").replace(/_/g, "/") + "=");
+    return decoded.length === 32;
+  } catch {
+    return false;
+  }
+}
+
 function canonicalExitSelectionPolicy(
   policy: ExitSelectionPolicy,
 ): ExitSelectionPolicy {
@@ -3137,32 +3161,8 @@ export function validateActionValues(
         errors.push(label(locale, "validation.display_name_too_long"));
       }
     } else if (field.validation === "fingerprint") {
-      const fingerprint = String(value);
-      const prefix =
-        field.id === "invitation_id"
-          ? "inv_"
-          : ["preview_digest", "terms_hash", "expected_terms_hash"].includes(
-                field.id,
-              )
-            ? "hash_"
-            : "";
-      const encoded = prefix ? fingerprint.slice(prefix.length) : fingerprint;
-      if (
-        (prefix && !fingerprint.startsWith(prefix)) ||
-        !/^[A-Za-z0-9_-]{43}$/.test(encoded)
-      ) {
+      if (!isValidFingerprint(value, field.id)) {
         errors.push(label(locale, "validation.fingerprint_invalid"));
-      } else {
-        try {
-          const decoded = atob(
-            encoded.replace(/-/g, "+").replace(/_/g, "/") + "=",
-          );
-          if (decoded.length !== 32) {
-            errors.push(label(locale, "validation.fingerprint_invalid"));
-          }
-        } catch {
-          errors.push(label(locale, "validation.fingerprint_invalid"));
-        }
       }
     } else if (field.validation === "invitation_code") {
       const invitationCode = String(value).trim();
@@ -3183,6 +3183,11 @@ export function validateActionValues(
       !["willing", "unwilling"].includes(String(value))
     ) {
       errors.push(label(locale, "validation.coordinator_willingness_invalid"));
+    }
+  }
+  if (action.id === "rotate_node_identity") {
+    if (!isValidFingerprint(values.expected_fingerprint, "expected_fingerprint")) {
+      errors.push(label(locale, "validation.fingerprint_invalid"));
     }
   }
   if (previewJoin) {

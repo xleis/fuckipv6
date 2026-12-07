@@ -16,6 +16,7 @@ enum Fv6Status: Int32, Sendable {
     case panic = 10
     case busy = 11
     case nodeProblem = 12
+    case alreadyExists = 13
 
     var isTransient: Bool {
         self == .queueFull || self == .busy || self == .timeout
@@ -155,10 +156,13 @@ final class Fv6Node: @unchecked Sendable {
         destroy()
     }
 
-    /// Creates the network configuration and node identity when they are missing.
-    /// Reuses the desktop ConfigManager through the bridge; never generates a
-    /// second identity format.
-    static func prepareNetwork(storageRoot: URL, networkName: String, coordinatorURL: String, makeDefault: Bool) throws {
+    enum NetworkPreparation: Equatable {
+        case created
+        case existing
+    }
+
+    @discardableResult
+    static func prepareNetwork(storageRoot: URL, networkName: String, coordinatorURL: String, makeDefault: Bool) throws -> NetworkPreparation {
         var errorBuffer = [UInt8](repeating: 0, count: 4096)
         var errorLength = 0
         let status = errorBuffer.withUnsafeMutableBufferPointer { buffer -> Int32 in
@@ -172,8 +176,10 @@ final class Fv6Node: @unchecked Sendable {
                 &errorLength
             )
         }
-        guard status == Fv6Status.ok.rawValue else {
-            throw Fv6Failure(code: status, message: Self.decodeError(errorBuffer, length: errorLength))
+        switch Fv6Status(rawValue: status) {
+        case .ok: return .created
+        case .alreadyExists: return .existing
+        default: throw Fv6Failure(code: status, message: Self.decodeError(errorBuffer, length: errorLength))
         }
     }
 

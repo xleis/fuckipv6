@@ -197,6 +197,26 @@ describe("request identities", () => {
     expect(terminal.state).toBe("succeeded");
   });
 
+  it.each(["timeout", "cancel"])("aborts a stalled operation response on %s", async (reason) => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => ({
+      json: () => new Promise(() => {}),
+    } as Response));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    const onOperation = vi.fn();
+    const pending = waitForOperation("op-stalled", { timeoutMs: 50, signal: controller.signal, onOperation });
+    const failure = reason === "timeout"
+      ? expect(pending).rejects.toBeInstanceOf(NodeReadTimeoutError)
+      : expect(pending).rejects.toHaveProperty("name", "AbortError");
+    if (reason === "timeout") await vi.advanceTimersByTimeAsync(50);
+    else controller.abort();
+    await failure;
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(onOperation).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("cancels an operation through the versioned POST endpoint", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(

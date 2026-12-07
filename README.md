@@ -33,7 +33,7 @@ cd fuckipv6
 cargo run
 ```
 
-根目录 `cargo run` 是统一启动入口：有桌面会话时打开 Tauri 桌面界面；无桌面会话时提供 WebUI。生产构建使用 `cargo build --release`，仍只生成 `fuckipv6` 一个用户可执行文件。CLI 子命令用于节点操作和自动化，不代表第三种客户端形态。
+在仓库根目录执行 `cargo run`。有桌面会话时会打开 Tauri 桌面界面，无桌面会话时会启动 WebUI，默认端口为 `41868`。生产构建使用 `cargo build --release`，安装和运行的文件都是 `fuckipv6`。节点操作和自动化可以调用这个程序的子命令。
 
 ### 2. 在可达节点上创建网络
 

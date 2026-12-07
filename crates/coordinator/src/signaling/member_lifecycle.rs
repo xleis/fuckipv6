@@ -1,4 +1,7 @@
 use super::coordinator_candidates::{CoordinatorCandidateStore, GovernancePermit};
+use super::{
+    combine_rollback_results, read_optional_file, restore_file_if_current, rollback_error,
+};
 use anyhow::{bail, Context, Result};
 use fs2::FileExt;
 use fuckipv6_common::domain::{
@@ -183,8 +186,8 @@ impl MemberLifecycleStore {
         let _file_lock = lock_lifecycle_file(&self.path)?;
         let mut file = self.load_unlocked()?;
         let mut network = read_network_record(&self.network_record_path, network_id)?;
-        let previous_lifecycle_bytes = std::fs::read(&self.path).ok();
-        let previous_network_bytes = std::fs::read(&self.network_record_path).ok();
+        let previous_lifecycle_bytes = read_optional_file(&self.path)?;
+        let previous_network_bytes = read_optional_file(&self.network_record_path)?;
 
         let approve_key =
             admission_idempotency_key("approve", source_key, network_id, target_node_id);
@@ -290,14 +293,34 @@ impl MemberLifecycleStore {
             }
         };
         file.validate()?;
+        let network_bytes =
+            serde_json::to_vec_pretty(&network).context("无法序列化授权网络资料")?;
+        let lifecycle_bytes =
+            serde_json::to_vec_pretty(&file).context("无法序列化成员生命周期存储")?;
         if let Err(error) = persist_network_record(&self.network_record_path, &network) {
-            restore_optional_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            return Err(error);
+            let rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &network_bytes,
+                restore_optional_file,
+            );
+            return Err(rollback_error(error, rollback, "成员生命周期回滚失败"));
         }
         if let Err(error) = self.persist(&file) {
-            restore_optional_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            restore_optional_file(&self.path, previous_lifecycle_bytes.as_deref())?;
-            return Err(error);
+            let network_rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &network_bytes,
+                restore_optional_file,
+            );
+            let lifecycle_rollback = restore_file_if_current(
+                &self.path,
+                previous_lifecycle_bytes.as_deref(),
+                &lifecycle_bytes,
+                restore_optional_file,
+            );
+            let rollback = combine_rollback_results([network_rollback, lifecycle_rollback]);
+            return Err(rollback_error(error, rollback, "成员生命周期回滚失败"));
         }
         Ok(change)
     }
@@ -345,8 +368,8 @@ impl MemberLifecycleStore {
         let _file_lock = lock_lifecycle_file(&self.path)?;
         let mut file = self.load_unlocked()?;
         let mut network = read_network_record(&self.network_record_path, network_id)?;
-        let previous_lifecycle_bytes = std::fs::read(&self.path).ok();
-        let previous_network_bytes = std::fs::read(&self.network_record_path).ok();
+        let previous_lifecycle_bytes = read_optional_file(&self.path)?;
+        let previous_network_bytes = read_optional_file(&self.network_record_path)?;
         let reject_key =
             admission_idempotency_key("reject", source_key, network_id, target_node_id);
         if let Some(stored) = file
@@ -419,14 +442,34 @@ impl MemberLifecycleStore {
             }
         };
         file.validate()?;
+        let network_bytes =
+            serde_json::to_vec_pretty(&network).context("无法序列化授权网络资料")?;
+        let lifecycle_bytes =
+            serde_json::to_vec_pretty(&file).context("无法序列化成员生命周期存储")?;
         if let Err(error) = persist_network_record(&self.network_record_path, &network) {
-            restore_optional_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            return Err(error);
+            let rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &network_bytes,
+                restore_optional_file,
+            );
+            return Err(rollback_error(error, rollback, "成员生命周期回滚失败"));
         }
         if let Err(error) = self.persist(&file) {
-            restore_optional_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            restore_optional_file(&self.path, previous_lifecycle_bytes.as_deref())?;
-            return Err(error);
+            let network_rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &network_bytes,
+                restore_optional_file,
+            );
+            let lifecycle_rollback = restore_file_if_current(
+                &self.path,
+                previous_lifecycle_bytes.as_deref(),
+                &lifecycle_bytes,
+                restore_optional_file,
+            );
+            let rollback = combine_rollback_results([network_rollback, lifecycle_rollback]);
+            return Err(rollback_error(error, rollback, "成员生命周期回滚失败"));
         }
         Ok(change)
     }
@@ -451,8 +494,8 @@ impl MemberLifecycleStore {
         let _file_lock = lock_lifecycle_file(&self.path)?;
         let mut file = self.load_unlocked()?;
         let network = read_network_record(&self.network_record_path, &request.network_id)?;
-        let previous_lifecycle_bytes = std::fs::read(&self.path).ok();
-        let previous_network_bytes = std::fs::read(&self.network_record_path).ok();
+        let previous_lifecycle_bytes = read_optional_file(&self.path)?;
+        let previous_network_bytes = read_optional_file(&self.network_record_path)?;
         let applied =
             match apply_change_in_memory(&mut file, &network, actor, &request, now_unix_ms) {
                 Ok(applied) => applied,
@@ -464,15 +507,35 @@ impl MemberLifecycleStore {
             };
         let (change, next_network, record) = applied;
         file.validate()?;
+        let network_bytes =
+            serde_json::to_vec_pretty(&next_network).context("无法序列化授权网络资料")?;
+        let lifecycle_bytes =
+            serde_json::to_vec_pretty(&file).context("无法序列化成员生命周期存储")?;
 
         if let Err(error) = persist_network_record(&self.network_record_path, &next_network) {
-            restore_optional_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            return Err(error);
+            let rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &network_bytes,
+                restore_optional_file,
+            );
+            return Err(rollback_error(error, rollback, "成员生命周期回滚失败"));
         }
         if let Err(error) = self.persist(&file) {
-            restore_optional_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            restore_optional_file(&self.path, previous_lifecycle_bytes.as_deref())?;
-            return Err(error);
+            let network_rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &network_bytes,
+                restore_optional_file,
+            );
+            let lifecycle_rollback = restore_file_if_current(
+                &self.path,
+                previous_lifecycle_bytes.as_deref(),
+                &lifecycle_bytes,
+                restore_optional_file,
+            );
+            let rollback = combine_rollback_results([network_rollback, lifecycle_rollback]);
+            return Err(rollback_error(error, rollback, "成员生命周期回滚失败"));
         }
         Ok((change, record))
     }
@@ -1214,9 +1277,13 @@ pub(super) fn persist_bytes_atomic(path: &Path, content: &[u8]) -> Result<()> {
 fn restore_optional_file(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
     match bytes {
         Some(bytes) => persist_bytes_atomic(path, bytes),
-        None if path.exists() => std::fs::remove_file(path)
-            .with_context(|| format!("无法回滚持久化文件: {}", path.display())),
-        None => Ok(()),
+        None => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => {
+                Err(error).with_context(|| format!("无法回滚持久化文件: {}", path.display()))
+            }
+        },
     }
 }
 
@@ -1240,6 +1307,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn rollback_reports_write_and_restore_failures() {
+        let path = test_dir("rollback-directory");
+        let error = rollback_error(
+            anyhow::anyhow!("network write failed"),
+            restore_optional_file(&path, Some(b"previous bytes")),
+            "member lifecycle rollback failed",
+        );
+        let message = format!("{error:#}");
+        assert!(message.contains("network write failed"));
+        assert!(message.contains("无法替换持久化文件"));
+        let _ = std::fs::remove_dir_all(path);
     }
 
     fn owner() -> NodeId {

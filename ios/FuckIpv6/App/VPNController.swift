@@ -124,8 +124,8 @@ final class VPNController: ObservableObject {
             refreshStatus()
             return
         }
-        preflightNote = diagnostic.map {
-            "preflight probe failed: \($0). The tunnel state below is authoritative; a stale probe rarely means anything."
+        preflightNote = diagnostic.map { _ in
+            "暂时无法联系网络服务，正在尝试连接。"
         }
         errorMessage = nil
         refreshStatus()

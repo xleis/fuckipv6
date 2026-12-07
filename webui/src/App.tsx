@@ -36,6 +36,7 @@ import type {
   NodeCommandOutcome,
   NodeDiagnosticsSnapshot,
   NodeOperationSnapshot,
+  NodeWsMessage,
   NodeSnapshot,
   NodeUiAction,
   NodeUiManifest,
@@ -43,6 +44,7 @@ import type {
 } from "../../contracts/typescript/node-contract-v1";
 import {
   AuthenticationError,
+  ContractError,
   cancelOperation,
   HttpError,
   ReauthenticationRequiredError,
@@ -77,6 +79,7 @@ import { createCoalescedTask } from "./coalesced-task";
 import { isMeasuringNetwork, OVERVIEW_IDLE_REFRESH_MS } from "./overview-telemetry";
 import {
   NAVIGATION_MODULES,
+  availableNavigationModules,
   navigationModuleForPage,
   desktopPages,
 } from "./navigation";
@@ -161,6 +164,44 @@ const MANIFEST_QUERY_KEY = ["node-manifest", 1] as const;
 const SNAPSHOT_QUERY_KEY = ["node-snapshot", 1] as const;
 const EVENT_FALLBACK_REFRESH_MS = 5_000;
 
+const NETWORK_LIFECYCLE = new Set(["start_networks", "stop_networks", "restart_networks"]);
+
+function actionIsReadOnly(id: string): boolean {
+  return id !== "refresh_discovery_index" && id !== "retry_discovery_index" &&
+    /^(get|list|probe|refresh|test|preview|export)_/.test(id);
+}
+
+function operationResourceKey(action: NodeUiAction, network: string | null): string {
+  const id = action.id;
+  if (actionIsReadOnly(id)) {
+    return `read:${id}:${network ?? "local"}`;
+  }
+  if (POLICY_ACTION_IDS.has(id)) return `access:${network ?? "local"}`;
+  if (TRAFFIC_POLICY_ACTION_IDS.has(id) || id === "update_routing") return "traffic";
+  if (["rotate_node_identity", "set_node_display_name"].includes(id)) return "identity";
+  if (["start_node", "stop_node", "restart_node", "shutdown_node", "cleanup_node_residuals", "rebuild_tun"].includes(id)) return "runtime";
+  if (CONFIGURATION_ACTION_IDS.has(id)) return "configuration";
+  if (network) return `network:${network}`;
+  if (NETWORK_LIFECYCLE.has(id)) return "networks";
+  return `write:${id}`;
+}
+
+type OperationScope = {
+  pageId: string;
+  network: string | null;
+  lifecycleNetwork: string | null;
+};
+
+type TrackedOperation = {
+  scope: OperationScope;
+  resourceKey: string;
+  action: NodeUiAction;
+  values: ActionValues;
+  operation: NodeOperationSnapshot;
+  fingerprint: string;
+  followUpNeeded: boolean;
+};
+
 type RequestedActionMemo = {
   requestId: number;
   actionId: string;
@@ -204,9 +245,12 @@ function nodeReadError(locale: Locale, error: unknown): string {
   return errorMessage(locale);
 }
 
-function moduleForPage(pageId: string): ModuleDefinition {
+function moduleForPage(
+  pageId: string,
+  modules: readonly ModuleDefinition[] = MODULES,
+): ModuleDefinition {
   const contract = navigationModuleForPage(pageId);
-  return MODULES.find((module) => module.id === contract.id) ?? MODULES[0];
+  return modules.find((module) => module.id === contract.id) ?? modules[0] ?? MODULES[0];
 }
 
 function resolveLocale(preference: LanguagePreference | undefined): Locale {
@@ -271,15 +315,21 @@ function useNodeEvents(
     if (!authenticated) return;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
-    let messageTimer: number | null = null;
-    let pendingMessage: string | null = null;
     let stopped = false;
     let interruptedAt: number | null = null;
+    let wantedRevision = 0;
+    let interrupted = false;
+    let refreshing = false;
     const invalidateSnapshot = createCoalescedTask(() => {
-      void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY });
-    }, 150);
-    const invalidateManifest = createCoalescedTask(() => {
-      void queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY });
+      const current = queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY);
+      if (refreshing || (!interrupted && current && current.revision >= wantedRevision)) return;
+      const requestedRevision = wantedRevision;
+      interrupted = false;
+      refreshing = true;
+      void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { cancelRefetch: false }).finally(() => {
+        refreshing = false;
+        if (interrupted || wantedRevision > requestedRevision) invalidateSnapshot.schedule();
+      });
     }, 150);
 
     const markLive = () => {
@@ -288,47 +338,43 @@ function useNodeEvents(
       interruptedAt = null;
     };
 
-    const processPendingMessage = () => {
-      messageTimer = null;
-      const raw = pendingMessage;
-      pendingMessage = null;
-      if (raw === null) return;
-      try {
-        const message = JSON.parse(raw) as Record<string, unknown>;
-        if (message.schema_version !== 1 || typeof message.type !== "string") {
-          queueResync();
-          return;
-        }
-        if (message.type === "snapshot" || message.type === "resync") {
-          const snapshot = normalizeSnapshot(validateSnapshot(message.snapshot));
-          queryClient.setQueryData(SNAPSHOT_QUERY_KEY, snapshot);
-          // Capabilities can change without changing the snapshot revision
-          // (for example, when an administrator revokes one operation).
-          invalidateManifest.schedule();
-          markLive();
-          return;
-        }
-        if (message.type === "event") {
-          invalidateSnapshot.schedule();
-          invalidateManifest.schedule();
-          markLive();
-          return;
-        }
-        queueResync();
-      } catch {
-        queueResync();
-      }
-    };
-
     const queueResync = () => {
-      // Reconnect attempts are part of the same interruption. Once HTTP has
-      // refreshed both documents, another failed handshake must not lock the UI.
       if (interruptedAt !== null) return;
       interruptedAt = Date.now();
+      interrupted = true;
       setState({ live: false, interruptedAt });
       invalidateSnapshot.schedule();
-      invalidateManifest.schedule();
     };
+
+    function receive(raw: string): void {
+      const message = JSON.parse(raw) as NodeWsMessage;
+      if (message?.schema_version !== 1) {
+        queueResync();
+        return;
+      }
+      switch (message.type) {
+        case "snapshot":
+        case "resync": {
+          const snapshot = normalizeSnapshot(validateSnapshot(message.snapshot));
+          wantedRevision = snapshot.revision;
+          interrupted = false;
+          void queryClient.cancelQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { revert: false });
+          queryClient.setQueryData(SNAPSHOT_QUERY_KEY, snapshot);
+          markLive();
+          break;
+        }
+        case "event": {
+          const { kind, snapshot_revision } = message.event;
+          markLive();
+          if (kind.type === "command_completed" || kind.type === "operation_changed") break;
+          wantedRevision = Math.max(wantedRevision, snapshot_revision);
+          invalidateSnapshot.schedule();
+          break;
+        }
+        default:
+          queueResync();
+      }
+    }
 
     const connect = () => {
       if (stopped) return;
@@ -339,21 +385,15 @@ function useNodeEvents(
       socket = connection;
       connection.addEventListener("message", (event) => {
         if (stopped || socket !== connection) return;
-        // Snapshot invalidation events are level-triggered: only the newest
-        // queued frame matters. Deferring the parse keeps a 500-frame burst
-        // from doing 500 JSON validations on the interaction thread.
-        pendingMessage =
-          typeof event.data === "string" ? event.data : String(event.data);
-        if (messageTimer === null) {
-          messageTimer = window.setTimeout(processPendingMessage, 0);
+        try {
+          receive(String(event.data));
+        } catch {
+          queueResync();
         }
       });
       connection.addEventListener("close", () => {
         if (stopped || socket !== connection) return;
         socket = null;
-        if (messageTimer !== null) window.clearTimeout(messageTimer);
-        messageTimer = null;
-        pendingMessage = null;
         queueResync();
         reconnectTimer = window.setTimeout(connect, 2_000);
       });
@@ -364,10 +404,7 @@ function useNodeEvents(
     return () => {
       stopped = true;
       invalidateSnapshot.dispose();
-      invalidateManifest.dispose();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      if (messageTimer !== null) window.clearTimeout(messageTimer);
-      pendingMessage = null;
       socket?.close();
     };
   }, [authenticated, queryClient]);
@@ -403,6 +440,7 @@ function LoadingScreen({ locale }: { locale: Locale }): JSX.Element {
 function NavigationPanel({
   locale,
   activeModuleId,
+  modules = MODULES,
   disabled = false,
   drawer = false,
   footer,
@@ -411,6 +449,7 @@ function NavigationPanel({
 }: {
   locale: Locale;
   activeModuleId?: string;
+  modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   drawer?: boolean;
   footer?: JSX.Element;
@@ -450,7 +489,7 @@ function NavigationPanel({
         className="module-list"
         aria-label={label(locale, "common.main_navigation")}
       >
-        {MODULES.map((module) => {
+        {modules.map((module) => {
           const Icon = module.icon;
           const selected = module.id === activeModuleId;
           return (
@@ -478,6 +517,7 @@ function NavigationDrawer({
   open,
   locale,
   activeModuleId,
+  modules = MODULES,
   disabled = false,
   footer,
   onSelect,
@@ -486,6 +526,7 @@ function NavigationDrawer({
   open: boolean;
   locale: Locale;
   activeModuleId?: string;
+  modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   footer?: JSX.Element;
   onSelect(module: ModuleDefinition): void;
@@ -516,6 +557,7 @@ function NavigationDrawer({
       <NavigationPanel
         locale={locale}
         activeModuleId={activeModuleId}
+        modules={modules}
         disabled={disabled}
         drawer
         footer={footer}
@@ -568,11 +610,13 @@ function PageSwitcher({
 function BottomNavigation({
   locale,
   activeModuleId,
+  modules = MODULES,
   disabled = false,
   onSelect,
 }: {
   locale: Locale;
   activeModuleId?: string;
+  modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   onSelect?(module: ModuleDefinition): void;
 }): JSX.Element {
@@ -582,7 +626,7 @@ function BottomNavigation({
       data-ui-region="sidebar"
       aria-label={label(locale, "common.main_navigation")}
     >
-      {MODULES.map((module) => {
+      {modules.map((module) => {
         const Icon = module.icon;
         const selected = module.id === activeModuleId;
         return (
@@ -910,15 +954,29 @@ function AppShell({
   queryClient: QueryClient;
 }): JSX.Element {
   const pages = useMemo(() => desktopPages(manifest), [manifest]);
+  const availableModules = useMemo(() => {
+    const available = new Map(
+      availableNavigationModules(pages).map((module) => [module.id, module]),
+    );
+    return MODULES.flatMap((module) => {
+      const navigation = available.get(module.id);
+      return navigation
+        ? [{
+            ...module,
+            pages: navigation.pageIds,
+            secondaryPageIds: navigation.secondaryPageIds,
+          }]
+        : [];
+    });
+  }, [pages]);
   const initialPage = pages.find((page) => page.id === "overview") ?? pages[0];
   const pageId = uiSession.pageId || (initialPage?.id ?? "overview");
   const selectedNetworkState = uiSession.selectedNetwork;
   const searchQuery = uiSession.searchQuery;
   const requestedAction = uiSession.requestedAction;
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [pendingSubmissions, setPendingSubmissions] = useState<ReadonlySet<string>>(() => new Set());
   const [activityNotSaved, setActivityNotSaved] = useState(false);
-  const [activeOperation, setActiveOperation] =
-    useState<{ pageId: string; operation: NodeOperationSnapshot } | null>(null);
+  const [activeOperations, setActiveOperations] = useState<TrackedOperation[]>([]);
   const [recentDiagnostics, setRecentDiagnostics] =
     useState<NodeDiagnosticsSnapshot | null>(null);
   const [localPolicyExpanded, setLocalPolicyExpanded] = useState(false);
@@ -930,12 +988,10 @@ function AppShell({
     setNavigationDrawerOpen(false);
     requestAnimationFrame(() => navigationTriggerRef.current?.focus());
   }, []);
-  const idempotencyKeys = useRef(new Map<string, string>());
-  const lastOperationSubmission = useRef<{
-    action: NodeUiAction;
-    values: ActionValues;
-  } | null>(null);
-  const reauthenticationAttempt = useRef<ReauthenticationAttempt | null>(null);
+  const unconfirmedSubmissions = useRef(new Map<string, { fingerprint: string; key: string }>());
+  const operationWaits = useRef(new Map<string, { controller: AbortController; cancelled?: NodeOperationSnapshot }>());
+  const inFlightResources = useRef(new Set<string>());
+  const reauthenticationAttempts = useRef<ReauthenticationAttempt[]>([]);
   const [reauthenticationOpen, setReauthenticationOpen] = useState(false);
   const [reauthenticationPending, setReauthenticationPending] = useState(false);
   const [reauthenticationFailure, setReauthenticationFailure] = useState("");
@@ -973,11 +1029,30 @@ function AppShell({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const activePage =
     pages.find((page) => page.id === pageId) ?? initialPage;
-  const activeModule = moduleForPage(activePage?.id ?? "overview");
+  const activeModule = moduleForPage(activePage?.id ?? "overview", availableModules);
   const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
   const selectedNetwork = scopedDetail ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
   const detailContext = useMemo(() => scopedDetail ? networkContext(snapshot, selectedNetwork) : null, [scopedDetail, selectedNetwork, snapshot]);
   const detailNetworkId = detailContext?.id;
+  const detailScopeKey = detailContext?.id ?? detailContext?.name ?? null;
+  function targetNetwork(action: NodeUiAction, values: ActionValues = {}): string | null {
+    const name = typeof values.network_name === "string" ? values.network_name : null;
+    if (typeof values.network_id === "string" && values.network_id) return values.network_id;
+    if (name) {
+      const context = networkContext(snapshot, name);
+      return context.id ?? name;
+    }
+    return NETWORK_LIFECYCLE.has(action.id) || action.fields.some(({ id }) => id === "network_id" || id === "network_name")
+      ? detailScopeKey
+      : null;
+  }
+  const isActionPending = (action: NodeUiAction, values?: ActionValues): boolean =>
+    pendingSubmissions.has(operationResourceKey(action, targetNetwork(action, values)));
+  const pendingActionFor = (actionIds: ReadonlySet<string>): string | null =>
+    activePage?.actions.find((action) => actionIds.has(action.id) && isActionPending(action))?.id ?? null;
+  const visibleOperations = activeOperations.filter(({ scope }) => detailContext
+    ? scope.network === detailScopeKey
+    : scope.pageId === pageId);
   const setNetworkPolicyDraft = useCallback((value: PolicyDraftMemo) => {
     if (detailNetworkId) onUiSessionChange({ networkPolicyDraft: { id: detailNetworkId, value } });
   }, [detailNetworkId, onUiSessionChange]);
@@ -1041,7 +1116,7 @@ function AppShell({
     return () => window.clearInterval(timer);
   }, [liveEvents, measuringOverview, queryClient]);
   const pageState = primaryPageState(pageSignals);
-  const interactionBlocked = interactionBlockReason(pageSignals);
+  const interactionBlocked = interactionBlockReason({ ...pageSignals, error: null, stale: false });
   const syncLabel = stale || nodeReadFailure
     ? "state.stale.title"
     : controlRefreshing
@@ -1118,17 +1193,40 @@ function AppShell({
     }
   }
 
+  useEffect(() => {
+    const waits = operationWaits.current;
+    const attempts = reauthenticationAttempts.current;
+    const submissions = unconfirmedSubmissions.current;
+    return () => {
+      for (const { controller } of waits.values()) controller.abort();
+      waits.clear();
+      for (const attempt of attempts.splice(0)) attempt.reject(new AuthenticationError());
+      submissions.clear();
+    };
+  }, []);
+
   async function resolveOperationOutcome(
     submitted: NodeOperationSnapshot,
     onOperation: (operation: NodeOperationSnapshot) => void,
   ): Promise<ActionSubmission> {
     onOperation(submitted);
-    const operation = operationStateIsTerminal(submitted.state)
-      ? submitted
-      : await waitForOperation(submitted.operation_id, {
+    let operation = submitted;
+    if (!operationStateIsTerminal(submitted.state)) {
+      const wait: { controller: AbortController; cancelled?: NodeOperationSnapshot } = { controller: new AbortController() };
+      operationWaits.current.set(submitted.operation_id, wait);
+      try {
+        operation = await waitForOperation(submitted.operation_id, {
           intervalMs: 1000,
           onOperation,
+          signal: wait.controller.signal,
         });
+      } catch (error) {
+        if (!wait.cancelled) throw error;
+        operation = wait.cancelled;
+      } finally {
+        operationWaits.current.delete(submitted.operation_id);
+      }
+    }
     onOperation(operation);
     if (operation.result) {
       return {
@@ -1159,11 +1257,11 @@ function AppShell({
         return operation();
       }
       return new Promise<T>((resolve, reject) => {
-        reauthenticationAttempt.current = {
+        reauthenticationAttempts.current.push({
           retry: operation,
           resolve: (value) => resolve(value as T),
           reject,
-        };
+        });
         setReauthenticationFailure("");
         setReauthenticationOpen(true);
       });
@@ -1192,116 +1290,134 @@ function AppShell({
     };
   }
 
-  function cancelReauthentication(): void {
-    if (reauthenticationPending) return;
-    const attempt = reauthenticationAttempt.current;
-    if (!attempt) return;
-    reauthenticationAttempt.current = null;
+  function finishReauthentication(error?: AuthenticationError): ReauthenticationAttempt[] {
+    const attempts = reauthenticationAttempts.current.splice(0);
     setReauthenticationOpen(false);
     setReauthenticationFailure("");
     setReauthenticationPassword("");
-    attempt.reject(new Error(label(locale, "owner_auth.reauth.cancelled")));
+    if (error) attempts.forEach((attempt) => attempt.reject(error));
+    return attempts;
+  }
+
+  function cancelReauthentication(): void {
+    if (reauthenticationPending) return;
+    const error = new Error(label(locale, "owner_auth.reauth.cancelled"));
+    finishReauthentication().forEach((attempt) => attempt.reject(error));
   }
 
   async function reauthenticateAndRetry(): Promise<void> {
-    const attempt = reauthenticationAttempt.current;
-    if (!attempt || reauthenticationPending) return;
+    if (!reauthenticationAttempts.current.length || reauthenticationPending) return;
     setReauthenticationPending(true);
     setReauthenticationFailure("");
-
-    let session: OwnerSession;
     try {
-      session = await reauthenticateWithPassword(passwordConfigured ? reauthenticationPassword : undefined);
-    } catch (error) {
-      setReauthenticationFailure(label(locale, ownerPasswordErrorKey(error)));
-      setReauthenticationPending(false);
-      if (error instanceof AuthenticationError) {
-        reauthenticationAttempt.current = null;
-        setReauthenticationOpen(false);
-        attempt.reject(error);
-        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+      const session = await reauthenticateWithPassword(passwordConfigured ? reauthenticationPassword : undefined);
+      queryClient.setQueryData(SESSION_QUERY_KEY, session);
+      for (const attempt of finishReauthentication()) {
+        void attempt.retry().then(attempt.resolve, attempt.reject);
       }
-      return;
+    } catch (error) {
+      if (error instanceof AuthenticationError) {
+        finishReauthentication(error);
+        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+      } else {
+        setReauthenticationFailure(label(locale, ownerPasswordErrorKey(error)));
+      }
     } finally {
       setReauthenticationPassword("");
-    }
-    queryClient.setQueryData(SESSION_QUERY_KEY, session);
-
-    let result: unknown;
-    try {
-      result = await attempt.retry();
-    } catch (error) {
-      reauthenticationAttempt.current = null;
-      setReauthenticationOpen(false);
       setReauthenticationPending(false);
-      attempt.reject(error);
-      return;
     }
-
-    if (reauthenticationAttempt.current !== attempt) return;
-    reauthenticationAttempt.current = null;
-    setReauthenticationOpen(false);
-    setReauthenticationPending(false);
-    attempt.resolve(result);
   }
 
   async function submitAction(
     action: NodeUiAction,
     values: ActionValues,
     onOperation: (operation: NodeOperationSnapshot) => void,
+    retryScope?: OperationScope,
   ): Promise<ActionSubmission> {
     const submissionView = navigationRevision.current;
-    if (detailContext && (!detailVisible || !networkActionVisible(action, detailContext))) {
-      throw new Error(label(locale, "network.no_longer_available"));
+    if (!retryScope && detailContext) {
+      if (!detailVisible || !networkActionVisible(action, detailContext)) {
+        throw new Error(label(locale, "network.no_longer_available"));
+      }
+      values = { ...values, ...networkActionTarget(action, detailContext) };
     }
-    values = detailContext ? { ...values, ...networkActionTarget(action, detailContext) } : values;
-    setPendingAction(action.id);
+    const scope = retryScope ?? {
+      pageId,
+      network: targetNetwork(action, values),
+      lifecycleNetwork: detailContext && NETWORK_LIFECYCLE.has(action.id) ? detailContext.name : null,
+    };
+    const resourceKey = operationResourceKey(action, scope.network);
+    if (inFlightResources.current.has(resourceKey)) {
+      throw new Error(label(locale, "common.control_pending"));
+    }
+    inFlightResources.current.add(resourceKey);
+    setPendingSubmissions(new Set(inFlightResources.current));
     const fingerprint = JSON.stringify([
       action.id,
-      detailContext?.id ?? selectedNetwork,
+      scope.network,
       Object.keys(values)
         .sort()
         .map((key) => [key, values[key]]),
     ]);
-    const idempotencyKey =
-      idempotencyKeys.current.get(fingerprint) ?? newIdempotencyKey();
-    idempotencyKeys.current.set(fingerprint, idempotencyKey);
+    const previousOperation = activeOperations.find((entry) => entry.resourceKey === resourceKey && entry.followUpNeeded);
+    const unconfirmed = unconfirmedSubmissions.current.get(resourceKey);
+    const idempotencyKey = unconfirmed?.fingerprint === fingerprint ? unconfirmed.key : newIdempotencyKey();
+    let operationId: string | undefined;
     const rememberOperation = (operation: NodeOperationSnapshot) => {
-      setActiveOperation({ pageId, operation });
+      operationId = operation.operation_id;
+      setActiveOperations((current) => [
+        ...current.filter((entry) => entry.resourceKey !== resourceKey &&
+          entry.operation.operation_id !== operation.operation_id),
+        {
+          scope,
+          resourceKey,
+          action,
+          values: { ...values },
+          fingerprint,
+          operation,
+          followUpNeeded: false,
+        },
+      ]);
       onOperation(operation);
     };
     try {
-      const envelope = commandEnvelope(
-        nextRequestId(),
-        action,
-        values,
-        locale,
-        idempotencyKey,
-      );
-      if (detailContext) {
-        envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, detailContext.name);
-      }
-      const response = await sendWithReauthentication(envelope);
-      if (response.operation) {
-        lastOperationSubmission.current = {
-          action,
-          values: { ...values },
-        };
-      }
-      const submission = response.result
-        ? {
+      let submission: ActionSubmission;
+      let directResult: NodeApiCommandResponse["result"];
+      if (previousOperation) {
+        if (previousOperation.fingerprint !== fingerprint) throw new Error(label(locale, "operation.check_again"));
+        submission = await resolveOperationOutcome(previousOperation.operation, rememberOperation);
+      } else {
+        const envelope = commandEnvelope(nextRequestId(), action, values, locale, idempotencyKey);
+        if (scope.lifecycleNetwork) {
+          envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, scope.lifecycleNetwork);
+        }
+        let response: NodeApiCommandResponse;
+        try {
+          response = await sendWithReauthentication(envelope);
+        } catch (error) {
+          if (error instanceof TypeError || error instanceof NodeReadTimeoutError || error instanceof ContractError ||
+            (error instanceof HttpError && error.status >= 500)) {
+            unconfirmedSubmissions.current.set(resourceKey, { fingerprint, key: idempotencyKey });
+          }
+          throw error;
+        }
+        unconfirmedSubmissions.current.delete(resourceKey);
+        directResult = response.result;
+        if (response.result) {
+          submission = {
             outcome: validateCommandOutcome(response.result.outcome),
             operation: response.operation ?? undefined,
-          }
-        : response.operation
-          ? await resolveOperationOutcome(response.operation, rememberOperation)
-          : (() => {
-              throw new Error(label(locale, "common.operation_failed_generic"));
-            })();
+          };
+        } else if (response.operation) {
+          submission = await resolveOperationOutcome(response.operation, rememberOperation);
+        } else {
+          throw new Error(label(locale, "common.operation_failed_generic"));
+        }
+      }
       if (submission.operation) {
         rememberOperation(submission.operation);
       }
-      const receipt = response.result ?? submission.operation?.result;
+      const receipt = directResult ?? submission.operation?.result;
       if (receipt?.warning === "activity_not_saved") setActivityNotSaved(true);
       if (submission.outcome?.status === "diagnostics") {
         setRecentDiagnostics(submission.outcome.data);
@@ -1331,12 +1447,9 @@ function AppShell({
           SNAPSHOT_QUERY_KEY,
           submission.outcome.data.snapshot,
         );
-      } else if (submission.outcome?.status !== "rejected" &&
-        !["network_members", "invitations", "join_requests"].includes(submission.outcome?.status ?? "")) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
-          queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
-        ]);
+      } else if (submission.outcome && submission.outcome.status !== "rejected" &&
+        !actionIsReadOnly(action.id)) {
+        void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { cancelRefetch: false });
       }
       if (navigationRevision.current === submissionView &&
           (submission.outcome?.status === "network_created" || submission.outcome?.status === "network_joined")) {
@@ -1345,28 +1458,41 @@ function AppShell({
         setRequestedAction(null);
         setPageId(NETWORK_DETAIL);
       }
-      if (
-        submission.outcome?.status !== "rejected" &&
-        submission.outcome?.status !== "member_lifecycle_batch" &&
-        (!submission.operation || submission.operation.state === "succeeded")
-      ) {
-        idempotencyKeys.current.delete(fingerprint);
-      }
       return submission;
+    } catch (error) {
+      if (operationId) {
+        setActiveOperations((current) => current.map((entry) =>
+          entry.operation.operation_id === operationId && !operationStateIsTerminal(entry.operation.state)
+            ? { ...entry, followUpNeeded: true } : entry,
+        ));
+      }
+      throw error;
     } finally {
-      setPendingAction(null);
+      inFlightResources.current.delete(resourceKey);
+      setPendingSubmissions(new Set(inFlightResources.current));
     }
   }
 
   async function cancelActiveOperation(operationId: string): Promise<void> {
     const operation = await cancelOperation(operationId);
-    setActiveOperation({ pageId, operation });
+    const terminal = operationStateIsTerminal(operation.state);
+    const wait = operationWaits.current.get(operationId);
+    if (terminal && wait) {
+      wait.cancelled = operation;
+      wait.controller.abort();
+    }
+    setActiveOperations((current) => current.map((entry) =>
+      entry.operation.operation_id === operationId && !operationStateIsTerminal(entry.operation.state)
+        ? { ...entry, operation, followUpNeeded: !terminal && entry.followUpNeeded } : entry,
+    ));
   }
 
-  async function retryActiveOperation(): Promise<void> {
-    const last = lastOperationSubmission.current;
-    if (!last) throw new Error(label(locale, "common.operation_failed_generic"));
-    await submitAction(last.action, last.values, () => {});
+  async function retryActiveOperation(operationId: string): Promise<void> {
+    const tracked = activeOperations.find(
+      (entry) => entry.operation.operation_id === operationId,
+    );
+    if (!tracked) throw new Error(label(locale, "common.operation_failed_generic"));
+    await submitAction(tracked.action, tracked.values, () => {}, tracked.scope);
   }
 
   async function submitConfigurationAction(
@@ -1391,7 +1517,6 @@ function AppShell({
     setRequestedAction(null);
     if (nextPage !== pageId || (networkName && networkName !== selectedNetwork)) {
       ++navigationRevision.current;
-      setActiveOperation(null);
     }
     setPageId(nextPage);
     setSearchQuery("");
@@ -1430,9 +1555,10 @@ function AppShell({
   }
 
   function selectModule(module: ModuleDefinition): void {
-    const next = pages.some((page) => page.id === module.defaultPageId)
+    const availablePageIds = new Set(pages.map((page) => page.id));
+    const next = availablePageIds.has(module.defaultPageId)
       ? module.defaultPageId
-      : module.pages.find((id) => pages.some((page) => page.id === id));
+      : [...module.pages, ...module.secondaryPageIds].find((id) => availablePageIds.has(id));
     if (next) navigate(next);
     setNavigationDrawerOpen(false);
   }
@@ -1465,6 +1591,7 @@ function AppShell({
         <BottomNavigation
           locale={locale}
           activeModuleId={activeModule.id}
+          modules={availableModules}
           onSelect={selectModule}
         />
       ) : null}
@@ -1472,6 +1599,7 @@ function AppShell({
         <NavigationPanel
           locale={locale}
           activeModuleId={activeModule.id}
+          modules={availableModules}
           footer={navigationFooter}
           onSelect={selectModule}
         />
@@ -1480,6 +1608,7 @@ function AppShell({
         open={navigationLayout === "compact" && navigationDrawerOpen}
         locale={locale}
         activeModuleId={activeModule.id}
+        modules={availableModules}
         footer={navigationFooter}
         onSelect={selectModule}
         onClose={closeNavigationDrawer}
@@ -1645,7 +1774,7 @@ function AppShell({
                   onLogout={!desktopOsOwner && passwordConfigured ? () => logoutMutation.mutate() : undefined}
                   logoutPending={logoutMutation.isPending}
                   logoutFailed={logoutMutation.isError}
-                  pendingAction={pendingAction}
+                  isActionPending={isActionPending}
                   interactionBlocked={interactionBlocked}
                   page={activePage}
                   snapshot={snapshot}
@@ -1669,7 +1798,7 @@ function AppShell({
                       networkTarget={detailContext && detailVisible ? detailContext : null}
                       selectedNetwork={selectedNetwork}
                       locale={locale}
-                      pendingAction={pendingAction}
+                      isActionPending={isActionPending}
                       interactionBlocked={interactionBlocked}
                       requestedAction={requestedAction}
                       operation={null}
@@ -1680,14 +1809,18 @@ function AppShell({
                     />
                   }
                   pageStatus={
-                    activeOperation?.pageId === pageId ? (
+                    visibleOperations.length ? (
                       <div className="page-operation-status">
-                        <OperationStatusCard
-                          operation={activeOperation.operation}
-                          locale={locale}
-                          onCancel={cancelActiveOperation}
-                          onRetry={retryActiveOperation}
-                        />
+                        {visibleOperations                          .map((entry) => (
+                            <OperationStatusCard
+                              key={entry.operation.operation_id}
+                              operation={entry.operation}
+                              locale={locale}
+                              followUpNeeded={entry.followUpNeeded}
+                              onCancel={cancelActiveOperation}
+                              onRetry={() => retryActiveOperation(entry.operation.operation_id)}
+                            />
+                          ))}
                       </div>
                     ) : null
                   }
@@ -1725,7 +1858,7 @@ function AppShell({
                           snapshot={snapshot}
                           selectedNetwork={selectedNetwork}
                           locale={locale}
-                          pendingAction={pendingAction}
+                          pendingAction={pendingActionFor(CONFIGURATION_ACTION_IDS)}
                           interactionBlocked={interactionBlocked}
                           draft={uiSession.configurationDraft}
                           onDraftChange={handleConfigurationDraftChange}
@@ -1741,7 +1874,7 @@ function AppShell({
                             selectedNetwork={selectedNetwork}
                             networkScopeId={detailContext.id}
                             locale={locale}
-                            pendingAction={pendingAction}
+                            pendingAction={pendingActionFor(POLICY_ACTION_IDS)}
                             interactionBlocked={interactionBlocked}
                             draft={uiSession.networkPolicyDraft?.id === detailContext.id ? uiSession.networkPolicyDraft.value : null}
                             onDraftChange={setNetworkPolicyDraft}
@@ -1756,7 +1889,7 @@ function AppShell({
                           {localPolicyExpanded ? <PolicyWorkflow
                             actions={activePage.actions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
                             snapshot={snapshot} selectedNetwork={selectedNetwork} locale={locale}
-                            pendingAction={pendingAction} interactionBlocked={interactionBlocked}
+                            pendingAction={pendingActionFor(POLICY_ACTION_IDS)} interactionBlocked={interactionBlocked}
                             draft={uiSession.policyDraft} onDraftChange={handlePolicyDraftChange} onSubmit={submitConfigurationAction}
                           /> : null}
                         </details>
@@ -1773,7 +1906,7 @@ function AppShell({
                           snapshot={snapshot}
                           selectedNetwork={selectedNetwork}
                           locale={locale}
-                          pendingAction={pendingAction}
+                          pendingAction={pendingActionFor(TRAFFIC_POLICY_ACTION_IDS)}
                           interactionBlocked={interactionBlocked}
                           draft={uiSession.trafficPolicyDraft}
                           onDraftChange={handleTrafficPolicyDraftChange}
@@ -1897,7 +2030,8 @@ export function App(): JSX.Element {
     queryKey: MANIFEST_QUERY_KEY,
     queryFn: loadManifest,
     enabled: authenticated,
-    refetchInterval: fallbackRefreshInterval,
+    refetchInterval: ({ state }) => state.error && !(state.error instanceof AuthenticationError)
+      ? EVENT_FALLBACK_REFRESH_MS : false,
     retry: false,
   });
   const snapshotQuery = useQuery({
@@ -1909,6 +2043,23 @@ export function App(): JSX.Element {
     retry: false,
     placeholderData: (previous) => previous,
   });
+  const lastActionContext = useRef<string | null>(null);
+  const actionContext = snapshotQuery.data && JSON.stringify([
+    snapshotQuery.data.permissions?.access_model,
+    [...(snapshotQuery.data.permissions?.permissions ?? [])].sort(),
+    (snapshotQuery.data.capabilities?.capabilities ?? []).map(({ kind, state }) => `${kind}:${state}`).sort(),
+  ]);
+  useEffect(() => {
+    if (!authenticated || actionContext === undefined) {
+      lastActionContext.current = null;
+      return;
+    }
+    const previous = lastActionContext.current;
+    lastActionContext.current = actionContext;
+    if (previous !== null && previous !== actionContext) {
+      void queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }, { cancelRefetch: false });
+    }
+  }, [authenticated, actionContext, queryClient]);
   const browserOnline = useBrowserOnline();
   const desktopOsOwner = sessionQuery.data?.desktop_os_owner === true;
   const canRenewSession = desktopOsOwner || (authenticated && sessionQuery.data?.passwordless_login === true);
@@ -2015,7 +2166,7 @@ export function App(): JSX.Element {
   if (!manifestQuery.data || !snapshotQuery.data) {
     return <AuthenticatedLoadingShell locale={locale} />;
   }
-  const stale = needsRefresh(manifestQuery.dataUpdatedAt) || needsRefresh(snapshotQuery.dataUpdatedAt);
+  const stale = needsRefresh(snapshotQuery.dataUpdatedAt);
   return (
     <AppShell
       manifest={manifestQuery.data}

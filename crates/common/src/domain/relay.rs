@@ -828,7 +828,7 @@ impl RelayAccessPolicy {
         }
     }
 
-    fn provider_decision(&self, now_unix_ms: u64) -> EffectiveAccess {
+    pub fn provider_decision(&self, now_unix_ms: u64) -> EffectiveAccess {
         let mut request = Self::request();
         request.resource.network_id = self.network_id.clone();
         let context = super::permissions::AccessContext {

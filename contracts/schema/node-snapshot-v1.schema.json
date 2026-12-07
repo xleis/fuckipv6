@@ -4190,6 +4190,15 @@
       },
       "type": "object"
     },
+    "NodeReadSource": {
+      "enum": [
+        "profiles",
+        "memberships",
+        "services",
+        "runtime"
+      ],
+      "type": "string"
+    },
     "NodeRoutingDefaultAction": {
       "description": "The default action currently applied to traffic that does not match a\nnetwork-specific rule.",
       "oneOf": [
@@ -4401,6 +4410,25 @@
         "schema_version",
         "issued_at_unix_ms",
         "expires_at_unix_ms"
+      ],
+      "type": "object"
+    },
+    "NodeSourceReadFailure": {
+      "properties": {
+        "last_success_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/NodeReadSource"
+        }
+      },
+      "required": [
+        "source"
       ],
       "type": "object"
     },
@@ -6965,17 +6993,12 @@
       "oneOf": [
         {
           "const": "web_ui",
-          "description": "Browser-hosted control panel. On desktop systems the Tauri application is\nthe preferred packaged client; this mode remains available to CLI users.",
+          "description": "Browser-hosted control panel.",
           "type": "string"
         },
         {
           "const": "web_view_shell",
-          "description": "Loopback WebUI endpoint consumed by the separately launched Tauri shell.",
-          "type": "string"
-        },
-        {
-          "const": "headless",
-          "description": "WebUI hosted by a node without a local desktop session.",
+          "description": "Desktop window backed by the loopback control panel.",
           "type": "string"
         }
       ]
@@ -7005,10 +7028,6 @@
         "effective": {
           "$ref": "#/$defs/UiMode"
         },
-        "gpui_available": {
-          "description": "Retained for v1 wire compatibility. The retired GPUI renderer is never\navailable, so new responses always set this legacy capability to false.",
-          "type": "boolean"
-        },
         "requested": {
           "$ref": "#/$defs/UiModeRequest"
         }
@@ -7016,8 +7035,7 @@
       "required": [
         "requested",
         "effective",
-        "display",
-        "gpui_available"
+        "display"
       ],
       "type": "object"
     }
@@ -7224,6 +7242,12 @@
       "description": "Authoritative per-network traffic-policy summaries. The node runtime is\nthe only writer; UI adapters never derive \"applied\" state from editable\nconfiguration. Missing data from older peers deserializes as empty.",
       "items": {
         "$ref": "#/$defs/NodeRoutingSummarySnapshot"
+      },
+      "type": "array"
+    },
+    "source_read_failures": {
+      "items": {
+        "$ref": "#/$defs/NodeSourceReadFailure"
       },
       "type": "array"
     },

@@ -138,6 +138,8 @@ pub enum NetworkProfileError {
     NotFound(String),
     #[error("网络资料持久化失败: {0}")]
     Storage(String),
+    #[error("网络资料写入失败且无法恢复上一版: {write}; {restore}")]
+    RestoreFailed { write: String, restore: String },
 }
 
 fn is_false(value: &bool) -> bool {
@@ -277,11 +279,16 @@ impl ConfigManager {
 
     fn load_joined_membership_file(&self) -> Result<JoinedMembershipFile> {
         let path = self.joined_memberships_path();
-        if !path.exists() {
-            return Ok(JoinedMembershipFile::default());
-        }
-        let content = std::fs::read(&path)
-            .with_context(|| format!("无法读取本地成员关系: {}", path.display()))?;
+        let content = match std::fs::read(&path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(JoinedMembershipFile::default());
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("无法读取本地成员关系: {}", path.display()))
+            }
+        };
         let file: JoinedMembershipFile = serde_json::from_slice(&content)
             .with_context(|| format!("无法解析本地成员关系: {}", path.display()))?;
         if file.schema_version != JOINED_MEMBERSHIPS_SCHEMA_VERSION {
@@ -622,14 +629,18 @@ impl ConfigManager {
     fn load_network_list(&self) -> Result<NetworkList> {
         let networks_file = self.get_networks_file();
 
-        if networks_file.exists() {
-            let content = std::fs::read_to_string(&networks_file)
-                .with_context(|| format!("无法读取网络列表: {}", networks_file.display()))?;
-            Ok(serde_json::from_str(&content)
-                .with_context(|| format!("无法解析网络列表: {}", networks_file.display()))?)
-        } else {
-            Ok(NetworkList::default())
-        }
+        let content = match std::fs::read_to_string(&networks_file) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(NetworkList::default())
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("无法读取网络列表: {}", networks_file.display()))
+            }
+        };
+        serde_json::from_str(&content)
+            .with_context(|| format!("无法解析网络列表: {}", networks_file.display()))
     }
 
     /// 保存网络列表
@@ -672,19 +683,36 @@ impl ConfigManager {
         &self,
         network_name: &str,
     ) -> std::result::Result<NetworkRecord, NetworkCreationError> {
+        self.load_optional_network_record(network_name)?
+            .ok_or_else(|| {
+                NetworkCreationError::Storage(format!("网络 [{network_name}] 没有本地资料"))
+            })
+    }
+
+    pub(crate) fn load_optional_network_record(
+        &self,
+        network_name: &str,
+    ) -> std::result::Result<Option<NetworkRecord>, NetworkCreationError> {
         let path = self
             .network_record_path(network_name)
             .map_err(|error| NetworkCreationError::Invalid(error.to_string()))?;
-        let content = std::fs::read_to_string(&path).map_err(|error| {
-            NetworkCreationError::Storage(format!("无法读取 {}: {error}", path.display()))
-        })?;
+        let content = match std::fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(NetworkCreationError::Storage(format!(
+                    "无法读取 {}: {error}",
+                    path.display()
+                )))
+            }
+        };
         let record = serde_json::from_str::<NetworkRecord>(&content).map_err(|error| {
             NetworkCreationError::Storage(format!("无法解析 {}: {error}", path.display()))
         })?;
         record
             .validate()
             .map_err(|error| NetworkCreationError::Invalid(error.to_string()))?;
-        Ok(record)
+        Ok(Some(record))
     }
 
     /// Preview an owner-editable public profile against the exact persisted
@@ -696,8 +724,9 @@ impl ConfigManager {
         update: NetworkProfileUpdate,
     ) -> std::result::Result<NetworkProfilePreview, NetworkProfileError> {
         let record = self
-            .load_network_record(network_name)
-            .map_err(map_network_profile_load_error)?;
+            .load_optional_network_record(network_name)
+            .map_err(map_network_profile_load_error)?
+            .ok_or_else(|| NetworkProfileError::NotFound(network_name.into()))?;
         preview_network_profile(
             network_name,
             &record,
@@ -731,9 +760,6 @@ impl ConfigManager {
         let governance_path = self
             .network_governance_path(network_name)
             .map_err(|error| NetworkProfileError::Invalid(error.to_string()))?;
-        if !record_path.exists() {
-            return Err(NetworkProfileError::NotFound(network_name.into()));
-        }
         let lock_path = record_path.with_file_name(".profile.lock");
         let lock_file = std::fs::OpenOptions::new()
             .create(true)
@@ -741,18 +767,25 @@ impl ConfigManager {
             .read(true)
             .write(true)
             .open(&lock_path)
-            .map_err(|error| NetworkProfileError::Storage(format!("无法打开资料锁: {error}")))?;
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => NetworkProfileError::NotFound(network_name.into()),
+                _ => NetworkProfileError::Storage(format!("无法打开资料锁: {error}")),
+            })?;
         lock_file
             .lock_exclusive()
             .map_err(|error| NetworkProfileError::Storage(format!("无法锁定网络资料: {error}")))?;
 
         let result = (|| {
-            let old_bytes = std::fs::read(&record_path).map_err(|error| {
-                NetworkProfileError::Storage(format!("无法读取当前网络资料: {error}"))
+            let old_bytes = std::fs::read(&record_path).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => NetworkProfileError::NotFound(network_name.into()),
+                _ => NetworkProfileError::Storage(format!("无法读取当前网络资料: {error}")),
             })?;
-            let record = self
-                .load_network_record(network_name)
-                .map_err(map_network_profile_load_error)?;
+            let record: NetworkRecord = serde_json::from_slice(&old_bytes).map_err(|error| {
+                NetworkProfileError::Storage(format!("无法解析当前网络资料: {error}"))
+            })?;
+            record
+                .validate()
+                .map_err(|error| NetworkProfileError::Invalid(error.to_string()))?;
             let now_unix_ms = unix_time_ms().max(1);
             let mut preview = preview_network_profile(
                 network_name,
@@ -836,15 +869,18 @@ impl ConfigManager {
             }
 
             if needs_write {
-                let mut governance = if governance_path.exists() {
-                    let bytes = std::fs::read(&governance_path).map_err(|error| {
-                        NetworkProfileError::Storage(format!("无法读取治理日志: {error}"))
-                    })?;
-                    serde_json::from_slice::<AuditLog>(&bytes).map_err(|error| {
-                        NetworkProfileError::Storage(format!("无法解析治理日志: {error}"))
-                    })?
-                } else {
-                    AuditLog::default()
+                let mut governance = match std::fs::read(&governance_path) {
+                    Ok(bytes) => serde_json::from_slice::<AuditLog>(&bytes).map_err(|error| {
+                        NetworkProfileError::Storage(format!("无法解析资料更新记录: {error}"))
+                    })?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        AuditLog::default()
+                    }
+                    Err(error) => {
+                        return Err(NetworkProfileError::Storage(format!(
+                            "无法读取资料更新记录: {error}"
+                        )))
+                    }
                 };
                 let actor_id = DomainNodeId::parse(actor)
                     .map_err(|error| NetworkProfileError::Invalid(error.to_string()))?;
@@ -1182,7 +1218,7 @@ impl ConfigManager {
         // directory before the client configuration is created. Only an
         // existing client config (or list entry) is a duplicate network.
         if list.networks.contains_key(network_name) || config_file.exists() {
-            anyhow::bail!("网络配置已存在: {}", network_name);
+            return Err(NetworkCreationError::DuplicateName(network_name.to_owned()).into());
         }
 
         // 创建网络目录，并确保基础配置进入当前原子 generation。
@@ -1305,10 +1341,25 @@ impl ConfigManager {
         Ok(())
     }
 
-    /// 获取网络配置文件路径
+    /// 获取网络配置文件路径，并记录使用时间。
     pub fn get_network_config(&self, network_name: &str) -> Result<PathBuf> {
-        Self::validate_network_name(network_name)?;
         let mut list = self.load_network_list()?;
+        let config_file = self.network_config_path(&list, network_name)?;
+        if let Some(network) = list.networks.get_mut(network_name) {
+            network.last_used = chrono::Utc::now().to_rfc3339();
+            let _ = self.save_network_list(&list);
+        }
+        Ok(config_file)
+    }
+
+    /// 读取已有客户端配置，不更新网络的最后使用时间。
+    pub fn read_network_config(&self, network_name: &str) -> Result<ClientConfig> {
+        let list = self.load_network_list()?;
+        ClientConfig::from_file(self.network_config_path(&list, network_name)?)
+    }
+
+    fn network_config_path(&self, list: &NetworkList, network_name: &str) -> Result<PathBuf> {
+        Self::validate_network_name(network_name)?;
         if !list.networks.contains_key(network_name) {
             anyhow::bail!("网络配置不存在: {}", network_name);
         }
@@ -1316,17 +1367,9 @@ impl ConfigManager {
         let config_file = self
             .configuration_store()
             .current_network_path(&network_names, network_name)?;
-
-        if !config_file.is_file() {
-            anyhow::bail!("网络配置不存在: {}", network_name);
+        if !config_file.metadata()?.is_file() {
+            anyhow::bail!("不是客户端配置文件: {}", config_file.display());
         }
-
-        // 更新最后使用时间
-        if let Some(network) = list.networks.get_mut(network_name) {
-            network.last_used = chrono::Utc::now().to_rfc3339();
-            let _ = self.save_network_list(&list);
-        }
-
         Ok(config_file)
     }
 
@@ -1591,15 +1634,37 @@ fn write_network_profile_record_and_audit(
     governance_path: &Path,
     governance: &AuditLog,
 ) -> std::result::Result<(), NetworkProfileError> {
-    write_json_atomic(record_path, record)
-        .map_err(|error| NetworkProfileError::Storage(format!("无法保存网络资料: {error:#}")))?;
+    if let Err(error) = write_json_atomic(record_path, record) {
+        let message = format!("无法保存网络资料: {error:#}");
+        // Directory sync can fail after replacement. Check the bytes before
+        // reporting that the previous profile is still in place.
+        return Err(restore_profile_after_error(
+            record_path,
+            old_record_bytes,
+            message,
+        ));
+    }
     if let Err(error) = write_json_atomic(governance_path, governance) {
-        let _ = write_bytes_atomic(record_path, old_record_bytes);
-        return Err(NetworkProfileError::Storage(format!(
-            "治理审计保存失败，网络资料已回滚: {error:#}"
-        )));
+        return Err(restore_profile_after_error(
+            record_path,
+            old_record_bytes,
+            format!("无法保存资料更新记录: {error:#}"),
+        ));
     }
     Ok(())
+}
+
+fn restore_profile_after_error(path: &Path, previous: &[u8], write: String) -> NetworkProfileError {
+    if std::fs::read(path).is_ok_and(|current| current == previous) {
+        return NetworkProfileError::Storage(write);
+    }
+    match write_bytes_atomic(path, previous) {
+        Ok(()) => NetworkProfileError::Storage(format!("{write}。已恢复上一版资料")),
+        Err(error) => NetworkProfileError::RestoreFailed {
+            write,
+            restore: format!("{error:#}"),
+        },
+    }
 }
 
 fn map_network_profile_load_error(error: NetworkCreationError) -> NetworkProfileError {
@@ -1608,13 +1673,7 @@ fn map_network_profile_load_error(error: NetworkCreationError) -> NetworkProfile
         NetworkCreationError::DuplicateName(name)
         | NetworkCreationError::DuplicateId(name)
         | NetworkCreationError::PermissionDenied(name) => NetworkProfileError::Invalid(name),
-        NetworkCreationError::Storage(message) => {
-            if message.contains("No such file") || message.contains("os error 2") {
-                NetworkProfileError::NotFound(message)
-            } else {
-                NetworkProfileError::Storage(message)
-            }
-        }
+        NetworkCreationError::Storage(message) => NetworkProfileError::Storage(message),
     }
 }
 
@@ -2076,12 +2135,34 @@ mod tests {
         )
         .expect_err("audit directory should reject atomic file replacement");
         assert!(
-            matches!(error, NetworkProfileError::Storage(message) if message.contains("已回滚"))
+            matches!(error, NetworkProfileError::Storage(message) if message.contains("已恢复上一版资料"))
         );
         assert_eq!(std::fs::read(&record_path)?, old_bytes);
         assert!(governance_path.is_dir());
 
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_reports_failure_when_previous_bytes_cannot_be_restored() -> anyhow::Result<()> {
+        let dir = temp_config_dir("profile-restore-fail");
+        let occupied = dir.join("record.json");
+        std::fs::create_dir_all(&occupied)?;
+        let error =
+            restore_profile_after_error(&occupied, b"previous record", "audit write failed".into());
+        assert!(
+            matches!(error, NetworkProfileError::RestoreFailed { write, restore }
+            if write == "audit write failed" && !restore.is_empty())
+        );
+        std::fs::remove_dir(&occupied)?;
+        write_bytes_atomic(&occupied, b"new record")?;
+        assert!(matches!(
+            restore_profile_after_error(&occupied, b"previous record", "audit write failed".into()),
+            NetworkProfileError::Storage(_)
+        ));
+        assert_eq!(std::fs::read(&occupied)?, b"previous record");
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 

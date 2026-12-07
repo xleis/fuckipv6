@@ -18,7 +18,7 @@ use crate::owner_security::service::{
     AuthenticatedOwnerSession, IssuedOwnerSession, OwnerBootstrapChannel, OwnerSecurityError,
     OwnerSecurityService, OwnerSessionScope,
 };
-use crate::ui::{resolve_ui_mode, SurfaceLease, UiCapabilities, UiMode, UiModeRequest};
+use crate::ui::{SurfaceLease, UiMode, UiModeResolution};
 use anyhow::{Context, Result};
 use automatic_tls::AutomaticTls;
 #[cfg(test)]
@@ -249,24 +249,6 @@ fn create_app_web_router_with_mutation_limiter(
         ))
 }
 
-fn ensure_webui_start_allowed(request: UiModeRequest, capabilities: UiCapabilities) -> Result<()> {
-    let resolution =
-        resolve_ui_mode(request, capabilities).context("无法解析请求的 UI 启动模式")?;
-    // The listener serves the browser surface (`WebUi`), the headless control
-    // plane (`Headless`), or the explicit loopback endpoint requested by the
-    // Tauri shell (`WebViewShell`).
-    if !matches!(
-        resolution.effective,
-        UiMode::WebUi | UiMode::Headless | UiMode::WebViewShell
-    ) {
-        return Err(anyhow::anyhow!(
-            "拒绝为 {:?} 表面启动 WebUI 监听",
-            resolution.effective
-        ));
-    }
-    Ok(())
-}
-
 /// Start the only production WebUI surface: a manifest-driven view backed by
 /// the authenticated node command/state/event adapters.
 pub(crate) async fn start_app_webui_with_node(
@@ -274,9 +256,9 @@ pub(crate) async fn start_app_webui_with_node(
     controller: Arc<AppController>,
     node_adapter: NodeHttpAdapter,
     surface_lease: SurfaceLease,
-    request: UiModeRequest,
+    mode: UiModeResolution,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    start_service_webui(port, controller, node_adapter, surface_lease, request, None).await
+    start_service_webui(port, controller, node_adapter, surface_lease, mode, None).await
 }
 
 use crate::runtime_process::DesktopOperator;
@@ -301,14 +283,12 @@ pub(crate) async fn start_service_webui(
     controller: Arc<AppController>,
     node_adapter: NodeHttpAdapter,
     surface_lease: SurfaceLease,
-    request: UiModeRequest,
+    mode: UiModeResolution,
     desktop_operator: Option<DesktopOperator<'_>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    let capabilities = UiCapabilities::detect();
-    ensure_webui_start_allowed(request, capabilities)?;
     let desktop = desktop_operator.is_some()
-        || capabilities.display.has_desktop()
-        || request == UiModeRequest::WebViewShell;
+        || mode.display.has_desktop()
+        || mode.effective == UiMode::WebViewShell;
     let (tls_config, config, mut public_claim) = if desktop {
         (None, WebUiConfig::loopback(port), None)
     } else {
@@ -2307,93 +2287,58 @@ async fn handle_get_blacklist(State(ctrl): State<Arc<AppController>>) -> ApiResu
         .map_err(|error| api_error_from_app_controller("读取黑名单失败", &error))
 }
 
-type BlacklistActionHttpResult =
-    Result<Json<BlacklistActionResponse>, (StatusCode, Json<BlacklistActionResponse>)>;
+async fn update_legacy_blacklist(
+    ctrl: &AppController,
+    client_id: &str,
+    ban: bool,
+) -> Result<crate::node::NodeBlacklistSnapshot, (StatusCode, Json<ApiError>)> {
+    if client_id.is_empty() {
+        let error = AppControllerError::invalid("客户端标识不能为空");
+        return Err(api_error_from_app_controller(error.to_string(), &error));
+    }
 
-fn blacklist_response(
-    success: bool,
-    message: impl Into<String>,
-    blacklist: Vec<String>,
-) -> Json<BlacklistActionResponse> {
-    Json(BlacklistActionResponse {
-        success,
-        message: message.into(),
-        blacklist,
-    })
+    let result = if ban {
+        ctrl.ban_client(client_id.to_owned()).await
+    } else {
+        ctrl.unban_client(client_id).await
+    };
+    result.map_err(|error| api_error_from_app_controller(error.to_string(), &error))
 }
 
 async fn handle_blacklist_ban(
     State(ctrl): State<Arc<AppController>>,
     Json(payload): Json<BlacklistActionRequest>,
-) -> BlacklistActionHttpResult {
-    let client_id = payload.client_id.trim().to_string();
-    let previous = ctrl.get_blacklist().await.unwrap_or_default();
-    if client_id.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            blacklist_response(false, "客户端标识不能为空", previous),
-        ));
-    }
-
-    match ctrl.ban_client(client_id.clone()).await {
-        Ok(snapshot) => {
-            let message = if snapshot.changed {
-                format!("客户端 {client_id} 已封禁加入黑名单")
-            } else {
-                format!("客户端 {client_id} 已在黑名单中，无需重复封禁")
-            };
-            Ok(blacklist_response(true, message, snapshot.clients))
-        }
-        Err(error) => {
-            let message = format!("封禁失败，运行期状态未修改: {error}");
-            ctrl.log(message.clone()).await;
-            Err((
-                status_for_node_problem(error.problem().code),
-                blacklist_response(
-                    false,
-                    message,
-                    ctrl.get_blacklist().await.unwrap_or(previous),
-                ),
-            ))
-        }
-    }
+) -> ApiResult<BlacklistActionResponse> {
+    let client_id = payload.client_id.trim();
+    let result = update_legacy_blacklist(&ctrl, client_id, true).await?;
+    let message = if result.changed {
+        format!("客户端 {client_id} 已封禁")
+    } else {
+        format!("客户端 {client_id} 已在黑名单中")
+    };
+    Ok(Json(BlacklistActionResponse {
+        success: true,
+        message,
+        blacklist: result.clients,
+    }))
 }
 
 async fn handle_blacklist_unban(
     State(ctrl): State<Arc<AppController>>,
     Json(payload): Json<BlacklistActionRequest>,
-) -> BlacklistActionHttpResult {
-    let client_id = payload.client_id.trim().to_string();
-    let previous = ctrl.get_blacklist().await.unwrap_or_default();
-    if client_id.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            blacklist_response(false, "客户端标识不能为空", previous),
-        ));
-    }
-
-    match ctrl.unban_client(&client_id).await {
-        Ok(snapshot) => {
-            let message = if snapshot.changed {
-                format!("客户端 {client_id} 已解除封禁移出黑名单")
-            } else {
-                format!("客户端 {client_id} 不在黑名单中，无需解封")
-            };
-            Ok(blacklist_response(true, message, snapshot.clients))
-        }
-        Err(error) => {
-            let message = format!("解封失败，运行期状态未修改: {error}");
-            ctrl.log(message.clone()).await;
-            Err((
-                status_for_node_problem(error.problem().code),
-                blacklist_response(
-                    false,
-                    message,
-                    ctrl.get_blacklist().await.unwrap_or(previous),
-                ),
-            ))
-        }
-    }
+) -> ApiResult<BlacklistActionResponse> {
+    let client_id = payload.client_id.trim();
+    let result = update_legacy_blacklist(&ctrl, client_id, false).await?;
+    let message = if result.changed {
+        format!("客户端 {client_id} 已解除封禁")
+    } else {
+        format!("客户端 {client_id} 不在黑名单中")
+    };
+    Ok(Json(BlacklistActionResponse {
+        success: true,
+        message,
+        blacklist: result.clients,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -2600,13 +2545,7 @@ async fn handle_coordinator_ban(
     State(ctrl): State<Arc<AppController>>,
     Json(payload): Json<BanRequest>,
 ) -> ApiResult<AppUiState> {
-    let client_id = payload.client_id.trim().to_string();
-    if let Err(error) = ctrl.ban_client(client_id.clone()).await {
-        let message = format!("封禁客户端失败: {error}");
-        ctrl.log(message.clone()).await;
-        return Err(api_error_from_app_controller(message, &error));
-    }
-
+    update_legacy_blacklist(&ctrl, payload.client_id.trim(), true).await?;
     Ok(Json(ctrl.get_state().await))
 }
 
@@ -2614,13 +2553,7 @@ async fn handle_coordinator_unban(
     State(ctrl): State<Arc<AppController>>,
     Json(payload): Json<BanRequest>,
 ) -> ApiResult<AppUiState> {
-    let client_id = payload.client_id.trim().to_string();
-    if let Err(error) = ctrl.unban_client(&client_id).await {
-        let message = format!("解封客户端失败: {error}");
-        ctrl.log(message.clone()).await;
-        return Err(api_error_from_app_controller(message, &error));
-    }
-
+    update_legacy_blacklist(&ctrl, payload.client_id.trim(), false).await?;
     Ok(Json(ctrl.get_state().await))
 }
 
@@ -4900,7 +4833,7 @@ mod tests {
             .login_from(IpAddr::V4(Ipv4Addr::LOCALHOST), "admin", "secret")
             .expect("login token");
         let mut manifest = node_ui_manifest();
-        manifest.pages.swap(0, 1);
+        manifest.pages[0].id = "unknown_page".to_owned();
         let (adapter, _commands) = node_adapter_fixture(manifest);
         let app = create_app_web_router_with_auth_and_node(
             Arc::new(AppController::new()),
@@ -4938,32 +4871,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let payload = response_json(response).await;
         assert_eq!(payload["auth_required"], false);
-    }
-
-    #[test]
-    fn production_webui_start_is_allowed_on_desktop_and_headless_hosts() {
-        let desktop = UiCapabilities {
-            display: crate::ui::DisplayEnvironment::LinuxWayland,
-        };
-        ensure_webui_start_allowed(UiModeRequest::WebUi, desktop)
-            .expect("desktop WebUI should be available to the Tauri shell or browser");
-
-        let headless = UiCapabilities {
-            display: crate::ui::DisplayEnvironment::Headless,
-        };
-        ensure_webui_start_allowed(UiModeRequest::WebUi, headless)
-            .expect("headless WebUI should be allowed");
-        // `--headless` parses to `Headless`, not `WebUi`, and it serves the same
-        // HTTP surface on a host without a desktop session. A debug assertion
-        // used to require `WebUi` here, which panicked every headless control
-        // process the moment a real runner executed it.
-        ensure_webui_start_allowed(UiModeRequest::Headless, headless)
-            .expect("explicit headless control must serve the same HTTP surface");
-        ensure_webui_start_allowed(UiModeRequest::WebUi, desktop)
-            .expect("explicit desktop WebUI must serve the same HTTP surface");
-        ensure_webui_start_allowed(UiModeRequest::WebViewShell, desktop)
-            .expect("an explicit desktop web-view shell may serve loopback");
-        assert!(ensure_webui_start_allowed(UiModeRequest::Headless, desktop).is_err());
     }
 
     #[tokio::test]
@@ -5599,40 +5506,28 @@ mod tests {
     async fn management_requests_fail_closed_without_running_coordinator() {
         let ctrl = Arc::new(AppController::new());
 
-        let error = ctrl
-            .get_blacklist()
+        let (status, Json(read_error)) = handle_get_blacklist(State(ctrl.clone()))
             .await
             .expect_err("blacklist query without a coordinator must fail");
-        assert_eq!(error.problem().code, NodeProblemCode::NotFound);
-        assert!(error.problem().message.contains("当前没有运行中的协调网络"));
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(read_error.problem.unwrap().code, NodeProblemCode::NotFound);
 
-        let ban_error = handle_blacklist_ban(
-            State(ctrl.clone()),
+        let payload = |client_id: &str| {
             Json(BlacklistActionRequest {
-                client_id: "node-bad".to_string(),
-            }),
-        )
-        .await
-        .expect_err("ban without a running coordinator must not report success");
-        let (ban_status, Json(ban_body)) = ban_error;
-        assert_eq!(ban_status, StatusCode::NOT_FOUND);
-        assert!(!ban_body.success);
-        assert!(ban_body.message.contains("当前没有运行中的协调网络"));
-        assert!(ban_body.blacklist.is_empty());
+                client_id: client_id.to_owned(),
+            })
+        };
+        let (status, Json(error)) = handle_blacklist_ban(State(ctrl.clone()), payload(" "))
+            .await
+            .expect_err("validate the client ID before resolving the coordinator");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error.problem.unwrap().code, NodeProblemCode::InvalidRequest);
 
-        let unban_error = handle_blacklist_unban(
-            State(ctrl.clone()),
-            Json(BlacklistActionRequest {
-                client_id: "node-bad".to_string(),
-            }),
-        )
-        .await
-        .expect_err("unban without a running coordinator must not report success");
-        let (unban_status, Json(unban_body)) = unban_error;
-        assert_eq!(unban_status, StatusCode::NOT_FOUND);
-        assert!(!unban_body.success);
-        assert!(unban_body.message.contains("当前没有运行中的协调网络"));
-        assert!(unban_body.blacklist.is_empty());
+        let (status, Json(error)) = handle_blacklist_ban(State(ctrl.clone()), payload("node-bad"))
+            .await
+            .expect_err("ban without a coordinator must fail");
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(error.problem.unwrap().code, NodeProblemCode::NotFound);
 
         let config_error = handle_get_config(State(ctrl.clone()))
             .await
@@ -5660,6 +5555,27 @@ mod tests {
     #[tokio::test]
     async fn blacklist_mutations_apply_and_are_idempotent_with_running_coordinator() {
         let ctrl = Arc::new(AppController::new_with_coordinator().await);
+
+        let Json(receipt) = handle_blacklist_ban(
+            State(ctrl.clone()),
+            Json(BlacklistActionRequest {
+                client_id: "node-legacy".into(),
+            }),
+        )
+        .await
+        .expect("legacy ban updates the coordinator");
+        assert!(receipt.success);
+        assert_eq!(receipt.blacklist, ["node-legacy"]);
+        let Json(receipt) = handle_blacklist_unban(
+            State(ctrl.clone()),
+            Json(BlacklistActionRequest {
+                client_id: "node-legacy".into(),
+            }),
+        )
+        .await
+        .expect("legacy unban updates the coordinator");
+        assert!(receipt.success);
+        assert!(receipt.blacklist.is_empty());
 
         let created = ctrl
             .ban_client(" node-bad ".to_string())

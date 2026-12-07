@@ -606,15 +606,19 @@ describe("editable connection settings", () => {
     },
   };
 
-  function backend(conflict = false) {
+  function backend(failure?: "conflict" | "invalid_request") {
     return vi.fn(async (action: NodeUiAction, values: ActionValues): Promise<NodeCommandOutcome> => {
       if (action.id === "get_configuration") return { status: "configuration", data: document };
       if (action.id === "get_configuration_history") return { status: "configuration_history", data: [] };
       const networks = JSON.parse(String(values.networks)) as ConfigurationDocument["networks"];
       const candidate = { ...document, revision: 6, networks };
-      if (action.id === "preview_configuration") return {
-        status: "configuration_preview",
-        data: { ...previewAt(5, 1500), current: document, candidate, revision_conflict: conflict, can_apply: !conflict },
+      if (action.id === "apply_configuration" && failure) return {
+        status: "rejected", data: {
+          code: failure, message: "", message_key: `error.${failure}`, category: "validation", retryable: false,
+          details: failure === "conflict" ? { expected_revision: 5, current_revision: 6 } : {
+            validation_issues: [{ path: "/networks/home/tun/mtu", code: "out_of_range", message: "MTU rejected by the node" }],
+          },
+        },
       };
       if (action.id === "apply_configuration") return {
         status: "configuration_applied",
@@ -639,10 +643,9 @@ describe("editable connection settings", () => {
     await user.click(screen.getByRole("button", { name: "translated:settings.save" }));
     await screen.findByText("translated:management.restart_to_apply");
     const writes = onSubmit.mock.calls.filter(([action]) => ["preview_configuration", "apply_configuration"].includes(action.id));
-    expect(writes.map(([action]) => action.id)).toEqual(["preview_configuration", "apply_configuration"]);
-    expect(writes[0][1]).toEqual(writes[1][1]);
-    expect(writes[1][1].expected_revision).toBe("5");
-    expect(JSON.parse(String(writes[1][1].networks))).toEqual({
+    expect(writes.map(([action]) => action.id)).toEqual(["apply_configuration"]);
+    expect(writes[0][1].expected_revision).toBe("5");
+    expect(JSON.parse(String(writes[0][1].networks))).toEqual({
       home: { ...document.networks.home as object, p2p: {
         listen_port: 51820, connect_timeout: 30, heartbeat_interval: 15,
         nat_detection: { enabled: true, stun_servers: ["stun.example:3478"] },
@@ -674,15 +677,27 @@ describe("editable connection settings", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "translated:settings.save" })).toBeEnabled());
   });
 
-  it("keeps edited values and skips applying when the server reports a revision conflict", async () => {
+  it("keeps edited values when the save reports a revision conflict", async () => {
     const user = userEvent.setup();
-    const onSubmit = backend(true);
+    const onSubmit = backend("conflict");
     renderWorkflow(onSubmit, { connectionForm: true });
     const mtu = await screen.findByRole("combobox", { name: "translated:settings.connection.mtu" });
     await user.selectOptions(mtu, "1500");
     await user.click(screen.getByRole("button", { name: "translated:settings.save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("translated:configuration.revision_conflict");
     expect(mtu).toHaveValue("1500");
-    expect(onSubmit.mock.calls.map(([action]) => action.id)).not.toContain("apply_configuration");
+    expect(onSubmit.mock.calls.filter(([action]) => action.id === "apply_configuration")).toHaveLength(1);
+  });
+
+  it("keeps the draft and shows a server validation issue beside its field", async () => {
+    const user = userEvent.setup();
+    const onSubmit = backend("invalid_request");
+    renderWorkflow(onSubmit, { connectionForm: true });
+    const mtu = await screen.findByRole("combobox", { name: "translated:settings.connection.mtu" });
+    await user.selectOptions(mtu, "1500");
+    await user.click(screen.getByRole("button", { name: "translated:settings.save" }));
+    const field = screen.getByRole("group", { name: "translated:settings.connection.mtu" });
+    expect(await within(field).findByText("MTU rejected by the node")).toBeInTheDocument();
+    expect(mtu).toHaveValue("1500");
   });
 });

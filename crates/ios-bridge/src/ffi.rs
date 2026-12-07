@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use fuckipv6_client::config_manager::ConfigManager;
+use fuckipv6_client::config_manager::{ConfigManager, NetworkCreationError};
 use fuckipv6_client::embedded::{EmbeddedNodeConfig, EmbeddedNodeRuntime, EmbeddedPlatform};
 use fuckipv6_client::node::{NodeCommandOutcome, NodeCommandRequest, NodeProblem};
 use serde::Deserialize;
@@ -758,7 +758,8 @@ pub unsafe extern "C" fn fv6_endpoint_release(endpoint: *mut EndpointHandle) {
     }));
 }
 
-/// Creates the network configuration and node identity under storage_root.
+/// Prepares the network configuration under storage_root. Returns AlreadyExists
+/// when an existing configuration can be loaded.
 ///
 /// # Safety
 /// The caller must pass a pointer produced by this module, or the documented
@@ -787,31 +788,35 @@ pub unsafe extern "C" fn fv6_prepare_network(
             Ok(value) => value,
             Err(status) => return status,
         };
-        let manager = match ConfigManager::new_for_dir(PathBuf::from(root)) {
-            Ok(manager) => manager,
+        let result = ConfigManager::new_for_dir(PathBuf::from(root)).and_then(|manager| {
+            match manager.create_network(&name, &url, set_default != 0) {
+                Ok(_) => Ok(Fv6Status::Ok),
+                Err(error)
+                    if matches!(
+                        error.downcast_ref(),
+                        Some(NetworkCreationError::DuplicateName(_))
+                    ) =>
+                {
+                    manager.read_network_config(&name)?;
+                    Ok(Fv6Status::AlreadyExists)
+                }
+                Err(error) => Err(error),
+            }
+        });
+        match result {
+            Ok(status) => {
+                let _ = write_out(error_buffer, error_buffer_len, out_error_len, &[]);
+                status
+            }
             Err(error) => {
-                return report_error(
+                let message = format!("{error:#}");
+                let _ = write_out(
                     error_buffer,
                     error_buffer_len,
                     out_error_len,
-                    &format!("storage root is unusable: {error:#}"),
-                )
-            }
-        };
-        match manager.create_network(&name, &url, set_default != 0) {
-            Ok(_) => Fv6Status::Ok,
-            Err(error) => {
-                let message = format!("{error:#}");
-                // The caller chose a network that already exists: that is a
-                // request-level conflict, not a storage failure.
-                let status = if message.contains("已存在") || message.contains("Duplicate") {
-                    Fv6Status::InvalidArgument
-                } else {
-                    Fv6Status::Io
-                };
-                // report_error also stores the length when the buffer is short.
-                report_error(error_buffer, error_buffer_len, out_error_len, &message);
-                status
+                    message.as_bytes(),
+                );
+                Fv6Status::Io
             }
         }
     })

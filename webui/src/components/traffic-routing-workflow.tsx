@@ -1,4 +1,3 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
   ArrowDown,
@@ -402,6 +401,57 @@ function policyActionLabel(
   return targetLabel(targetForAction(action, page.targets), action);
 }
 
+function RoutingChanges({ preview, page, locale }: {
+  preview: TrafficPolicyPreview;
+  page: TrafficRoutingPageModel;
+  locale: Locale;
+}) {
+  const before = preview.current.rules ?? [];
+  const after = preview.candidate.rules ?? [];
+  const ruleName = (rule: TrafficRule) => rule.description?.trim() ||
+    tr(locale, "traffic.routing.preview.rule_at_position", { position: rule.priority });
+  const directFallback = preview.candidate.failure_policy?.direct_fallback;
+  const risks = preview.risks.filter((risk) => risk.enabled && risk.risks.length > 0);
+  return (
+    <div className="traffic-preview-summary" data-revision-conflict={preview.revision_conflict}>
+      {preview.revision_conflict ? (
+        <p className="form-error" role="alert">{label(locale, "traffic.routing.preview.conflict")}</p>
+      ) : null}
+      {preview.diffs.length > 0 ? (
+        <ul className="traffic-diff-list">
+          {preview.diffs.map((diff) => {
+            const id = diff.path.split("/")[2]?.replaceAll("~1", "/").replaceAll("~0", "~");
+            const oldRule = before.find((rule) => rule.rule_id === id);
+            const newRule = after.find((rule) => rule.rule_id === id);
+            const rule = newRule ?? oldRule;
+            const oldAction = diff.change === "default_policy_changed" ? preview.current.default_policy.action : oldRule?.action;
+            const newAction = diff.change === "default_policy_changed" ? preview.candidate.default_policy.action : newRule?.action;
+            return (
+              <li key={diff.path}>
+                <strong>{label(locale, `traffic.routing.preview.change.${diff.change}`)}{rule ? ` · ${ruleName(rule)}` : ""}</strong>
+                {oldAction || newAction ? <span>{[
+                  oldAction && policyActionLabel(oldAction, page),
+                  newAction && policyActionLabel(newAction, page),
+                ].filter(Boolean).join(" → ")}</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="traffic-muted">{label(locale, "traffic.routing.preview.no_changes")}</p>}
+      {directFallback && <p className="form-error">{label(locale, "traffic.routing.preview.direct_fallback")}</p>}
+      {risks.length > 0 && <ul className="traffic-diff-list">
+        {risks.map((risk) => {
+          const rule = after.find((entry) => entry.rule_id === risk.rule_id);
+          return <li key={risk.rule_id}>
+            <strong>{rule ? ruleName(rule) : tr(locale, "traffic.routing.preview.rule_at_position", { position: risk.priority })}</strong>
+            <span>{risk.risks.map(({ kind }) => label(locale, `traffic.routing.preview.risk.${kind}`)).join(" · ")}</span>
+          </li>;
+        })}
+      </ul>}
+    </div>
+  );
+}
+
 function testDecisionText(
   decision: TrafficPolicyTestDecision,
   page: TrafficRoutingPageModel,
@@ -698,7 +748,6 @@ export function TrafficRoutingWorkflow({
   const [error, setError] = useState("");
   const [targetQuery, setTargetQuery] = useState("");
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  const [confirmApply, setConfirmApply] = useState(false);
   const [matcherErrors, setMatcherErrors] = useState<Record<string, string>>({});
   const [rollbackConfirmation, setRollbackConfirmation] =
     useState<RollbackConfirmation | null>(null);
@@ -772,8 +821,7 @@ export function TrafficRoutingWorkflow({
             <ShieldAlert size={22} />
           </div>
           <div className="policy-heading-copy">
-            <span>{label(locale, "traffic.routing.eyebrow")}</span>
-            <h2 id={titleId}>{label(locale, "traffic.routing.title")}</h2>
+              <h2 id={titleId}>{label(locale, "traffic.routing.title")}</h2>
             <p>{label(locale, "traffic.routing.description")}</p>
           </div>
         </header>
@@ -790,6 +838,9 @@ export function TrafficRoutingWorkflow({
   const activeState = state;
   const dirty = !rulesEqual(activeState.rules, cloneRules(activePage));
   const staleDraft = activeState.baseRevision !== activePage.authority_revision;
+  const waitingForApply = activePage.workflow.status === "stale" &&
+    activePage.workflow.reason_code.startsWith("runtime_sync.");
+  const waitingForApplyText = waitingForApply ? label(locale, "traffic.routing.state.waiting_for_apply") : "";
   const matcherValidationReason = activeState.rules.some(
     (rule) => matcherErrors[rule.rule_id],
   )
@@ -801,7 +852,7 @@ export function TrafficRoutingWorkflow({
       ? label(locale, "traffic.routing.state.applying")
       : staleDraft
         ? label(locale, "traffic.routing.state.stale_draft")
-        : pageReason;
+        : waitingForApplyText || pageReason;
   const testBlockedReason = actionReason(testAction, [
     !activeState.test.networkId &&
       label(locale, "traffic.routing.test.network.required"),
@@ -815,8 +866,6 @@ export function TrafficRoutingWorkflow({
   const previewBlockedReason = actionReason(previewAction, [
     authoringBlocked,
     matcherValidationReason,
-    !activeState.testResult &&
-      label(locale, "traffic.routing.preview.test_required"),
   ]);
   const stalePreview = Boolean(
     activeState.preview &&
@@ -945,8 +994,6 @@ export function TrafficRoutingWorkflow({
       ...activeState,
       test: { ...activeState.test, ...patch },
       testResult: null,
-      preview: null,
-      applied: null,
     });
   }
 
@@ -1014,7 +1061,7 @@ export function TrafficRoutingWorkflow({
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setState((current) =>
-        current ? { ...current, testResult: outcome.data, preview: null } : current,
+        current ? { ...current, testResult: outcome.data } : current,
       );
       setNotice(outcomeSummary(outcome, locale));
     } catch (failure) {
@@ -1052,16 +1099,22 @@ export function TrafficRoutingWorkflow({
 
   async function applyPolicy(): Promise<void> {
     if (!applyAction || applyBlockedReason || !activeState.preview) return;
-    setConfirmApply(false);
     setBusy("apply");
     setError("");
     setNotice("");
     try {
-      const outcome = await request(applyAction, {
+      const outcome = await onSubmit(applyAction, {
         expected_revision: String(activePage.authority_revision),
         draft_json: JSON.stringify(draftPolicy(activePage, activeState.rules)),
         confirm_risk: true,
       });
+      if (outcome.status === "rejected") {
+        if (outcome.data.code === "conflict") {
+          setState((current) => current ? { ...current, preview: null } : current);
+          throw new Error(label(locale, "traffic.routing.preview.conflict"));
+        }
+        throw new Error(problemText(outcome.data, locale));
+      }
       if (outcome.status !== "traffic_policy_applied") {
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
@@ -1183,7 +1236,10 @@ export function TrafficRoutingWorkflow({
     workflowStates.push({ id: "failed", text: label(locale, "traffic.routing.state.failed"), tone: "danger" });
   }
   if (activePage.workflow.status === "stale") {
-    workflowStates.push({ id: "authority_stale", text: label(locale, "traffic.routing.state.stale"), tone: "warning" });
+    const key = activePage.workflow.reason_code === "runtime_not_available"
+      ? "traffic.routing.state.runtime_not_available"
+      : "traffic.routing.state.stale";
+    workflowStates.push({ id: "authority_stale", text: waitingForApplyText || label(locale, key), tone: "warning" });
   }
   if (activePage.workflow.status === "unconfigured") {
     workflowStates.push({ id: "unconfigured", text: label(locale, "traffic.routing.state.unconfigured"), tone: "neutral" });
@@ -1207,13 +1263,8 @@ export function TrafficRoutingWorkflow({
           <ShieldAlert size={22} />
         </div>
         <div className="policy-heading-copy">
-          <span>{label(locale, "traffic.routing.eyebrow")}</span>
           <h2 id={titleId}>{label(locale, "traffic.routing.title")}</h2>
           <p>{label(locale, "traffic.routing.description")}</p>
-        </div>
-        <div className="traffic-authority-badge" data-authority-revision={activePage.authority_revision}>
-          <span>{label(locale, "traffic.routing.authority_revision")}</span>
-          <strong>{activePage.authority_revision}</strong>
         </div>
       </header>
 
@@ -1711,9 +1762,6 @@ export function TrafficRoutingWorkflow({
       <section className="policy-form-section" aria-labelledby={`${titleId}-transaction`}>
         <div className="policy-section-subheading">
           <h4 id={`${titleId}-transaction`}>{label(locale, "traffic.routing.transaction.title")}</h4>
-          <span className="status-pill neutral">
-            revision {activePage.authority_revision} → {activePage.authority_revision + 1}
-          </span>
         </div>
         <p className="traffic-muted">{label(locale, "traffic.routing.transaction.description")}</p>
         <div className="traffic-action-row">
@@ -1732,7 +1780,7 @@ export function TrafficRoutingWorkflow({
             type="button"
             disabled={Boolean(applyBlockedReason) || !previewCurrent}
             aria-describedby={applyBlockedReason ? `${titleId}-apply-reason` : undefined}
-            onClick={() => setConfirmApply(true)}
+            onClick={() => void applyPolicy()}
           >
             {label(locale, "traffic.routing.apply.run")}
           </button>
@@ -1747,30 +1795,7 @@ export function TrafficRoutingWorkflow({
             </small>
           ) : null}
         </div>
-        {activeState.preview ? (
-          <div className="traffic-preview-summary" data-revision-conflict={activeState.preview.revision_conflict}>
-            <div className="traffic-preview-metrics">
-              <span>{tr(locale, "traffic.routing.preview.diffs", { count: activeState.preview.diffs.length })}</span>
-              <span>{tr(locale, "traffic.routing.preview.objects", { count: activeState.preview.affected_objects.length })}</span>
-              <span>{tr(locale, "traffic.routing.preview.risks", { count: activeState.preview.risks.length })}</span>
-            </div>
-            {activeState.preview.revision_conflict ? (
-              <p className="form-error" role="alert">{label(locale, "traffic.routing.preview.conflict")}</p>
-            ) : null}
-            {activeState.preview.diffs.length ? (
-              <ol className="traffic-diff-list">
-                {activeState.preview.diffs.map((diff, index) => (
-                  <li key={`${diff.path}:${diff.change}:${index}`}>
-                    <code>{diff.path}</code>
-                    <span>{diff.change}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="traffic-muted">{label(locale, "traffic.routing.preview.no_changes")}</p>
-            )}
-          </div>
-        ) : null}
+        {activeState.preview && <RoutingChanges preview={activeState.preview} page={activePage} locale={locale} />}
       </section>
 
       <section className="policy-form-section" aria-labelledby={`${titleId}-history`}>
@@ -1920,64 +1945,6 @@ export function TrafficRoutingWorkflow({
         </section>
       ) : null}
 
-      <Dialog.Root open={confirmApply} onOpenChange={setConfirmApply}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content className="dialog-content confirm-dialog">
-            <div className="dialog-heading">
-              <div className="dialog-icon warning">
-                <ShieldAlert size={20} />
-              </div>
-              <div>
-                <Dialog.Title>{label(locale, "confirm.apply_traffic_policy.title")}</Dialog.Title>
-                <Dialog.Description>
-                  {label(locale, "confirm.apply_traffic_policy.consequence")}
-                </Dialog.Description>
-              </div>
-            </div>
-            <dl className="traffic-confirm-facts">
-              <div>
-                <dt>{label(locale, "traffic.routing.confirm.base")}</dt>
-                <dd>{activePage.authority_revision}</dd>
-              </div>
-              <div>
-                <dt>{label(locale, "traffic.routing.confirm.candidate")}</dt>
-                <dd>{activePage.authority_revision + 1}</dd>
-              </div>
-              <div>
-                <dt>{label(locale, "traffic.routing.confirm.rules")}</dt>
-                <dd>{activeState.rules.length}</dd>
-              </div>
-              <div>
-                <dt>{label(locale, "traffic.routing.confirm.diffs")}</dt>
-                <dd>{activeState.preview?.diffs.length ?? 0}</dd>
-              </div>
-            </dl>
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <button className="secondary-button" type="button">
-                  {label(locale, "common.cancel")}
-                </button>
-              </Dialog.Close>
-              <button
-                className="danger-button"
-                type="button"
-                disabled={Boolean(applyBlockedReason)}
-                aria-describedby={applyBlockedReason ? `${titleId}-dialog-apply-reason` : undefined}
-                onClick={() => void applyPolicy()}
-              >
-                {busy === "apply" ? <LoaderCircle className="spin" size={14} /> : null}
-                {label(locale, "confirm.apply_traffic_policy.action")}
-              </button>
-            </div>
-            {applyBlockedReason ? (
-              <small className="control-reason" id={`${titleId}-dialog-apply-reason`} role="status">
-                {applyBlockedReason}
-              </small>
-            ) : null}
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
     </section>
   );
 }

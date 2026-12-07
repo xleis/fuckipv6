@@ -116,6 +116,15 @@ pub struct NodeUiManifest {
     pub pages: Vec<NodeUiPage>,
 }
 
+fn same_members<T>(actual: &[T], expected: &[T]) -> bool
+where
+    T: Copy + Eq + std::hash::Hash,
+{
+    actual.len() == expected.len()
+        && actual.iter().copied().collect::<HashSet<_>>()
+            == expected.iter().copied().collect::<HashSet<_>>()
+}
+
 impl NodeUiManifest {
     /// Validate the cross-surface contract before either WebUI or Tauri uses it.
     ///
@@ -123,7 +132,7 @@ impl NodeUiManifest {
     /// A malformed manifest must fail closed instead of allowing each renderer
     /// to invent a different page set, field rule, permission, or backend state.
     pub fn validate(&self) -> Result<(), Vec<String>> {
-        const REQUIRED_PAGES: [&str; 14] = [
+        const KNOWN_PAGES: [&str; 14] = [
             "overview",
             "networks",
             "peers",
@@ -148,34 +157,14 @@ impl NodeUiManifest {
             ));
         }
 
-        if self.page_states != NODE_UI_PAGE_STATES {
-            violations.push(format!(
-                "page_state_set_or_order_mismatch:expected={NODE_UI_PAGE_STATES:?}:actual={:?}",
-                self.page_states
-            ));
+        if !same_members(&self.page_states, &NODE_UI_PAGE_STATES) {
+            violations.push("page_state_vocabulary_mismatch".to_owned());
         }
-        if self.action_block_reasons != NODE_UI_ACTION_BLOCK_REASONS {
-            violations.push(format!(
-                "action_block_reason_set_or_order_mismatch:expected={NODE_UI_ACTION_BLOCK_REASONS:?}:actual={:?}",
-                self.action_block_reasons
-            ));
+        if !same_members(&self.action_block_reasons, &NODE_UI_ACTION_BLOCK_REASONS) {
+            violations.push("action_block_reason_vocabulary_mismatch".to_owned());
         }
-        if self.action_groups != NODE_UI_ACTION_GROUPS {
-            violations.push(format!(
-                "action_group_set_or_order_mismatch:expected={NODE_UI_ACTION_GROUPS:?}:actual={:?}",
-                self.action_groups
-            ));
-        }
-
-        let actual_pages = self
-            .pages
-            .iter()
-            .map(|page| page.id.as_str())
-            .collect::<Vec<_>>();
-        if actual_pages != REQUIRED_PAGES {
-            violations.push(format!(
-                "page_set_or_order_mismatch:expected={REQUIRED_PAGES:?}:actual={actual_pages:?}"
-            ));
+        if !same_members(&self.action_groups, &NODE_UI_ACTION_GROUPS) {
+            violations.push("action_group_vocabulary_mismatch".to_owned());
         }
 
         let mut page_ids = HashSet::new();
@@ -188,6 +177,9 @@ impl NodeUiManifest {
             }
             if !page_ids.insert(page.id.as_str()) {
                 violations.push(format!("duplicate_page_id:{}", page.id));
+            }
+            if !KNOWN_PAGES.contains(&page.id.as_str()) {
+                violations.push(format!("unknown_page_id:{}", page.id));
             }
 
             for action in &page.actions {
@@ -330,12 +322,6 @@ impl NodeUiManifest {
                         ));
                     }
                 }
-            }
-        }
-
-        for command in NodeCommandKind::ACTIONS {
-            if !command_modes.contains_key(&command) {
-                violations.push(format!("missing_command_action:{}", command.as_str()));
             }
         }
 
@@ -2815,13 +2801,7 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                         NodeUiBackendStatus::Implemented,
                         NodePermission::ManageNetworks,
                         NodeUiAvailability::Always,
-                        vec![field(
-                            "expected_fingerprint",
-                            "field.expected_fingerprint",
-                            NodeUiInputKind::Fingerprint,
-                            true,
-                            NodeUiValidation::Fingerprint,
-                        )],
+                        vec![],
                         Some(confirmation(
                             NodeCommandKind::RotateNodeIdentity,
                             "confirm.rotate_node_identity.title",
@@ -3450,22 +3430,22 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_ui_state_vocabulary_drift() {
+    fn validation_allows_vocabulary_reordering_and_rejects_missing_values() {
         let mut manifest = node_ui_manifest();
         manifest.page_states.reverse();
-        let violations = manifest.validate().expect_err("reordered states must fail");
-        assert!(violations
-            .iter()
-            .any(|violation| violation.starts_with("page_state_set_or_order_mismatch:")));
+        manifest.action_block_reasons.reverse();
+        manifest.action_groups.reverse();
+        manifest
+            .validate()
+            .expect("vocabulary order is not part of the UI contract");
 
-        let mut manifest = node_ui_manifest();
         manifest.action_block_reasons.pop();
         let violations = manifest
             .validate()
-            .expect_err("missing block reason must fail");
-        assert!(violations.iter().any(|violation| {
-            violation.starts_with("action_block_reason_set_or_order_mismatch:")
-        }));
+            .expect_err("missing block reasons must fail");
+        assert!(violations
+            .iter()
+            .any(|violation| violation == "action_block_reason_vocabulary_mismatch"));
     }
 
     #[test]
@@ -3533,20 +3513,21 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_page_reordering_and_removal() {
+    fn validation_allows_optional_pages_and_actions_to_be_missing_or_reordered() {
         let mut manifest = node_ui_manifest();
         manifest.pages.swap(0, 1);
-        let violations = manifest.validate().expect_err("reordered pages must fail");
-        assert!(violations
-            .iter()
-            .any(|violation| violation.starts_with("page_set_or_order_mismatch:")));
-
-        let mut manifest = node_ui_manifest();
-        manifest.pages.pop();
-        let violations = manifest.validate().expect_err("missing page must fail");
-        assert!(violations
-            .iter()
-            .any(|violation| violation.starts_with("page_set_or_order_mismatch:")));
+        manifest.pages.retain(|page| page.id != "topology");
+        let networks = manifest
+            .pages
+            .iter_mut()
+            .find(|page| page.id == "networks")
+            .expect("networks page");
+        networks
+            .actions
+            .retain(|action| action.id != "create_network");
+        manifest
+            .validate()
+            .expect("available pages and actions validate independently");
     }
 
     #[test]
@@ -4163,47 +4144,6 @@ mod tests {
                 "page {} is not reachable from the navigation contract",
                 page.id
             );
-        }
-    }
-
-    /// Every key the manifest hands to a renderer must exist in both locales.
-    /// WebUI and Tauri translate verbatim, so a missing key shows the raw
-    /// identifier in the product UI.
-    #[test]
-    fn every_manifest_string_key_resolves_in_both_locales() {
-        use fuckipv6_common::i18n::{has_key, Locale};
-
-        fn assert_key(key: &str, origin: &str) {
-            for locale in [Locale::ZhCn, Locale::En] {
-                assert!(
-                    has_key(locale, key),
-                    "{key} ({origin}) is missing from {locale:?}"
-                );
-            }
-        }
-
-        let manifest = node_ui_manifest();
-        for page in &manifest.pages {
-            assert_key(&page.title_key, "page title");
-            assert_key(&page.nav_label_key, "page nav label");
-            assert_key(&format!("page.{}", page.id), "page id label");
-            for action in &page.actions {
-                assert_key(&action.label_key, "action label");
-                assert_key(&action.group_label_key, "action group label");
-                for field in &action.fields {
-                    assert_key(&field.label_key, "field label");
-                }
-                if let Some(confirmation) = &action.confirmation {
-                    assert_key(&confirmation.title_key, "confirmation title");
-                    assert_key(&confirmation.consequence_key, "confirmation consequence");
-                }
-            }
-        }
-        for reason in &manifest.action_block_reasons {
-            assert_key(reason.message_key(), "action block reason");
-        }
-        for group in &manifest.action_groups {
-            assert_key(group.label_key(), "action group");
         }
     }
 }

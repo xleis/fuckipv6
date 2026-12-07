@@ -37,6 +37,7 @@ import {
   defaultNetworkName,
   executionBlockReason,
   initialActionValues,
+  label,
   operationStateIsTerminal,
   outcomeSummary,
   parseInvitationLink,
@@ -208,6 +209,22 @@ beforeEach(() => {
 });
 
 describe("node UI contract invariants", () => {
+  it("accepts the Coordinator candidates command result", () => {
+    const outcome = {
+      status: "coordinator_candidates",
+      data: {
+        candidates: [],
+        config: null,
+        config_state: "missing",
+        emergency: "none",
+        generated_at_unix_ms: 1_700_000_000_000,
+        network_id: `net_${"C".repeat(43)}`,
+      },
+    };
+
+    expect(validateCommandOutcome(outcome)).toEqual(outcome);
+  });
+
   it("prefers stable problem copy and appends its recovery hint", () => {
     const problem: NodeProblem = {
       code: "permission_denied",
@@ -230,7 +247,7 @@ describe("node UI contract invariants", () => {
     );
   });
 
-  it("accepts the frozen fourteen-page manifest fixture", () => {
+  it("accepts a complete manifest fixture", () => {
     const validated = validateManifestResponse(manifestResponse(manifest));
     expect(validated.pages.map((page) => page.id)).toEqual([
       "overview",
@@ -250,12 +267,42 @@ describe("node UI contract invariants", () => {
     ]);
   });
 
-  it("rejects a manifest with a missing page", () => {
+  it("accepts a manifest with an unavailable page or action", () => {
     const invalid = structuredClone(manifest);
     invalid.pages = invalid.pages.filter((page) => page.id !== "topology");
-    expect(() => validateManifestResponse(manifestResponse(invalid))).toThrow(
-      "page set/order mismatch",
+    const networks = invalid.pages.find((page) => page.id === "networks")!;
+    networks.actions = networks.actions.filter((action) => action.id !== "create_network");
+    invalid.pages.reverse();
+    expect(validateManifestResponse(manifestResponse(invalid)).pages).toHaveLength(
+      manifest.pages.length - 1,
     );
+  });
+
+  it("keeps protocol versions and command semantics strict", () => {
+    const invalidHttp = manifestResponse(manifest);
+    invalidHttp.schema_version += 1;
+    expect(() => validateManifestResponse(invalidHttp)).toThrow("HTTP schema mismatch");
+
+    const invalidManifest = structuredClone(manifest);
+    invalidManifest.schema_version += 1;
+    expect(() => validateManifestResponse(manifestResponse(invalidManifest))).toThrow(
+      "manifest schema mismatch",
+    );
+
+    const invalidAction = structuredClone(manifest);
+    const action = invalidAction.pages.flatMap((page) => page.actions).find(
+      (candidate) => candidate.id === "start_node",
+    )!;
+    action.command = "stop_node";
+    expect(() => validateManifestResponse(manifestResponse(invalidAction))).toThrow(
+      "command mismatch for start_node",
+    );
+  });
+
+  it("uses a readable fallback when a manifest translation is unavailable", () => {
+    const runtime = window.FuckIPV6I18n!;
+    window.FuckIPV6I18n = { ...runtime, t: (_locale, key) => key };
+    expect(label("en", "action.missing_translation")).toBe("Unavailable");
   });
 
   it("rejects manifest page-state or block-reason vocabulary drift", () => {
@@ -263,7 +310,7 @@ describe("node UI contract invariants", () => {
     invalidPageStates.page_states.reverse();
     expect(() =>
       validateManifestResponse(manifestResponse(invalidPageStates)),
-    ).toThrow("page state vocabulary mismatch");
+    ).not.toThrow();
 
     const invalidReasons = structuredClone(manifest);
     invalidReasons.action_block_reasons =
@@ -1062,6 +1109,7 @@ describe("node UI contract invariants", () => {
       .flatMap((page) => page.actions)
       .find((action) => action.id === "rotate_node_identity");
     expect(rotate).toBeDefined();
+    expect(rotate!.fields).toEqual([]);
     const fingerprint = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     expect(

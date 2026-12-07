@@ -1,6 +1,6 @@
 # fuckipv6 产品化 UI 与节点控制面重构 TODO
 
-> 来源：`docs/PRODUCT_UI_REDESIGN.zh-CN.md`
+> 来源：`docs/archive/PRODUCT_UI_REDESIGN.zh-CN.md`
 > 建立日期：2026-10-31
 > 规划基线：`b1bb837`
 > 状态：规划清单；除明确标记为进行中的事项外，均尚未完成

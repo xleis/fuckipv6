@@ -8849,6 +8849,15 @@
       },
       "type": "object"
     },
+    "NodeReadSource": {
+      "enum": [
+        "profiles",
+        "memberships",
+        "services",
+        "runtime"
+      ],
+      "type": "string"
+    },
     "NodeResidualCleanupResult": {
       "description": "Partial-success aware result for explicit residual cleanup.",
       "properties": {
@@ -9350,6 +9359,12 @@
           },
           "type": "array"
         },
+        "source_read_failures": {
+          "items": {
+            "$ref": "#/$defs/NodeSourceReadFailure"
+          },
+          "type": "array"
+        },
         "topology": {
           "anyOf": [
             {
@@ -9410,6 +9425,25 @@
         "networks",
         "peers",
         "logs"
+      ],
+      "type": "object"
+    },
+    "NodeSourceReadFailure": {
+      "properties": {
+        "last_success_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/NodeReadSource"
+        }
+      },
+      "required": [
+        "source"
       ],
       "type": "object"
     },
@@ -13863,17 +13897,12 @@
       "oneOf": [
         {
           "const": "web_ui",
-          "description": "Browser-hosted control panel. On desktop systems the Tauri application is\nthe preferred packaged client; this mode remains available to CLI users.",
+          "description": "Browser-hosted control panel.",
           "type": "string"
         },
         {
           "const": "web_view_shell",
-          "description": "Loopback WebUI endpoint consumed by the separately launched Tauri shell.",
-          "type": "string"
-        },
-        {
-          "const": "headless",
-          "description": "WebUI hosted by a node without a local desktop session.",
+          "description": "Desktop window backed by the loopback control panel.",
           "type": "string"
         }
       ]
@@ -13903,10 +13932,6 @@
         "effective": {
           "$ref": "#/$defs/UiMode"
         },
-        "gpui_available": {
-          "description": "Retained for v1 wire compatibility. The retired GPUI renderer is never\navailable, so new responses always set this legacy capability to false.",
-          "type": "boolean"
-        },
         "requested": {
           "$ref": "#/$defs/UiModeRequest"
         }
@@ -13914,8 +13939,7 @@
       "required": [
         "requested",
         "effective",
-        "display",
-        "gpui_available"
+        "display"
       ],
       "type": "object"
     }

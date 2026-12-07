@@ -15,7 +15,6 @@ const DEFAULT_MAX_WORKERS: usize = 8;
 
 static CONFIGURED_WORKERS: AtomicUsize = AtomicUsize::new(0);
 static CONFIGURED: AtomicBool = AtomicBool::new(false);
-static WORKER_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
 /// Snapshot of crypto-worker usage and overload behavior.
@@ -75,8 +74,7 @@ impl CryptoWorker {
     }
 }
 
-static WORKER: OnceLock<Option<CryptoWorker>> = OnceLock::new();
-static INITIALIZATION_FAILED: AtomicBool = AtomicBool::new(false);
+static WORKER: OnceLock<Result<CryptoWorker, String>> = OnceLock::new();
 
 /// Configure the process-wide data-plane crypto worker count.
 ///
@@ -95,7 +93,7 @@ pub fn configure_crypto_workers(requested_workers: usize) -> Result<(), String> 
     let _config = CONFIG_LOCK
         .lock()
         .map_err(|_| "crypto worker configuration lock is poisoned".to_string())?;
-    if WORKER_INITIALIZED.load(Ordering::Acquire) {
+    if WORKER.get().is_some() {
         // The pool already runs with the configured size. A host that restarts
         // its data plane in the same process repeats the same request, which is
         // a no-op instead of a late reconfiguration.
@@ -118,21 +116,30 @@ pub fn configure_crypto_workers(requested_workers: usize) -> Result<(), String> 
 }
 
 fn worker() -> Option<&'static CryptoWorker> {
-    WORKER
-        .get_or_init(|| {
-            let _config = CONFIG_LOCK.lock().ok();
-            WORKER_INITIALIZED.store(true, Ordering::Release);
-            let requested = CONFIGURED_WORKERS.load(Ordering::Acquire);
-            match CryptoWorker::new(requested) {
-                Ok(worker) => Some(worker),
-                Err(error) => {
-                    INITIALIZATION_FAILED.store(true, Ordering::Release);
-                    let _ = error;
-                    None
-                }
-            }
-        })
-        .as_ref()
+    if let Some(result) = WORKER.get() {
+        return result.as_ref().ok();
+    }
+    let _config = CONFIG_LOCK
+        .lock()
+        .expect("crypto worker configuration lock");
+    initialize_worker(&WORKER, || {
+        CryptoWorker::new(CONFIGURED_WORKERS.load(Ordering::Acquire))
+    })
+}
+
+fn initialize_worker(
+    slot: &OnceLock<Result<CryptoWorker, String>>,
+    build: impl FnOnce() -> Result<CryptoWorker, String>,
+) -> Option<&CryptoWorker> {
+    slot.get_or_init(|| {
+        let result = build();
+        if let Err(error) = &result {
+            tracing::warn!(%error, "Crypto batches will run on the calling thread. Restart the node to retry worker startup.");
+        }
+        result
+    })
+    .as_ref()
+    .ok()
 }
 
 /// Try to execute one batch job on the persistent pool.
@@ -179,7 +186,7 @@ fn acquire_slot(worker: &CryptoWorker) -> Option<()> {
 }
 
 pub(crate) fn record_parallel(packets: usize) {
-    if let Some(worker) = WORKER.get().and_then(Option::as_ref) {
+    if let Some(worker) = WORKER.get().and_then(|result| result.as_ref().ok()) {
         worker.metrics.parallel_jobs.fetch_add(1, Ordering::Relaxed);
         worker
             .metrics
@@ -189,15 +196,15 @@ pub(crate) fn record_parallel(packets: usize) {
 }
 
 pub(crate) fn record_serial() {
-    if let Some(worker) = WORKER.get().and_then(Option::as_ref) {
+    if let Some(worker) = WORKER.get().and_then(|result| result.as_ref().ok()) {
         worker.metrics.serial_jobs.fetch_add(1, Ordering::Relaxed);
     }
 }
 
 /// Return current worker usage, or zeroes if initialization has not happened.
 pub fn crypto_batch_metrics() -> CryptoBatchMetrics {
-    let failed = INITIALIZATION_FAILED.load(Ordering::Acquire);
-    let Some(worker) = WORKER.get().and_then(Option::as_ref) else {
+    let failed = WORKER.get().is_some_and(Result::is_err);
+    let Some(worker) = WORKER.get().and_then(|result| result.as_ref().ok()) else {
         return CryptoBatchMetrics {
             failed_worker_initializations: u64::from(failed),
             ..CryptoBatchMetrics::default()
@@ -210,7 +217,7 @@ pub fn crypto_batch_metrics() -> CryptoBatchMetrics {
         parallel_packets: worker.metrics.parallel_packets.load(Ordering::Relaxed),
         serial_jobs: worker.metrics.serial_jobs.load(Ordering::Relaxed),
         overloaded_jobs: worker.metrics.overloaded_jobs.load(Ordering::Relaxed),
-        failed_worker_initializations: u64::from(failed),
+        failed_worker_initializations: 0,
     }
 }
 
@@ -222,6 +229,21 @@ pub fn parallel_threshold_reached(packet_count: usize, plaintext_bytes: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_failure_is_retained_and_a_fresh_pool_can_start() {
+        let failed = OnceLock::new();
+        assert!(initialize_worker(&failed, || Err("thread limit reached".into())).is_none());
+        assert_eq!(
+            failed.get().unwrap().as_ref().err().unwrap(),
+            "thread limit reached"
+        );
+        assert!(initialize_worker(&failed, || panic!("must not retry per packet")).is_none());
+        let fresh = OnceLock::new();
+        let worker = initialize_worker(&fresh, || CryptoWorker::new(1)).unwrap();
+        let batch = || (0..16).map(|value| value * 2).collect::<Vec<_>>();
+        assert_eq!(try_run_on(worker, batch), Some(batch()));
+    }
 
     #[test]
     fn full_in_flight_gate_falls_back_and_records_overload() {

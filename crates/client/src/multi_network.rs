@@ -630,13 +630,11 @@ mod tests {
             requested: crate::ui::UiModeRequest::WebUi,
             effective: crate::ui::UiMode::WebUi,
             display: crate::ui::DisplayEnvironment::LinuxX11,
-            gpui_available: false,
         };
         let supervisor = MultiNetworkSupervisor::new_with_config_manager(
             RuntimeOptions {
                 // The detached node has no window of its own. This legacy bit
                 // must not be treated as a fresh headless UI request.
-                headless: true,
                 ui_mode: Some(ui_mode),
                 ..RuntimeOptions::default()
             },

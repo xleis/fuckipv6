@@ -65,15 +65,12 @@ def parse_navigation_pages(path: Path) -> set[str]:
 
 def parse_webui_page_cases(path: Path) -> set[str]:
     text = path.read_text(encoding="utf-8")
-    start = text.find('case "overview":')
-    if start < 0:
-        # Fixtures and future shells may not carry `overview`; scan the whole file
-        # then, which only makes the check stricter.
-        return set(WEBUI_PAGE_CASE.findall(text))
-    end = text.find("default:", start)
-    region = text[start : end if end > 0 else len(text)]
-    return set(WEBUI_PAGE_CASE.findall(region))
-
+    switches = re.finditer(
+        r'^([ \t]*)switch \(page(?:\.id)?\) \{\n(.*?)^\1\}',
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    return {case for switch in switches for case in WEBUI_PAGE_CASE.findall(switch[2])}
 
 
 def parse_android_page_branches(path: Path) -> set[str]:

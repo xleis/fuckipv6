@@ -107,7 +107,6 @@ impl EmbeddedNodeRuntime {
         let supervisor = Arc::new(
             MultiNetworkSupervisor::new_embedded(
                 RuntimeOptions {
-                    headless: true,
                     ..RuntimeOptions::default()
                 },
                 configs,

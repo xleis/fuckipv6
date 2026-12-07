@@ -8,36 +8,21 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UiMode {
-    /// Browser-hosted control panel. On desktop systems the Tauri application is
-    /// the preferred packaged client; this mode remains available to CLI users.
+    /// Browser-hosted control panel.
+    #[serde(alias = "headless")]
     WebUi,
-    /// Loopback WebUI endpoint consumed by the separately launched Tauri shell.
+    /// Desktop window backed by the loopback control panel.
+    #[serde(alias = "gpui")]
     WebViewShell,
-    /// WebUI hosted by a node without a local desktop session.
-    Headless,
 }
 
 impl UiMode {
-    pub fn is_headless(self) -> bool {
-        matches!(self, Self::Headless)
-    }
-
-    pub fn is_web_ui(self) -> bool {
-        matches!(self, Self::WebUi | Self::WebViewShell)
-    }
-
-    pub fn is_webview_shell(self) -> bool {
-        matches!(self, Self::WebViewShell)
-    }
-
-    /// Whether this mode is intended to be paired with a native desktop shell.
-    pub fn is_desktop_surface(self) -> bool {
-        matches!(self, Self::WebViewShell)
-    }
-
-    /// Compatibility name retained for existing adapters.
-    pub fn is_gui(self) -> bool {
-        self.is_desktop_surface()
+    pub fn for_display(display: DisplayEnvironment) -> Self {
+        if display.has_desktop() {
+            Self::WebViewShell
+        } else {
+            Self::WebUi
+        }
     }
 }
 
@@ -47,6 +32,7 @@ pub enum UiModeRequest {
     Auto,
     WebUi,
     /// Explicit loopback WebUI request for the Tauri shell.
+    #[serde(alias = "gpui")]
     WebViewShell,
     Headless,
 }
@@ -217,9 +203,6 @@ pub struct UiModeResolution {
     pub requested: UiModeRequest,
     pub effective: UiMode,
     pub display: DisplayEnvironment,
-    /// Retained for v1 wire compatibility. The retired GPUI renderer is never
-    /// available, so new responses always set this legacy capability to false.
-    pub gpui_available: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,18 +223,6 @@ impl fmt::Display for UiModeError {
 
 impl std::error::Error for UiModeError {}
 
-pub fn request_from_legacy_flags(
-    cli_headless: bool,
-    cli_gui: bool,
-) -> Result<UiModeRequest, UiModeError> {
-    match (cli_headless, cli_gui) {
-        (true, true) => Err(UiModeError::ConflictingFlags),
-        (true, false) => Ok(UiModeRequest::Headless),
-        (false, true) => Ok(UiModeRequest::WebUi),
-        (false, false) => Ok(UiModeRequest::Auto),
-    }
-}
-
 pub fn resolve_ui_mode(
     requested: UiModeRequest,
     capabilities: UiCapabilities,
@@ -261,69 +232,16 @@ pub fn resolve_ui_mode(
     }
 
     let effective = match requested {
-        UiModeRequest::Auto if capabilities.display.has_desktop() => UiMode::WebUi,
-        UiModeRequest::Auto => UiMode::Headless,
-        UiModeRequest::WebUi => UiMode::WebUi,
+        UiModeRequest::Auto => UiMode::for_display(capabilities.display),
+        UiModeRequest::WebUi | UiModeRequest::Headless => UiMode::WebUi,
         UiModeRequest::WebViewShell => UiMode::WebViewShell,
-        UiModeRequest::Headless => UiMode::Headless,
     };
 
     Ok(UiModeResolution {
         requested,
         effective,
         display: capabilities.display,
-        gpui_available: false,
     })
-}
-
-pub fn resolve_legacy_ui_mode(
-    cli_headless: bool,
-    cli_gui: bool,
-) -> Result<UiModeResolution, UiModeError> {
-    let requested = apply_environment_request(request_from_legacy_flags(cli_headless, cli_gui)?)?;
-    resolve_ui_mode(requested, UiCapabilities::detect())
-}
-
-/// Apply process-level compatibility overrides without changing the detected
-/// display environment.
-pub fn apply_environment_request(requested: UiModeRequest) -> Result<UiModeRequest, UiModeError> {
-    if requested != UiModeRequest::Auto {
-        if environment_enabled("FUCKIPV6_HEADLESS") || environment_enabled("FUCKIPV6_GUI") {
-            return Err(UiModeError::ConflictingFlags);
-        }
-        return Ok(requested);
-    }
-
-    let headless = environment_enabled("FUCKIPV6_HEADLESS");
-    let webui = environment_enabled("FUCKIPV6_GUI");
-    match (headless, webui) {
-        (true, true) => Err(UiModeError::ConflictingFlags),
-        (true, false) => Ok(UiModeRequest::Headless),
-        (false, true) => Ok(UiModeRequest::WebUi),
-        (false, false) => Ok(UiModeRequest::Auto),
-    }
-}
-
-pub fn resolve_ui_request(
-    requested: UiModeRequest,
-    capabilities: UiCapabilities,
-) -> Result<UiModeResolution, UiModeError> {
-    resolve_ui_mode(apply_environment_request(requested)?, capabilities)
-}
-
-fn environment_enabled(key: &str) -> bool {
-    std::env::var(key)
-        .map(|value| {
-            let value = value.trim();
-            !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
-        })
-        .unwrap_or(false)
-}
-
-pub fn detect_ui_mode(cli_headless: bool, cli_gui: bool) -> UiMode {
-    resolve_legacy_ui_mode(cli_headless, cli_gui)
-        .map(|resolution| resolution.effective)
-        .unwrap_or(UiMode::Headless)
 }
 
 #[cfg(test)]
@@ -331,7 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_auto_uses_webui_and_headless_auto_uses_headless_surface() {
+    fn automatic_mode_selects_the_desktop_window_or_browser_panel() {
         for display in [
             DisplayEnvironment::LinuxX11,
             DisplayEnvironment::LinuxWayland,
@@ -342,7 +260,7 @@ mod tests {
                 resolve_ui_mode(UiModeRequest::Auto, UiCapabilities { display })
                     .expect("desktop mode")
                     .effective,
-                UiMode::WebUi
+                UiMode::WebViewShell
             );
         }
 
@@ -355,7 +273,7 @@ mod tests {
             )
             .expect("headless mode")
             .effective,
-            UiMode::Headless
+            UiMode::WebUi
         );
     }
 
@@ -400,7 +318,24 @@ mod tests {
         assert_eq!(encoded["requested"], "web_ui");
         assert_eq!(encoded["effective"], "web_ui");
         assert_eq!(encoded["display"], "headless");
-        assert_eq!(encoded["gpui_available"], false);
+        assert!(encoded.get("gpui_available").is_none());
+    }
+
+    #[test]
+    fn previous_ipc_mode_names_decode_into_current_modes() {
+        for (value, display, expected) in [
+            ("gpui", "linux_x11", UiMode::WebViewShell),
+            ("headless", "headless", UiMode::WebUi),
+        ] {
+            let decoded: UiModeResolution = serde_json::from_value(serde_json::json!({
+                "requested": value,
+                "effective": value,
+                "display": display,
+                "gpui_available": value == "gpui",
+            }))
+            .unwrap();
+            assert_eq!(decoded.effective, expected);
+        }
     }
 
     #[cfg(target_os = "linux")]

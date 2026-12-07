@@ -172,6 +172,14 @@ class SurfaceStateParityTest(unittest.TestCase):
         self.assertEqual(report["status"], "failed")
         self.assertTrue(any("WebUI page switch" in error for error in report["errors"]))
 
+    def test_webui_collects_main_and_network_detail_dispatches(self) -> None:
+        self.webui_pages.write_text(
+            'switch (page.id) {\n  case "topology":\n}\n'
+            'switch (page.id) {\n  case "overview":\n  default:\n}\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(PARITY.parse_webui_page_cases(self.webui_pages), {"topology", "overview"})
+
     def test_missing_input_is_an_operational_error(self) -> None:
         self.write_catalog(["error"])
         exit_code = PARITY.main(

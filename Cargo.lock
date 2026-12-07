@@ -2238,6 +2238,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tokio",
@@ -2277,6 +2278,7 @@ dependencies = [
  "sha2 0.10.9",
  "sha3 0.10.9",
  "thiserror 1.0.69",
+ "tracing",
  "x25519-dalek",
  "zeroize",
 ]

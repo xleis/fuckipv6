@@ -1,7 +1,8 @@
 use anyhow::Result;
+use fuckipv6_client::ui::{DisplayEnvironment, UiMode};
 
-fn should_launch_desktop_shell(argument_count: usize, has_desktop: bool) -> bool {
-    argument_count == 1 && has_desktop
+fn should_launch_desktop_shell(argument_count: usize, display: DisplayEnvironment) -> bool {
+    argument_count == 1 && UiMode::for_display(display) == UiMode::WebViewShell
 }
 
 fn main() -> Result<()> {
@@ -20,10 +21,7 @@ fn main() -> Result<()> {
             all(target_os = "linux", target_env = "gnu")
         )
     ))]
-    if should_launch_desktop_shell(
-        std::env::args_os().len(),
-        fuckipv6_client::ui::DisplayEnvironment::detect().has_desktop(),
-    ) {
+    if should_launch_desktop_shell(std::env::args_os().len(), DisplayEnvironment::detect()) {
         fuckipv6_desktop_shell::run();
         return Ok(());
     }
@@ -33,13 +31,25 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::should_launch_desktop_shell;
+    use super::{should_launch_desktop_shell, DisplayEnvironment};
 
     #[test]
     fn only_unadorned_desktop_invocation_opens_native_shell() {
-        assert!(should_launch_desktop_shell(1, true));
-        assert!(!should_launch_desktop_shell(1, false));
-        assert!(!should_launch_desktop_shell(2, true));
-        assert!(!should_launch_desktop_shell(2, false));
+        assert!(should_launch_desktop_shell(
+            1,
+            DisplayEnvironment::LinuxWayland
+        ));
+        assert!(!should_launch_desktop_shell(
+            1,
+            DisplayEnvironment::Headless
+        ));
+        assert!(!should_launch_desktop_shell(
+            2,
+            DisplayEnvironment::LinuxWayland
+        ));
+        assert!(!should_launch_desktop_shell(
+            2,
+            DisplayEnvironment::Headless
+        ));
     }
 }

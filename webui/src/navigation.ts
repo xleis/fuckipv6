@@ -11,6 +11,17 @@ export const NAVIGATION_MODULES = navigation.map((module) => ({
   secondaryPageIds: module.secondary_page_ids ?? [],
 }));
 
+export function availableNavigationModules(pages: readonly NodeUiPage[]) {
+  const availablePageIds = new Set(pages.map((page) => page.id));
+  return NAVIGATION_MODULES
+    .map((module) => ({
+      ...module,
+      pageIds: module.pageIds.filter((id) => availablePageIds.has(id)),
+      secondaryPageIds: module.secondaryPageIds.filter((id) => availablePageIds.has(id)),
+    }))
+    .filter((module) => module.pageIds.length > 0 || module.secondaryPageIds.length > 0);
+}
+
 const NETWORK_DISCOVERY_ACTIONS = new Set([
   "refresh_discovery_index",
   "retry_discovery_index",
@@ -49,7 +60,7 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
   });
   const scoped = (id: string, key: string, pageActions: NodeUiPage["actions"] = []): NodeUiPage =>
     adjust(page(id, pageActions), key);
-  return [
+  const rendered = [
     ...manifest.pages.filter((original) => original.id !== "peers").map((original) => {
       switch (original.id) {
         case "networks":
@@ -82,8 +93,23 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
       scoped("network_coordinator", "capability.coordinator", [...networks, ...actions("node_runtime")].filter(({id}) => isCoordinatorAction(id))),
       ...(available("files") ? [scoped("network_files", "nav.files")] : []),
     ] : []),
-    page("configuration", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))),
+    ...(available("settings") ? [
+      page("configuration", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))),
+    ] : []),
   ];
+  const navigationOrder = NAVIGATION_MODULES.flatMap((module) => [
+    ...module.pageIds,
+    ...module.secondaryPageIds,
+  ]);
+  const order = new Map(navigationOrder.map((id, index) => [id, index] as const));
+  return rendered
+    .map((entry, index) => ({ entry, index }))
+    .sort((left, right) =>
+      (order.get(left.entry.id) ?? Number.MAX_SAFE_INTEGER) -
+      (order.get(right.entry.id) ?? Number.MAX_SAFE_INTEGER) ||
+      left.index - right.index,
+    )
+    .map(({ entry }) => entry);
 }
 
 export function navigationModuleForPage(pageId: string) {

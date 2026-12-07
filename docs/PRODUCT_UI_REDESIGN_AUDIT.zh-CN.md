@@ -3,7 +3,7 @@
 > 审计日期：2026-10-31
 > 审计提交：`104ec8ef6c80d9461e282090d25ee319cbd010ec`
 > 规划基线：`b1bb83723b53908341b763b5fd10b6de4bf34ac1`
-> 上游方案：`docs/PRODUCT_UI_REDESIGN.zh-CN.md`
+> 上游方案：`docs/archive/PRODUCT_UI_REDESIGN.zh-CN.md`
 > 待办清单：`docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md`
 > 本文定位：W0 现状冻结证据基线，不是功能完成声明，也不是发布验收报告
 
@@ -85,7 +85,7 @@ A  crates/client/src/p2p/udp_batch.rs
  M crates/client/src/webui/controller.rs
  M scripts/bench-dataplane.sh
 ?? crates/client/src/p2p/inbound_queue.rs
-?? docs/PRODUCT_UI_REDESIGN.zh-CN.md
+?? docs/archive/PRODUCT_UI_REDESIGN.zh-CN.md
 ?? docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md
 ?? release/fuckipv6-coordinator-linux-x86_64
 ```

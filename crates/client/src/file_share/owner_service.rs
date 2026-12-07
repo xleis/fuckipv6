@@ -52,6 +52,12 @@ pub enum FileOwnerServiceError {
     PersistenceUnavailable,
     #[error("file_configuration_audit_unavailable")]
     AuditUnavailable,
+    #[error("file_configuration_restore_failed")]
+    ConfigurationRestoreFailed,
+    #[error("file_sharing_restore_failed")]
+    SharingRestoreFailed,
+    #[error("file_configuration_and_sharing_restore_failed")]
+    ConfigurationAndSharingRestoreFailed,
     #[error("file_runtime_unavailable")]
     RuntimeUnavailable,
     #[error("file_owner_service_unavailable")]
@@ -70,6 +76,11 @@ impl FileOwnerServiceError {
             Self::RootUnavailable => "file_root_unavailable",
             Self::PersistenceUnavailable => "file_configuration_persistence_unavailable",
             Self::AuditUnavailable => "file_configuration_audit_unavailable",
+            Self::ConfigurationRestoreFailed => "file_configuration_restore_failed",
+            Self::SharingRestoreFailed => "file_sharing_restore_failed",
+            Self::ConfigurationAndSharingRestoreFailed => {
+                "file_configuration_and_sharing_restore_failed"
+            }
             Self::RuntimeUnavailable => "file_runtime_unavailable",
             Self::Unavailable => "file_owner_service_unavailable",
         }
@@ -356,20 +367,22 @@ impl FileOwnerService {
 
         let next_config =
             PersistedFileShareConfig::enabled(root_reference.to_owned(), share.clone(), now);
-        if self.config.save(&next_config).is_err() {
-            self.restore_runtime(&previous_config, &previous_runtime);
+        if let Err(error) = self.config.save(&next_config) {
+            tracing::warn!(%error, "无法保存文件共享设置");
+            let failure = self.restore_after_change(
+                &previous_config,
+                &previous_runtime,
+                FileOwnerServiceError::PersistenceUnavailable,
+            );
             let _ = self.append_audit(
                 "file.share.enable",
                 AuditOutcome::Failed,
                 Some((&share, &self.owner)),
-                BTreeMap::from([(
-                    "reason_code".into(),
-                    FileOwnerServiceError::PersistenceUnavailable.code().into(),
-                )]),
+                BTreeMap::from([("reason_code".into(), failure.code().into())]),
                 "File share configuration could not be persisted",
             );
             self.publish_runtime_projection().await;
-            return Err(FileOwnerServiceError::PersistenceUnavailable);
+            return Err(failure);
         }
 
         if self
@@ -392,25 +405,20 @@ impl FileOwnerService {
             )
             .is_err()
         {
-            let rollback_ok = self.config.save(&previous_config).is_ok();
-            self.restore_runtime(&previous_config, &previous_runtime);
-            if !rollback_ok {
-                let _ = self
-                    .config
-                    .save(&PersistedFileShareConfig::disabled(unix_time_ms()));
-            }
+            let failure = self.restore_after_change(
+                &previous_config,
+                &previous_runtime,
+                FileOwnerServiceError::AuditUnavailable,
+            );
             let _ = self.append_audit(
                 "file.share.enable",
                 AuditOutcome::Failed,
                 Some((&share, &self.owner)),
-                BTreeMap::from([(
-                    "reason_code".into(),
-                    FileOwnerServiceError::AuditUnavailable.code().into(),
-                )]),
-                "File share configuration audit failed and the change was rolled back",
+                BTreeMap::from([("reason_code".into(), failure.code().into())]),
+                "File share configuration audit failed",
             );
             self.publish_runtime_projection().await;
-            return Err(FileOwnerServiceError::AuditUnavailable);
+            return Err(failure);
         }
 
         *self
@@ -459,20 +467,22 @@ impl FileOwnerService {
             }
         }
         let disabled = PersistedFileShareConfig::disabled(now);
-        if self.config.save(&disabled).is_err() {
-            self.restore_runtime(&previous_config, &previous_runtime);
+        if let Err(error) = self.config.save(&disabled) {
+            tracing::warn!(%error, "无法保存文件共享设置");
+            let failure = self.restore_after_change(
+                &previous_config,
+                &previous_runtime,
+                FileOwnerServiceError::PersistenceUnavailable,
+            );
             let _ = self.append_audit(
                 "file.share.disable",
                 AuditOutcome::Failed,
                 Some((&share, &self.owner)),
-                BTreeMap::from([(
-                    "reason_code".into(),
-                    FileOwnerServiceError::PersistenceUnavailable.code().into(),
-                )]),
+                BTreeMap::from([("reason_code".into(), failure.code().into())]),
                 "File share disable could not be persisted",
             );
             self.publish_runtime_projection().await;
-            return Err(FileOwnerServiceError::PersistenceUnavailable);
+            return Err(failure);
         }
         if self
             .append_audit(
@@ -484,16 +494,13 @@ impl FileOwnerService {
             )
             .is_err()
         {
-            let rollback_ok = self.config.save(&previous_config).is_ok();
-            self.restore_runtime(&previous_config, &previous_runtime);
-            if !rollback_ok {
-                let _ = self
-                    .config
-                    .save(&PersistedFileShareConfig::disabled(unix_time_ms()));
-                let _ = self.runtime.disable(&self.owner, unix_time_ms());
-            }
+            let failure = self.restore_after_change(
+                &previous_config,
+                &previous_runtime,
+                FileOwnerServiceError::AuditUnavailable,
+            );
             self.publish_runtime_projection().await;
-            return Err(FileOwnerServiceError::AuditUnavailable);
+            return Err(failure);
         }
         *self
             .last_restore_error
@@ -765,27 +772,72 @@ impl FileOwnerService {
         Ok(audit_id)
     }
 
+    fn restore_after_change(
+        &self,
+        previous_config: &PersistedFileShareConfig,
+        previous_runtime: &FileRuntimeSnapshot,
+        original: FileOwnerServiceError,
+    ) -> FileOwnerServiceError {
+        // A write can fail after replacing the file, during directory sync.
+        let configuration_restored = if self
+            .config
+            .load()
+            .as_ref()
+            .is_ok_and(|saved| saved == previous_config)
+        {
+            true
+        } else {
+            self.config
+                .save(previous_config)
+                .inspect_err(|error| {
+                    tracing::error!(%error, "无法恢复文件共享设置");
+                })
+                .is_ok()
+        };
+        let sharing_restored = self
+            .restore_runtime(previous_config, previous_runtime)
+            .inspect_err(|error| tracing::error!(%error, "无法恢复运行中的文件共享"))
+            .is_ok();
+        match (configuration_restored, sharing_restored) {
+            (true, true) => original,
+            (false, true) => FileOwnerServiceError::ConfigurationRestoreFailed,
+            (true, false) => FileOwnerServiceError::SharingRestoreFailed,
+            (false, false) => FileOwnerServiceError::ConfigurationAndSharingRestoreFailed,
+        }
+    }
+
     fn restore_runtime(
         &self,
         previous_config: &PersistedFileShareConfig,
         previous_runtime: &FileRuntimeSnapshot,
-    ) {
-        if previous_config.enabled {
-            if let (Some(root), Some(share)) = (
-                previous_config.root_reference.as_deref(),
-                previous_config.share.as_ref(),
-            ) {
-                if self
-                    .runtime
-                    .enable(share, &self.owner, root, unix_time_ms())
-                    .is_ok()
-                {
-                    return;
-                }
-            }
+    ) -> Result<(), FileOwnerServiceError> {
+        if previous_runtime.capability.state == FileCapabilityState::Disabled {
+            return match self.runtime.disable(&self.owner, unix_time_ms()) {
+                Ok(_) | Err(FileCapabilityError::Disabled) => Ok(()),
+                Err(error) => Err(service_error_from_capability(error)),
+            };
         }
-        if previous_runtime.capability.state != FileCapabilityState::Disabled {
-            let _ = self.runtime.disable(&self.owner, unix_time_ms());
+        let root = previous_config
+            .root_reference
+            .as_deref()
+            .ok_or(FileOwnerServiceError::InvalidConfiguration)?;
+        let share = previous_config
+            .share
+            .as_ref()
+            .ok_or(FileOwnerServiceError::InvalidConfiguration)?;
+        match self
+            .runtime
+            .enable(share, &self.owner, root, unix_time_ms())
+        {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                if let Err(disable_error) = self.runtime.disable(&self.owner, unix_time_ms()) {
+                    if !matches!(disable_error, FileCapabilityError::Disabled) {
+                        tracing::error!(%disable_error, "停用未能恢复的文件共享失败");
+                    }
+                }
+                Err(service_error_from_capability(error))
+            }
         }
     }
 
@@ -1105,6 +1157,46 @@ mod tests {
             Some("file_root_unavailable")
         );
         assert_eq!(snapshot.active_transfers, 0);
+    }
+
+    #[tokio::test]
+    async fn reports_missing_root_during_restore_and_recovers_when_it_returns() {
+        let (config, root, owner, state, root_reference) = fixture("restore-retry");
+        let service = service(
+            &config,
+            owner,
+            state.clone(),
+            Arc::new(RecordingAudit::default()),
+        );
+        service
+            .enable_or_configure(&root_reference, configuration("restore-retry"))
+            .await
+            .unwrap();
+        let previous_config = service.config.load().unwrap();
+        let previous_runtime = service.runtime.snapshot();
+        let moved_root = config.path().join("moved-root");
+        std::fs::rename(root.path(), &moved_root).unwrap();
+
+        assert_eq!(
+            service.restore_after_change(
+                &previous_config,
+                &previous_runtime,
+                FileOwnerServiceError::AuditUnavailable
+            ),
+            FileOwnerServiceError::SharingRestoreFailed
+        );
+        assert_eq!(service.config.load().unwrap(), previous_config);
+        assert_eq!(
+            service.runtime.snapshot().capability.state,
+            FileCapabilityState::Disabled
+        );
+
+        std::fs::rename(moved_root, root.path()).unwrap();
+        service.refresh().await.unwrap();
+        assert_eq!(
+            service.runtime.snapshot().capability.state,
+            FileCapabilityState::Ready
+        );
     }
 
     #[tokio::test]

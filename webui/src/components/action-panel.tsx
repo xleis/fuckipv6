@@ -38,6 +38,7 @@ import {
 } from "react";
 import { CAPABILITY_KIND_VALUES } from "../../../contracts/typescript/node-contract-v1";
 import type {
+  CoordinatorCandidate,
   ExitContributionMode,
   ExitContributionObligation,
   InvitationPreview,
@@ -97,7 +98,7 @@ type ActionPanelProps = {
   networkTarget?: NetworkContext | null;
   selectedNetwork: string;
   locale: Locale;
-  pendingAction: string | null;
+  isActionPending?(action: NodeUiAction, values?: ActionValues): boolean;
   interactionBlocked: PageStateKind | null;
   requestedAction: {
     requestId?: number;
@@ -105,7 +106,7 @@ type ActionPanelProps = {
     values?: ActionValues;
   } | null;
   operation: NodeOperationSnapshot | null;
-  onRetryOperation?: () => Promise<void>;
+  onRetryOperation?: (operationId: string) => Promise<void>;
   onRequestedActionOpened(): void;
   onCancel(operationId: string): Promise<void>;
   onSubmit(
@@ -356,6 +357,92 @@ function selectOptions(
   ];
 }
 
+function CoordinatorCandidatesField({ options, value, locale, onChange }: {
+  options: FormOption[];
+  value: string;
+  locale: Locale;
+  onChange(value: string): void;
+}) {
+  const id = useId();
+  const candidates = (JSON.parse(value || "[]") as CoordinatorCandidate[])
+    .sort((left, right) => left.priority - right.priority);
+  const remaining = options.filter(({ value: nodeId }) =>
+    !candidates.some(({ node_id }) => node_id === nodeId),
+  );
+  function save(order: CoordinatorCandidate[]): void {
+    onChange(JSON.stringify(order.map(({ node_id }, priority) => ({ node_id, priority }))));
+  }
+  function move(index: number, offset: number): void {
+    const order = [...candidates];
+    [order[index], order[index + offset]] = [order[index + offset], order[index]];
+    save(order);
+  }
+  return (
+    <fieldset className="form-field">
+      <legend>{label(locale, "field.coordinator_candidates_json")}</legend>
+      {candidates.length > 0 ? (
+        <ol>
+          {candidates.map(({ node_id }, index) => {
+            const name = options.find(({ value }) => value === node_id)?.text ?? node_id;
+            return (
+              <li key={node_id}>
+                {name}{" "}
+                <button type="button" disabled={index === 0}
+                  aria-label={tr(locale, "coordinator.form.move_up", { name })}
+                  onClick={() => move(index, -1)}>↑</button>{" "}
+                <button type="button" disabled={index === candidates.length - 1}
+                  aria-label={tr(locale, "coordinator.form.move_down", { name })}
+                  onClick={() => move(index, 1)}>↓</button>{" "}
+                <button type="button" aria-label={tr(locale, "coordinator.form.remove", { name })}
+                  onClick={() => save(candidates.filter((entry) => entry.node_id !== node_id))}>×</button>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      <label htmlFor={id}>{label(locale, "coordinator.form.add")}</label>
+      <ValueSelect id={id} value="" disabled={remaining.length === 0 || candidates.length >= 32}
+        options={[{ value: "", text: label(locale, "form.choose") }, ...remaining]}
+        onChange={(node_id) => {
+          if (node_id) save([...candidates, { node_id, priority: candidates.length }]);
+        }} />
+    </fieldset>
+  );
+}
+
+function RecoveryRequestFile({ fieldLabel, locale, onChange }: {
+  fieldLabel: string;
+  locale: Locale;
+  onChange(value: string): void;
+}) {
+  const id = useId();
+  const [failure, setFailure] = useState("");
+  const currentFile = useRef<File | undefined>(undefined);
+  return (
+    <label className="form-field" htmlFor={id}>
+      <span id={`${id}-label`}>{fieldLabel}</span>
+      <input id={id} type="file" accept=".json,application/json"
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-help`}
+        onChange={async (event) => {
+          const file = event.currentTarget.files?.[0];
+          currentFile.current = file;
+          setFailure("");
+          onChange("");
+          if (!file) return;
+          try {
+            const contents = await file.text();
+            if (currentFile.current === file) onChange(contents);
+          } catch {
+            if (currentFile.current === file) setFailure(label(locale, "admin_recovery.file_read_failed"));
+          }
+        }} />
+      <small className="field-help" id={`${id}-help`}>{label(locale, "admin_recovery.request_json_help")}</small>
+      {failure ? <small role="alert">{failure}</small> : null}
+    </label>
+  );
+}
+
 function FieldControl({
   field,
   locale,
@@ -441,26 +528,7 @@ function FieldControl({
     );
   }
   if (field.input === "admin_recovery_request_json") {
-    return (
-      <label className="form-field" htmlFor={id}>
-        <span>{fieldLabel}</span>
-        <textarea
-          id={id}
-          value={String(value)}
-          required={field.required}
-          rows={12}
-          spellCheck={false}
-          placeholder={label(
-            locale,
-            "placeholder.admin_recovery_request_json",
-          )}
-          onChange={(event) => onChange(event.target.value)}
-        />
-        <small className="field-help">
-          {label(locale, "admin_recovery.request_json_help")}
-        </small>
-      </label>
-    );
+    return <RecoveryRequestFile fieldLabel={fieldLabel} locale={locale} onChange={onChange} />;
   }
   if (field.input === "admin_recovery_reason") {
     const reason = String(value);
@@ -1396,29 +1464,24 @@ function ExitContributionDisclosure({
 function JoinPreviewCard({
   preview,
   locale,
-  checked,
   exitContributionChecked,
   pending,
   blockedReason,
-  onCheckedChange,
   onExitContributionCheckedChange,
   onPreviewAgain,
   onConfirm,
 }: {
   preview: NodeNetworkJoinPreview;
   locale: Locale;
-  checked: boolean;
   exitContributionChecked: boolean;
   pending: boolean;
   blockedReason: string;
-  onCheckedChange(checked: boolean): void;
   onExitContributionCheckedChange(checked: boolean): void;
   onPreviewAgain(): void;
   onConfirm(): void;
 }) {
   const canConfirm =
     preview.can_join &&
-    checked &&
     (!preview.join_requires_exit_consent || exitContributionChecked) &&
     !pending &&
     !blockedReason;
@@ -1549,15 +1612,6 @@ function JoinPreviewCard({
         localEnabled={preview.local_exit_enabled}
         canJoinWithoutLocalExit={preview.can_join_without_local_exit}
       />
-      <label className="check-field join-terms-check">
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={pending || !preview.can_join}
-          onChange={(event) => onCheckedChange(event.target.checked)}
-        />
-        <span>{label(locale, "join.terms_checkbox")}</span>
-      </label>
       {preview.join_requires_exit_consent ? (
         <label className="check-field join-terms-check">
           <input
@@ -1603,7 +1657,7 @@ function InvitationListCard({
   revokeAction,
   statusBlockedReason,
   revokeBlockedReason,
-  pendingAction,
+  isActionPending,
   onSubmit,
   onOutcome,
 }: {
@@ -1614,7 +1668,7 @@ function InvitationListCard({
   revokeAction?: NodeUiAction;
   statusBlockedReason: string;
   revokeBlockedReason: string;
-  pendingAction: string | null;
+  isActionPending?: ActionPanelProps["isActionPending"];
   onSubmit(
     action: NodeUiAction,
     values: ActionValues,
@@ -1758,7 +1812,7 @@ function InvitationListCard({
                       }
                       onClick={() => void refreshInvitation(status)}
                     >
-                      {busy && pendingAction === statusAction?.id
+                      {busy && statusAction && isActionPending?.(statusAction)
                         ? label(locale, "common.operation_in_progress")
                         : label(locale, "invitations.status_refresh")}
                     </button>
@@ -1841,18 +1895,43 @@ function InvitationListCard({
   );
 }
 
+function invitationHasExpired(expiresAt: number, now: number): boolean {
+  return expiresAt !== 0 && now >= expiresAt;
+}
+
+function useInvitationExpired(expiresAt: number): boolean {
+  const [checkedAt, setCheckedAt] = useState(Date.now);
+  useEffect(() => {
+    if (expiresAt === 0) return;
+    let timer: number | undefined;
+    function check() {
+      window.clearTimeout(timer);
+      const now = Date.now();
+      setCheckedAt(now);
+      if (now < expiresAt) timer = window.setTimeout(check, Math.min(expiresAt - now, 2_147_483_647));
+    }
+    const delay = Math.max(0, expiresAt - Date.now());
+    timer = window.setTimeout(check, Math.min(delay, 2_147_483_647));
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [expiresAt]);
+  return invitationHasExpired(expiresAt, checkedAt);
+}
+
 function InvitationPreviewCard({
   preview,
   locale,
-  checked,
   exitContributionChecked,
   localExitAvailable,
   localExitEnabled,
   pending,
   blockedReason,
   sourceValues,
-  previewLoadedAtUnixMs,
-  onCheckedChange,
   onExitContributionCheckedChange,
   onRetryPreview,
   onBackToEdit,
@@ -1860,21 +1939,20 @@ function InvitationPreviewCard({
 }: {
   preview: InvitationPreview;
   locale: Locale;
-  checked: boolean;
   exitContributionChecked: boolean;
   localExitAvailable: boolean;
   localExitEnabled: boolean;
   pending: boolean;
   blockedReason: string;
   sourceValues: ActionValues;
-  previewLoadedAtUnixMs: number;
-  onCheckedChange(checked: boolean): void;
   onExitContributionCheckedChange(checked: boolean): void;
   onRetryPreview(): void;
   onBackToEdit(): void;
   onConfirm(values: ActionValues): void;
 }) {
-  if (preview.state !== "active") {
+  const expired = useInvitationExpired(preview.expires_at_unix_ms);
+  const state = preview.state === "active" && expired ? "expired" : preview.state;
+  if (state !== "active") {
     return (
       <section
         className="network-profile-result join-preview-result"
@@ -1886,9 +1964,12 @@ function InvitationPreviewCard({
         </div>
         <div className="inline-notice danger">
           <ShieldAlert size={15} />
-          <span>{label(locale, `invitation.error.${preview.state}`)}</span>
+          <span>{label(locale, `invitation.error.${state}`)}</span>
         </div>
         <div className="recovery-actions">
+          {state === "expired" && <button className="secondary-button" type="button" disabled={pending} onClick={onRetryPreview}>
+            {label(locale, "invitations.preview_again")}
+          </button>}
           <button className="secondary-button" type="button" onClick={onBackToEdit}>
             {label(locale, "invitations.replace_link")}
           </button>
@@ -1905,13 +1986,10 @@ function InvitationPreviewCard({
   const previewAcceptable =
     preview.can_accept &&
     preview.remaining_uses > 0 &&
-    (preview.expires_at_unix_ms === 0 ||
-      preview.expires_at_unix_ms > previewLoadedAtUnixMs) &&
     !preview.creates_permanent_membership &&
     (!exitRequired || localExitAvailable);
   const canConfirm =
     previewAcceptable &&
-    checked &&
     (!exitRequired || exitContributionChecked) &&
     !pending &&
     !blockedReason;
@@ -1996,15 +2074,6 @@ function InvitationPreviewCard({
           canJoinWithoutLocalExit={false}
         />
       ) : null}
-      <label className="check-field join-terms-check">
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={pending || !previewAcceptable}
-          onChange={(event) => onCheckedChange(event.target.checked)}
-        />
-        <span>{label(locale, "invitations.terms_checkbox")}</span>
-      </label>
       {exitRequired ? (
         <label className="check-field join-terms-check">
           <input
@@ -2061,11 +2130,13 @@ export function OperationStatusCard({
   locale,
   onCancel,
   onRetry,
+  followUpNeeded = false,
 }: {
   operation: NodeOperationSnapshot;
   locale: Locale;
   onCancel(operationId: string): Promise<void>;
   onRetry?: () => Promise<void>;
+  followUpNeeded?: boolean;
 }) {
   const [cancelPending, setCancelPending] = useState(false);
   const [cancelFailure, setCancelFailure] = useState("");
@@ -2101,9 +2172,8 @@ export function OperationStatusCard({
   const showCancel =
     operation.cancellable && !operationStateIsTerminal(operation.state);
   const showRetry =
-    operationStateIsTerminal(operation.state) &&
-    operation.error?.retryable === true &&
-    Boolean(onRetry);
+    Boolean(onRetry) && (followUpNeeded ||
+      (operationStateIsTerminal(operation.state) && operation.error?.retryable === true));
 
   return (
     <section className="operation-status" data-testid="operation-status">
@@ -2122,7 +2192,7 @@ export function OperationStatusCard({
             >
               {retryPending
                 ? label(locale, "operation.retrying")
-                : label(locale, "operation.retry")}
+                : label(locale, followUpNeeded ? "operation.check_again" : "operation.retry")}
             </button>
           ) : null}
           {showCancel ? (
@@ -2139,6 +2209,7 @@ export function OperationStatusCard({
           ) : null}
         </div>
       </div>
+      {followUpNeeded && <p className="operation-error" role="status">{label(locale, "operation.progress_unavailable")}</p>}
       {operation.error ? (
         <div className="operation-error" role="alert">
           <p>{label(locale, "common.operation_failed_generic")}</p>
@@ -2257,7 +2328,7 @@ function JoinRequestListCard({
   batchReviewAction,
   reviewBlockedReason,
   batchReviewBlockedReason,
-  activePendingAction,
+  isActionPending,
   onSubmit,
   onReviewed,
 }: {
@@ -2268,7 +2339,7 @@ function JoinRequestListCard({
   batchReviewAction?: NodeUiAction;
   reviewBlockedReason: string;
   batchReviewBlockedReason: string;
-  activePendingAction: string | null;
+  isActionPending?: ActionPanelProps["isActionPending"];
   onSubmit: ActionPanelProps["onSubmit"];
   onReviewed(ack: NodeJoinRequestReviewAck): void;
 }) {
@@ -2285,9 +2356,9 @@ function JoinRequestListCard({
   const selectedRequests = reviewableRequests.filter((request) =>
     selectedIds.includes(request.request_id),
   );
-  const reviewPending = activePendingAction === "review_join_request";
+  const reviewPending = Boolean(reviewAction && isActionPending?.(reviewAction));
   const batchReviewPending =
-    activePendingAction === "batch_review_join_requests";
+    Boolean(batchReviewAction && isActionPending?.(batchReviewAction));
   const pending = reviewPending || batchReviewPending || submitting;
 
   function toggleRequest(requestId: string): void {
@@ -3125,7 +3196,7 @@ function ActionCard({
   redeemInvitationAction,
   redeemInvitationPending,
   previewInvitationAction,
-  activePendingAction,
+  isActionPending,
   reviewJoinRequestAction,
   batchReviewJoinRequestsAction,
   previewMemberRemovalAction,
@@ -3157,7 +3228,7 @@ function ActionCard({
   redeemInvitationAction?: NodeUiAction;
   redeemInvitationPending: boolean;
   previewInvitationAction?: NodeUiAction;
-  activePendingAction: string | null;
+  isActionPending?: ActionPanelProps["isActionPending"];
   reviewJoinRequestAction?: NodeUiAction;
   batchReviewJoinRequestsAction?: NodeUiAction;
   previewMemberRemovalAction?: NodeUiAction;
@@ -3216,7 +3287,6 @@ function ActionCard({
     items: AdminRecoveryStatusView[];
     loadedAtUnixMs: number;
   } | null>(null);
-  const [joinConfirmed, setJoinConfirmed] = useState(false);
   const [joinExitConfirmed, setJoinExitConfirmed] = useState(false);
   const [issuedInvitation, setIssuedInvitation] =
     useState<IssuedInvitation | null>(null);
@@ -3231,14 +3301,9 @@ function ActionCard({
   const [invitationPreview, setInvitationPreview] =
     useState<InvitationPreview | null>(null);
   const [invitationAccepted, setInvitationAccepted] = useState(false);
-  const [invitationPreviewLoadedAtUnixMs, setInvitationPreviewLoadedAtUnixMs] =
-    useState(0);
-  const [invitationConfirmed, setInvitationConfirmed] = useState(false);
   const [invitationExitConfirmed, setInvitationExitConfirmed] = useState(false);
   const [failure, setFailure] = useState("");
   const editedFields = useRef(new Set<string>());
-  const fingerprint = snapshot.identity?.public_key_fingerprint ?? "";
-  const previousFingerprint = useRef(fingerprint);
   const pageBlocked = interactionBlocked
     ? pageStateDefinition(interactionBlocked)
     : null;
@@ -3258,7 +3323,8 @@ function ActionCard({
     locale,
   );
   const governanceBlocked = Boolean(actionGovernanceBlockedReason);
-  const blocked = Boolean(pageBlocked || executionBlocked || governanceBlocked);
+  const candidatesUnavailable = action.id === "update_coordinator_candidates" && !values.expected_revision;
+  const blocked = Boolean(pageBlocked || executionBlocked || governanceBlocked || candidatesUnavailable);
   const confirmBlockedReason = pending
     ? label(locale, "common.control_pending")
     : pageBlocked
@@ -3267,7 +3333,9 @@ function ActionCard({
         ? blockReasonText(executionBlocked, locale)
         : governanceBlocked
           ? actionGovernanceBlockedReason
-          : "";
+          : candidatesUnavailable
+            ? label(locale, "coordinator.form.unavailable")
+            : "";
   const joinBlockedReason = !joinAction
     ? label(locale, "join.action_unavailable")
     : executionBlockReason(joinAction, snapshot, selectedNetwork)
@@ -3325,7 +3393,8 @@ function ActionCard({
   const editingProfile = action.id === "preview_network_profile" || action.id === "update_network_profile";
   const visibleFields = action.fields.filter((field) =>
     !Object.hasOwn(lockedValues ?? {}, field.id) &&
-    (!editingProfile || !["expected_revision", "exit_selection_policy_json"].includes(field.id)) &&
+    (!(editingProfile || action.id === "update_coordinator_candidates") || field.id !== "expected_revision") &&
+    (!editingProfile || field.id !== "exit_selection_policy_json") &&
     (!linkOnlyJoin || field.id === "target") &&
     (action.id !== "preview_invitation" || !["network_id", "coordinator_url", "code"].includes(field.id)) &&
     (!["create_network", "preview_network_profile", "update_network_profile"].includes(action.id) || field.id !== "exit_contribution"),
@@ -3334,12 +3403,42 @@ function ActionCard({
     if (action.id === "create_network")
       return !["name", "purpose", "join_mode", "auto_connect"].includes(id);
     return (action.id === "create_invitation" && ["max_uses", "expires_in_ms"].includes(id)) ||
-      ["exit_selection_policy_json", "candidates_json", "expected_revision", "effective_from_unix_ms", "expires_at_unix_ms"].includes(id);
+      ["exit_selection_policy_json", "expected_revision", "effective_from_unix_ms"].includes(id);
   }
   const basicFields = visibleFields.filter((field) => !isAdvancedField(field));
   const advancedFields = visibleFields.filter(isAdvancedField);
 
   function renderField(field: NodeUiField): JSX.Element {
+    if (action.id === "update_coordinator_candidates") {
+      const networkName = String(values.network_name || selectedNetwork);
+      if (field.id === "candidates_json") {
+        const { id } = networkContext(snapshot, networkName);
+        const members = (snapshot.topology?.nodes ?? []).filter((node) =>
+          node.networks.some((network) => network.network_id === id),
+        );
+        return <CoordinatorCandidatesField key={field.id} locale={locale}
+          value={String(values[field.id] ?? "[]")}
+          options={members.map(({ node_id, display_name }) => ({ value: node_id, text: display_name || node_id }))}
+          onChange={(value) => setValues((current) => ({ ...current, [field.id]: value }))} />;
+      }
+      if (field.id === "effective_from_unix_ms" || field.id === "expires_at_unix_ms") {
+        const timestamp = Number(values[field.id]);
+        const date = timestamp > 0 && Number.isFinite(timestamp) ? new Date(timestamp) : null;
+        const localTime = date && Number.isFinite(date.getTime())
+          ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+          : "";
+        return (
+          <label className="form-field" key={field.id}>
+            <span>{label(locale, field.label_key)}</span>
+            <input type="datetime-local" value={localTime} required={field.required}
+              onChange={(event) => {
+                const input = event.currentTarget.value;
+                setValues((current) => ({ ...current, [field.id]: input ? String(Date.parse(input)) : "" }));
+              }} />
+          </label>
+        );
+      }
+    }
     let options: FormOption[] | undefined;
     if (action.id === "create_invitation") {
       if (field.id === "network_id") {
@@ -3441,7 +3540,7 @@ function ActionCard({
         value={values[field.id] ?? ""}
         onChange={(value) => {
           editedFields.current.add(field.id);
-          if (editingProfile && field.id === "network_name") {
+          if (field.id === "network_name" && (editingProfile || action.id === "update_coordinator_candidates")) {
             setValues({ ...initialActionValues(action, snapshot, String(value)), network_name: value });
             setProfileOutcome(null);
             setResult("");
@@ -3479,14 +3578,11 @@ function ActionCard({
     setNetworkMembers(null);
     setAdminRecoveryStatus(null);
     setAdminRecoveries(null);
-    setJoinConfirmed(false);
     setJoinExitConfirmed(false);
     setIssuedInvitation(null);
     setInvitations(null);
     setInvitationStatus(null);
     setInvitationPreview(null);
-    setInvitationPreviewLoadedAtUnixMs(0);
-    setInvitationConfirmed(false);
     setInvitationExitConfirmed(false);
   }, [action, lockedValues, selectedNetwork, snapshot]);
 
@@ -3497,20 +3593,6 @@ function ActionCard({
   useEffect(() => {
     if (profileOutcome) profileResultRef.current?.focus();
   }, [profileOutcome]);
-
-  useEffect(() => {
-    if (fingerprint === previousFingerprint.current) return;
-    previousFingerprint.current = fingerprint;
-    if (
-      action.fields.some((field) => field.id === "expected_fingerprint") &&
-      !editedFields.current.has("expected_fingerprint")
-    ) {
-      setValues((current) => ({
-        ...current,
-        expected_fingerprint: fingerprint,
-      }));
-    }
-  }, [action.fields, fingerprint]);
 
   function applyInvitationOutcome(outcome: NodeCommandOutcome): void {
     if (outcome.status === "invitation_created") {
@@ -3550,15 +3632,11 @@ function ActionCard({
     }
     if (outcome.status === "invitation_preview") {
       setInvitationPreview(outcome.data);
-      setInvitationPreviewLoadedAtUnixMs(Date.now());
-      setInvitationConfirmed(false);
       setInvitationExitConfirmed(false);
       return;
     }
     if (outcome.status === "invitation_redeemed") {
       setInvitationPreview(null);
-      setInvitationPreviewLoadedAtUnixMs(0);
-      setInvitationConfirmed(false);
       setInvitationExitConfirmed(false);
     }
   }
@@ -3741,8 +3819,7 @@ function ActionCard({
         }
         if (submission.outcome.status === "network_join_preview") {
           setJoinPreview(submission.outcome.data);
-          setJoinConfirmed(false);
-          setJoinExitConfirmed(false);
+                setJoinExitConfirmed(false);
           setOpen(true);
         } else if (submission.outcome.status === "join_requests") {
           setJoinRequests({
@@ -3773,8 +3850,7 @@ function ActionCard({
             submission.outcome.status === "network_left"
           ) {
             setJoinPreview(null);
-            setJoinConfirmed(false);
-            setJoinExitConfirmed(false);
+                    setJoinExitConfirmed(false);
           }
           setOpen(false);
         }
@@ -3790,17 +3866,16 @@ function ActionCard({
 
   const loadContextualList = useEffectEvent(() => { void submit(); });
   useEffect(() => {
-    if (!open || !contextualList || blocked || activePendingAction || startedContextualList.current) return;
+    if (!open || !contextualList || blocked || pending || startedContextualList.current) return;
     startedContextualList.current = true;
     loadContextualList();
-  }, [open, contextualList, blocked, activePendingAction]);
+  }, [open, contextualList, blocked, pending]);
 
   async function confirmJoin(): Promise<void> {
     if (
       !joinPreview ||
       !joinAction ||
-      !joinConfirmed ||
-      (joinPreview.join_requires_exit_consent && !joinExitConfirmed)
+      joinPreview.join_requires_exit_consent && !joinExitConfirmed
     ) {
       return;
     }
@@ -3825,8 +3900,7 @@ function ActionCard({
         setResult(outcomeSummary(submission.outcome, locale));
         if (submission.outcome.status === "network_joined") {
           setJoinPreview(null);
-          setJoinConfirmed(false);
-          setJoinExitConfirmed(false);
+                setJoinExitConfirmed(false);
           setOpen(false);
         }
       } else if (submission.operation) {
@@ -3857,8 +3931,7 @@ function ActionCard({
         setFailure(outcomeSummary(submission.outcome, locale));
       } else if (submission.outcome?.status === "network_join_preview") {
         setJoinPreview(submission.outcome.data);
-        setJoinConfirmed(false);
-        setJoinExitConfirmed(false);
+            setJoinExitConfirmed(false);
         setOpen(true);
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
@@ -3879,9 +3952,10 @@ function ActionCard({
       : "disabled";
     if (
       !invitationPreview ||
+      invitationPreview.state !== "active" ||
+      invitationHasExpired(invitationPreview.expires_at_unix_ms, Date.now()) ||
       !redeemInvitationAction ||
-      !invitationConfirmed ||
-      (invitationExitMode === "required_on_join" && !invitationExitConfirmed) ||
+      invitationExitMode === "required_on_join" && !invitationExitConfirmed ||
       invitationRedeemBlockedReason ||
       redeemInvitationPending
     ) {
@@ -3899,11 +3973,15 @@ function ActionCard({
       if (submission.outcome?.status === "rejected") {
         setFailure(outcomeSummary(submission.outcome, locale));
         if (
+          submission.outcome.data.message_key === "invitation.error.expired"
+        ) {
+          setInvitationPreview({ ...invitationPreview, state: "expired", can_accept: false });
+          setFailure("");
+        } else if (
           submission.outcome.data.message_key === "invitation.error.connection_failed" ||
           submission.outcome.data.message_key === "invitation.error.join_config"
         ) {
           setInvitationPreview(null);
-          setInvitationConfirmed(false);
           setInvitationExitConfirmed(false);
           setInvitationAccepted(true);
         }
@@ -3958,8 +4036,6 @@ function ActionCard({
 
   function returnToInvitationEdit(): void {
     setInvitationPreview(null);
-    setInvitationPreviewLoadedAtUnixMs(0);
-    setInvitationConfirmed(false);
     setInvitationExitConfirmed(false);
     setFailure("");
     setResult("");
@@ -4068,11 +4144,9 @@ function ActionCard({
         <JoinPreviewCard
           preview={joinPreview}
           locale={locale}
-          checked={joinConfirmed}
           exitContributionChecked={joinExitConfirmed}
           pending={joinPending}
           blockedReason={joinBlockedReason}
-          onCheckedChange={setJoinConfirmed}
           onExitContributionCheckedChange={setJoinExitConfirmed}
           onPreviewAgain={() => void previewJoinAgain()}
           onConfirm={() => void confirmJoin()}
@@ -4084,7 +4158,7 @@ function ActionCard({
           locale={locale}
           previewRemovalAction={previewMemberRemovalAction}
           changeLifecycleAction={changeMemberLifecycleAction}
-          activePendingAction={activePendingAction}
+          isActionPending={isActionPending}
           governanceBlockedReason={governanceBlockedReason}
           onSubmit={onSubmit}
           onLifecycleChanged={handleLifecycleChanged}
@@ -4118,7 +4192,7 @@ function ActionCard({
           batchReviewAction={batchReviewJoinRequestsAction}
           reviewBlockedReason={reviewBlockedReason}
           batchReviewBlockedReason={batchReviewBlockedReason}
-          activePendingAction={activePendingAction}
+          isActionPending={isActionPending}
           onSubmit={onSubmit}
           onReviewed={handleJoinRequestsReviewed}
         />
@@ -4158,7 +4232,7 @@ function ActionCard({
           revokeAction={revokeInvitationAction}
           statusBlockedReason={invitationStatusBlockedReason}
           revokeBlockedReason={invitationRevokeBlockedReason}
-          pendingAction={activePendingAction}
+          isActionPending={isActionPending}
           onSubmit={onSubmit}
           onOutcome={applyInvitationOutcome}
         />
@@ -4175,9 +4249,9 @@ function ActionCard({
       {invitationPreview &&
       (action.id === "preview_invitation" || action.id === "join_network") ? (
         <InvitationPreviewCard
+          key={invitationPreview.expires_at_unix_ms}
           preview={invitationPreview}
           locale={locale}
-          checked={invitationConfirmed}
           exitContributionChecked={invitationExitConfirmed}
           localExitAvailable={
             localExitState(
@@ -4196,8 +4270,6 @@ function ActionCard({
           pending={redeemInvitationPending}
           blockedReason={invitationRedeemBlockedReason}
           sourceValues={values}
-          previewLoadedAtUnixMs={invitationPreviewLoadedAtUnixMs}
-          onCheckedChange={setInvitationConfirmed}
           onExitContributionCheckedChange={setInvitationExitConfirmed}
           onRetryPreview={() => void retryInvitationPreview()}
           onBackToEdit={returnToInvitationEdit}
@@ -4213,7 +4285,7 @@ function ActionCard({
             <p className="form-error" role="alert">{failure || errors.join(" · ") || confirmBlockedReason}</p>
           ) : null}
           {pending ? <span role="status">{label(locale, "common.operation_in_progress")}</span> : (
-            <button type="button" className="secondary-button" disabled={Boolean(blocked || activePendingAction)}
+            <button type="button" className="secondary-button" disabled={Boolean(blocked || pending)}
               onClick={() => void submit()}>
               <RefreshCw size={16} aria-hidden="true" /> {label(locale, "common.refresh")}
             </button>
@@ -4228,16 +4300,10 @@ function ActionCard({
             details = details.parentElement?.closest("details") ?? null;
           }
         }}>
-          {pageBlocked || executionBlocked || governanceBlocked ? (
+          {blocked ? (
             <div className="inline-notice warning">
               <ShieldAlert size={15} />
-              <span>
-                {pageBlocked
-                  ? label(locale, pageBlocked.titleKey)
-                  : executionBlocked
-                    ? blockReasonText(executionBlocked, locale)
-                    : actionGovernanceBlockedReason}
-              </span>
+              <span>{confirmBlockedReason}</span>
             </div>
           ) : null}
           <div className="action-form-fields">
@@ -4318,7 +4384,7 @@ function ActionCard({
 }
 
 export function ActionPanel(props: ActionPanelProps) {
-  const { actions, locale, pendingAction, onSubmit } = props;
+  const { actions, locale, isActionPending = () => false, onSubmit } = props;
   const governanceFreezeReason = coordinatorGovernanceFreezeReason(
     props.snapshot,
     props.selectedNetwork,
@@ -4353,7 +4419,7 @@ export function ActionPanel(props: ActionPanelProps) {
     opener: HTMLElement | null;
   } | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; failed: boolean } | null>(null);
-  const directInFlight = useRef(false);
+  const directInFlight = useRef(new Set<string>());
   const handledRequest = useRef<ActionPanelProps["requestedAction"]>(null);
   const commandSurfaceRef = useRef<HTMLDivElement>(null);
   const workspaceOpener = useRef<HTMLElement | null>(null);
@@ -4362,13 +4428,15 @@ export function ActionPanel(props: ActionPanelProps) {
   const hasIntegratedJoinReview = actions.some(
     (action) => action.id === "list_join_requests",
   );
-  const renderedActions = hasIntegratedJoinReview
-    ? actions.filter(
-        (action) =>
-          action.id !== "review_join_request" &&
-          action.id !== "batch_review_join_requests",
-      )
-    : actions;
+  const renderedActions = actions.filter((action) => {
+    if (action.id === "change_member_lifecycle") {
+      // The directory supplies the selected member and the revision of that record.
+      return false;
+    }
+    return !hasIntegratedJoinReview || (
+      action.id !== "review_join_request" && action.id !== "batch_review_join_requests"
+    );
+  });
   const hasGovernanceBlockedAction = renderedActions.some((action) =>
     actionRequiresCoordinatorGovernance(action) &&
     !executionBlockReason(action, props.snapshot, props.selectedNetwork),
@@ -4471,13 +4539,13 @@ export function ActionPanel(props: ActionPanelProps) {
   }
 
   function busyReason(action: NodeUiAction): string {
-    return actionBlockReason(action) || (pendingAction
+    return actionBlockReason(action) || (isActionPending(action)
       ? label(locale, "common.control_pending") : "");
   }
 
   async function execute(action: NodeUiAction, values: ActionValues): Promise<void> {
-    if (busyReason(action) || directInFlight.current) return;
-    directInFlight.current = true;
+    if (busyReason(action) || directInFlight.current.has(action.id)) return;
+    directInFlight.current.add(action.id);
     setFeedback(null);
     try {
       const { outcome, operation } = await onSubmit(action, values, () => {});
@@ -4488,7 +4556,7 @@ export function ActionPanel(props: ActionPanelProps) {
     } catch (error) {
       setFeedback({ message: actionFailureMessage(error, locale), failed: true });
     } finally {
-      directInFlight.current = false;
+      directInFlight.current.delete(action.id);
     }
   }
 
@@ -4506,7 +4574,13 @@ export function ActionPanel(props: ActionPanelProps) {
       setFeedback({ message: blocked, failed: true });
       return;
     }
-    const values = { ...requestedValues, ...lockedActionValues(action) };
+    const values = {
+      ...requestedValues,
+      ...lockedActionValues(action),
+      ...(action.id === "rotate_node_identity" && {
+        expected_fingerprint: props.snapshot.identity?.public_key_fingerprint ?? "",
+      }),
+    };
     if (actionMode(action) === "confirm") {
       setConfirmation({ actionId: action.id, values, opener: opener ?? null });
     } else {
@@ -4564,7 +4638,7 @@ export function ActionPanel(props: ActionPanelProps) {
         snapshot={props.snapshot}
         selectedNetwork={props.selectedNetwork}
         locale={locale}
-        pending={pendingAction === action.id}
+        pending={isActionPending(action)}
         interactionBlocked={props.interactionBlocked}
         governanceBlockedReason={governanceBlockedReason}
         requested={props.requestedAction?.actionId === action.id}
@@ -4577,7 +4651,7 @@ export function ActionPanel(props: ActionPanelProps) {
         joinAction={actions.find(
           (candidate) => candidate.id === "join_network",
         )}
-        joinPending={pendingAction === "join_network"}
+        joinPending={actions.some((candidate) => candidate.id === "join_network" && isActionPending(candidate))}
         previewJoinAction={actions.find(
           (candidate) => candidate.id === "preview_join_network",
         )}
@@ -4590,11 +4664,11 @@ export function ActionPanel(props: ActionPanelProps) {
         redeemInvitationAction={actions.find(
           (candidate) => candidate.id === "redeem_invitation",
         )}
-        redeemInvitationPending={pendingAction === "redeem_invitation"}
+        redeemInvitationPending={actions.some((candidate) => candidate.id === "redeem_invitation" && isActionPending(candidate))}
         previewInvitationAction={actions.find(
           (candidate) => candidate.id === "preview_invitation",
         )}
-        activePendingAction={pendingAction}
+        isActionPending={isActionPending}
         reviewJoinRequestAction={actions.find(
           (candidate) => candidate.id === "review_join_request",
         )}
@@ -4671,11 +4745,11 @@ export function ActionPanel(props: ActionPanelProps) {
         key={action.id}
         type="button"
         className={className}
-        disabled={Boolean(blockedReason || pendingAction)}
+        disabled={Boolean(blockedReason || isActionPending(action))}
         title={blockedReason || (iconOnly ? label(locale, action.label_key) : undefined)}
         aria-label={iconOnly ? label(locale, action.label_key) : undefined}
         aria-haspopup={mode === "direct" ? undefined : "dialog"}
-        aria-busy={pendingAction === action.id || undefined}
+        aria-busy={isActionPending(action) || undefined}
         onClick={(event) => activate(action, undefined, event.currentTarget)}
       >
         {iconOnly ? commandActionIcon(action.id) : null}
@@ -4687,7 +4761,7 @@ export function ActionPanel(props: ActionPanelProps) {
 
   function menuItem(action: NodeUiAction, editIndex = false): JSX.Element {
     const blockedReason = actionBlockReason(action);
-    const disabled = Boolean(blockedReason || pendingAction);
+    const disabled = Boolean(blockedReason || isActionPending(action));
     const opensDialog = editIndex || actionMode(action) !== "direct";
     return (
       <button
@@ -4763,7 +4837,9 @@ export function ActionPanel(props: ActionPanelProps) {
           operation={props.operation}
           locale={locale}
           onCancel={props.onCancel}
-          onRetry={props.onRetryOperation}
+          onRetry={props.onRetryOperation
+            ? () => props.onRetryOperation!(props.operation!.operation_id)
+            : undefined}
         />
       ) : null}
       {menuOpen ? (

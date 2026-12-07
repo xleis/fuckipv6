@@ -199,8 +199,6 @@ pub struct RuntimeOptions {
     pub routing_mode: Option<String>,
     pub exit_node: Option<String>,
     pub is_exit_node: Option<bool>,
-    pub headless: bool,
-    pub gui: bool,
     pub webui_port: u16,
     /// Resolved once by the foreground entrypoint and carried across the
     /// detached control/node boundary. `None` means no UI owns this node.
@@ -1813,7 +1811,7 @@ pub(crate) async fn prepare_client_runtime_ext(
     };
     #[cfg(target_os = "linux")]
     let mut tun = tun;
-    let acl = fuckipv6_common::AclEngine::new(&config.acl);
+    let acl = fuckipv6_common::AclEngine::new(&config.acl)?;
 
     let mut route_engine = SmartRouteEngine::new(config.routing.mode);
     route_engine.set_virtual_networks(
@@ -9727,8 +9725,7 @@ fn request_exit_recovery_on_offline(
 pub(crate) async fn cli_node_session() -> Result<RemoteNodeSession> {
     RemoteNodeSession::start_with_role_async(
         RuntimeOptions {
-            headless: true,
-            ui_mode: crate::ui::resolve_ui_request(
+            ui_mode: crate::ui::resolve_ui_mode(
                 crate::ui::UiModeRequest::Auto,
                 crate::ui::UiCapabilities::detect(),
             )

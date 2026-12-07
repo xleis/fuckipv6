@@ -16691,17 +16691,23 @@ mod tests {
             })
             .await;
 
-        let bus = crate::node::spawn_command_bus_with_runtime(
+        let handler = crate::node::runtime_handler::NodeRuntimeHandler::with_runtime(
             harness.state.clone(),
             harness.registry.clone(),
-            harness.events.clone(),
             harness.services.clone(),
             harness.runtime.clone(),
             harness.configs.clone(),
         );
+        handler.state_refresher().refresh_once().await;
+        let bus = crate::node::NodeCommandBus::spawn_with_state(
+            Arc::new(handler),
+            harness.events.clone(),
+            32,
+            harness.state.clone(),
+        );
         let owner_context = NodeCommandContext::local_owner(self_node_id.clone(), "local_cli");
 
-        // 1. GetSnapshot populates traffic_routing_page and reports Unavailable observation while idle.
+        // 1. Read the routing page populated by the refresher while the node is idle.
         let snapshot_res = bus
             .execute(
                 owner_context.clone(),

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
+use anyhow::Context;
+
 /// 访问控制规则动作
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -304,12 +306,18 @@ pub struct AclEngine {
 }
 
 impl AclEngine {
-    pub fn new(config: &AclConfig) -> Self {
+    pub fn new(config: &AclConfig) -> anyhow::Result<Self> {
         let mut rules = Vec::with_capacity(config.rules.len());
 
-        for r in &config.rules {
-            let src_net = r.src_cidr.as_deref().and_then(|c| IpNet::from_str(c).ok());
-            let dst_net = r.dst_cidr.as_deref().and_then(|c| IpNet::from_str(c).ok());
+        for (index, r) in config.rules.iter().enumerate() {
+            let parse = |value: Option<&str>, field: &str| {
+                value
+                    .map(IpNet::from_str)
+                    .transpose()
+                    .with_context(|| format!("acl.rules[{index}].{field} 不是有效的地址段"))
+            };
+            let src_net = parse(r.src_cidr.as_deref(), "src_cidr")?;
+            let dst_net = parse(r.dst_cidr.as_deref(), "dst_cidr")?;
 
             rules.push(CompiledRule {
                 action: r.action,
@@ -322,11 +330,11 @@ impl AclEngine {
             });
         }
 
-        Self {
+        Ok(Self {
             enabled: config.enabled,
             default_action: config.default_action,
             rules,
-        }
+        })
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -421,7 +429,7 @@ mod tests {
 
     #[test]
     fn test_acl_default_allow_when_disabled() {
-        let engine = AclEngine::new(&AclConfig::default());
+        let engine = AclEngine::new(&AclConfig::default()).unwrap();
         let pkt = make_test_ipv6_packet(
             6,
             "fd00::1".parse().unwrap(),
@@ -474,7 +482,7 @@ mod tests {
             ],
         };
 
-        let engine = AclEngine::new(&config);
+        let engine = AclEngine::new(&config).unwrap();
 
         let src: Ipv6Addr = "fd00::1".parse().unwrap();
         let dst: Ipv6Addr = "fd00::2".parse().unwrap();

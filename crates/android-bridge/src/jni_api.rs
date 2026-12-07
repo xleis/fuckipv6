@@ -116,10 +116,39 @@ impl AndroidHostCallbacks for JniHostCallbacks {
                 ));
             }
             if fd < 0 {
-                return Err(NodeProblem::new(
-                    NodeProblemCode::PermissionDenied,
-                    format!("Android VpnService.openNetwork refused tunnel (code {fd})"),
-                ));
+                let (code, key, message) = match fd {
+                    -1 => (
+                        NodeProblemCode::InvalidRequest,
+                        "vpn.settings.invalid",
+                        "Android 隧道设置无效。",
+                    ),
+                    -2 => (
+                        NodeProblemCode::Unavailable,
+                        "vpn.settings.exclude_app_failed",
+                        "无法将本应用排除在 Android VPN 之外。",
+                    ),
+                    -3 => (
+                        NodeProblemCode::Unavailable,
+                        "vpn.settings.establish_failed",
+                        "Android 未能建立隧道，请检查 VPN 权限。",
+                    ),
+                    -4 => (
+                        NodeProblemCode::Unavailable,
+                        "vpn.settings.routes_failed",
+                        "Android 未能安装隧道路由。",
+                    ),
+                    -5 => (
+                        NodeProblemCode::Unavailable,
+                        "vpn.settings.dns_failed",
+                        "Android 未能设置隧道的 DNS。",
+                    ),
+                    _ => (
+                        NodeProblemCode::Unavailable,
+                        "error.unavailable",
+                        "Android 未能建立隧道。",
+                    ),
+                };
+                return Err(NodeProblem::new(code, message).with_message_key(key));
             }
             Ok(fd)
         }

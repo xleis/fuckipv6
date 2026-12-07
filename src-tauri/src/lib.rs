@@ -9,18 +9,18 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:41868/";
 
-fn run_inner() -> Result<(), &'static str> {
+fn run_inner() -> Result<(), String> {
     let url = std::env::var("FUCKIPV6_WEBUI_URL").unwrap_or_else(|_| DEFAULT_WEBUI_URL.to_string());
     let parsed = url
         .parse::<tauri::Url>()
-        .map_err(|_| "client service unavailable")?;
+        .map_err(|_| "桌面客户端地址无效。")?;
     let host = parsed.host_str().unwrap_or("localhost").to_string();
     if parsed.scheme() != "http" || host != "127.0.0.1" || parsed.path() != "/" {
-        return Err("client service unavailable");
+        return Err("桌面客户端地址应为使用 HTTP 的本机地址。".into());
     }
     let port = parsed
         .port_or_known_default()
-        .ok_or("client service unavailable")?;
+        .ok_or("桌面客户端地址缺少端口。")?;
     let parsed = tauri::async_runtime::block_on(desktop_backend::start(port))?;
     tauri::Builder::default()
         .setup(move |app| {
@@ -35,7 +35,7 @@ fn run_inner() -> Result<(), &'static str> {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .map_err(|_| "desktop client unavailable")
+        .map_err(|error| format!("无法打开桌面窗口（{error}）。"))
 }
 
 /// Open the native Tauri presentation in the current desktop session.
@@ -50,7 +50,7 @@ pub fn run() {
                 .message_type(gtk::MessageType::Error)
                 .buttons(gtk::ButtonsType::Close)
                 .text("无法启动桌面客户端")
-                .secondary_text(error)
+                .secondary_text(&error)
                 .build();
             dialog.run();
         }
@@ -78,7 +78,7 @@ pub fn run() {
                 r#"display alert "fuckipv6" message (item 1 of argv) as critical"#,
                 "-e",
                 "end run",
-                error,
+                &error,
             ])
             .status();
         std::process::exit(1);

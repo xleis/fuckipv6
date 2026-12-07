@@ -613,7 +613,8 @@ describe("administrator Exit governance", () => {
     expect(blocked).toHaveTextContent(
       translated("exit_governance.source.selection_mode"),
     );
-    expect(blocked).toHaveTextContent("exit.selection.fixed_exit_required");
+    expect(blocked).toHaveTextContent(translated("exit_governance.reason.fixed_exit_required"));
+    expect(blocked).not.toHaveTextContent("exit.selection.fixed_exit_required");
     expect(governance).toHaveTextContent(
       translated("exit_governance.policy_hidden"),
     );
@@ -639,7 +640,7 @@ describe("administrator Exit governance", () => {
     );
     expect(
       within(unavailable).getByTestId("exit-governance-reason"),
-    ).toHaveTextContent("exit.selection.stale_directory");
+    ).toHaveTextContent(translated("exit_governance.reason.stale_directory"));
   });
 });
 
@@ -671,35 +672,35 @@ describe("local Exit lifecycle", () => {
       within(status).getByText(translated(key)).nextElementSibling;
 
     expect(status).toHaveTextContent(
-      translated("gpui.section.local_exit_status"),
+      translated("surface.section.local_exit_status"),
     );
-    expect(value("gpui.local_exit.owner_intent")).toHaveTextContent(
+    expect(value("surface.local_exit.owner_intent")).toHaveTextContent(
       translated("common.enabled"),
     );
-    expect(value("gpui.local_exit.stage")).toHaveTextContent(
-      translated("gpui.local_exit.stage.listening"),
+    expect(value("surface.local_exit.stage")).toHaveTextContent(
+      translated("surface.local_exit.stage.listening"),
     );
-    expect(value("gpui.local_exit.network_authorization")).toHaveTextContent(
+    expect(value("surface.local_exit.network_authorization")).toHaveTextContent(
       translated("common.disabled"),
     );
-    expect(value("gpui.local_exit.health")).toHaveTextContent(
-      translated("gpui.local_exit.unhealthy"),
+    expect(value("surface.local_exit.health")).toHaveTextContent(
+      translated("surface.local_exit.unhealthy"),
     );
-    expect(value("gpui.local_exit.clients")).toHaveAttribute(
+    expect(value("surface.local_exit.clients")).toHaveAttribute(
       "data-active-clients",
       "2",
     );
-    expect(value("gpui.local_exit.clients")).toHaveAttribute(
+    expect(value("surface.local_exit.clients")).toHaveAttribute(
       "data-total-clients",
       "7",
     );
-    expect(value("gpui.local_exit.last_transition")).toHaveTextContent(
+    expect(value("surface.local_exit.last_transition")).toHaveTextContent(
       "2026-01-02T03:04:05.000Z",
     );
 
     const problemNotice = within(status).getByTestId("local-exit-problem");
     expect(problemNotice.textContent).toBe(
-      `${translated("gpui.local_exit.problem")}${translated(problem.message_key)}`,
+      `${translated("surface.local_exit.problem")}${translated(problem.message_key)}`,
     );
     expect(problemNotice).not.toHaveTextContent(problem.message);
 
@@ -709,8 +710,8 @@ describe("local Exit lifecycle", () => {
         local_exit: { ...snapshot.local_exit, stage: "health_checking" },
       }),
     );
-    expect(value("gpui.local_exit.stage")).toHaveTextContent(
-      translated("gpui.local_exit.stage.health_checking"),
+    expect(value("surface.local_exit.stage")).toHaveTextContent(
+      translated("surface.local_exit.stage.health_checking"),
     );
 
     rerender(
@@ -719,8 +720,8 @@ describe("local Exit lifecycle", () => {
         local_exit: { ...snapshot.local_exit, stage: "cleaning" },
       }),
     );
-    expect(value("gpui.local_exit.stage")).toHaveTextContent(
-      translated("gpui.local_exit.stage.cleaning"),
+    expect(value("surface.local_exit.stage")).toHaveTextContent(
+      translated("surface.local_exit.stage.cleaning"),
     );
   });
 });
@@ -937,9 +938,6 @@ describe("Exit connection evidence and activity", () => {
     const quality = screen.getByTestId("exit-quality");
 
     expect(quality).toHaveTextContent(translated("exit_quality.not_run"));
-    expect(quality).toHaveTextContent(
-      translated("exit_quality.throughput_unavailable"),
-    );
     expect(quality).not.toHaveTextContent(
       translated("diagnostic.leak_detection.state.leak_free"),
     );
@@ -953,6 +951,24 @@ describe("Exit connection evidence and activity", () => {
       }),
     );
     expect(onRequestAction).toHaveBeenCalledWith("get_node_diagnostics");
+  });
+
+  it("keeps an unmeasured exit separate from a failed check", () => {
+    const report = diagnosticsWithEvidence(Date.UTC(2026, 0, 2));
+    delete report.exit_health;
+    delete report.exit_health_assessment;
+    delete report.leak_detection;
+    delete report.leak_detection_assessment;
+    const { rerender } = render(exitElement(baseSnapshot, report));
+    let quality = screen.getByTestId("exit-quality-diagnostics");
+    expect(quality).toHaveTextContent(translated("exit_quality.not_run"));
+    expect(quality).not.toHaveTextContent(translated("diagnostic.leak_detection.state.insufficient_evidence"));
+    rerender(exitElement(baseSnapshot, { ...report, checks: [{
+      layer: "exit", state: "failed", started_at_unix_ms: report.started_at_unix_ms,
+      duration_ms: 100, message_key: "diagnostic.exit_health.title",
+    }] }));
+    quality = screen.getByTestId("exit-quality-diagnostics");
+    expect(quality).toHaveTextContent(translated("exit_quality.no_result_failed"));
   });
 
   it("distinguishes fresh evidence from stale evidence using server max ages", () => {
@@ -1077,6 +1093,39 @@ describe("local settings", () => {
   it("disables a language change while one is already pending", () => {
     renderSettings(baseSnapshot, { languageSettings: { preference: "system", pending: true, failed: false, onChange: vi.fn() } });
     expect(screen.getByRole("combobox", { name: translated("common.language") })).toBeDisabled();
+  });
+});
+
+describe("network read status", () => {
+  it("keeps cached networks and identifies the failed source", () => {
+    renderNetworks({
+      ...baseSnapshot,
+      source_read_failures: [{ source: "profiles", last_success_at_unix_ms: 1_700_000_000_000 }],
+    });
+    const list = within(screen.getByTestId("joined-networks-section"));
+    expect(list.getByText("home")).toBeInTheDocument();
+    expect(list.getByRole("status")).toHaveTextContent(translated("read_failure.profiles"));
+    expect(list.getByRole("status")).toHaveTextContent(translated("read_failure.last_read"));
+  });
+
+  it("distinguishes unavailable memberships from an empty network list", () => {
+    const snapshot: NodeSnapshot = {
+      ...baseSnapshot,
+      networks: [],
+      network_profiles: [],
+      memberships: [],
+      configuration: { ...baseSnapshot.configuration, networks: [] },
+    };
+    renderNetworks({
+      ...snapshot,
+      source_read_failures: [{ source: "memberships", last_success_at_unix_ms: null }],
+    });
+    const list = within(screen.getByTestId("joined-networks-section"));
+    expect(list.getByRole("status")).toHaveTextContent(translated("read_failure.memberships"));
+    expect(list.queryByText(translated("discovery.empty.joined"))).not.toBeInTheDocument();
+    cleanup();
+    renderNetworks(snapshot);
+    expect(screen.getByText(translated("discovery.empty.joined"))).toBeInTheDocument();
   });
 });
 
@@ -1358,9 +1407,8 @@ describe("Coordinator control-plane runtime state", () => {
     expect(unobserved).toHaveTextContent(
       translated("runtime.control_plane.unobserved"),
     );
-    expect(unobserved).toHaveTextContent(
-      "coordinator.control_plane.unobserved",
-    );
+    expect(unobserved).not.toHaveTextContent("coordinator.control_plane.unobserved");
+    expect(unobserved).not.toHaveTextContent("0/0");
   });
 
   it("shows local and remote emergency runtime authority with bounded lease details", () => {
@@ -1878,7 +1926,7 @@ describe("Relay capability status", () => {
     const panel = screen.getByTestId("relay-authorization");
     expect(panel).toHaveAttribute("data-network", "owner-relay");
     expect(panel).toHaveTextContent(
-      translated("gpui.section.relay_authorization"),
+      translated("surface.section.relay_authorization"),
     );
     expect(panel).toHaveTextContent("17");
     expect(panel).toHaveTextContent(
@@ -1939,7 +1987,7 @@ describe("Relay capability status", () => {
 
     expect(screen.queryByTestId("relay-authorization")).not.toBeInTheDocument();
     expect(
-      screen.queryByText(translated("gpui.section.relay_authorization")),
+      screen.queryByText(translated("surface.section.relay_authorization")),
     ).not.toBeInTheDocument();
   });
 
@@ -1984,7 +2032,7 @@ describe("Relay capability status", () => {
     const governance = screen.getByTestId("relay-governance");
     expect(governance).toHaveAttribute("data-network", "owner-relay");
     expect(governance).toHaveTextContent(
-      translated("gpui.section.relay_governance"),
+      translated("surface.section.relay_governance"),
     );
     expect(governance).toHaveTextContent(
       translated("relay.governance.action.session_rejected"),

@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use fuckipv6_common::{ClientConfig, FallbackThreshold};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -42,35 +42,73 @@ async fn watch_config(
     p2p: P2pEngine,
 ) -> Result<()> {
     let mut ticker = interval(CONFIG_RELOAD_INTERVAL);
-    let mut last_modified = file_modified_at(&config_path).await;
+    let mut reload = ReloadState::default();
     let mut current = ReloadableConfig::from(&initial_config);
 
     loop {
         ticker.tick().await;
-
         let modified = file_modified_at(&config_path).await;
-        if modified.is_some() && modified == last_modified {
+        let modified = match modified {
+            Ok(modified) => modified,
+            Err(error) => {
+                if reload.note_failure(None, &error) {
+                    tracing::warn!(path = %config_path.display(), error = %format_args!("{error:#}"), "无法读取配置文件信息");
+                }
+                continue;
+            }
+        };
+        if !reload.should_read(modified) {
             continue;
         }
 
-        let Ok(config) = ClientConfig::from_file(&config_path) else {
-            tracing::warn!("配置文件变更后重新加载失败: {}", config_path.display());
-            last_modified = modified;
-            continue;
-        };
-
-        let next = ReloadableConfig::from(&config);
-        apply_reloadable_changes(&p2p, &current, &next).await;
-        current = next;
-        last_modified = modified;
+        match ClientConfig::from_file(&config_path) {
+            Ok(config) => {
+                let next = ReloadableConfig::from(&config);
+                apply_reloadable_changes(&p2p, &current, &next).await;
+                current = next;
+                reload.applied(modified);
+            }
+            Err(error) => {
+                if reload.note_failure(Some(modified), &error) {
+                    tracing::warn!(path = %config_path.display(), error = %format_args!("{error:#}"), "配置文件变更后重新加载失败");
+                }
+            }
+        }
     }
 }
 
-async fn file_modified_at(path: &Path) -> Option<SystemTime> {
+#[derive(Default)]
+struct ReloadState {
+    last_applied: Option<SystemTime>,
+    last_failure: Option<(Option<SystemTime>, String)>,
+}
+
+impl ReloadState {
+    fn should_read(&self, modified: SystemTime) -> bool {
+        self.last_applied != Some(modified) || self.last_failure.is_some()
+    }
+
+    fn note_failure(&mut self, modified: Option<SystemTime>, error: &anyhow::Error) -> bool {
+        let failure = (modified, format!("{error:#}"));
+        if self.last_failure.as_ref() == Some(&failure) {
+            return false;
+        }
+        self.last_failure = Some(failure);
+        true
+    }
+
+    fn applied(&mut self, modified: SystemTime) {
+        self.last_applied = Some(modified);
+        self.last_failure = None;
+    }
+}
+
+async fn file_modified_at(path: &Path) -> Result<SystemTime> {
     tokio::fs::metadata(path)
         .await
-        .ok()
-        .and_then(|metadata| metadata.modified().ok())
+        .context("无法读取文件属性")?
+        .modified()
+        .context("无法读取文件修改时间")
 }
 
 async fn apply_reloadable_changes(
@@ -101,6 +139,26 @@ async fn apply_reloadable_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_same_mtime_after_a_read_error_without_repeating_the_warning() {
+        let original = SystemTime::UNIX_EPOCH;
+        let changed = original + Duration::from_secs(1);
+        let mut state = ReloadState::default();
+        state.applied(original);
+        assert!(!state.should_read(original));
+        assert!(state.should_read(changed));
+
+        let error = anyhow::anyhow!("读取配置失败").context("无效的 TOML");
+        assert!(state.note_failure(Some(changed), &error));
+        assert!(!state.note_failure(Some(changed), &error));
+        assert!(state.should_read(changed));
+        state.applied(changed);
+        assert!(!state.should_read(changed));
+
+        assert!(state.note_failure(None, &anyhow::anyhow!("文件暂时无法访问")));
+        assert!(state.should_read(changed));
+    }
 
     #[tokio::test]
     async fn applies_fallback_threshold_changes() -> anyhow::Result<()> {

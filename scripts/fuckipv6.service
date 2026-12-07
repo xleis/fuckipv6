@@ -9,24 +9,24 @@ StartLimitBurst=3
 Type=simple
 User=root
 Group=root
-WorkingDirectory=/var/lib/fuckipv6
-ExecStart=/opt/fuckipv6/fuckipv6 __service --options-file /etc/fuckipv6/service.json --config-dir /etc/fuckipv6
-Environment="FUCKIPV6_RUNTIME_DIR=/run/fuckipv6"
-Environment="RUST_LOG=info"
-UMask=0077
-Restart=on-failure
-RestartSec=5s
-KillMode=mixed
-TimeoutStopSec=75s
 NoNewPrivileges=false
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-
-# Host DNS recovery uses /run and can atomically replace /etc/resolv.conf.
+RuntimeDirectory=fuckipv6 fuckipv6-desktop
+RuntimeDirectoryMode=0755
 ReadWritePaths=/etc /run /etc/fuckipv6 /var/lib/fuckipv6 /var/log/fuckipv6 /run/fuckipv6
+WorkingDirectory=/var/lib/fuckipv6
+ExecStart=/opt/fuckipv6/fuckipv6 __service --options-file /etc/fuckipv6/service.json --config-dir /etc/fuckipv6
+Environment=FUCKIPV6_RUNTIME_DIR=/run/fuckipv6
+Environment=RUST_LOG=info
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=75s
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=fuckipv6

@@ -181,9 +181,13 @@ impl NodeStateRefresher {
 
     async fn refresh_memberships(&self) {
         if let Some(configs) = self.configs.as_ref() {
-            if let Err(error) = refresh_network_memberships(&self.state, configs).await {
-                tracing::warn!(%error, "刷新本地网络成员关系失败，保留上一份快照");
-            }
+            let result = refresh_network_memberships(&self.state, configs).await;
+            self.state
+                .record_source_read(
+                    super::state::NodeReadSource::Memberships,
+                    result.as_ref().map(|_| ()).map_err(String::as_str),
+                )
+                .await;
         }
     }
 
@@ -198,35 +202,38 @@ impl NodeStateRefresher {
     }
 
     async fn refresh_interfaces(&self) {
+        use super::state::NodeReadSource::Runtime;
+
         let live_tun_names = match self.runtime.as_ref() {
             Some(runtime) => match runtime.live_tun_names().await {
                 Ok(names) => Some(names),
                 Err(error) => {
-                    tracing::warn!(%error, "读取活动 TUN 接口失败");
-                    None
+                    self.state
+                        .record_source_read(Runtime, Err(&error.to_string()))
+                        .await;
+                    return;
                 }
             },
             None => None,
         };
-        let product_names = live_tun_names.clone().unwrap_or_default();
-        let mut capture = if self.embedded {
+        let capture = if self.embedded {
             super::network_interfaces::InterfaceCapture::default()
         } else {
-            super::network_interfaces::collect_interfaces(product_names).await
+            super::network_interfaces::collect_interfaces(
+                live_tun_names.clone().unwrap_or_default(),
+            )
+            .await
         };
-        if live_tun_names.is_none() && self.runtime.is_some() {
-            capture.problems.push(
-                super::NodeProblem::new(
-                    NodeProblemCode::Unavailable,
-                    "无法从节点运行时读取活动 TUN 信息",
-                )
-                .with_param("operation", "live_tun_names")
-                .retryable(true),
-            );
+        if let Some(problem) = capture.problems.first() {
+            self.state
+                .record_source_read(Runtime, Err(&problem.message))
+                .await;
+            return;
         }
         self.state
             .refresh_interface_capture(capture, live_tun_names.as_ref())
             .await;
+        self.state.record_source_read(Runtime, Ok(())).await;
     }
 
     async fn refresh_traffic_policy(&self) {
@@ -247,7 +254,10 @@ impl NodeStateRefresher {
         )
         .await
         {
-            tracing::warn!(%error, "刷新流量策略权威视图失败，保留上一份快照");
+            if !matches!(&error, TrafficPolicyTransactionError::RuntimeFailed { stage, .. } if stage == "startup_sync")
+            {
+                tracing::warn!(%error, "刷新流量设置失败");
+            }
         }
     }
 
@@ -1446,32 +1456,30 @@ impl NodeCommandHandler for NodeRuntimeHandler {
 
 async fn refresh_network_profiles(state: &NodeStateStore, configs: &ConfigManager) {
     let configs = configs.clone();
+    use super::state::NodeReadSource::Profiles;
+
     let profiles = tokio::task::spawn_blocking(move || {
-        let mut profiles = configs
-            .list_networks()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .map(|network| {
-                configs
-                    .load_network_record(&network.name)
-                    .map(network_profile_snapshot)
-                    .map_err(|error| error.to_string())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut profiles = Vec::new();
+        for network in configs.list_networks().map_err(|error| error.to_string())? {
+            if let Some(record) = configs
+                .load_optional_network_record(&network.name)
+                .map_err(|error| error.to_string())?
+            {
+                profiles.push(network_profile_snapshot(record));
+            }
+        }
         profiles.sort_by(|left, right| left.name.cmp(&right.name));
         Ok::<_, String>(profiles)
     })
-    .await;
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|profiles| profiles);
     match profiles {
-        Ok(Ok(profiles)) => {
+        Ok(profiles) => {
             state.replace_network_profiles(profiles).await;
+            state.record_source_read(Profiles, Ok(())).await;
         }
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "读取网络资料失败，保留上一份快照");
-        }
-        Err(error) => {
-            tracing::warn!(%error, "网络资料刷新任务失败，保留上一份快照");
-        }
+        Err(error) => state.record_source_read(Profiles, Err(&error)).await,
     }
 }
 
@@ -1865,6 +1873,17 @@ fn network_profile_rejection(request_id: u64, error: NetworkProfileError) -> Nod
                 .with_message_key("error.network_profile_not_found")
                 .for_network(network_name),
         ),
+        NetworkProfileError::RestoreFailed { write, restore } => {
+            tracing::error!(%write, %restore, "无法恢复上一版网络资料");
+            NodeCommandResult::rejected(
+                request_id,
+                NodeProblem::new(
+                    NodeProblemCode::Internal,
+                    "无法恢复上一版网络资料。请重新读取后再编辑。",
+                )
+                .with_message_key("error.network_profile_restore_failed"),
+            )
+        }
         NetworkProfileError::Storage(message) => NodeCommandResult::rejected(
             request_id,
             NodeProblem::new(NodeProblemCode::Internal, message)
@@ -2489,13 +2508,36 @@ async fn ensure_traffic_policy_recovered(
         let current = tokio::task::spawn_blocking(move || store_clone.current(&fallback_clone))
             .await
             .map_err(|error| TrafficPolicyTransactionError::Persistence(error.to_string()))??;
-        if current.revision > 1 && !embedded {
-            if let Err(error) = runtime.apply_traffic_policy(current.policy.clone()).await {
-                tracing::warn!(
-                    revision = current.revision,
-                    %error,
-                    "启动时同步持久化流量策略到运行时失败"
-                );
+        if !embedded {
+            let installed = match runtime.apply_traffic_policy(current.policy.clone()).await {
+                Ok(()) => {
+                    runtime
+                        .verify_traffic_policy(current.revision, current.content_hash.clone())
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = installed {
+                let reason_code = format!("runtime_sync.{}", error.message_key());
+                let workflow = TrafficRoutingWorkflowState::Stale {
+                    revision: current.revision,
+                    reason_code: reason_code.clone(),
+                };
+                if snapshot
+                    .traffic_routing_page
+                    .as_ref()
+                    .map(|page| &page.workflow)
+                    != Some(&workflow)
+                {
+                    tracing::warn!(revision = current.revision, %error, "已保存的流量设置尚未在运行时生效");
+                }
+                publish_traffic_routing_page(state, runtime, &current.policy, workflow, embedded)
+                    .await;
+                return Err(TrafficPolicyTransactionError::RuntimeFailed {
+                    stage: "startup_sync".into(),
+                    reason_code,
+                    message: error.to_string(),
+                });
             }
         }
         recovered.store(true, Ordering::Release);
@@ -2541,6 +2583,16 @@ async fn publish_traffic_routing_page(
     }
 }
 
+fn loaded_traffic_workflow(revision: u64, embedded: bool) -> TrafficRoutingWorkflowState {
+    if embedded {
+        return TrafficRoutingWorkflowState::Stale {
+            revision,
+            reason_code: "runtime_not_available".into(),
+        };
+    }
+    TrafficRoutingWorkflowState::Applied { revision }
+}
+
 async fn refresh_traffic_policy_state(
     state: &NodeStateStore,
     store: &TrafficPolicyTransactionStore,
@@ -2557,9 +2609,7 @@ async fn refresh_traffic_policy_state(
         state,
         runtime,
         &current.policy,
-        TrafficRoutingWorkflowState::Applied {
-            revision: current.revision,
-        },
+        loaded_traffic_workflow(current.revision, embedded),
         embedded,
     )
     .await;
@@ -2666,9 +2716,7 @@ async fn get_traffic_policy(
                 state,
                 runtime,
                 &current.policy,
-                TrafficRoutingWorkflowState::Applied {
-                    revision: current.revision,
-                },
+                loaded_traffic_workflow(current.revision, embedded),
                 embedded,
             )
             .await;
@@ -5867,20 +5915,36 @@ fn unavailable(request_id: u64, message: impl Into<String>) -> NodeCommandResult
 }
 
 async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedServiceManager) {
+    use super::state::NodeReadSource::Services;
+
+    let previous_services = state.snapshot().await.embedded_services;
     let runtime_services =
         match tokio::time::timeout(EMBEDDED_SERVICE_SNAPSHOT_TIMEOUT, services.list()).await {
             Ok(Ok(services)) => services,
             Ok(Err(error)) => {
-                tracing::warn!(%error, "刷新内嵌服务状态失败，保留上一份快照");
+                state
+                    .record_source_read(Services, Err(&error.to_string()))
+                    .await;
                 return;
             }
-            Err(_) => {
-                tracing::debug!("刷新内嵌服务状态超时，保留上一份快照");
+            Err(error) => {
+                state
+                    .record_source_read(Services, Err(&error.to_string()))
+                    .await;
                 return;
             }
         };
     state
         .update_if_changed(|snapshot| {
+            // Commands own lifecycle transitions. Drop only unchanged running entries
+            // that the service manager no longer reports.
+            snapshot.embedded_services.retain(|service| {
+                service.status != super::NodeEmbeddedServiceStatus::Running
+                    || !previous_services.contains(service)
+                    || runtime_services
+                        .iter()
+                        .any(|live| live.network_name == service.network_name)
+            });
             for service in &runtime_services {
                 let projected = super::NodeEmbeddedServiceSnapshot::running_from_embedded(service);
                 if let Some(existing) = snapshot
@@ -5888,7 +5952,11 @@ async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedSe
                     .iter_mut()
                     .find(|existing| existing.network_name == projected.network_name)
                 {
-                    *existing = projected;
+                    if existing.status == super::NodeEmbeddedServiceStatus::Running
+                        && previous_services.contains(existing)
+                    {
+                        *existing = projected;
+                    }
                 } else {
                     snapshot.embedded_services.push(projected);
                 }
@@ -5898,6 +5966,7 @@ async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedSe
                 .sort_by(|left, right| left.network_name.cmp(&right.network_name));
         })
         .await;
+    state.record_source_read(Services, Ok(())).await;
 }
 
 /// Shared command bus backed by a live node runtime.
@@ -6488,6 +6557,112 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saved_traffic_settings_are_applied_only_after_runtime_verifies_them(
+    ) -> anyhow::Result<()> {
+        use crate::traffic_policy_transaction::TrafficPolicyDraft;
+        use fuckipv6_common::domain::TrafficAction;
+
+        let dir = std::env::temp_dir().join(format!(
+            "fuckipv6-traffic-startup-{}-{}",
+            std::process::id(),
+            unix_time_ms()
+        ));
+        let configs = ConfigManager::new_for_dir(dir.clone())?;
+        let events = NodeEventBus::default();
+        let owner = NodeId::from_public_key(b"startup-traffic-owner");
+        let state = NodeStateStore::with_events(events.clone());
+        state
+            .update(|snapshot| {
+                snapshot.identity = Some(super::super::NodeIdentitySnapshot {
+                    node_id: owner.to_string(),
+                    display_name: None,
+                    public_key_fingerprint: String::new(),
+                    created_at_unix_ms: None,
+                });
+            })
+            .await;
+        let file_owner = FileOwnerService::new(configs.config_dir(), owner.clone(), state.clone())?;
+        let spawn_runtime = || {
+            let services = EmbeddedServiceManager::spawn_with_config(2, configs.clone());
+            NetworkRuntimeManager::spawn_with_platform(
+                configs.clone(),
+                Default::default(),
+                state.clone(),
+                events.clone(),
+                super::super::NodeLifecycle::new(),
+                MultiNetworkRegistry::new(),
+                services,
+                file_owner.network_runtime(),
+                None,
+                None,
+            )
+        };
+        let runtime = spawn_runtime();
+        let snapshot = state.snapshot().await;
+        let initial = fallback_traffic_policy(&snapshot)?;
+        let context = validation_context_from_snapshot(&snapshot)?;
+        let store = TrafficPolicyTransactionStore::new(dir.join("traffic-test"));
+        let mut draft = TrafficPolicyDraft::from_applied(&initial);
+        draft.default_policy.action = TrafficAction::Reject;
+        let saved = {
+            let store = store.clone();
+            let adapter = ProductionTrafficPolicyRuntimeAdapter::new(
+                runtime.clone(),
+                tokio::runtime::Handle::current(),
+            );
+            tokio::task::spawn_blocking(move || {
+                store.apply(
+                    &initial,
+                    1,
+                    draft,
+                    &context,
+                    &TrafficPolicyAuthorization::allowed(owner.as_str(), "test"),
+                    &adapter,
+                )
+            })
+            .await??
+        };
+        assert_eq!(saved.revision, 2);
+        runtime.shutdown().await?;
+        runtime.join_actor().await?;
+
+        let recovered = AtomicBool::new(false);
+        assert!(
+            refresh_traffic_policy_state(&state, &store, &runtime, &recovered, false)
+                .await
+                .is_err()
+        );
+        assert!(!recovered.load(Ordering::Acquire));
+        let page = state.snapshot().await.traffic_routing_page.unwrap();
+        assert_eq!(page.authority_revision, saved.revision);
+        assert!(
+            matches!(page.workflow, TrafficRoutingWorkflowState::Stale { reason_code, .. } if reason_code.starts_with("runtime_sync."))
+        );
+
+        let restarted = spawn_runtime();
+        refresh_traffic_policy_state(&state, &store, &restarted, &recovered, false).await?;
+        restarted
+            .verify_traffic_policy(saved.revision, saved.content_hash)
+            .await?;
+        assert!(recovered.load(Ordering::Acquire));
+        assert_eq!(
+            state
+                .snapshot()
+                .await
+                .traffic_routing_page
+                .unwrap()
+                .workflow,
+            TrafficRoutingWorkflowState::Applied {
+                revision: saved.revision
+            }
+        );
+        restarted.shutdown().await?;
+        restarted.join_actor().await?;
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn unchanged_embedded_service_refresh_does_not_create_state_events() {
         let events = NodeEventBus::new(8);
         let mut event_receiver = events.subscribe();
@@ -6675,6 +6850,30 @@ mod tests {
         configs
             .persist_owned_network_membership(&created.record)
             .expect("persist owner membership");
+
+        let state = NodeStateStore::new();
+        refresh_network_profiles(&state, &configs).await;
+        let good = state.snapshot().await;
+        assert_eq!(good.network_profiles.len(), 1);
+        let record_path = configs.network_record_path("w12e9-local").unwrap();
+        let bytes = std::fs::read(&record_path).unwrap();
+        std::fs::write(&record_path, b"{").unwrap();
+        refresh_network_profiles(&state, &configs).await;
+        let failed = state.snapshot().await;
+        assert_eq!(failed.network_profiles, good.network_profiles);
+        assert_eq!(failed.source_read_failures.len(), 1);
+        assert_eq!(
+            failed.source_read_failures[0].source,
+            super::super::state::NodeReadSource::Profiles
+        );
+        assert!(failed.source_read_failures[0]
+            .last_success_at_unix_ms
+            .is_some());
+        refresh_network_memberships(&state, &configs).await.unwrap();
+        assert_eq!(state.snapshot().await.memberships.len(), 1);
+        std::fs::write(&record_path, bytes).unwrap();
+        refresh_network_profiles(&state, &configs).await;
+        assert!(state.snapshot().await.source_read_failures.is_empty());
 
         let mut update = NetworkProfileUpdate::from_record(&created.record);
         update.exit_contribution_mode = ExitContributionMode::Autonomous;

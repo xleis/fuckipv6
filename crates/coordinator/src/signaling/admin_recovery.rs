@@ -16,6 +16,9 @@ use tokio::sync::Mutex as AsyncMutex;
 use super::invitations::InvitationStore;
 use super::join_requests::JoinRequestStore;
 use super::session::SessionManager;
+use super::{
+    combine_rollback_results, read_optional_file, restore_file_if_current, rollback_error,
+};
 
 const ADMIN_RECOVERY_FILE_SCHEMA_VERSION: u16 = 1;
 
@@ -413,6 +416,7 @@ impl AdminRecoveryStore {
         let _file_lock = self.lock_file()?;
         let _profile_lock = lock_profile_exclusive(&self.network_record_path)?;
         let mut file = self.load_unlocked()?;
+        let previous_file_bytes = read_optional_file(&self.path)?;
         let stored = file
             .requests
             .get(request_id)
@@ -424,7 +428,7 @@ impl AdminRecoveryStore {
         if stored.revoked_at_unix_ms.is_some() {
             bail!("admin_recovery.error.revoked");
         }
-        let previous_network_bytes = std::fs::read(&self.network_record_path).ok();
+        let previous_network_bytes = read_optional_file(&self.network_record_path)?;
         let mut network = self.read_network_unlocked()?;
         if stored.request.proposal.is_expired(now_unix_ms) {
             self.audit_denied(&mut file, &stored, now_unix_ms, "expired")?;
@@ -492,13 +496,42 @@ impl AdminRecoveryStore {
             ]),
         )?;
         file.validate()?;
+        let written_network_bytes =
+            serde_json::to_vec_pretty(&network).context("cannot serialize network record")?;
+        let written_file_bytes =
+            serde_json::to_vec_pretty(&file).context("cannot serialize admin recovery store")?;
         if let Err(error) = persist_network_record(&self.network_record_path, &network) {
-            restore_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            return Err(error);
+            let rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &written_network_bytes,
+                restore_file,
+            );
+            return Err(rollback_error(
+                error,
+                rollback,
+                "admin recovery rollback failed",
+            ));
         }
         if let Err(error) = self.persist(&file) {
-            restore_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            return Err(error);
+            let network_rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &written_network_bytes,
+                restore_file,
+            );
+            let file_rollback = restore_file_if_current(
+                &self.path,
+                previous_file_bytes.as_deref(),
+                &written_file_bytes,
+                restore_file,
+            );
+            let rollback = combine_rollback_results([network_rollback, file_rollback]);
+            return Err(rollback_error(
+                error,
+                rollback,
+                "admin recovery rollback failed",
+            ));
         }
         Ok(execution)
     }
@@ -988,8 +1021,12 @@ fn persist_network_record(path: &Path, record: &NetworkRecord) -> Result<()> {
 fn restore_file(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
     match bytes {
         Some(bytes) => persist_bytes_atomic(path, bytes),
-        None => std::fs::remove_file(path)
-            .with_context(|| format!("cannot remove file during rollback: {}", path.display())),
+        None => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error)
+                .with_context(|| format!("cannot remove file during rollback: {}", path.display())),
+        },
     }
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import manifestFixture from "../../contracts/typescript/fixtures/node-manifest.json";
 import type { NodeUiManifest } from "../../contracts/typescript/node-contract-v1";
-import { NAVIGATION_MODULES, navigationModuleForPage, desktopPages } from "./navigation";
+import { NAVIGATION_MODULES, availableNavigationModules, navigationModuleForPage, desktopPages } from "./navigation";
 
 const manifest = manifestFixture as NodeUiManifest;
 const pages = desktopPages(manifest);
@@ -21,6 +21,26 @@ describe("desktop navigation", () => {
     expect(networks.secondaryPageIds).toContain("network_details");
     expect(networks.secondaryPageIds).toContain("topology");
     expect(navigationModuleForPage("missing").id).toBe("overview");
+  });
+
+  it("uses the navigation configuration order when the server reorders pages", () => {
+    const reordered = structuredClone(manifest);
+    reordered.pages.reverse();
+    expect(desktopPages(reordered).map((page) => page.id)).toEqual(
+      desktopPages(manifest).map((page) => page.id),
+    );
+  });
+
+
+  it("hides modules and destinations whose pages are unavailable", () => {
+    const partial = desktopPages({
+      ...manifest,
+      pages: manifest.pages.filter((page) => !["routing", "traffic", "relay", "exit_node"].includes(page.id)),
+    });
+    const modules = availableNavigationModules(partial);
+    expect(modules.map((module) => module.id)).not.toContain("routing");
+    expect(modules.find((module) => module.id === "nodes")?.pageIds).not.toContain("relay");
+    expect(modules.find((module) => module.id === "nodes")?.pageIds).not.toContain("exit_node");
   });
 
   it("keeps generic manifest commands reachable through real UI pages", () => {

@@ -448,6 +448,14 @@ describe("authoritative traffic routing workflow", () => {
     }
   });
 
+  it("distinguishes saved settings that startup has not applied", () => {
+    const view = renderWorkflow(noOpOutcome, {
+      page: routingPage({ workflow: { status: "stale", revision: 8, reason_code: "runtime_sync.error.unavailable" } }),
+    });
+    expect(view.container.querySelector('[data-traffic-state="authority_stale"]')).toHaveTextContent("translated:traffic.routing.state.waiting_for_apply");
+    expect(view.container.querySelector('[data-traffic-state="applied"]')).not.toBeInTheDocument();
+  });
+
   it("edits structured matchers and only offers known application identities", async () => {
     const user = userEvent.setup();
     const drafts: TrafficPolicyDraftMemo[] = [];
@@ -754,6 +762,45 @@ describe("authoritative traffic routing workflow", () => {
     expect(screen.getByText("translated:traffic.routing.test.after")).toBeInTheDocument();
   });
 
+  it("shows the destinations affected by a change and preserves the draft on a save conflict", async () => {
+    const user = userEvent.setup();
+    const page = routingPage();
+    const base = previewAt(page.authority_revision);
+    const beforeRule = base.current.rules![0];
+    const afterRule: TrafficRule = {
+      ...beforeRule,
+      description: "Development traffic",
+      action: { kind: "exit", value: "peer-tokyo" },
+    };
+    const rules = [afterRule, ...base.current.rules!.slice(1)];
+    const preview: TrafficPolicyPreview = {
+      ...base,
+      candidate: { ...base.candidate, rules },
+      diffs: [{ change: "rule_updated", path: `/rules/${afterRule.rule_id}` }],
+      risks: [{ enabled: true, priority: 1, rule_id: afterRule.rule_id, risks: [{ kind: "any_port" }] }],
+    };
+    const submit = vi.fn(async (action: NodeUiAction): Promise<NodeCommandOutcome> => {
+      if (action.id === "preview_traffic_policy") return { status: "traffic_policy_preview", data: preview };
+      return { status: "rejected", data: {
+        code: "conflict", category: "state", message: "", message_key: "error.conflict", retryable: false,
+        details: { expected_revision: 7, current_revision: 8 },
+      } };
+    });
+    render(<TrafficRoutingWorkflow actions={implementedActions} snapshot={snapshotWithPage(page)}
+      selectedNetwork="home" locale="zh-CN" pendingAction={null} onSubmit={submit} onNavigate={vi.fn()}
+      draft={{ baseRevision: 7, rules, test: testDraft(), testResult: null, preview: null, applied: null, history: null }} />);
+    await user.click(screen.getByRole("button", { name: "translated:traffic.routing.preview.run" }));
+    const change = await screen.findByText(/translated:traffic.routing.preview.change.rule_updated.*Development traffic/);
+    expect(change.closest("li")).toHaveTextContent(/→ Tokyo Gateway/);
+    expect(screen.getByText("translated:traffic.routing.preview.risk.any_port")).toBeInTheDocument();
+    const apply = screen.getByRole("button", { name: "translated:traffic.routing.apply.run" });
+    await user.click(apply);
+    expect(await screen.findByText("translated:traffic.routing.preview.conflict")).toBeInTheDocument();
+    expect(apply).toBeDisabled();
+    expect(screen.getByDisplayValue("Development traffic")).toBeInTheDocument();
+    expect(submit.mock.calls.map(([action]) => action.id)).toEqual(["preview_traffic_policy", "apply_traffic_policy"]);
+  });
+
   it("completes test, preview, apply, history, and rollback through authoritative actions", async () => {
     const user = userEvent.setup();
     const page = routingPage();
@@ -857,11 +904,6 @@ describe("authoritative traffic routing workflow", () => {
     await user.click(
       screen.getByRole("button", {
         name: "translated:traffic.routing.apply.run",
-      }),
-    );
-    await user.click(
-      await screen.findByRole("button", {
-        name: "translated:confirm.apply_traffic_policy.action",
       }),
     );
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(3));

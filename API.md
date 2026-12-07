@@ -598,7 +598,7 @@ They return:
 }
 ```
 
-These compatibility handlers normally return HTTP `200` and express operation failure through `success: false`. The `/api/coordinator/ban` and `/api/coordinator/unban` aliases use the generic control-error shape and return the complete client state on success.
+These compatibility handlers return HTTP `200` with the confirmed list on success. A missing client ID returns `400`. A missing coordinator or a failed operation returns the corresponding HTTP status and `error`/`problem` response. The `/api/coordinator/ban` and `/api/coordinator/unban` aliases return the complete client state on success. New clients use the commands under `/api/v1`.
 
 ### POST /api/auth/login
 

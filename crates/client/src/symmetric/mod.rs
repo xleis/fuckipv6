@@ -10,7 +10,7 @@ use fuckipv6_common::{
     CoordinatorConfig, Identity, NetworkAllocation, NetworkTicket, RelayEndpoint,
 };
 use fuckipv6_coordinator::{
-    relay::server::{RelayPolicyAuthority, RelayServer},
+    relay::server::RelayServer,
     signaling::admin_recovery::AdminRecoveryStore,
     signaling::blacklist::CoordinatorConfigBlacklistStore,
     signaling::coordinator_candidates::CoordinatorCandidateStore,
@@ -503,27 +503,18 @@ impl EmbeddedCoordinator {
         }
     }
 
-    /// Return the owner-visible, sanitized authorization projection for the
-    /// current Relay policy. A missing or invalid policy remains visible as a
-    /// health failure and never produces a fabricated allow decision.
-    pub fn relay_authorization_audit_snapshot(&self) -> Option<RelayAuthorizationAuditSnapshot> {
-        self.relay_server.as_ref()?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_millis()
-            .try_into()
-            .ok()?;
-        match self
-            .relay_policy_authority
-            .current_policy()
-            .and_then(|policy| policy.authorization_audit_snapshot(now).map_err(Into::into))
-        {
-            Ok(snapshot) => Some(snapshot),
-            Err(error) => {
-                tracing::warn!("无法读取 Relay 授权诊断: {error:#}");
-                None
+    pub(crate) async fn relay_health_and_authorization(
+        &self,
+    ) -> (
+        Option<RelayHealthSnapshot>,
+        Option<RelayAuthorizationAuditSnapshot>,
+    ) {
+        match self.relay_server.as_ref() {
+            Some(server) => {
+                let (health, authorization) = server.health_and_authorization().await;
+                (Some(health), authorization)
             }
+            None => (self.relay_health.clone(), None),
         }
     }
 

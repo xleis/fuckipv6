@@ -36,8 +36,8 @@ data class NativeTunnelSettings(
             if (mtu !in 1280..9000) return null
             val ipv4Obj = json.optJSONObject("ipv4")
             val ipv6Obj = json.optJSONObject("ipv6")
-            val routes = parseStringArray(json.optJSONArray("routes"))
-            val dns = parseStringArray(json.optJSONArray("dns"))
+            val routes = parseStringArray(if (json.has("routes")) json.getJSONArray("routes") else null)
+            val dns = parseStringArray(if (json.has("dns")) json.getJSONArray("dns") else null)
             NativeTunnelSettings(
                 network = network,
                 mtu = mtu,
@@ -54,8 +54,8 @@ data class NativeTunnelSettings(
 
         private fun parseStringArray(array: JSONArray?): List<String> {
             if (array == null) return emptyList()
-            return (0 until array.length()).mapNotNull { idx ->
-                array.optString(idx, "").trim().takeIf { it.isNotEmpty() }
+            return (0 until array.length()).map { idx ->
+                (array.get(idx) as? String ?: error("Tunnel entry must be a string")).trim()
             }
         }
     }

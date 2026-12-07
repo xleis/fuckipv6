@@ -186,10 +186,8 @@ impl InternalOptions {
             routing_mode: self.routing_mode.clone(),
             exit_node: self.exit_node.clone(),
             is_exit_node: self.is_exit_node,
-            headless: true,
             // Node never opens a desktop/web UI on its own. The control process
             // owns any public surface added in later work.
-            gui: false,
             webui_port: 0,
             ui_mode: self.ui_mode,
         }
@@ -200,8 +198,6 @@ impl InternalOptions {
             routing_mode: self.routing_mode.clone(),
             exit_node: self.exit_node.clone(),
             is_exit_node: self.is_exit_node,
-            headless: true,
-            gui: false,
             webui_port: self.webui_port,
             ui_mode: self.ui_mode,
         }
@@ -649,7 +645,7 @@ async fn run_service(
                     controller,
                     node_http,
                     surface_lease,
-                    ui_mode.requested,
+                    ui_mode,
                     options.desktop_operator()?,
                 ),
             )
@@ -1381,14 +1377,11 @@ mod tests {
             requested: crate::ui::UiModeRequest::WebViewShell,
             effective: crate::ui::UiMode::WebViewShell,
             display: crate::ui::DisplayEnvironment::LinuxX11,
-            gpui_available: false,
         };
         let runtime = RuntimeOptions {
             routing_mode: Some("global-proxy".into()),
             exit_node: Some("exit-a".into()),
             is_exit_node: Some(true),
-            headless: false,
-            gui: true,
             webui_port: 8080,
             ui_mode: Some(ui_mode),
         };
@@ -1398,8 +1391,6 @@ mod tests {
         assert_eq!(node.routing_mode.as_deref(), Some("global-proxy"));
         assert_eq!(node.exit_node.as_deref(), Some("exit-a"));
         assert_eq!(node.is_exit_node, Some(true));
-        assert!(node.headless);
-        assert!(!node.gui);
         assert_eq!(node.webui_port, 0);
         assert_eq!(node.ui_mode, Some(ui_mode));
     }

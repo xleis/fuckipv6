@@ -53,6 +53,7 @@ TCP_ECHO1_PID=""
 TCP_ECHO2_PID=""
 UDP_ECHO1_PID=""
 UDP_ECHO2_PID=""
+ECHO_V4_PIDS=()
 
 info() { printf '[INFO] %s\n' "$*"; }
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
@@ -103,6 +104,8 @@ cleanup() {
     kill_pid_checked "$TCP_ECHO2_PID" TERM
     kill_pid_checked "$UDP_ECHO1_PID" TERM
     kill_pid_checked "$UDP_ECHO2_PID" TERM
+    local pid
+    for pid in "${ECHO_V4_PIDS[@]}"; do kill_pid_checked "$pid" TERM; done
     kill_pid_checked "$N1PID" TERM
     kill_pid_checked "$N2PID" TERM
     kill_pid_checked "$HPID" TERM
@@ -118,6 +121,7 @@ cleanup() {
     kill_pid_checked "$TCP_ECHO2_PID" KILL
     kill_pid_checked "$UDP_ECHO1_PID" KILL
     kill_pid_checked "$UDP_ECHO2_PID" KILL
+    for pid in "${ECHO_V4_PIDS[@]}"; do kill_pid_checked "$pid" KILL; done
     kill_pid_checked "$N1PID" KILL
     kill_pid_checked "$N2PID" KILL
     kill_pid_checked "$HPID" KILL
@@ -417,7 +421,7 @@ import socket
 import sys
 
 address, port = sys.argv[1], int(sys.argv[2])
-with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as stream:
+with socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM) as stream:
     stream.settimeout(1)
     stream.connect((address, port))
 PY
@@ -685,7 +689,7 @@ import time
 address, port, size = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 payload = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
 started = time.monotonic()
-with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as stream:
+with socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM) as stream:
     stream.settimeout(10)
     stream.connect((address, port))
     stream.sendall(payload)
@@ -714,7 +718,7 @@ import sys
 import time
 
 address, port, count = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as stream:
+with socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_DGRAM) as stream:
     stream.settimeout(2)
     received = []
     started = time.monotonic()
@@ -1001,6 +1005,17 @@ SH
     UDP_ECHO2_PID=$!
     wait_for_echo_port "$NS2" "$IP2" "$TCP_ECHO_PORT" node2
     wait_for_echo_port "$NS1" "$IP1" "$TCP_ECHO_PORT" node1
+    local side ns ipv4
+    for side in 1 2; do
+        if [ "$side" -eq 1 ]; then ns=$NS1 ipv4=$IP1_V4; else ns=$NS2 ipv4=$IP2_V4; fi
+        ip netns exec "$ns" python3 "$WORK/tcp_echo_server.py" 4 "$ipv4" "$TCP_ECHO_PORT" \
+            >"$WORK/tcp-echo4-$side.log" 2>&1 &
+        ECHO_V4_PIDS+=("$!")
+        ip netns exec "$ns" python3 "$WORK/udp_echo_server.py" 4 "$ipv4" "$UDP_ECHO_PORT" \
+            >"$WORK/udp-echo4-$side.log" 2>&1 &
+        ECHO_V4_PIDS+=("$!")
+        wait_for_echo_port "$ns" "$ipv4" "$TCP_ECHO_PORT" "node$side IPv4"
+    done
 
     info "node1 route to node2:"
     ip netns exec "$NS1" ip -6 route get "$IP2" | tee "$WORK/node1-route-ipv6.txt"
@@ -1055,6 +1070,12 @@ SH
     run_udp_echo_test "$NS1" "$IP2" node1-to-node2
     info "node2 -> node1 UDP echo: 64 datagrams over virtual IPv6"
     run_udp_echo_test "$NS2" "$IP1" node2-to-node1
+
+    info "bidirectional TCP and UDP echo over virtual IPv4"
+    run_tcp_echo_test "$NS1" "$IP2_V4" node1-to-node2-ipv4
+    run_tcp_echo_test "$NS2" "$IP1_V4" node2-to-node1-ipv4
+    run_udp_echo_test "$NS1" "$IP2_V4" node1-to-node2-ipv4
+    run_udp_echo_test "$NS2" "$IP1_V4" node2-to-node1-ipv4
 
     info "MTU boundary checks on the 1280-byte virtual interface"
     ip netns exec "$NS1" env LC_ALL=C ping -6 -M do -s 1232 -c 1 -W 2 "$IP2" >"$WORK/mtu-ipv6-ok.log" 2>&1 \

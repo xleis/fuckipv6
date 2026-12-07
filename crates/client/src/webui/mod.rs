@@ -18,7 +18,7 @@ use crate::owner_security::service::{
     AuthenticatedOwnerSession, IssuedOwnerSession, OwnerBootstrapChannel, OwnerSecurityError,
     OwnerSecurityService, OwnerSessionScope,
 };
-use crate::ui::{resolve_ui_mode, SurfaceLease, UiCapabilities, UiMode, UiModeRequest};
+use crate::ui::{SurfaceLease, UiMode, UiModeResolution};
 use anyhow::{Context, Result};
 use automatic_tls::AutomaticTls;
 #[cfg(test)]
@@ -249,24 +249,6 @@ fn create_app_web_router_with_mutation_limiter(
         ))
 }
 
-fn ensure_webui_start_allowed(request: UiModeRequest, capabilities: UiCapabilities) -> Result<()> {
-    let resolution =
-        resolve_ui_mode(request, capabilities).context("无法解析请求的 UI 启动模式")?;
-    // The listener serves the browser surface (`WebUi`), the headless control
-    // plane (`Headless`), or the explicit loopback endpoint requested by the
-    // Tauri shell (`WebViewShell`).
-    if !matches!(
-        resolution.effective,
-        UiMode::WebUi | UiMode::Headless | UiMode::WebViewShell
-    ) {
-        return Err(anyhow::anyhow!(
-            "拒绝为 {:?} 表面启动 WebUI 监听",
-            resolution.effective
-        ));
-    }
-    Ok(())
-}
-
 /// Start the only production WebUI surface: a manifest-driven view backed by
 /// the authenticated node command/state/event adapters.
 pub(crate) async fn start_app_webui_with_node(
@@ -274,9 +256,9 @@ pub(crate) async fn start_app_webui_with_node(
     controller: Arc<AppController>,
     node_adapter: NodeHttpAdapter,
     surface_lease: SurfaceLease,
-    request: UiModeRequest,
+    mode: UiModeResolution,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    start_service_webui(port, controller, node_adapter, surface_lease, request, None).await
+    start_service_webui(port, controller, node_adapter, surface_lease, mode, None).await
 }
 
 use crate::runtime_process::DesktopOperator;
@@ -301,14 +283,12 @@ pub(crate) async fn start_service_webui(
     controller: Arc<AppController>,
     node_adapter: NodeHttpAdapter,
     surface_lease: SurfaceLease,
-    request: UiModeRequest,
+    mode: UiModeResolution,
     desktop_operator: Option<DesktopOperator<'_>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    let capabilities = UiCapabilities::detect();
-    ensure_webui_start_allowed(request, capabilities)?;
     let desktop = desktop_operator.is_some()
-        || capabilities.display.has_desktop()
-        || request == UiModeRequest::WebViewShell;
+        || mode.display.has_desktop()
+        || mode.effective == UiMode::WebViewShell;
     let (tls_config, config, mut public_claim) = if desktop {
         (None, WebUiConfig::loopback(port), None)
     } else {
@@ -4938,32 +4918,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let payload = response_json(response).await;
         assert_eq!(payload["auth_required"], false);
-    }
-
-    #[test]
-    fn production_webui_start_is_allowed_on_desktop_and_headless_hosts() {
-        let desktop = UiCapabilities {
-            display: crate::ui::DisplayEnvironment::LinuxWayland,
-        };
-        ensure_webui_start_allowed(UiModeRequest::WebUi, desktop)
-            .expect("desktop WebUI should be available to the Tauri shell or browser");
-
-        let headless = UiCapabilities {
-            display: crate::ui::DisplayEnvironment::Headless,
-        };
-        ensure_webui_start_allowed(UiModeRequest::WebUi, headless)
-            .expect("headless WebUI should be allowed");
-        // `--headless` parses to `Headless`, not `WebUi`, and it serves the same
-        // HTTP surface on a host without a desktop session. A debug assertion
-        // used to require `WebUi` here, which panicked every headless control
-        // process the moment a real runner executed it.
-        ensure_webui_start_allowed(UiModeRequest::Headless, headless)
-            .expect("explicit headless control must serve the same HTTP surface");
-        ensure_webui_start_allowed(UiModeRequest::WebUi, desktop)
-            .expect("explicit desktop WebUI must serve the same HTTP surface");
-        ensure_webui_start_allowed(UiModeRequest::WebViewShell, desktop)
-            .expect("an explicit desktop web-view shell may serve loopback");
-        assert!(ensure_webui_start_allowed(UiModeRequest::Headless, desktop).is_err());
     }
 
     #[tokio::test]

@@ -34,7 +34,7 @@
 - [x] **20 Relay 读取一份授权结果并用在状态和诊断中。** 同一次读取生成中继状态与授权明细，区分未配置、无权提供和读取失败。授权异常的类别变化时才记录日志。中继测试 31 项通过，覆盖共同读取次数、转发和授权变化。 [服务状态](../crates/client/src/symmetric/actor.rs) · [Relay 健康](../crates/coordinator/src/relay/server.rs)
 - [x] **21 文件共享和网络资料报告恢复结果。** 文件共享分别报告保存的设置和运行状态是否恢复。网络资料恢复失败时提示重新读取。文件共享和配置测试共 34 项通过，覆盖更新记录写入失败、资料恢复失败、共享目录消失和恢复后的重试。 [File 恢复](../crates/client/src/file_share/owner_service.rs) · [资料保存](../crates/client/src/config_manager.rs)
 - [x] **22 限制并行执行的命令。** 普通命令的等待队列和执行数均有上限，状态读取和退出有独立容量，任务异常写入日志。饱和测试覆盖命令排队、状态读取、退出回执和关闭前处理已接收命令。命令测试 45 项通过。 [命令调度](../crates/client/src/node/command.rs)
-- [ ] **23 收敛两种启动形态，清理 GPUI 残留。** 从正常启动决策移除废弃探测和组合。旧数据如仍需解码，统一在读入边界处理。验收桌面环境无参进入 Tauri、无桌面进入 WebUI、旧 IPC 能正确处理。 [主入口](../crates/client/src/main.rs) · [启动模式](../crates/client/src/ui/mode.rs)
+- [x] **23 收敛两种启动形态，清理 GPUI 残留。** 统一按会话选择 Tauri 或 WebUI，删除旧环境变量和输出字段。旧 IPC 的模式值在反序列化时转换。启动选择、CLI、服务启动和协议相关测试共 45 项通过。 [主入口](../crates/client/src/main.rs) · [启动模式](../crates/client/src/ui/mode.rs)
 - [ ] **24 Tauri 显示就绪和代理错误的实际原因。** 使用 HTTP 状态解析和已有连接错误，区分服务未启动、连接权限、超时和服务响应异常。验收覆盖不同启动结果及错误可见性。 [Tauri 服务代理](../src-tauri/src/desktop_backend.rs)
 
 ## 原审计 25–30

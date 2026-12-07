@@ -5,7 +5,9 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::logging;
-use crate::ui::{resolve_ui_request, UiCapabilities, UiMode, UiModeError, UiModeRequest};
+#[cfg(test)]
+use crate::ui::UiMode;
+use crate::ui::{resolve_ui_mode, UiCapabilities, UiModeError, UiModeRequest};
 
 #[derive(Debug, Parser)]
 #[command(author, version, about = "fuckipv6 - 全能对等网络与智能分流控制中心", long_about = None)]
@@ -771,7 +773,7 @@ impl UiLaunchPlan {
         webui_port: u16,
         capabilities: UiCapabilities,
     ) -> Result<Self, UiModeError> {
-        let ui_mode = resolve_ui_request(requested, capabilities)?;
+        let ui_mode = resolve_ui_mode(requested, capabilities)?;
         Ok(Self {
             ui_mode,
             webui_port,
@@ -784,17 +786,10 @@ impl UiLaunchPlan {
         exit_node: Option<String>,
         is_exit_node: Option<bool>,
     ) -> commands::RuntimeOptions {
-        let (headless, gui) = match self.ui_mode.effective {
-            UiMode::Headless => (true, false),
-            UiMode::WebUi | UiMode::WebViewShell => (false, true),
-        };
-
         commands::RuntimeOptions {
             routing_mode,
             exit_node,
             is_exit_node,
-            headless,
-            gui,
             webui_port: self.webui_port,
             ui_mode: Some(self.ui_mode),
         }
@@ -948,7 +943,7 @@ async fn run_default_app(
         controller.clone(),
         node_http,
         surface_lease,
-        plan.ui_mode.requested,
+        plan.ui_mode,
     )
     .await?;
 
@@ -1505,7 +1500,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_auto_mode_uses_webui_runtime_options() {
+    fn desktop_auto_mode_uses_the_desktop_surface() {
         let capabilities = UiCapabilities {
             display: crate::ui::DisplayEnvironment::LinuxWayland,
         };
@@ -1518,12 +1513,10 @@ mod tests {
         .expect("automatic desktop mode")
         .runtime_options(None, None, None);
 
-        assert!(!options.headless);
-        assert!(options.gui);
         assert_eq!(options.webui_port, crate::webui::DEFAULT_WEBUI_PORT);
         assert_eq!(
             options.ui_mode.expect("resolved mode").effective,
-            UiMode::WebUi
+            UiMode::WebViewShell
         );
     }
 
@@ -1576,8 +1569,6 @@ mod tests {
             )
             .expect("WebUI should resolve")
             .runtime_options(None, None, None);
-            assert!(!options.headless);
-            assert!(options.gui);
             assert_eq!(options.webui_port, crate::webui::DEFAULT_WEBUI_PORT);
         }
 

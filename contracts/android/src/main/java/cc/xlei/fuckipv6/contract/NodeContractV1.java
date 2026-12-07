@@ -4388,8 +4388,7 @@ public final class NodeContractV1 {
 
     public enum UiMode {
         WEB_UI("web_ui"),
-        WEB_VIEW_SHELL("web_view_shell"),
-        HEADLESS("headless");
+        WEB_VIEW_SHELL("web_view_shell");
 
         private final String wireName;
 
@@ -10430,13 +10429,11 @@ public final class NodeContractV1 {
     public static final class UiModeResolution {
         public final DisplayEnvironment display;
         public final String effective;
-        public final Boolean gpui_available;
         public final String requested;
 
-        public UiModeResolution(DisplayEnvironment display, String effective, Boolean gpui_available, String requested) {
+        public UiModeResolution(DisplayEnvironment display, String effective, String requested) {
             this.display = display;
             this.effective = effective;
-            this.gpui_available = gpui_available;
             this.requested = requested;
         }
     }

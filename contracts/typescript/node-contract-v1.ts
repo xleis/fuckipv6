@@ -4229,14 +4229,13 @@ export type TunCapabilityReason = "platform_unsupported" | "permission_denied" |
 
 export type TunPlatform = "linux" | "macos" | "windows" | "other";
 
-export type UiMode = "web_ui" | "web_view_shell" | "headless";
+export type UiMode = "web_ui" | "web_view_shell";
 
 export type UiModeRequest = "auto" | "web_ui" | "headless" | "web_view_shell";
 
 export type UiModeResolution = {
   "display": DisplayEnvironment;
   "effective": UiMode;
-  "gpui_available": boolean;
   "requested": UiModeRequest;
 };
 
@@ -4391,7 +4390,7 @@ export const TRAFFIC_ROUTING_TARGET_KIND_VALUES = ["direct", "network", "exit", 
 export const TRAFFIC_SESSION_EVENT_KIND_VALUES = ["connecting", "recovery_started", "migration_started", "failure_detected", "protection_established", "fail_closed", "direct_fallback"] as const;
 export const TUN_CAPABILITY_REASON_VALUES = ["platform_unsupported", "permission_denied", "device_unavailable", "tool_unavailable", "unknown"] as const;
 export const TUN_PLATFORM_VALUES = ["linux", "macos", "windows", "other"] as const;
-export const UI_MODE_VALUES = ["web_ui", "web_view_shell", "headless"] as const;
+export const UI_MODE_VALUES = ["web_ui", "web_view_shell"] as const;
 export const UI_MODE_REQUEST_VALUES = ["auto", "web_ui", "headless", "web_view_shell"] as const;
 
 

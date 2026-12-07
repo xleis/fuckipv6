@@ -64,3 +64,11 @@ sudo env FIP6_BENCH_IMPL=wireguard-go WG_GO_BIN=/path/to/wireguard-go \
 | UDP 64 B / 5 Mbit/s | 5.00 [5.00, 5.00] | 5.00 [5.00, 5.00] |
 
 TCP 1 流与 8 流的 cycles/byte 中位数从 `194.7` 与 `180.7` 降至 `47.0` 与 `55.5`。两组共 20 个受控 UDP 用例零丢包。`02fc330` 的 1232 B 和 64 B 饱和 UDP 丢包范围分别为 `40.73%–44.14%` 和 `63.26%–64.08%`。宿主负载和接收吞吐逐次记录在数据文件中。
+
+## WireGuard 对照与主机写入批处理
+
+[wireguard-go-5x30.json](wireguard-go-5x30.json)对应 `wireguard-go v0.0.20250522`，Go 模块版本 `v0.0.0-20250521234502-f333402bd9cb`，二进制 SHA256 `96acc7c435b7b6e450758d84faeb79677df3a394e95610427c5c29ff45cb0af8`。30 个样本使用 CPU `2-3` 和 `4-5` 并通过双向流量计数检查。首轮和第二轮的部分用例结束后，外层运行会话中断。剩余用例在原有两个 WireGuard 进程、iperf3 服务、命名空间和绑核下补齐，每个用例保留五个独立的完整样本。
+
+[hostbatch-alt-5x30.json](hostbatch-alt-5x30.json)对应 `c7cb747`，二进制 SHA256 `01151e7dcb4cef4ba2e9d4df522f74471a248212fe3a2c5bc5683476e5fcb50f`。该组将发送端绑定到 CPU `0-1`，接收端绑定到 CPU `7,15`，Coordinator 绑定到 CPU `6`。CPU `7,15` 是同一物理核的两个逻辑线程。30 个样本均在结束时报告直连，且两端的 relay 和 UDP 回退计数没有增加。单流与 8 流的接收中位数分别为 1706 和 1494 Mbit/s。两种受控 UDP 的 10 个样本均零丢包。
+
+`runtime_metrics` 依次保存用例前的节点 1 和节点 2，再保存用例后的节点 1 和节点 2。每个快照仅含全局及数据面计数。`no_relay_observed=true` 要求两端在测量区间均有 UDP 收发增长，且 relay 尝试数与 UDP 回退包数保持一致。结合 `direct_at_end` 可确认测试后的 peer、端点和区间内的路径计数。

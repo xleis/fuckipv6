@@ -33,6 +33,7 @@ import {
   buildCommand,
   commandEnvelope,
   coordinatorGovernanceFreezeReason,
+  coordinatorGovernanceFreezeReasonForAction,
   defaultNetworkName,
   executionBlockReason,
   initialActionValues,
@@ -1646,8 +1647,6 @@ describe("node UI contract invariants", () => {
       "acknowledge_membership_policy",
       "set_network_role",
       "set_local_exit_capability",
-      "set_node_display_name",
-      "rotate_node_identity",
       "ban_client",
       "unban_client",
       "update_network_allocation",
@@ -1675,6 +1674,159 @@ describe("node UI contract invariants", () => {
         )!,
       ),
     ).toBe(false);
+  });
+
+
+  it("checks Coordinator freezes against the command target", () => {
+    const snapshot = emptySnapshot();
+    const homeNetworkId = `net_${"a".repeat(43)}`;
+    const officeNetworkId = `net_${"b".repeat(43)}`;
+    snapshot.memberships = [
+      {
+        network_id: homeNetworkId,
+        network_name: "home",
+        node_id: "node-home",
+        role: "owner",
+        state: "active",
+        created_at_unix_ms: 1_700_000_000_000,
+        updated_at_unix_ms: 1_700_000_000_000,
+        local_policy_revision: 1,
+      },
+      {
+        network_id: officeNetworkId,
+        network_name: "office",
+        node_id: "node-office",
+        role: "owner",
+        state: "active",
+        created_at_unix_ms: 1_700_000_000_000,
+        updated_at_unix_ms: 1_700_000_000_000,
+        local_policy_revision: 1,
+      },
+    ];
+    const writableStatus: CoordinatorCandidateStatus = {
+      network_id: homeNetworkId,
+      generated_at_unix_ms: 1_700_000_000_000,
+      config_state: "current",
+      candidates: [],
+      config: null,
+      current_leader: null,
+      latest_term: null,
+      control_plane: {
+        state: "available",
+        governance_writable: true,
+        reason_code: "coordinator.control_plane.available",
+        quorum: {
+          received_votes: 2,
+          required_votes: 2,
+          participant_count: 3,
+        },
+      },
+      emergency: "none",
+    };
+    const frozenStatus = {
+      ...writableStatus,
+      network_id: officeNetworkId,
+      emergency: "configuration_pending" as const,
+    };
+    snapshot.embedded_services = [
+      {
+        network_name: "home",
+        status: "running",
+        coordinator_candidates: writableStatus,
+      },
+      {
+        network_name: "office",
+        status: "running",
+        coordinator_candidates: frozenStatus,
+      },
+    ];
+
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "update_network_profile" },
+        snapshot,
+        "home",
+        { network_name: "office" },
+      ),
+    ).toBe("configuration_pending");
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "update_network_profile" },
+        snapshot,
+        "home",
+        { network_name: "home" },
+      ),
+    ).toBeNull();
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "set_node_display_name" },
+        snapshot,
+        "office",
+        { display_name: "node" },
+      ),
+    ).toBeNull();
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "rotate_node_identity" },
+        snapshot,
+        "office",
+        { expected_fingerprint: "fingerprint" },
+      ),
+    ).toBeNull();
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "rollback_configuration" },
+        snapshot,
+        "home",
+        {},
+      ),
+    ).toBe("configuration_pending");
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "apply_policy" },
+        snapshot,
+        "home",
+        {
+          includes_local_policy: false,
+          network_ids: "",
+          candidate_json: JSON.stringify({
+            local_policy: null,
+            network_acls: [{
+              network_id: officeNetworkId,
+              revision: 1,
+              issued_at_unix_ms: 1,
+              expires_at_unix_ms: 0,
+            }],
+          }),
+        },
+      ),
+    ).toBe("configuration_pending");
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "apply_traffic_policy" },
+        snapshot,
+        "home",
+        {
+          draft_json: JSON.stringify({
+            node_id: `node_${"c".repeat(43)}`,
+            default_policy: {
+              action: { kind: "network", value: officeNetworkId },
+              confirmed_by: "owner",
+              confirmed_at_unix_ms: 1,
+            },
+            rules: [],
+          }),
+        },
+      ),
+    ).toBe("configuration_pending");
+    expect(
+      coordinatorGovernanceFreezeReasonForAction(
+        { command: "apply_configuration" },
+        snapshot,
+        "home",
+        { networks: "{}" },
+      ),
+    ).toBe("configuration_pending");
   });
 
   it("allows failed-node recovery while preserving lifecycle and permission gates", () => {

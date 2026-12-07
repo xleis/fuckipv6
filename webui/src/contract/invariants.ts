@@ -864,8 +864,6 @@ const coordinatorGovernanceWriteCommands = new Set<NodeUiAction["command"]>([
   "acknowledge_membership_policy",
   "set_network_role",
   "set_local_exit_capability",
-  "set_node_display_name",
-  "rotate_node_identity",
   "ban_client",
   "unban_client",
   "update_network_allocation",
@@ -884,15 +882,170 @@ export function actionRequiresCoordinatorGovernance(
   return coordinatorGovernanceWriteCommands.has(action.command);
 }
 
+function networkNameForId(
+  snapshot: NodeSnapshot,
+  networkId: string,
+): string | null {
+  return (
+    (snapshot.memberships ?? []).find(
+      (membership) => membership.network_id === networkId,
+    )?.network_name ??
+    snapshot.network_profiles?.find(
+      (profile) => profile.network_id === networkId,
+    )?.name ??
+    null
+  );
+}
+
+type GovernanceActionScope =
+  | { kind: "global" }
+  | { kind: "networks"; names: string[] }
+  | { kind: "selected" };
+
+function networkNamesForIds(
+  snapshot: NodeSnapshot,
+  networkIds: string[],
+): string[] | null {
+  const names: string[] = [];
+  for (const networkId of networkIds) {
+    const name = networkNameForId(snapshot, networkId);
+    if (!name) return null;
+    names.push(name);
+  }
+  return names;
+}
+
+function actionGovernanceScope(
+  action: Pick<NodeUiAction, "command">,
+  snapshot: NodeSnapshot,
+  values?: ActionValues,
+): GovernanceActionScope {
+  if (action.command === "rollback_configuration" ||
+      action.command === "rollback_traffic_policy") {
+    return { kind: "global" };
+  }
+
+  if (action.command === "apply_configuration") {
+    if (typeof values?.networks !== "string") return { kind: "global" };
+    try {
+      const parsed: unknown = JSON.parse(values.networks);
+      if (!record(parsed)) return { kind: "global" };
+      const names = Object.keys(parsed);
+      return names.length > 0 ? { kind: "networks", names } : { kind: "global" };
+    } catch {
+      return { kind: "global" };
+    }
+  }
+
+  if (action.command === "apply_policy") {
+    if (values?.includes_local_policy === true) return { kind: "global" };
+    if (typeof values?.candidate_json !== "string") return { kind: "global" };
+    try {
+      const candidate = parsePolicySnapshotJson(values.candidate_json);
+      if (candidate.local_policy) return { kind: "global" };
+      const explicitIds = typeof values.network_ids === "string"
+        ? values.network_ids.split(/[\s,]+/).filter(Boolean)
+        : [];
+      const ids = [
+        ...explicitIds,
+        ...(candidate.network_acls ?? []).map((acl) => acl.network_id),
+      ];
+      if (ids.length === 0) return { kind: "global" };
+      const names = networkNamesForIds(snapshot, ids);
+      return names ? { kind: "networks", names } : { kind: "global" };
+    } catch {
+      return { kind: "global" };
+    }
+  }
+
+  if (action.command === "rollback_policy") {
+    if (values?.includes_local_policy === true || typeof values?.network_ids !== "string")
+      return { kind: "global" };
+    const ids = values.network_ids.split(/[\s,]+/).filter(Boolean);
+    if (ids.length === 0) return { kind: "global" };
+    const names = networkNamesForIds(snapshot, ids);
+    return names ? { kind: "networks", names } : { kind: "global" };
+  }
+
+  if (action.command === "apply_traffic_policy") {
+    if (typeof values?.draft_json !== "string") return { kind: "global" };
+    try {
+      const draft = parseTrafficPolicyDraftJson(values.draft_json);
+      const ids = [draft.default_policy.action, ...(draft.rules ?? []).map((rule) => rule.action)]
+        .flatMap((trafficAction) =>
+          trafficAction.kind === "network" ? [trafficAction.value] : [],
+        );
+      if (ids.length === 0) return { kind: "global" };
+      const names = networkNamesForIds(snapshot, ids);
+      return names ? { kind: "networks", names } : { kind: "global" };
+    } catch {
+      return { kind: "global" };
+    }
+  }
+
+  const names = new Set<string>();
+  if (typeof values?.network_name === "string" && values.network_name.trim())
+    names.add(values.network_name.trim());
+
+  const ids: string[] = [];
+  if (typeof values?.network_id === "string" && values.network_id)
+    ids.push(values.network_id);
+  if (typeof values?.network_ids === "string")
+    ids.push(...values.network_ids.split(/[\s,]+/).filter(Boolean));
+  const resolvedIds = networkNamesForIds(snapshot, ids);
+  if (!resolvedIds) return { kind: "global" };
+  resolvedIds.forEach((name) => names.add(name));
+  return names.size > 0
+    ? { kind: "networks", names: [...names] }
+    : { kind: "selected" };
+}
+
+export function coordinatorGovernanceFreezeReasonForAction(
+  action: Pick<NodeUiAction, "command">,
+  snapshot: NodeSnapshot,
+  selectedNetwork: string,
+  values?: ActionValues,
+): CoordinatorGovernanceFreezeReason | null {
+  if (!actionRequiresCoordinatorGovernance(action)) return null;
+  const scope = actionGovernanceScope(action, snapshot, values);
+  if (scope.kind === "global") {
+    return (
+      (snapshot.embedded_services ?? [])
+        .map((service) =>
+          coordinatorGovernanceFreezeReason(snapshot, service.network_name),
+        )
+        .find((reason): reason is CoordinatorGovernanceFreezeReason =>
+          Boolean(reason),
+        ) ?? null
+    );
+  }
+  const names = scope.kind === "selected" ? [selectedNetwork] : scope.names;
+  const reasons = names.map((network) =>
+    coordinatorGovernanceFreezeReason(snapshot, network),
+  );
+  return (
+    reasons.find((reason): reason is CoordinatorGovernanceFreezeReason =>
+      Boolean(reason),
+    ) ?? null
+  );
+}
+
 /** Fail closed when an embedded Coordinator omits or reports an unsafe status. */
 export function coordinatorGovernanceFreezeReason(
   snapshot: NodeSnapshot,
   selectedNetwork: string,
 ): CoordinatorGovernanceFreezeReason | null {
-  const network = defaultNetworkName(snapshot, selectedNetwork);
-  const service = (snapshot.embedded_services ?? []).find(
-    (candidate) => candidate.network_name === network,
+  const selectedService = (snapshot.embedded_services ?? []).find(
+    (candidate) => candidate.network_name === selectedNetwork,
   );
+  const network = selectedService
+    ? selectedNetwork
+    : defaultNetworkName(snapshot, selectedNetwork);
+  const service =
+    selectedService ??
+    (snapshot.embedded_services ?? []).find(
+      (candidate) => candidate.network_name === network,
+    );
   if (!service) return null;
   const status = service.coordinator_candidates;
   if (!status) return "status_missing";

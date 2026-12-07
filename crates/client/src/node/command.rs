@@ -548,8 +548,6 @@ impl NodeCommandKind {
                 | Self::AcknowledgeMembershipPolicy
                 | Self::SetNetworkRole
                 | Self::SetLocalExitCapability
-                | Self::SetNodeDisplayName
-                | Self::RotateNodeIdentity
                 | Self::BanClient
                 | Self::UnbanClient
                 | Self::UpdateNetworkAllocation

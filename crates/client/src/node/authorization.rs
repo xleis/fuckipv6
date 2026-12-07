@@ -2202,6 +2202,13 @@ mod tests {
             &command,
         )
         .expect("local owner can rename the node identity");
+
+        let mut frozen_owner = NodeCommandContext::local_owner(actor(), "local-owner-test");
+        frozen_owner
+            .governance_frozen_networks
+            .insert(network_id("home"));
+        authorize_command(&frozen_owner, &command)
+            .expect("Coordinator freeze does not block local identity changes");
     }
 
     #[test]
@@ -2237,6 +2244,13 @@ mod tests {
             &command,
         )
         .expect("recently reauthenticated WebUI owner may rotate the identity");
+
+        let mut frozen_owner = NodeCommandContext::owner_session(actor(), "webui", true);
+        frozen_owner
+            .governance_frozen_networks
+            .insert(network_id("home"));
+        authorize_command(&frozen_owner, &command)
+            .expect("Coordinator freeze does not block local identity rotation");
     }
 
     #[test]

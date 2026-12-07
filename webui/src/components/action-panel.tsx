@@ -67,6 +67,7 @@ import {
   actionRequiresCoordinatorGovernance,
   blockReasonText,
   coordinatorGovernanceFreezeReason,
+  coordinatorGovernanceFreezeReasonForAction,
   executionBlockReason,
   i18n,
   initialActionValues,
@@ -3246,9 +3247,17 @@ function ActionCard({
     snapshot,
     selectedNetwork,
   );
-  const governanceBlocked =
-    actionRequiresCoordinatorGovernance(action) &&
-    Boolean(governanceBlockedReason);
+  const actionGovernanceFreezeReason = coordinatorGovernanceFreezeReasonForAction(
+    action,
+    snapshot,
+    selectedNetwork,
+    values,
+  );
+  const actionGovernanceBlockedReason = coordinatorGovernanceReasonText(
+    actionGovernanceFreezeReason,
+    locale,
+  );
+  const governanceBlocked = Boolean(actionGovernanceBlockedReason);
   const blocked = Boolean(pageBlocked || executionBlocked || governanceBlocked);
   const confirmBlockedReason = pending
     ? label(locale, "common.control_pending")
@@ -3257,7 +3266,7 @@ function ActionCard({
       : executionBlocked
         ? blockReasonText(executionBlocked, locale)
         : governanceBlocked
-          ? governanceBlockedReason
+          ? actionGovernanceBlockedReason
           : "";
   const joinBlockedReason = !joinAction
     ? label(locale, "join.action_unavailable")
@@ -4227,7 +4236,7 @@ function ActionCard({
                   ? label(locale, pageBlocked.titleKey)
                   : executionBlocked
                     ? blockReasonText(executionBlocked, locale)
-                    : governanceBlockedReason}
+                    : actionGovernanceBlockedReason}
               </span>
             </div>
           ) : null}
@@ -4413,6 +4422,24 @@ export function ActionPanel(props: ActionPanelProps) {
     return action.confirmation ? "confirm" : "direct";
   }
 
+  function governanceBlockReasonForAction(action: NodeUiAction): string {
+    const values = {
+      ...initialActionValues(action, props.snapshot, props.selectedNetwork),
+      ...(props.networkTarget
+        ? networkActionTarget(action, props.networkTarget)
+        : {}),
+    };
+    return coordinatorGovernanceReasonText(
+      coordinatorGovernanceFreezeReasonForAction(
+        action,
+        props.snapshot,
+        props.selectedNetwork,
+        values,
+      ),
+      locale,
+    );
+  }
+
   function actionBlockReason(action: NodeUiAction): string {
     if (props.interactionBlocked) {
       return label(
@@ -4426,12 +4453,9 @@ export function ActionPanel(props: ActionPanelProps) {
       props.selectedNetwork,
     );
     if (executionBlocked) return blockReasonText(executionBlocked, locale);
-    if (
-      actionRequiresCoordinatorGovernance(action) &&
-      governanceBlockedReason
-    ) {
-      return governanceBlockedReason;
-    }
+    const actionGovernanceBlockedReason =
+      governanceBlockReasonForAction(action);
+    if (actionGovernanceBlockedReason) return actionGovernanceBlockedReason;
     return "";
   }
 

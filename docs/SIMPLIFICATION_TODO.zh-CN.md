@@ -8,8 +8,8 @@
 
 - [x] **01 配置草稿与原始版本一起保存。** 重新进入设置时，已有草稿沿用编辑开始时的配置和版本。手动重新读取采用新配置，有草稿时显示“放弃修改并重新读取”。回归测试覆盖旧草稿、版本冲突、主动重读和干净编辑器刷新。Chrome 上验证了服务端版本变化后保存仍使用原版本，并能主动重新读取。 [加载配置](../webui/src/components/configuration-workflow.tsx) · [回归测试](../webui/src/components/configuration-workflow.test.tsx)
 - [x] **02 返回命令真实结果。** 命令执行结束后，记录写入失败随真实回执返回 `activity_not_saved`。WebUI 与本地 IPC 保留实际结果和操作状态，重复提交原幂等键直接返回原回执。WebUI 显示可关闭的“未能保存操作记录”提示。必须在修改前完成的记录写入仍由业务命令检查。隔离源码验证了命令执行次数、完成事件、拒绝回执、HTTP/IPC 操作回执和 File 启用前的记录写入要求，相关 Rust 测试 131 项通过。WebUI 411 项测试、类型检查、协议生成及 TypeScript/Java 绑定测试通过。 [命令总线](../crates/client/src/node/command.rs)
-- [ ] **03 状态查询只读。** 把成员和策略的持久化、服务观测、系统接口枚举移到相应生产者或独立刷新任务，查询读取已有状态。模拟一个数据源阻塞或失败，验证其他状态仍可读取。 [状态查询](../crates/client/src/node/runtime_handler.rs)
-- [ ] **04 Coordinator 检查按命令实际影响范围执行。** 本机改名走本机授权，网络管理写入针对目标网络，跨网络的密钥轮换核对它实际影响的网络。验收覆盖缺失候选状态、本机操作、选中网络与写入目标不同、多网络和真正暂停管理写入的场景。 [前端判断](../webui/src/contract/invariants.ts) · [后端授权](../crates/client/src/node/authorization.rs)
+- [x] **03 状态查询只读。** 成员、策略、服务观测和系统接口枚举改由生产者或刷新任务维护，查询只读取已有快照。数据源异常时其余状态仍可读取。Rust 定向测试与全量状态读取回归通过。 [状态查询](../crates/client/src/node/runtime_handler.rs)
+- [x] **04 Coordinator 检查按命令实际影响范围执行。** 本机改名和身份轮换保留本机授权，不受 Coordinator 冻结拦截。网络管理写入按命令目标网络检查，配置与策略操作解析实际网络范围，多网络操作任一目标冻结时才阻止。补充了 Rust 授权回归和 WebUI 目标网络回归，`node::authorization::tests` 38 项、WebUI 合约 48 项及类型检查通过。 [前端判断](../webui/src/contract/invariants.ts) · [后端授权](../crates/client/src/node/authorization.rs)
 - [ ] **05 可选功能缺失只影响对应入口。** 收敛前后端重复的页面、动作和翻译全集检查。验收覆盖单个动作缺失、页面乱序、翻译缺项、真实版本不兼容和无法安全解释的命令。 [前端检查](../webui/src/contract/invariants.ts) · [后端清单](../crates/client/src/node/http_adapter.rs)
 - [ ] **06 批量审批与成员变更一致。** 给批量审批实现逐项回执或可恢复提交，取舍需随事务方案批准。注入第二项失败，核对申请、成员、反馈及重试。 [批量审批](../crates/coordinator/src/signaling/join_requests.rs)
 - [ ] **07 回滚读取区分原文件缺失和读失败。** 复查邀请、入网申请、成员生命周期和管理员恢复的文件锁及回滚。备份读失败时保留原始数据和真实原因。验收覆盖一次性读错、确实缺文件、并行写入和恢复再次失败。 [邀请回滚](../crates/coordinator/src/signaling/invitations.rs) · [成员生命周期](../crates/coordinator/src/signaling/member_lifecycle.rs) · [管理员恢复](../crates/coordinator/src/signaling/admin_recovery.rs)

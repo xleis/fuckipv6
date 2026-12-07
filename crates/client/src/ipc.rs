@@ -291,7 +291,7 @@ pub struct CryptoBatchSnapshot {
     pub failed_worker_initializations: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlobalStatsSnapshot {
     pub tun_rx_packets: u64,
     pub tun_rx_bytes: u64,
@@ -305,6 +305,10 @@ pub struct GlobalStatsSnapshot {
     pub tun_write_errors: u64,
     pub p2p_send_errors: u64,
     pub p2p_recv_errors: u64,
+    #[serde(default)]
+    pub outbound_queue_full: u64,
+    #[serde(default)]
+    pub relay_attempts: u64,
     pub signaling_messages_sent: u64,
     pub signaling_messages_received: u64,
     pub signaling_reconnects: u64,
@@ -1247,6 +1251,8 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
                 tun_write_errors: 0,
                 p2p_send_errors: 0,
                 p2p_recv_errors: 0,
+                outbound_queue_full: 0,
+                relay_attempts: 0,
                 signaling_messages_sent: 0,
                 signaling_messages_received: 0,
                 signaling_reconnects: 0,
@@ -1274,6 +1280,8 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
         tun_write_errors: 0,
         p2p_send_errors: 0,
         p2p_recv_errors: 0,
+        outbound_queue_full: 0,
+        relay_attempts: 0,
         signaling_messages_sent: 0,
         signaling_messages_received: 0,
         signaling_reconnects: 0,
@@ -1302,6 +1310,8 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
         total_global.tun_write_errors += snap.global.tun_write_errors;
         total_global.p2p_send_errors += snap.global.p2p_send_errors;
         total_global.p2p_recv_errors += snap.global.p2p_recv_errors;
+        total_global.outbound_queue_full += snap.global.outbound_queue_full;
+        total_global.relay_attempts += snap.global.relay_attempts;
         total_global.signaling_messages_sent += snap.global.signaling_messages_sent;
         total_global.signaling_messages_received += snap.global.signaling_messages_received;
         total_global.signaling_reconnects += snap.global.signaling_reconnects;
@@ -1377,29 +1387,57 @@ async fn status_snapshot(
         assigned_ip,
         p2p_listen_addr: p2p.local_addr(),
         uptime_secs,
-        global: GlobalStatsSnapshot {
-            tun_rx_packets: global.tun_rx_packets,
-            tun_rx_bytes: global.tun_rx_bytes,
-            tun_tx_packets: global.tun_tx_packets,
-            tun_tx_bytes: global.tun_tx_bytes,
-            p2p_rx_packets: global.p2p_rx_packets,
-            p2p_rx_bytes: global.p2p_rx_bytes,
-            p2p_tx_packets: global.p2p_tx_packets,
-            p2p_tx_bytes: global.p2p_tx_bytes,
-            tun_read_errors: global.tun_read_errors,
-            tun_write_errors: global.tun_write_errors,
-            p2p_send_errors: global.p2p_send_errors,
-            p2p_recv_errors: global.p2p_recv_errors,
-            signaling_messages_sent: global.signaling_messages_sent,
-            signaling_messages_received: global.signaling_messages_received,
-            signaling_reconnects: global.signaling_reconnects,
-        },
+        global: global_stats_snapshot(global),
         peers: peer_snapshots(stats, p2p).await,
         network_name: None,
         tun_name: None,
         networks: Vec::new(),
         dataplane: Some(dataplane_metrics(p2p).await),
     }
+}
+
+fn global_stats_snapshot(global: crate::stats::GlobalStats) -> GlobalStatsSnapshot {
+    GlobalStatsSnapshot {
+        tun_rx_packets: global.tun_rx_packets,
+        tun_rx_bytes: global.tun_rx_bytes,
+        tun_tx_packets: global.tun_tx_packets,
+        tun_tx_bytes: global.tun_tx_bytes,
+        p2p_rx_packets: global.p2p_rx_packets,
+        p2p_rx_bytes: global.p2p_rx_bytes,
+        p2p_tx_packets: global.p2p_tx_packets,
+        p2p_tx_bytes: global.p2p_tx_bytes,
+        tun_read_errors: global.tun_read_errors,
+        tun_write_errors: global.tun_write_errors,
+        p2p_send_errors: global.p2p_send_errors,
+        p2p_recv_errors: global.p2p_recv_errors,
+        outbound_queue_full: global.outbound_queue_full,
+        relay_attempts: global.relay_attempts,
+        signaling_messages_sent: global.signaling_messages_sent,
+        signaling_messages_received: global.signaling_messages_received,
+        signaling_reconnects: global.signaling_reconnects,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkDataplaneSnapshot {
+    pub network_name: String,
+    pub global: GlobalStatsSnapshot,
+    pub dataplane: DataplaneMetricsSnapshot,
+}
+
+pub(crate) async fn network_dataplane_snapshots(
+    registry: &MultiNetworkRegistry,
+) -> Vec<NetworkDataplaneSnapshot> {
+    let sessions = registry.get_all().await;
+    let mut snapshots = Vec::with_capacity(sessions.len());
+    for session in sessions {
+        snapshots.push(NetworkDataplaneSnapshot {
+            network_name: session.network_name.clone(),
+            global: global_stats_snapshot(session.stats.get_global_stats().await),
+            dataplane: dataplane_metrics(&session.p2p).await,
+        });
+    }
+    snapshots
 }
 
 async fn dataplane_metrics(p2p: &P2pEngine) -> DataplaneMetricsSnapshot {

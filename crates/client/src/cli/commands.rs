@@ -3169,7 +3169,10 @@ async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: R
                 "Android 已向所选 Exit 发送认证 readiness 请求"
             );
         }
-        OutboundSubmitOutcome::QueueFull | OutboundSubmitOutcome::WorkerUnavailable => {
+        outcome => {
+            if outcome == OutboundSubmitOutcome::QueueFull {
+                runtime.stats.record_outbound_queue_full();
+            }
             runtime.stats.record_p2p_send_error().await;
             runtime
                 .enter_fail_closed(
@@ -3565,7 +3568,10 @@ async fn handle_linux_recovery_trigger(runtime: &mut ClientRuntime, trigger: Rec
                 "本地资源校验完成，已向所选 Exit 发送认证 readiness 请求"
             );
         }
-        OutboundSubmitOutcome::QueueFull | OutboundSubmitOutcome::WorkerUnavailable => {
+        outcome => {
+            if outcome == OutboundSubmitOutcome::QueueFull {
+                runtime.stats.record_outbound_queue_full();
+            }
             runtime.stats.record_p2p_send_error().await;
             runtime
                 .enter_fail_closed(
@@ -5708,6 +5714,7 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
         match outcome {
             OutboundSubmitOutcome::Queued => {}
             OutboundSubmitOutcome::QueueFull => {
+                runtime.stats.record_outbound_queue_full();
                 runtime.stats.record_p2p_send_error().await;
                 tracing::debug!("节点发送队列已满，丢弃 TUN 数据包");
             }
@@ -5788,7 +5795,10 @@ async fn handle_exit_readiness_frame(
                 let packet = OutboundPacket::owned(response_src, response_dst, payload);
                 match outbound.submit(packet) {
                     OutboundSubmitOutcome::Queued => {}
-                    OutboundSubmitOutcome::QueueFull | OutboundSubmitOutcome::WorkerUnavailable => {
+                    outcome => {
+                        if outcome == OutboundSubmitOutcome::QueueFull {
+                            stats.record_outbound_queue_full();
+                        }
                         stats.record_p2p_send_error().await;
                         tracing::warn!(
                             peer = %peer.node_id,
@@ -8259,6 +8269,7 @@ async fn forward_sealed_payload(
     encrypted: Bytes,
     plaintext_len: usize,
 ) -> Result<()> {
+    stats.record_relay_attempt();
     let mut relay_error = None;
     if let (IpAddr::V6(src_v6), IpAddr::V6(dst_v6)) = (src_ip, dst_ip) {
         match fallback.relay(src_v6, dst_v6, encrypted.clone()).await {

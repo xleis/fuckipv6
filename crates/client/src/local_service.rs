@@ -349,6 +349,20 @@ async fn serve_connection(
                     })
                     .await?;
             }
+            LocalCommand::DataplaneMetrics => {
+                let Some(registry) = registry.as_ref() else {
+                    send_local_error(
+                        connection,
+                        LocalError::new(IpcErrorCode::Unsupported, "当前节点服务未启用数据面统计"),
+                    )
+                    .await?;
+                    continue;
+                };
+                let snapshots = crate::ipc::network_dataplane_snapshots(registry).await;
+                connection
+                    .send_response(&LocalResponse::DataplaneMetrics(snapshots))
+                    .await?;
+            }
             crate::local_ipc::LocalCommand::Execute(command_request) => {
                 if request.request_id != command_request.request_id {
                     send_local_error(

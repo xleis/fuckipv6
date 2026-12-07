@@ -17,6 +17,7 @@
 # FIP6_BENCH_BIN can select a release binary built from a different revision.
 # FIP6_BENCH_IMPL=wireguard-go runs the same workloads on a WireGuard tunnel.
 # Set WG_GO_BIN to a pinned wireguard-go executable.
+# Set FIP6_BENCH_METRICS=1 with a binary supporting the dataplane_metrics IPC request.
 
 set -Eeuo pipefail
 
@@ -498,6 +499,10 @@ snapshot_dataplane_diagnostic() {
     else
         snapshot_to "$NODE1_SOCK" "${raw}1.json"
         snapshot_to "$NODE2_SOCK" "${raw}2.json"
+        if [ "${FIP6_BENCH_METRICS:-0}" = 1 ]; then
+            ipc_command "$NODE1_SOCK" '{"type":"dataplane_metrics"}' raw >"${raw}1.metrics.json"
+            ipc_command "$NODE2_SOCK" '{"type":"dataplane_metrics"}' raw >"${raw}2.metrics.json"
+        fi
     fi
 }
 
@@ -555,7 +560,7 @@ run_dataplane_diagnostic() {
             snapshot_dataplane_diagnostic "$raw.after"
             cat /proc/loadavg >"$raw.load.after"
             local side remote_ip remote_endpoint
-            local direct=true
+            local direct=true no_relay=null
             for side in 1 2; do
                 if [ "$BENCH_IMPL" = wireguard-go ]; then
                     awk 'NR == FNR { rx=$2; tx=$3; next } { ok = ($2 > rx && $3 > tx) }
@@ -578,8 +583,21 @@ run_dataplane_diagnostic() {
                     and $after.traffic.p2p_rx_packets > $before.traffic.p2p_rx_packets' \
                     "$raw.before$side.json" "$raw.after$side.json" >/dev/null || direct=false
             done
-            printf '{"direct_at_end":%s}\n' "$direct" >"$raw.path.json"
-            info "completed $name run $repeat (direct at end: $direct)"
+            if [ "$BENCH_IMPL" = fuckipv6 ] && [ "${FIP6_BENCH_METRICS:-0}" = 1 ]; then
+                no_relay=true
+                for side in 1 2; do
+                    jq -es --arg network "$NETWORK" '
+                        def metrics: .data[] | select(.network_name == $network);
+                        (.[0] | metrics) as $before | (.[1] | metrics) as $after |
+                        $after.global.relay_attempts == $before.global.relay_attempts
+                        and $after.dataplane.udp.fallback_packets == $before.dataplane.udp.fallback_packets
+                        and $after.dataplane.udp.send_datagrams > $before.dataplane.udp.send_datagrams
+                        and $after.dataplane.udp.recv_datagrams > $before.dataplane.udp.recv_datagrams
+                    ' "$raw.before$side.metrics.json" "$raw.after$side.metrics.json" >/dev/null || no_relay=false
+                done
+            fi
+            printf '{"direct_at_end":%s,"no_relay_observed":%s}\n' "$direct" "$no_relay" >"$raw.path.json"
+            info "completed $name run $repeat (direct at end: $direct, no relay observed: $no_relay)"
         done
     done
     cat /proc/loadavg >"$WORK/load.after"

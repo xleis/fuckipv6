@@ -673,6 +673,8 @@ mod tests {
             tun_write_errors: 10,
             p2p_send_errors: 11,
             p2p_recv_errors: 12,
+            outbound_queue_full: 0,
+            relay_attempts: 0,
             signaling_messages_sent: 13,
             signaling_messages_received: 14,
             signaling_reconnects: 15,

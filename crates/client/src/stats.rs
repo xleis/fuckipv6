@@ -61,6 +61,8 @@ struct GlobalCounters {
     tun_write_errors: AtomicU64,
     p2p_send_errors: AtomicU64,
     p2p_recv_errors: AtomicU64,
+    outbound_queue_full: AtomicU64,
+    relay_attempts: AtomicU64,
     signaling_messages_sent: AtomicU64,
     signaling_messages_received: AtomicU64,
     signaling_reconnects: AtomicU64,
@@ -82,6 +84,8 @@ impl GlobalCounters {
             tun_write_errors: AtomicU64::new(0),
             p2p_send_errors: AtomicU64::new(0),
             p2p_recv_errors: AtomicU64::new(0),
+            outbound_queue_full: AtomicU64::new(0),
+            relay_attempts: AtomicU64::new(0),
             signaling_messages_sent: AtomicU64::new(0),
             signaling_messages_received: AtomicU64::new(0),
             signaling_reconnects: AtomicU64::new(0),
@@ -103,6 +107,8 @@ impl GlobalCounters {
             tun_write_errors: self.tun_write_errors.load(Ordering::Relaxed),
             p2p_send_errors: self.p2p_send_errors.load(Ordering::Relaxed),
             p2p_recv_errors: self.p2p_recv_errors.load(Ordering::Relaxed),
+            outbound_queue_full: self.outbound_queue_full.load(Ordering::Relaxed),
+            relay_attempts: self.relay_attempts.load(Ordering::Relaxed),
             signaling_messages_sent: self.signaling_messages_sent.load(Ordering::Relaxed),
             signaling_messages_received: self.signaling_messages_received.load(Ordering::Relaxed),
             signaling_reconnects: self.signaling_reconnects.load(Ordering::Relaxed),
@@ -212,6 +218,8 @@ pub struct GlobalStats {
     pub tun_write_errors: u64,
     pub p2p_send_errors: u64,
     pub p2p_recv_errors: u64,
+    pub outbound_queue_full: u64,
+    pub relay_attempts: u64,
 
     /// 信令统计
     pub signaling_messages_sent: u64,
@@ -330,6 +338,16 @@ impl StatsCollector {
     /// 记录P2P发送错误
     pub async fn record_p2p_send_error(&self) {
         self.global.p2p_send_errors.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_outbound_queue_full(&self) {
+        self.global
+            .outbound_queue_full
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_relay_attempt(&self) {
+        self.global.relay_attempts.fetch_add(1, Ordering::Relaxed);
     }
 
     /// 记录信令消息发送

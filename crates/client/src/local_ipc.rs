@@ -142,6 +142,8 @@ pub enum LocalCommand {
     Snapshot,
     /// Read the last authoritative state after a subscription notification.
     CachedSnapshot,
+    /// Read cumulative metrics on the authenticated local transport.
+    DataplaneMetrics,
     Execute(NodeCommandRequest),
     Subscribe {
         after_sequence: Option<u64>,
@@ -204,6 +206,7 @@ pub enum LocalResponse {
     FileTransferAccepted,
     FileDirectoryListing(Box<FileDirectoryListing>),
     FileTransfers(Vec<FileTransferStatus>),
+    DataplaneMetrics(Vec<crate::ipc::NetworkDataplaneSnapshot>),
     Pong,
 }
 

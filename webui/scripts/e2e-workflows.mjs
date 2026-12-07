@@ -344,7 +344,10 @@ async function verifyCompactForms(page, messages, record) {
         await uses.selectOption("3");
         await page.screenshot({ path: join(OUTPUT_ROOT, "invitation-390.png"), fullPage: true });
         await card.getByRole("button", { name: messages["action.create_invitation"], exact: true }).click();
-        await page.getByTestId("action-confirmation").waitFor();
+        await page.getByTestId("action-confirmation").getByRole("button", {
+          name: messages["common.cancel"], exact: true,
+        }).click();
+        assert.equal(await card.isVisible(), true);
       } finally {
         await page.keyboard.press("Escape");
         if (await card.isVisible()) await page.keyboard.press("Escape");
@@ -353,6 +356,44 @@ async function verifyCompactForms(page, messages, record) {
   } finally {
     await page.setViewportSize({ width: 1440, height: 900 });
   }
+}
+
+async function verifyProfileConfirmation(page, fixture, messages, record) {
+  const profile = fixture.snapshot.network_profiles[0];
+  const update = messages["action.update_network_profile"];
+  await record("profile-confirmation-is-clickable-and-uses-the-loaded-revision", async () => {
+    await page.locator('[data-ui-region="sidebar"]').getByRole("button", {
+      name: messages["nav.overview"], exact: true,
+    }).click();
+    await page.locator(".overview-network-row").first().click();
+    const opener = page.getByTestId("network-overview").getByRole("button", { name: update, exact: true });
+    await opener.click();
+    const editor = page.getByTestId("action-card-update_network_profile");
+    const submit = editor.getByRole("button", { name: update, exact: true });
+    assert.equal(await editor.getByLabel(messages["field.expected_revision"], { exact: true }).count(), 0);
+    assert.equal(await editor.getByLabel(messages["field.exit_selection_policy_json"], { exact: true }).count(), 0);
+    const overlayColor = await page.locator(".action-workspace-overlay").evaluate((element) =>
+      globalThis.getComputedStyle(element).backgroundColor);
+    assert.equal(overlayColor, "rgba(31, 28, 23, 0.24)");
+
+    await submit.click();
+    const confirm = page.getByTestId("action-confirmation");
+    await confirm.getByRole("button", { name: messages["common.cancel"], exact: true }).click();
+    await submit.and(page.locator(":focus")).waitFor();
+
+    await submit.click();
+    const [request] = await Promise.all([
+      page.waitForRequest((entry) => entry.method() === "POST" && entry.url().endsWith("/api/v1/commands")),
+      confirm.getByRole("button", { name: messages["common.confirm_action"].replace("{action}", update), exact: true }).click(),
+    ]);
+    const command = request.postDataJSON().request.command;
+    assert.equal(command.command, "update_network_profile");
+    assert.equal(command.payload.expected_revision, profile.revision);
+    assert.equal(Object.hasOwn(command.payload.update, "exit_selection_policy"), false);
+    await editor.getByRole("alert").filter({ hasText: messages["error.network_profile_revision_conflict"] }).waitFor();
+    await page.keyboard.press("Escape");
+    await editor.waitFor({ state: "detached" });
+  });
 }
 
 async function main() {
@@ -369,6 +410,14 @@ async function main() {
     created_at_unix_ms: Date.UTC(2026, 0, 1), updated_at_unix_ms: Date.UTC(2026, 0, 1),
   }));
   fixture.snapshot.embedded_services = [];
+  const firstNetwork = fixture.snapshot.memberships[0];
+  fixture.snapshot.network_profiles = [{
+    name: firstNetwork.network_name, network_id: firstNetwork.network_id,
+    purpose: "Fixture network", icon: "network", language: "und", region: "ZZ", tags: [],
+    capability_declarations: [], visibility: "unlisted", join_mode: "invite_only",
+    exit_contribution: "not_required", exit_contribution_scope: "not_applicable",
+    exit_contribution_mode: "disabled", revision: 4, policy_revision: 2,
+  }];
   const groupNetworkId = fixture.snapshot.memberships[0].network_id;
   fixture.snapshot.recent_activity = [{
     audit_id: "overview-layout-audit", actor: "node-owner", action: "network.create",
@@ -397,6 +446,13 @@ async function main() {
     server = await startFixtureServer({
       manifest, fixture, distRoot: DIST_ROOT, sharedAssets: SHARED_ROOT,
       commandOutcomes: {
+        update_network_profile: {
+          status: "rejected",
+          data: {
+            category: "validation", code: "conflict", message: "Fixture revision conflict",
+            message_key: "error.network_profile_revision_conflict", retryable: true,
+          },
+        },
         start_node: { status: "completed", data: {} },
         get_snapshot: { status: "snapshot", data: fixture.snapshot },
         get_node_diagnostics: {
@@ -467,6 +523,7 @@ async function main() {
     await verifyRuntimeActions(page, server, fixture, messages.en, record);
     await verifyPreferences(page, messages.en, record);
     await verifyGroupPreview(page, groupNetworkId, messages.en, record);
+    await verifyProfileConfirmation(page, fixture, messages.en, record);
     await verifyCompactForms(page, messages.en, record);
     await page.locator('[data-ui-region="sidebar"]').getByRole("button", { name: messages.en["nav.overview"], exact: true }).click();
     await verifyDesktopOverview(page, record);

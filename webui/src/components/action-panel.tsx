@@ -36,7 +36,6 @@ import {
   type FormEvent,
   type JSX,
 } from "react";
-import { createPortal } from "react-dom";
 import { CAPABILITY_KIND_VALUES } from "../../../contracts/typescript/node-contract-v1";
 import type {
   ExitContributionMode,
@@ -3182,6 +3181,7 @@ function ActionCard({
   };
   const [confirming, setConfirming] = useState(false);
   const formSubmitRef = useRef<HTMLButtonElement>(null);
+  const profileResultRef = useRef<HTMLDivElement>(null);
   const [values, setValues] = useState<ActionValues>(() => ({
     ...initialActionValues(action, snapshot, selectedNetwork),
     ...requestedValues,
@@ -3313,8 +3313,10 @@ function ActionCard({
   const joinTarget = String(values.target ?? "").trim();
   const joiningByInvitation = action.id === "join_network" && isInvitationLinkInput(joinTarget);
   const linkOnlyJoin = action.id === "join_network" && (!joinTarget || joiningByInvitation);
+  const editingProfile = action.id === "preview_network_profile" || action.id === "update_network_profile";
   const visibleFields = action.fields.filter((field) =>
     !Object.hasOwn(lockedValues ?? {}, field.id) &&
+    (!editingProfile || !["expected_revision", "exit_selection_policy_json"].includes(field.id)) &&
     (!linkOnlyJoin || field.id === "target") &&
     (action.id !== "preview_invitation" || !["network_id", "coordinator_url", "code"].includes(field.id)) &&
     (!["create_network", "preview_network_profile", "update_network_profile"].includes(action.id) || field.id !== "exit_contribution"),
@@ -3430,6 +3432,14 @@ function ActionCard({
         value={values[field.id] ?? ""}
         onChange={(value) => {
           editedFields.current.add(field.id);
+          if (editingProfile && field.id === "network_name") {
+            setValues({ ...initialActionValues(action, snapshot, String(value)), network_name: value });
+            setProfileOutcome(null);
+            setResult("");
+            setErrors([]);
+            setFailure("");
+            return;
+          }
           setValues((current) => ({
             ...current,
             [field.id]: value,
@@ -3474,6 +3484,10 @@ function ActionCard({
   useEffect(() => {
     if (requested) onRequestedActionOpened();
   }, [onRequestedActionOpened, requested]);
+
+  useEffect(() => {
+    if (profileOutcome) profileResultRef.current?.focus();
+  }, [profileOutcome]);
 
   useEffect(() => {
     if (fingerprint === previousFingerprint.current) return;
@@ -3711,6 +3725,10 @@ function ActionCard({
           submission.outcome.status === "network_profile_updated"
         ) {
           setProfileOutcome(submission.outcome);
+        }
+        if (submission.outcome.status === "network_profile_updated") {
+          const revision = submission.outcome.data.signed_profile.document.revision;
+          setValues((current) => ({ ...current, expected_revision: String(revision) }));
         }
         if (submission.outcome.status === "network_join_preview") {
           setJoinPreview(submission.outcome.data);
@@ -3987,6 +4005,9 @@ function ActionCard({
     event.preventDefault();
     if (blocked || pending) return;
     if (action.confirmation) {
+      const validation = validateActionValues(action, values, locale);
+      setErrors(validation);
+      if (validation.length > 0) return;
       setConfirming(true);
       return;
     }
@@ -4030,7 +4051,9 @@ function ActionCard({
         </p>
       ) : null}
       {profileOutcome ? (
-        <NetworkProfileResultCard outcome={profileOutcome} locale={locale} />
+        <div ref={profileResultRef} tabIndex={-1} role="group" aria-label={result}>
+          <NetworkProfileResultCard outcome={profileOutcome} locale={locale} />
+        </div>
       ) : null}
       {joinPreview ? (
         <JoinPreviewCard
@@ -4324,8 +4347,8 @@ export function ActionPanel(props: ActionPanelProps) {
   const directInFlight = useRef(false);
   const handledRequest = useRef<ActionPanelProps["requestedAction"]>(null);
   const commandSurfaceRef = useRef<HTMLDivElement>(null);
+  const workspaceOpener = useRef<HTMLElement | null>(null);
   const groupHeadingId = useId();
-  const workspaceTitleId = useId();
   const menuId = useId();
   const hasIntegratedJoinReview = actions.some(
     (action) => action.id === "list_join_requests",
@@ -4447,6 +4470,7 @@ export function ActionPanel(props: ActionPanelProps) {
 
   function activate(action: NodeUiAction, requestedValues?: ActionValues, opener?: HTMLElement): void {
     if (actionMode(action) === "workspace") {
+      workspaceOpener.current = opener ?? null;
       openWorkspace(action);
       return;
     }
@@ -4490,19 +4514,13 @@ export function ActionPanel(props: ActionPanelProps) {
   }, [menuOpen]);
 
   useEffect(() => {
-    if (!menuOpen && !openAction) return;
+    if (!menuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (event.defaultPrevented) return;
-      if (menuOpen) {
-        setMenuOpen(false);
-      } else {
-        closeWorkspace();
-      }
+      if (event.key === "Escape" && !event.defaultPrevented) setMenuOpen(false);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  });
+  }, [menuOpen]);
 
   function renderAction(action: NodeUiAction) {
     const requestId =
@@ -4807,44 +4825,43 @@ export function ActionPanel(props: ActionPanelProps) {
           }}
         />
       ) : null}
-      {openAction && typeof document !== "undefined"
-        ? createPortal(
-            <div
-              className="action-workspace-overlay"
-              onMouseDown={(event) => {
-                if (event.currentTarget === event.target) closeWorkspace();
+      {openAction ? (
+        <Dialog.Root open onOpenChange={(open) => { if (!open) closeWorkspace(); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="action-workspace-overlay" />
+            <Dialog.Content
+              className="action-workspace"
+              aria-modal="true"
+              aria-describedby={undefined}
+              onOpenAutoFocus={() => {
+                if (!workspaceOpener.current && document.activeElement instanceof HTMLElement) {
+                  workspaceOpener.current = document.activeElement;
+                }
+              }}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                const opener = workspaceOpener.current;
+                workspaceOpener.current = null;
+                if (opener?.isConnected && opener !== document.body) opener.focus();
+                else commandSurfaceRef.current?.querySelector<HTMLButtonElement>(".page-command-more")?.focus();
               }}
             >
-              <section
-                className="action-workspace"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={workspaceTitleId}
-              >
-                <header className="action-workspace-heading">
-                  <div>
-                    <span>{label(locale, openAction.group_label_key)}{props.networkTarget ? ` · ${props.networkTarget.name}` : ""}</span>
-                    <h2 id={workspaceTitleId}>
-                      {label(locale, openAction.label_key)}
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label={label(locale, "common.close")}
-                    onClick={closeWorkspace}
-                  >
+              <header className="action-workspace-heading">
+                <div>
+                  <span>{label(locale, openAction.group_label_key)}{props.networkTarget ? ` · ${props.networkTarget.name}` : ""}</span>
+                  <Dialog.Title>{label(locale, openAction.label_key)}</Dialog.Title>
+                </div>
+                <Dialog.Close asChild>
+                  <button type="button" className="icon-button" aria-label={label(locale, "common.close")}>
                     <X size={17} />
                   </button>
-                </header>
-                <div className="action-workspace-body">
-                  {renderAction(openAction)}
-                </div>
-              </section>
-            </div>,
-            document.body,
-          )
-        : null}
+                </Dialog.Close>
+              </header>
+              <div className="action-workspace-body">{renderAction(openAction)}</div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
     </>
   );
 }

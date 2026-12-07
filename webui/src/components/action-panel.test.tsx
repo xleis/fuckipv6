@@ -967,6 +967,7 @@ describe("action panel Coordinator governance gate", () => {
     ]) {
       await openAction(user, action);
       expect(actionSubmitButton(action)).toBeEnabled();
+      await user.keyboard("{Escape}");
     }
   });
 
@@ -1729,9 +1730,9 @@ describe("action panel operation status", () => {
 
   it("renders applied profile audit data and changed paths", async () => {
     const user = userEvent.setup();
-    const onSubmit = vi.fn(async (): Promise<ActionSubmission> => ({
+    const onSubmit = vi.fn<React.ComponentProps<typeof ActionPanel>["onSubmit"]>().mockResolvedValue({
       outcome: profileUpdateOutcome as NodeCommandOutcome,
-    }));
+    });
     render(
       <ActionPanel
         actions={[updateProfile]}
@@ -1750,6 +1751,15 @@ describe("action panel operation status", () => {
     );
 
     await openAction(user, manifestAction("update_network_profile"));
+    expect(screen.queryByLabelText("translated:field.expected_revision")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("translated:field.exit_selection_policy_json")).not.toBeInTheDocument();
+    await user.click(actionSubmitButton(updateProfile));
+    await screen.findByTestId("action-confirmation");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("action-confirmation")).not.toBeInTheDocument();
+    await waitFor(() => expect(actionSubmitButton(updateProfile)).toHaveFocus());
+    expect(onSubmit).not.toHaveBeenCalled();
+
     await user.click(actionSubmitButton(updateProfile));
     const dialog = await screen.findByTestId("action-confirmation");
     await user.click(
@@ -1758,6 +1768,10 @@ describe("action panel operation status", () => {
 
     const result = await screen.findByTestId("network-profile-result");
     expect(onSubmit).toHaveBeenCalledOnce();
+    expect(onSubmit.mock.calls[0]?.[1]).toMatchObject({
+      expected_revision: String(publicProfile.revision),
+      exit_selection_policy_json: "",
+    });
     expect(result).toHaveTextContent("translated:profile.updated_title");
     expect(result).toHaveTextContent("translated:profile.audit");
     expect(result).toHaveTextContent("purpose");

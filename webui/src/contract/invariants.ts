@@ -1023,12 +1023,6 @@ export function defaultFieldValue(
     if (field.id === "exit_contribution") return profile.exit_contribution;
     if (field.id === "exit_contribution_scope")
       return profile.exit_contribution_scope;
-    if (field.id === "exit_selection_policy_json") {
-      const selection = (snapshot.exit_selections ?? []).find(
-        (entry) => entry.network_id === profile.network_id,
-      );
-      return selection?.policy ? JSON.stringify(selection.policy) : "";
-    }
   }
   if (field.id === "purpose") return "Owner-created network";
   if (field.id === "icon") return "network";

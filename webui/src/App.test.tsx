@@ -2983,12 +2983,6 @@ describe("React WebUI shell", () => {
         }),
       );
 
-      expect(
-        await screen.findByRole("heading", {
-          name: action === "create_network" ? "translated:network.tab.mine" : /translated:.*(?:network_discovery|tab\.discover)/,
-        }),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "translated:nav.networks" })).toHaveAttribute("aria-current", "page");
       const actionCard = await screen.findByTestId(`action-card-${action}`);
       if (action === "create_network") {
         const advanced = actionCard.querySelector("details");
@@ -3008,6 +3002,14 @@ describe("React WebUI shell", () => {
           name: `translated:action.${action}`,
         }),
       ).toBeInTheDocument();
+
+      await user.keyboard("{Escape}");
+      expect(
+        await screen.findByRole("heading", {
+          name: action === "create_network" ? "translated:network.tab.mine" : /translated:.*(?:network_discovery|tab\.discover)/,
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "translated:nav.networks" })).toHaveAttribute("aria-current", "page");
     },
   );
 

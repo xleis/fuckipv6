@@ -738,14 +738,12 @@ describe("node UI contract invariants", () => {
     });
 
     const values = initialActionValues(preview, snapshot, "home");
-    expect(values.exit_selection_policy_json).toBe(JSON.stringify(policy));
+    expect(values.exit_selection_policy_json).toBe("");
     expect(validateActionValues(update, values, "en")).toEqual([]);
 
-    const unchanged = buildCommand(
-      update,
-      { ...values, exit_selection_policy_json: "" },
-      "en",
-    ) as { payload: { update: Record<string, unknown> } };
+    const unchanged = buildCommand(update, values, "en") as {
+      payload: { update: Record<string, unknown> };
+    };
     expect(unchanged.payload.update).not.toHaveProperty(
       "exit_selection_policy",
     );

@@ -3,6 +3,11 @@
   "default_locale": "en",
   "messages": {
     "zh-CN": {
+      "vpn.settings.invalid": "Android 隧道设置无效。",
+      "vpn.settings.exclude_app_failed": "无法将本应用排除在 Android VPN 之外。",
+      "vpn.settings.establish_failed": "Android 未能建立隧道，请检查 VPN 权限。",
+      "vpn.settings.routes_failed": "Android 未能安装隧道路由。",
+      "vpn.settings.dns_failed": "Android 未能设置隧道的 DNS。",
       "read_failure.profiles": "暂时无法读取网络资料。",
       "read_failure.memberships": "暂时无法读取成员信息。",
       "read_failure.services": "暂时无法读取本机服务状态。",
@@ -3707,6 +3712,11 @@
       "overview.network.peers": "{peers} 台设备"
     },
     "en": {
+      "vpn.settings.invalid": "The Android tunnel settings are invalid.",
+      "vpn.settings.exclude_app_failed": "This app could not be excluded from the Android VPN.",
+      "vpn.settings.establish_failed": "Android could not establish the tunnel. Check VPN permission.",
+      "vpn.settings.routes_failed": "Android could not install the tunnel routes.",
+      "vpn.settings.dns_failed": "Android could not configure tunnel DNS.",
       "read_failure.profiles": "Network details are temporarily unavailable.",
       "read_failure.memberships": "Membership information is temporarily unavailable.",
       "read_failure.services": "Local service status is temporarily unavailable.",

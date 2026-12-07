@@ -269,6 +269,7 @@ private fun relaySnapshot(
         emptyList(),
         1L,
         emptyList(),
+        null, // source_read_failures
         null,
         null,
         null,

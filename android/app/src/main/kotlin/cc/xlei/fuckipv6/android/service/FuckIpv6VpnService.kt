@@ -319,51 +319,12 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             Log.w(TAG, "rejected invalid tunnel settings JSON from native node")
             return -1
         }
-        val builder = Builder()
-            .setSession(settings.network)
-            .setMtu(settings.mtu)
-
-        if (settings.disallowSelfPackage) {
-            runCatching { builder.addDisallowedApplication(packageName) }
-                .onFailure { error ->
-                    Log.e(TAG, "addDisallowedApplication failed: ${error.javaClass.simpleName}")
-                    return -2
-                }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-        }
-
-        settings.ipv4Address?.let { addr ->
-            builder.addAddress(addr, settings.ipv4Prefix)
-        }
-        settings.ipv6Address?.let { addr ->
-            builder.addAddress(addr, settings.ipv6Prefix)
-        }
-
-        for (cidr in settings.routes) {
-            val address = cidr.substringBefore('/')
-            val prefix = cidr.substringAfter('/', "").toIntOrNull() ?: continue
-            runCatching { builder.addRoute(address, prefix) }
-                .onFailure { error ->
-                    Log.w(TAG, "skipped invalid route $cidr: ${error.javaClass.simpleName}")
-                }
-        }
-        for (dnsServer in settings.dns) {
-            runCatching { builder.addDnsServer(dnsServer) }
-                .onFailure { error ->
-                    Log.w(TAG, "skipped invalid DNS $dnsServer: ${error.javaClass.simpleName}")
-                }
-        }
-
         val pfd = try {
-            builder.establish()
-        } catch (error: Exception) {
-            Log.w(TAG, "VpnService.Builder.establish failed: ${error.javaClass.simpleName}")
-            lastAlert = "vpn_consent_or_establish_failed"
-            null
-        } ?: return -3
+            establishTunnel(settings)
+        } catch (failure: TunnelSetupFailure) {
+            reportTunnelSetupFailure(failure)
+            return failure.step.code
+        }
 
         val detachedFd = synchronized(tunnelStateLock) {
             if (!vpnAuthorized()) {
@@ -440,23 +401,48 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
         super.onDestroy()
     }
 
-    /** Real TUN establishment for legacy/injected TunnelEngine path. */
-    private fun establishInterface(config: TunnelConfig): TunnelInterfaceHandle? {
+    private fun establishTunnel(settings: NativeTunnelSettings): ParcelFileDescriptor {
         val builder = Builder()
-            .setSession(config.networkName)
-            .setMtu(config.mtu)
-            .addAddress(config.addressV4.substringBefore('/'), prefix(config.addressV4))
-            .addRoute("0.0.0.0", 0)
-        runCatching { builder.addDisallowedApplication(packageName) }
-        config.addressV6?.let { builder.addAddress(it.substringBefore('/'), prefix(it)) }
-        config.dnsServers.forEach { builder.addDnsServer(it) }
-        val descriptor = try {
-            builder.establish()
-        } catch (error: Exception) {
-            Log.w(TAG, "interface establishment failed: ${error.javaClass.simpleName}")
+        return installTunnel(
+            settings = settings,
+            configureInterface = {
+                builder.setSession(settings.network).setMtu(settings.mtu)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+                settings.ipv4Address?.let { builder.addAddress(it, settings.ipv4Prefix) }
+                settings.ipv6Address?.let { builder.addAddress(it, settings.ipv6Prefix) }
+            },
+            excludeApp = { builder.addDisallowedApplication(packageName) },
+            addRoute = { address, prefix -> builder.addRoute(address, prefix) },
+            addDns = { address -> builder.addDnsServer(address) },
+            establish = { builder.establish() },
+        )
+    }
+
+    private fun reportTunnelSetupFailure(failure: TunnelSetupFailure) {
+        Log.w(TAG, "VPN setup failed at ${failure.step}", failure.cause)
+        lastAlert = failure.step.messageKey
+    }
+
+    /** The injected transport uses the same required Android settings as the embedded node. */
+    private fun establishInterface(config: TunnelConfig): TunnelInterfaceHandle? {
+        val settings = NativeTunnelSettings(
+            network = config.networkName,
+            mtu = config.mtu,
+            routingMode = "full_tunnel",
+            ipv4Address = config.addressV4.substringBefore('/'),
+            ipv4Prefix = config.addressV4.substringAfter('/').toInt(),
+            ipv6Address = config.addressV6?.substringBefore('/'),
+            ipv6Prefix = config.addressV6?.substringAfter('/')?.toInt() ?: 128,
+            routes = listOf("0.0.0.0/0"),
+            dns = config.dnsServers,
+            disallowSelfPackage = true,
+        )
+        return try {
+            TunHandle(establishTunnel(settings))
+        } catch (failure: TunnelSetupFailure) {
+            reportTunnelSetupFailure(failure)
             null
-        } ?: return null
-        return TunHandle(descriptor)
+        }
     }
 
     private fun configFrom(intent: Intent): TunnelConfig? {
@@ -470,8 +456,6 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             dnsServers = intent.getStringArrayListExtra(EXTRA_DNS) ?: emptyList(),
         )
     }
-
-    private fun prefix(value: String): Int = value.substringAfter('/', "32").toIntOrNull() ?: 32
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

@@ -39,7 +39,7 @@
 
 ## 原审计 25–30
 
-- [ ] **25 Android 在必要路由或 DNS 安装失败时反馈失败。** 明确可选和必需的设置，旧入口按调用取证后合并或删除。验收覆盖错误路由、系统拒绝、应用排除与成功建立隧道。 [Android 隧道服务](../android/app/src/main/kotlin/cc/xlei/fuckipv6/android/service/FuckIpv6VpnService.kt)
+- [x] **25 Android 在必要路由或 DNS 安装失败时反馈失败。** 界面仍调用旧 Intent，保留该入口并与原生入口共用隧道设置。5 项 Android 单测通过，覆盖错误路由、系统拒绝、应用排除及成功建立。 [Android 隧道服务](../android/app/src/main/kotlin/cc/xlei/fuckipv6/android/service/FuckIpv6VpnService.kt)
 - [ ] **26 iOS 按类型准备网络和报告状态。** 使用查找或具备明确已存在结果的准备接口，取消中英文字符串匹配，给首次状态读取失败提供可见结果。验证新建、已有网络、路径失败和已起隧道但状态读取失败。 [iOS 隧道](../ios/FuckIpv6Tunnel/PacketTunnelProvider.swift)
 - [ ] **27 统一 Linux Exit 探测和清理结果。** 区分确实没有 IPv6 默认路由、探测失败和资源已清理，明确由谁负责重试清理。用现有隔离网络用例覆盖启停、探测权限和回滚失败。 [Linux Exit](../crates/client/src/routing/linux_exit.rs)
 - [ ] **28 拒绝无效 ACL 地址段。** 把校验集中在读入或编译边界，区分省略和解析失败，并给出具体字段。用有效、缺省和误填配置验证应用结果，查清旧配置入口的处理方式。 [ACL 编译](../crates/common/src/acl.rs) · [配置校验](../crates/client/src/config_transaction.rs)

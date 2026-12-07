@@ -178,6 +178,7 @@ private fun coordinatorSnapshot(status: CoordinatorCandidateStatus?): NodeSnapsh
         emptyList(),
         1L,
         emptyList(),
+        null, // source_read_failures
         null,
         null,
         null,

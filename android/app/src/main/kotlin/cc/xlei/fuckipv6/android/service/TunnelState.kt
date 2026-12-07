@@ -38,7 +38,10 @@ data class TunnelConfig(
         if (prefix !in 0..32) return "state.error.detail"
         if (mtu !in 576..9000) return "state.error.detail"
         if (dnsServers.any { it.isBlank() }) return "state.error.detail"
-        addressV6?.let { if (!it.contains('/')) return "state.error.detail" }
+        addressV6?.let {
+            val ipv6Prefix = it.substringAfter('/', "").toIntOrNull() ?: return "state.error.detail"
+            if (ipv6Prefix !in 0..128) return "state.error.detail"
+        }
         return null
     }
 }

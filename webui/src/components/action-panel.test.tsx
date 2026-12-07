@@ -1,5 +1,7 @@
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -2053,6 +2055,43 @@ describe("action panel private invitation workflows", () => {
     expect(screen.getByTestId("invitation-list")).not.toHaveTextContent(
       invitationCode,
     );
+  });
+
+  it("expires an open invite at its deadline and rechecks the expiry on another preview", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-08T08:00:00Z"));
+      const expiresAt = Date.now() + 3_000;
+      const onSubmit = vi.fn<(action: NodeUiAction, values: ActionValues) => Promise<ActionSubmission>>()
+        .mockResolvedValueOnce({ outcome: { status: "invitation_preview", data: { ...invitationPreview, expires_at_unix_ms: expiresAt } } })
+        .mockResolvedValueOnce({ outcome: { status: "invitation_preview", data: { ...invitationPreview, expires_at_unix_ms: 0 } } });
+      render(<ActionPanel actions={[previewInvitation, redeemInvitation]} actionGroups={actionGroups}
+        snapshot={snapshot} selectedNetwork="home" locale="zh-CN" interactionBlocked={null}
+        requestedAction={{ actionId: "preview_invitation", values: {
+          network_id: invitationNetworkId, coordinator_url: "wss://coordinator.example.test/signaling", code: invitationCode,
+        } }} operation={null} onRequestedActionOpened={() => {}} onCancel={vi.fn()} onSubmit={onSubmit} />);
+      fireEvent.click(actionSubmitButton(previewInvitation));
+      const confirmation = screen.getByTestId("action-confirmation");
+      await act(async () => {
+        fireEvent.click(within(confirmation).getByRole("button", { name: confirmationButtonName }));
+      });
+      const preview = screen.getByTestId("invitation-preview");
+      const button = () => within(preview).queryByRole("button", { name: "translated:invitations.accept" });
+      expect(button()).toBeEnabled();
+      act(() => vi.advanceTimersByTime(expiresAt - Date.now() - 1));
+      expect(button()).toBeEnabled();
+      act(() => vi.advanceTimersByTime(1));
+      expect(preview).toHaveTextContent("translated:invitation.error.expired");
+      expect(button()).not.toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(within(preview).getByRole("button", { name: "translated:invitations.preview_again" }));
+      });
+      expect(screen.getByTestId("invitation-preview")).toHaveTextContent("translated:invitations.no_expiry");
+      expect(screen.getByRole("button", { name: "translated:invitations.accept" })).toBeEnabled();
+      expect(onSubmit).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([false, true])("redeems a non-expiring invitation (connection fails: %s)", async (connectionFails) => {

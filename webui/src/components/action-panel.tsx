@@ -1895,6 +1895,34 @@ function InvitationListCard({
   );
 }
 
+function invitationHasExpired(expiresAt: number, now: number): boolean {
+  return expiresAt !== 0 && now >= expiresAt;
+}
+
+function useInvitationExpired(expiresAt: number): boolean {
+  const [checkedAt, setCheckedAt] = useState(Date.now);
+  useEffect(() => {
+    if (expiresAt === 0) return;
+    let timer: number | undefined;
+    function check() {
+      window.clearTimeout(timer);
+      const now = Date.now();
+      setCheckedAt(now);
+      if (now < expiresAt) timer = window.setTimeout(check, Math.min(expiresAt - now, 2_147_483_647));
+    }
+    const delay = Math.max(0, expiresAt - Date.now());
+    timer = window.setTimeout(check, Math.min(delay, 2_147_483_647));
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [expiresAt]);
+  return invitationHasExpired(expiresAt, checkedAt);
+}
+
 function InvitationPreviewCard({
   preview,
   locale,
@@ -1904,7 +1932,6 @@ function InvitationPreviewCard({
   pending,
   blockedReason,
   sourceValues,
-  previewLoadedAtUnixMs,
   onExitContributionCheckedChange,
   onRetryPreview,
   onBackToEdit,
@@ -1918,13 +1945,14 @@ function InvitationPreviewCard({
   pending: boolean;
   blockedReason: string;
   sourceValues: ActionValues;
-  previewLoadedAtUnixMs: number;
   onExitContributionCheckedChange(checked: boolean): void;
   onRetryPreview(): void;
   onBackToEdit(): void;
   onConfirm(values: ActionValues): void;
 }) {
-  if (preview.state !== "active") {
+  const expired = useInvitationExpired(preview.expires_at_unix_ms);
+  const state = preview.state === "active" && expired ? "expired" : preview.state;
+  if (state !== "active") {
     return (
       <section
         className="network-profile-result join-preview-result"
@@ -1936,9 +1964,12 @@ function InvitationPreviewCard({
         </div>
         <div className="inline-notice danger">
           <ShieldAlert size={15} />
-          <span>{label(locale, `invitation.error.${preview.state}`)}</span>
+          <span>{label(locale, `invitation.error.${state}`)}</span>
         </div>
         <div className="recovery-actions">
+          {state === "expired" && <button className="secondary-button" type="button" disabled={pending} onClick={onRetryPreview}>
+            {label(locale, "invitations.preview_again")}
+          </button>}
           <button className="secondary-button" type="button" onClick={onBackToEdit}>
             {label(locale, "invitations.replace_link")}
           </button>
@@ -1955,8 +1986,6 @@ function InvitationPreviewCard({
   const previewAcceptable =
     preview.can_accept &&
     preview.remaining_uses > 0 &&
-    (preview.expires_at_unix_ms === 0 ||
-      preview.expires_at_unix_ms > previewLoadedAtUnixMs) &&
     !preview.creates_permanent_membership &&
     (!exitRequired || localExitAvailable);
   const canConfirm =
@@ -3270,8 +3299,6 @@ function ActionCard({
   const [invitationPreview, setInvitationPreview] =
     useState<InvitationPreview | null>(null);
   const [invitationAccepted, setInvitationAccepted] = useState(false);
-  const [invitationPreviewLoadedAtUnixMs, setInvitationPreviewLoadedAtUnixMs] =
-    useState(0);
   const [invitationExitConfirmed, setInvitationExitConfirmed] = useState(false);
   const [failure, setFailure] = useState("");
   const editedFields = useRef(new Set<string>());
@@ -3554,7 +3581,6 @@ function ActionCard({
     setInvitations(null);
     setInvitationStatus(null);
     setInvitationPreview(null);
-    setInvitationPreviewLoadedAtUnixMs(0);
     setInvitationExitConfirmed(false);
   }, [action, lockedValues, selectedNetwork, snapshot]);
 
@@ -3604,13 +3630,11 @@ function ActionCard({
     }
     if (outcome.status === "invitation_preview") {
       setInvitationPreview(outcome.data);
-      setInvitationPreviewLoadedAtUnixMs(Date.now());
       setInvitationExitConfirmed(false);
       return;
     }
     if (outcome.status === "invitation_redeemed") {
       setInvitationPreview(null);
-      setInvitationPreviewLoadedAtUnixMs(0);
       setInvitationExitConfirmed(false);
     }
   }
@@ -3926,6 +3950,8 @@ function ActionCard({
       : "disabled";
     if (
       !invitationPreview ||
+      invitationPreview.state !== "active" ||
+      invitationHasExpired(invitationPreview.expires_at_unix_ms, Date.now()) ||
       !redeemInvitationAction ||
       invitationExitMode === "required_on_join" && !invitationExitConfirmed ||
       invitationRedeemBlockedReason ||
@@ -3945,11 +3971,16 @@ function ActionCard({
       if (submission.outcome?.status === "rejected") {
         setFailure(outcomeSummary(submission.outcome, locale));
         if (
+          submission.outcome.data.message_key === "invitation.error.expired"
+        ) {
+          setInvitationPreview({ ...invitationPreview, state: "expired", can_accept: false });
+          setFailure("");
+        } else if (
           submission.outcome.data.message_key === "invitation.error.connection_failed" ||
           submission.outcome.data.message_key === "invitation.error.join_config"
         ) {
           setInvitationPreview(null);
-              setInvitationExitConfirmed(false);
+          setInvitationExitConfirmed(false);
           setInvitationAccepted(true);
         }
       } else if (submission.outcome) {
@@ -4003,7 +4034,6 @@ function ActionCard({
 
   function returnToInvitationEdit(): void {
     setInvitationPreview(null);
-    setInvitationPreviewLoadedAtUnixMs(0);
     setInvitationExitConfirmed(false);
     setFailure("");
     setResult("");
@@ -4217,6 +4247,7 @@ function ActionCard({
       {invitationPreview &&
       (action.id === "preview_invitation" || action.id === "join_network") ? (
         <InvitationPreviewCard
+          key={invitationPreview.expires_at_unix_ms}
           preview={invitationPreview}
           locale={locale}
           exitContributionChecked={invitationExitConfirmed}
@@ -4237,7 +4268,6 @@ function ActionCard({
           pending={redeemInvitationPending}
           blockedReason={invitationRedeemBlockedReason}
           sourceValues={values}
-          previewLoadedAtUnixMs={invitationPreviewLoadedAtUnixMs}
           onExitContributionCheckedChange={setInvitationExitConfirmed}
           onRetryPreview={() => void retryInvitationPreview()}
           onBackToEdit={returnToInvitationEdit}

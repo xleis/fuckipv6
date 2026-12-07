@@ -167,8 +167,11 @@ impl LinuxExitForwarder {
         let runner: Arc<dyn ExitCommandRunner> = Arc::new(SystemCommandRunner);
         let external_v4_interface = default_route_interface(runner.as_ref(), false)
             .await
-            .context("无法检测 Exit Node 的 IPv4 默认出口网卡")?;
-        let external_v6_interface = default_route_interface(runner.as_ref(), true).await.ok();
+            .context("无法读取 Exit Node 的 IPv4 默认路由")?
+            .context("Exit Node 需要 IPv4 默认路由")?;
+        let external_v6_interface = default_route_interface(runner.as_ref(), true)
+            .await
+            .context("无法读取 Exit Node 的 IPv6 默认路由")?;
         // Chain ownership is keyed by TUN name rather than PID so a crash and
         // restart can discover and purge resources left by the previous process.
         let forward_chain = chain_name("F", tun_name);
@@ -194,7 +197,7 @@ impl LinuxExitForwarder {
         manager
             .install_resources()
             .await
-            .context("安装 Exit Node 转发与 NAT 失败，已回滚")?;
+            .context("无法启用 Exit Node 转发")?;
 
         tracing::info!(
             "Exit Node 内核转发已就绪: tun={}, ipv4_out={}, ipv6_out={:?}, chains={}/{}",
@@ -210,7 +213,8 @@ impl LinuxExitForwarder {
     async fn install_resources(&mut self) -> Result<()> {
         if let Err(error) = self.install_forwarding().await {
             if let Err(cleanup_error) = self.rollback_async().await {
-                tracing::warn!("Exit Node 安装失败后的清理未完成，将继续重试: {cleanup_error:#}");
+                // Drop makes a final bounded retry using the resources still owned by self.
+                return Err(error.context(format!("安装失败后的清理未完成: {cleanup_error:#}")));
             }
             return Err(error);
         }
@@ -773,7 +777,9 @@ impl LinuxExitForwarder {
 
 impl Drop for LinuxExitForwarder {
     fn drop(&mut self) {
-        let _ = self.rollback();
+        if let Err(error) = self.rollback() {
+            tracing::warn!("未能清除全部 Exit Node 转发设置: {error:#}");
+        }
     }
 }
 
@@ -856,7 +862,10 @@ async fn rollback_client_state_for_tun(
     }
 }
 
-async fn default_route_interface(runner: &dyn ExitCommandRunner, ipv6: bool) -> Result<String> {
+async fn default_route_interface(
+    runner: &dyn ExitCommandRunner,
+    ipv6: bool,
+) -> Result<Option<String>> {
     let mut args = vec!["route".to_string()];
     if ipv6 {
         args.insert(0, "-6".to_string());
@@ -875,8 +884,13 @@ async fn default_route_interface(runner: &dyn ExitCommandRunner, ipv6: bool) -> 
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    parse_default_route_interface(&String::from_utf8_lossy(&output.stdout))
-        .context("默认路由中没有可用的 dev 网卡")
+    let stdout = std::str::from_utf8(&output.stdout).context("无法解析默认路由输出")?;
+    if stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    parse_default_route_interface(stdout)
+        .map(Some)
+        .context("默认路由中没有可用的出口网卡")
 }
 
 fn parse_default_route_interface(output: &str) -> Option<String> {
@@ -1590,6 +1604,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn ipv6_default_route_distinguishes_absence_and_failed_probe() {
+        let runner = FakeCommandRunner::default();
+        assert_eq!(default_route_interface(&runner, true).await.unwrap(), None);
+        runner.fail_async_with(
+            CommandInvocation {
+                program: "ip".into(),
+                args: ["-6", "route", "show", "default"].map(str::to_owned).into(),
+            },
+            "permission denied",
+        );
+        let error = default_route_interface(&runner, true).await.unwrap_err();
+        assert!(format!("{error:#}").contains("permission denied"));
     }
 
     #[test]

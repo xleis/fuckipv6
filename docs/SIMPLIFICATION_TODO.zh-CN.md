@@ -40,7 +40,7 @@
 ## 原审计 25–30
 
 - [x] **25 Android 在必要路由或 DNS 安装失败时反馈失败。** 界面仍调用旧 Intent，保留该入口并与原生入口共用隧道设置。5 项 Android 单测通过，覆盖错误路由、系统拒绝、应用排除及成功建立。 [Android 隧道服务](../android/app/src/main/kotlin/cc/xlei/fuckipv6/android/service/FuckIpv6VpnService.kt)
-- [ ] **26 iOS 按类型准备网络和报告状态。** 使用查找或具备明确已存在结果的准备接口，取消中英文字符串匹配，给首次状态读取失败提供可见结果。验证新建、已有网络、路径失败和已起隧道但状态读取失败。 [iOS 隧道](../ios/FuckIpv6Tunnel/PacketTunnelProvider.swift)
+- [x] **26 iOS 按类型准备网络和报告状态。** Rust、C 和 Swift 共用 `AlreadyExists`。重复准备验证已有配置并保留原地址和网络列表，路径出错返回存储错误。隧道建立后状态读取出错会单独提示。Rust 桥 26 项和 C 头语法检查通过。Swift 运行需在 iOS 验证。 [iOS 隧道](../ios/FuckIpv6Tunnel/PacketTunnelProvider.swift)
 - [ ] **27 统一 Linux Exit 探测和清理结果。** 区分确实没有 IPv6 默认路由、探测失败和资源已清理，明确由谁负责重试清理。用现有隔离网络用例覆盖启停、探测权限和回滚失败。 [Linux Exit](../crates/client/src/routing/linux_exit.rs)
 - [ ] **28 拒绝无效 ACL 地址段。** 把校验集中在读入或编译边界，区分省略和解析失败，并给出具体字段。用有效、缺省和误填配置验证应用结果，查清旧配置入口的处理方式。 [ACL 编译](../crates/common/src/acl.rs) · [配置校验](../crates/client/src/config_transaction.rs)
 - [ ] **29 给加密工作池的串行降级保留真实原因。** 复查初始化失败类型和可恢复性，确定何时重试或提示重启。验收覆盖初始化失败、原因可见、可恢复路径及串行结果一致。 [工作池](../crates/secure-session/src/crypto_batch.rs)

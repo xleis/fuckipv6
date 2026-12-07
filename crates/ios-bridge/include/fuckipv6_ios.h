@@ -43,7 +43,8 @@ enum Fv6Status {
     FV6_ERR_INVALID_PACKET = 9,
     FV6_ERR_PANIC = 10,
     FV6_ERR_BUSY = 11,
-    FV6_ERR_NODE_PROBLEM = 12
+    FV6_ERR_NODE_PROBLEM = 12,
+    FV6_ALREADY_EXISTS = 13
 };
 
 /* Lifecycle phases reported by fv6_runtime_phase. */
@@ -146,6 +147,7 @@ int32_t fv6_endpoint_recv(Fv6Endpoint *endpoint,
 void fv6_endpoint_release(Fv6Endpoint *endpoint);
 
 /* Creates the network configuration and identity under storage_root. */
+/* Returns FV6_OK for a new network and FV6_ALREADY_EXISTS for a readable existing network. */
 int32_t fv6_prepare_network(const char *storage_root,
                             const char *network_name,
                             const char *coordinator_url,

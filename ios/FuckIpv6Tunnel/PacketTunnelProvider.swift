@@ -148,29 +148,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
             NSLog("fuckipv6: restoring the node identity failed: \(error.localizedDescription)")
         }
 
-        let rootListing = (try? FileManager.default.contentsOfDirectory(atPath: storageRoot.path))?
-            .sorted().joined(separator: ",") ?? "unreadable"
-        Diagnostics.record("storage root files: \(rootListing)")
-        let networkDirectory = storageRoot.appendingPathComponent(configuration.networkName, isDirectory: true)
-        let networkListing = (try? FileManager.default.contentsOfDirectory(atPath: networkDirectory.path))?
-            .sorted().joined(separator: ",") ?? "missing"
-        Diagnostics.record("network dir files: \(networkListing)")
-        // The network record lives in the configuration generation store, so a
-        // missing <root>/<network>/config.toml says nothing about registration.
-        // Creating is therefore attempted unconditionally and the duplicate
-        // rejection is treated as success: the node then starts from the record.
-        publish(.starting, message: "creating network configuration")
-        do {
-            try Fv6Node.prepareNetwork(
-                storageRoot: storageRoot,
-                networkName: configuration.networkName,
-                coordinatorURL: configuration.coordinatorURL,
-                makeDefault: true
-            )
-        } catch let failure as Fv6Failure where failure.message.contains("已存在")
-            || failure.message.contains("already exists") {
-            Diagnostics.record("network already registered; continuing")
-        }
+        publish(.starting, message: "正在读取网络设置")
+        try Fv6Node.prepareNetwork(
+            storageRoot: storageRoot,
+            networkName: configuration.networkName,
+            coordinatorURL: configuration.coordinatorURL,
+            makeDefault: true
+        )
 
         publish(.starting, message: "starting node")
         let node = try Fv6Node(
@@ -191,11 +175,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, PacketTunnelHost, @unc
             throw Fv6Failure(status: .state, message: "the node started without a packet tunnel")
         }
 
-        var snapshotJSON: String?
-        if let snapshot = try? node.snapshotJSON() {
-            snapshotJSON = String(decoding: snapshot, as: UTF8.self)
+        do {
+            let snapshot = try node.snapshotJSON()
+            publish(.running, message: nil, snapshotJSON: String(decoding: snapshot, as: UTF8.self))
+        } catch {
+            Diagnostics.record("cannot read initial node status: \(error.localizedDescription)")
+            publish(.running, message: "隧道已连接，暂时无法读取节点状态。")
         }
-        publish(.running, message: nil, snapshotJSON: snapshotJSON)
     }
 
     /// What a teardown actually achieved. A tunnel is only reported as cleanly

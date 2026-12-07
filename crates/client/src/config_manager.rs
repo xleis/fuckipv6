@@ -1218,7 +1218,7 @@ impl ConfigManager {
         // directory before the client configuration is created. Only an
         // existing client config (or list entry) is a duplicate network.
         if list.networks.contains_key(network_name) || config_file.exists() {
-            anyhow::bail!("网络配置已存在: {}", network_name);
+            return Err(NetworkCreationError::DuplicateName(network_name.to_owned()).into());
         }
 
         // 创建网络目录，并确保基础配置进入当前原子 generation。
@@ -1341,10 +1341,25 @@ impl ConfigManager {
         Ok(())
     }
 
-    /// 获取网络配置文件路径
+    /// 获取网络配置文件路径，并记录使用时间。
     pub fn get_network_config(&self, network_name: &str) -> Result<PathBuf> {
-        Self::validate_network_name(network_name)?;
         let mut list = self.load_network_list()?;
+        let config_file = self.network_config_path(&list, network_name)?;
+        if let Some(network) = list.networks.get_mut(network_name) {
+            network.last_used = chrono::Utc::now().to_rfc3339();
+            let _ = self.save_network_list(&list);
+        }
+        Ok(config_file)
+    }
+
+    /// 读取已有客户端配置，不更新网络的最后使用时间。
+    pub fn read_network_config(&self, network_name: &str) -> Result<ClientConfig> {
+        let list = self.load_network_list()?;
+        ClientConfig::from_file(self.network_config_path(&list, network_name)?)
+    }
+
+    fn network_config_path(&self, list: &NetworkList, network_name: &str) -> Result<PathBuf> {
+        Self::validate_network_name(network_name)?;
         if !list.networks.contains_key(network_name) {
             anyhow::bail!("网络配置不存在: {}", network_name);
         }
@@ -1352,17 +1367,9 @@ impl ConfigManager {
         let config_file = self
             .configuration_store()
             .current_network_path(&network_names, network_name)?;
-
-        if !config_file.is_file() {
-            anyhow::bail!("网络配置不存在: {}", network_name);
+        if !config_file.metadata()?.is_file() {
+            anyhow::bail!("不是客户端配置文件: {}", config_file.display());
         }
-
-        // 更新最后使用时间
-        if let Some(network) = list.networks.get_mut(network_name) {
-            network.last_used = chrono::Utc::now().to_rfc3339();
-            let _ = self.save_network_list(&list);
-        }
-
         Ok(config_file)
     }
 

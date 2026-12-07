@@ -33,6 +33,8 @@ pub enum Fv6Status {
     Busy = 11,
     /// The node returned a typed `NodeProblem`; read `fv6_runtime_last_error`.
     NodeProblem = 12,
+    /// The prepared network already has readable configuration.
+    AlreadyExists = 13,
 }
 
 impl Fv6Status {

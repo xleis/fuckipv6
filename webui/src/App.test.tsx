@@ -1374,6 +1374,8 @@ describe("React WebUI shell", () => {
     expect(within(diagnosticsPanel).getByRole("status")).toHaveTextContent(
       "translated:diagnostic.report_copied",
     );
+    expect(loadSnapshot).toHaveBeenCalledTimes(1);
+    expect(loadManifest).toHaveBeenCalledTimes(1);
     expect(sendCommand).toHaveBeenCalledTimes(1);
   });
 
@@ -1852,7 +1854,7 @@ describe("React WebUI shell", () => {
     },
   );
 
-  it("keeps an open invitation draft usable through event loss and a failed manifest read", async () => {
+  it("keeps an open invitation draft usable through event loss and a failed state read", async () => {
     const user = userEvent.setup();
     authenticate({
       ...populatedSnapshot,
@@ -1885,7 +1887,7 @@ describe("React WebUI shell", () => {
     await user.selectOptions(maxUses, "3");
     const submit = actionSubmitButton(form, "create_invitation");
     expect(submit).toBeEnabled();
-    vi.mocked(loadManifest).mockRejectedValueOnce(new HttpError(504, null));
+    vi.mocked(loadSnapshot).mockRejectedValueOnce(new HttpError(504, null));
 
     const socket = SilentWebSocket.instances.at(-1);
     if (!socket) throw new Error("WebSocket was not created");
@@ -1937,7 +1939,7 @@ describe("React WebUI shell", () => {
     act(() => reconnectSocket.emit("open"));
     await waitFor(() => {
       expect(loadSnapshot).toHaveBeenCalledTimes(2);
-      expect(loadManifest).toHaveBeenCalledTimes(2);
+      expect(loadManifest).toHaveBeenCalledTimes(1);
     });
     await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-77"]')).toBeInTheDocument());
     expect(container.querySelector(".stale-indicator")).toHaveTextContent("translated:state.events.polling");
@@ -1990,37 +1992,31 @@ describe("React WebUI shell", () => {
     await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-78"]')).toBeInTheDocument());
   });
 
-  it("refreshes snapshot and capability manifest on authoritative events", async () => {
+  it("coalesces ordinary events into one state read and refreshes actions on permission changes", async () => {
     authenticate(populatedSnapshot);
     renderApp();
-
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    expect(loadSnapshot).toHaveBeenCalledTimes(1);
-    expect(loadManifest).toHaveBeenCalledTimes(1);
     const socket = SilentWebSocket.instances.at(-1);
     if (!socket) throw new Error("WebSocket was not created");
-
-    act(() =>
-      socket.emit(
-        "message",
-        new MessageEvent("message", {
-          data: JSON.stringify({
-            schema_version: 1,
-            type: "event",
-            event: {
-              kind: { type: "state_changed", data: { revision: 2 } },
-              sequence: 2,
-              snapshot_revision: 2,
-            },
-          }),
-        }),
-      ),
-    );
-
-    await waitFor(() => {
-      expect(loadSnapshot).toHaveBeenCalledTimes(2);
-      expect(loadManifest).toHaveBeenCalledTimes(2);
+    const emit = (data: object) => socket.emit("message", new MessageEvent("message", {
+      data: JSON.stringify({ schema_version: 1, ...data }),
+    }));
+    const revision = populatedSnapshot.revision + 1;
+    const latest = { ...populatedSnapshot, revision, recent_activity: [activityAt(81)] };
+    vi.mocked(loadSnapshot).mockResolvedValue(latest);
+    act(() => {
+      for (let sequence = 1; sequence < 20; sequence++) emit({
+        type: "event", event: { kind: { type: "state_changed", data: { revision } }, sequence, snapshot_revision: revision },
+      });
+      emit({ type: "event", event: { kind: { type: "command_completed", data: { request_id: 1, success: true } }, sequence: 20, snapshot_revision: revision } });
     });
+    await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-81"]')).toBeInTheDocument());
+    expect(loadSnapshot).toHaveBeenCalledTimes(2);
+    expect(loadManifest).toHaveBeenCalledTimes(1);
+
+    act(() => emit({ type: "snapshot", snapshot: { ...latest, permissions: { access_model: "trusted_control_plane", permissions: ["view_state"] } } }));
+    await waitFor(() => expect(loadManifest).toHaveBeenCalledTimes(2));
+    expect(loadSnapshot).toHaveBeenCalledTimes(2);
   });
 
   it("maps a temporary control rejection to maintenance while keeping the snapshot", async () => {

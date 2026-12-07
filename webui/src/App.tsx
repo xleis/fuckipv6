@@ -36,6 +36,7 @@ import type {
   NodeCommandOutcome,
   NodeDiagnosticsSnapshot,
   NodeOperationSnapshot,
+  NodeWsMessage,
   NodeSnapshot,
   NodeUiAction,
   NodeUiManifest,
@@ -164,9 +165,14 @@ const EVENT_FALLBACK_REFRESH_MS = 5_000;
 
 const NETWORK_LIFECYCLE = new Set(["start_networks", "stop_networks", "restart_networks"]);
 
+function actionIsReadOnly(id: string): boolean {
+  return id !== "refresh_discovery_index" && id !== "retry_discovery_index" &&
+    /^(get|list|probe|refresh|test|preview|export)_/.test(id);
+}
+
 function operationResourceKey(action: NodeUiAction, network: string | null): string {
   const id = action.id;
-  if (/^(get|list|probe|refresh|retry|test|preview|export)_/.test(id)) {
+  if (actionIsReadOnly(id)) {
     return `read:${id}:${network ?? "local"}`;
   }
   if (POLICY_ACTION_IDS.has(id)) return `access:${network ?? "local"}`;
@@ -306,15 +312,21 @@ function useNodeEvents(
     if (!authenticated) return;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
-    let messageTimer: number | null = null;
-    let pendingMessage: string | null = null;
     let stopped = false;
     let interruptedAt: number | null = null;
+    let wantedRevision = 0;
+    let interrupted = false;
+    let refreshing = false;
     const invalidateSnapshot = createCoalescedTask(() => {
-      void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY });
-    }, 150);
-    const invalidateManifest = createCoalescedTask(() => {
-      void queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY });
+      const current = queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY);
+      if (refreshing || (!interrupted && current && current.revision >= wantedRevision)) return;
+      const requestedRevision = wantedRevision;
+      interrupted = false;
+      refreshing = true;
+      void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { cancelRefetch: false }).finally(() => {
+        refreshing = false;
+        if (interrupted || wantedRevision > requestedRevision) invalidateSnapshot.schedule();
+      });
     }, 150);
 
     const markLive = () => {
@@ -323,47 +335,43 @@ function useNodeEvents(
       interruptedAt = null;
     };
 
-    const processPendingMessage = () => {
-      messageTimer = null;
-      const raw = pendingMessage;
-      pendingMessage = null;
-      if (raw === null) return;
-      try {
-        const message = JSON.parse(raw) as Record<string, unknown>;
-        if (message.schema_version !== 1 || typeof message.type !== "string") {
-          queueResync();
-          return;
-        }
-        if (message.type === "snapshot" || message.type === "resync") {
-          const snapshot = normalizeSnapshot(validateSnapshot(message.snapshot));
-          queryClient.setQueryData(SNAPSHOT_QUERY_KEY, snapshot);
-          // Capabilities can change without changing the snapshot revision
-          // (for example, when an administrator revokes one operation).
-          invalidateManifest.schedule();
-          markLive();
-          return;
-        }
-        if (message.type === "event") {
-          invalidateSnapshot.schedule();
-          invalidateManifest.schedule();
-          markLive();
-          return;
-        }
-        queueResync();
-      } catch {
-        queueResync();
-      }
-    };
-
     const queueResync = () => {
-      // Reconnect attempts are part of the same interruption. Once HTTP has
-      // refreshed both documents, another failed handshake must not lock the UI.
       if (interruptedAt !== null) return;
       interruptedAt = Date.now();
+      interrupted = true;
       setState({ live: false, interruptedAt });
       invalidateSnapshot.schedule();
-      invalidateManifest.schedule();
     };
+
+    function receive(raw: string): void {
+      const message = JSON.parse(raw) as NodeWsMessage;
+      if (message?.schema_version !== 1) {
+        queueResync();
+        return;
+      }
+      switch (message.type) {
+        case "snapshot":
+        case "resync": {
+          const snapshot = normalizeSnapshot(validateSnapshot(message.snapshot));
+          wantedRevision = snapshot.revision;
+          interrupted = false;
+          void queryClient.cancelQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { revert: false });
+          queryClient.setQueryData(SNAPSHOT_QUERY_KEY, snapshot);
+          markLive();
+          break;
+        }
+        case "event": {
+          const { kind, snapshot_revision } = message.event;
+          markLive();
+          if (kind.type === "command_completed" || kind.type === "operation_changed") break;
+          wantedRevision = Math.max(wantedRevision, snapshot_revision);
+          invalidateSnapshot.schedule();
+          break;
+        }
+        default:
+          queueResync();
+      }
+    }
 
     const connect = () => {
       if (stopped) return;
@@ -374,21 +382,15 @@ function useNodeEvents(
       socket = connection;
       connection.addEventListener("message", (event) => {
         if (stopped || socket !== connection) return;
-        // Snapshot invalidation events are level-triggered: only the newest
-        // queued frame matters. Deferring the parse keeps a 500-frame burst
-        // from doing 500 JSON validations on the interaction thread.
-        pendingMessage =
-          typeof event.data === "string" ? event.data : String(event.data);
-        if (messageTimer === null) {
-          messageTimer = window.setTimeout(processPendingMessage, 0);
+        try {
+          receive(String(event.data));
+        } catch {
+          queueResync();
         }
       });
       connection.addEventListener("close", () => {
         if (stopped || socket !== connection) return;
         socket = null;
-        if (messageTimer !== null) window.clearTimeout(messageTimer);
-        messageTimer = null;
-        pendingMessage = null;
         queueResync();
         reconnectTimer = window.setTimeout(connect, 2_000);
       });
@@ -399,10 +401,7 @@ function useNodeEvents(
     return () => {
       stopped = true;
       invalidateSnapshot.dispose();
-      invalidateManifest.dispose();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      if (messageTimer !== null) window.clearTimeout(messageTimer);
-      pendingMessage = null;
       socket?.close();
     };
   }, [authenticated, queryClient]);
@@ -1408,12 +1407,9 @@ function AppShell({
           SNAPSHOT_QUERY_KEY,
           submission.outcome.data.snapshot,
         );
-      } else if (submission.outcome?.status !== "rejected" &&
-        !["network_members", "invitations", "join_requests"].includes(submission.outcome?.status ?? "")) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
-          queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
-        ]);
+      } else if (submission.outcome && submission.outcome.status !== "rejected" &&
+        !actionIsReadOnly(action.id)) {
+        void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { cancelRefetch: false });
       }
       if (navigationRevision.current === submissionView &&
           (submission.outcome?.status === "network_created" || submission.outcome?.status === "network_joined")) {
@@ -1987,7 +1983,8 @@ export function App(): JSX.Element {
     queryKey: MANIFEST_QUERY_KEY,
     queryFn: loadManifest,
     enabled: authenticated,
-    refetchInterval: fallbackRefreshInterval,
+    refetchInterval: ({ state }) => state.error && !(state.error instanceof AuthenticationError)
+      ? EVENT_FALLBACK_REFRESH_MS : false,
     retry: false,
   });
   const snapshotQuery = useQuery({
@@ -1999,6 +1996,23 @@ export function App(): JSX.Element {
     retry: false,
     placeholderData: (previous) => previous,
   });
+  const lastActionContext = useRef<string | null>(null);
+  const actionContext = snapshotQuery.data && JSON.stringify([
+    snapshotQuery.data.permissions?.access_model,
+    [...(snapshotQuery.data.permissions?.permissions ?? [])].sort(),
+    (snapshotQuery.data.capabilities?.capabilities ?? []).map(({ kind, state }) => `${kind}:${state}`).sort(),
+  ]);
+  useEffect(() => {
+    if (!authenticated || actionContext === undefined) {
+      lastActionContext.current = null;
+      return;
+    }
+    const previous = lastActionContext.current;
+    lastActionContext.current = actionContext;
+    if (previous !== null && previous !== actionContext) {
+      void queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }, { cancelRefetch: false });
+    }
+  }, [authenticated, actionContext, queryClient]);
   const browserOnline = useBrowserOnline();
   const desktopOsOwner = sessionQuery.data?.desktop_os_owner === true;
   const canRenewSession = desktopOsOwner || (authenticated && sessionQuery.data?.passwordless_login === true);
@@ -2105,7 +2119,7 @@ export function App(): JSX.Element {
   if (!manifestQuery.data || !snapshotQuery.data) {
     return <AuthenticatedLoadingShell locale={locale} />;
   }
-  const stale = needsRefresh(manifestQuery.dataUpdatedAt) || needsRefresh(snapshotQuery.dataUpdatedAt);
+  const stale = needsRefresh(snapshotQuery.dataUpdatedAt);
   return (
     <AppShell
       manifest={manifestQuery.data}

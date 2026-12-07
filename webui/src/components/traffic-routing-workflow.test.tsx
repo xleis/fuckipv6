@@ -448,6 +448,14 @@ describe("authoritative traffic routing workflow", () => {
     }
   });
 
+  it("distinguishes saved settings that startup has not applied", () => {
+    const view = renderWorkflow(noOpOutcome, {
+      page: routingPage({ workflow: { status: "stale", revision: 8, reason_code: "runtime_sync.error.unavailable" } }),
+    });
+    expect(view.container.querySelector('[data-traffic-state="authority_stale"]')).toHaveTextContent("translated:traffic.routing.state.waiting_for_apply");
+    expect(view.container.querySelector('[data-traffic-state="applied"]')).not.toBeInTheDocument();
+  });
+
   it("edits structured matchers and only offers known application identities", async () => {
     const user = userEvent.setup();
     const drafts: TrafficPolicyDraftMemo[] = [];

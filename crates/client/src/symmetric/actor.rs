@@ -964,8 +964,8 @@ async fn start_service(
 
 async fn embedded_service_snapshot(coordinator: &EmbeddedCoordinator) -> EmbeddedServiceSnapshot {
     let mut snapshot = EmbeddedServiceSnapshot::from(coordinator);
-    snapshot.relay_health = coordinator.relay_health().await;
-    snapshot.relay_authorization = coordinator.relay_authorization_audit_snapshot();
+    (snapshot.relay_health, snapshot.relay_authorization) =
+        coordinator.relay_health_and_authorization().await;
     snapshot.relay_governance = coordinator.relay_governance_snapshot();
     snapshot.coordinator_candidates = match coordinator
         .coordinator_candidate_status(coordinator.relay_provider_node_id.clone())

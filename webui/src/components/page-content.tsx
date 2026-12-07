@@ -4491,6 +4491,17 @@ function RelayLimits({
   );
 }
 
+function relayAuthorizationLabel(health: RelayHealthSnapshot): string {
+  switch (health.reason_code) {
+    case "relay.authorization_not_configured":
+    case "relay.authorization_denied":
+    case "relay.policy_unavailable":
+      return health.reason_code;
+    default:
+      return health.authorization_valid ? "relay.authorization.valid" : "relay.authorization.invalid";
+  }
+}
+
 function RelayHealthDetails({
   locale,
   networkName,
@@ -4558,12 +4569,7 @@ function RelayHealthDetails({
           <div>
             <dt>{label(locale, "relay.authorization")}</dt>
             <dd data-authorization-valid={health.authorization_valid}>
-              {label(
-                locale,
-                health.authorization_valid
-                  ? "relay.authorization.valid"
-                  : "relay.authorization.invalid",
-              )}
+              {label(locale, relayAuthorizationLabel(health))}
             </dd>
           </div>
           <div>
@@ -4581,7 +4587,7 @@ function RelayHealthDetails({
             <dt>{label(locale, "relay.observed_at")}</dt>
             <dd>{formatTimestamp(locale, health.observed_at_unix_ms)}</dd>
           </div>
-          {health.reason_code ? (
+          {health.reason_code && health.reason_code !== relayAuthorizationLabel(health) ? (
             <div>
               <dt>{label(locale, "relay.reason_code_label")}</dt>
               <dd>

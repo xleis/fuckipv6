@@ -3,10 +3,11 @@ use bytes::Bytes;
 use fuckipv6_common::{
     build_quic_server_config_with_client_certificate_authorizer,
     domain::{
-        NodeId, RelayAccessPolicy, RelayAuthorizationDecision, RelayExistingSessionPolicy,
-        RelayGovernanceAction, RelayGovernanceAuditSnapshot, RelayGovernanceEvent,
-        RelayHealthSnapshot, RelayHealthStatus, RelayLifecycleState, RelayLimitPolicy,
-        RelayMeasurementState, RelayMemberGrant, RelayReachabilityState, RelayUsageSnapshot,
+        NodeId, RelayAccessPolicy, RelayAuthorizationAuditSnapshot, RelayAuthorizationDecision,
+        RelayExistingSessionPolicy, RelayGovernanceAction, RelayGovernanceAuditSnapshot,
+        RelayGovernanceEvent, RelayHealthSnapshot, RelayHealthStatus, RelayLifecycleState,
+        RelayLimitPolicy, RelayMeasurementState, RelayMemberGrant, RelayReachabilityState,
+        RelayUsageSnapshot,
     },
     export_quic_relay_channel_binding, generate_self_signed_quic_certificate, recv_relay_message,
     send_relay_message, verify_quic_client_identity_binding, ClientId, ErrorCode, Identity,
@@ -47,6 +48,22 @@ pub trait RelayPolicyAuthority: Send + Sync {
     ) -> Result<(RelayAccessPolicy, RelayAuthorizationDecision)>;
 }
 
+#[derive(Debug)]
+pub enum RelayAuthorizationUnavailable {
+    NotConfigured(&'static str),
+    Denied(&'static str),
+}
+
+impl std::fmt::Display for RelayAuthorizationUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotConfigured(message) | Self::Denied(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for RelayAuthorizationUnavailable {}
+
 #[derive(Clone)]
 pub struct RelayServer {
     bind_addr: SocketAddr,
@@ -68,6 +85,7 @@ struct RelayState {
     quota_window: Mutex<QuotaWindow>,
     policy_revision: AtomicU64,
     policy_baseline: StdMutex<Option<RelayAccessPolicy>>,
+    authorization_issue: StdMutex<Option<&'static str>>,
     listener_open: AtomicBool,
     connection_tasks: Arc<Semaphore>,
     stream_tasks: Arc<Semaphore>,
@@ -88,6 +106,7 @@ impl Default for RelayState {
             quota_window: Mutex::new(QuotaWindow::default()),
             policy_revision: AtomicU64::new(0),
             policy_baseline: StdMutex::new(None),
+            authorization_issue: StdMutex::new(None),
             listener_open: AtomicBool::new(true),
             connection_tasks: Arc::new(Semaphore::new(MAX_RELAY_CONNECTION_TASKS)),
             stream_tasks: Arc::new(Semaphore::new(MAX_RELAY_STREAM_TASKS)),
@@ -461,20 +480,60 @@ impl RelayServer {
     }
 
     pub async fn health_snapshot(&self) -> RelayHealthSnapshot {
+        self.health_and_authorization().await.0
+    }
+
+    pub async fn health_and_authorization(
+        &self,
+    ) -> (RelayHealthSnapshot, Option<RelayAuthorizationAuditSnapshot>) {
         let now = now_unix_ms();
-        let policy = self.load_policy(now).await;
-        let (limits, limit_sources, authorization_valid, reason_code) = match policy {
-            Ok(policy) => (policy.limits, policy.limit_sources, true, None),
+        let authorization = match self.load_policy(now).await {
+            Ok(policy) => policy
+                .authorization_audit_snapshot(now)
+                .map(|audit| (policy, audit))
+                .map_err(anyhow::Error::new),
+            Err(error) => Err(error),
+        };
+        let (limits, limit_sources, reason, audit, error) = match authorization {
+            Ok((policy, audit)) => {
+                let reason = (!policy.provider_decision(now).allowed)
+                    .then_some("relay.authorization_denied");
+                (
+                    policy.limits,
+                    policy.limit_sources,
+                    reason,
+                    Some(audit),
+                    None,
+                )
+            }
             Err(error) => {
-                tracing::warn!("Relay 健康检查无法读取有效策略: {error:#}");
+                let reason = match error.downcast_ref::<RelayAuthorizationUnavailable>() {
+                    Some(RelayAuthorizationUnavailable::NotConfigured(_)) => {
+                        "relay.authorization_not_configured"
+                    }
+                    Some(RelayAuthorizationUnavailable::Denied(_)) => "relay.authorization_denied",
+                    None => "relay.policy_unavailable",
+                };
                 (
                     RelayLimitPolicy::default(),
                     Vec::new(),
-                    false,
-                    Some("relay.policy_unavailable".into()),
+                    Some(reason),
+                    None,
+                    Some(error),
                 )
             }
         };
+        if let Ok(mut last_issue) = self.state.authorization_issue.lock() {
+            if *last_issue != reason {
+                match reason {
+                    Some(reason) => {
+                        tracing::warn!(reason, ?error, "Relay 授权不可用")
+                    }
+                    None => tracing::info!("Relay 授权已恢复"),
+                }
+                *last_issue = reason;
+            }
+        }
         let usage = self.usage_snapshot_inner().await;
         let listener_open = self.state.listener_open.load(Ordering::Acquire);
         let last_forwarded_at_unix_ms =
@@ -504,12 +563,12 @@ impl RelayServer {
                 .metrics
                 .forwarding_observed
                 .load(Ordering::Acquire),
-            authorization_valid,
+            reason.is_none(),
             limits,
             limit_sources,
             usage,
             now,
-            reason_code,
+            reason.map(str::to_owned),
         );
         if self.state.connection_tasks.available_permits() == 0
             || self.state.stream_tasks.available_permits() == 0
@@ -531,7 +590,7 @@ impl RelayServer {
                 health.status = RelayHealthStatus::Degraded;
             }
         }
-        health
+        (health, audit)
     }
 
     async fn load_policy(&self, now_unix_ms: u64) -> Result<RelayAccessPolicy> {
@@ -2102,6 +2161,7 @@ impl RelayServer {
             quota_window: Mutex::new(QuotaWindow::default()),
             policy_revision: AtomicU64::new(0),
             policy_baseline: StdMutex::new(None),
+            authorization_issue: StdMutex::new(None),
             listener_open: AtomicBool::new(true),
             connection_tasks: Arc::new(Semaphore::new(max_connection_tasks)),
             stream_tasks: Arc::new(Semaphore::new(max_stream_tasks)),
@@ -2468,12 +2528,14 @@ mod tests {
 
     struct MemoryRelayPolicyAuthority {
         policy: Mutex<RelayAccessPolicy>,
+        reads: AtomicU64,
     }
 
     impl MemoryRelayPolicyAuthority {
         fn for_identities(identities: &[&Identity]) -> Self {
             Self {
                 policy: Mutex::new(test_relay_policy(identities)),
+                reads: AtomicU64::new(0),
             }
         }
 
@@ -2484,6 +2546,7 @@ mod tests {
 
     impl RelayPolicyAuthority for MemoryRelayPolicyAuthority {
         fn current_policy(&self) -> Result<RelayAccessPolicy> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
             self.policy
                 .lock()
                 .map(|policy| policy.clone())
@@ -3443,9 +3506,13 @@ mod tests {
         let server = RelayServer::bind_with_generated_certificate(
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
             session_manager,
-            authority,
+            authority.clone(),
         )?;
-        let health = server.health_snapshot().await;
+        let reads = authority.reads.load(Ordering::Relaxed);
+        let (health, audit) = server.health_and_authorization().await;
+        assert_eq!(authority.reads.load(Ordering::Relaxed), reads + 1);
+        assert!(health.authorization_valid);
+        assert!(audit.is_some());
 
         assert_eq!(health.limits.max_connections, Some(8));
         assert_eq!(

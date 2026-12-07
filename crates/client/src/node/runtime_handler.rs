@@ -254,7 +254,10 @@ impl NodeStateRefresher {
         )
         .await
         {
-            tracing::warn!(%error, "刷新流量策略权威视图失败，保留上一份快照");
+            if !matches!(&error, TrafficPolicyTransactionError::RuntimeFailed { stage, .. } if stage == "startup_sync")
+            {
+                tracing::warn!(%error, "刷新流量设置失败");
+            }
         }
     }
 
@@ -2494,13 +2497,36 @@ async fn ensure_traffic_policy_recovered(
         let current = tokio::task::spawn_blocking(move || store_clone.current(&fallback_clone))
             .await
             .map_err(|error| TrafficPolicyTransactionError::Persistence(error.to_string()))??;
-        if current.revision > 1 && !embedded {
-            if let Err(error) = runtime.apply_traffic_policy(current.policy.clone()).await {
-                tracing::warn!(
-                    revision = current.revision,
-                    %error,
-                    "启动时同步持久化流量策略到运行时失败"
-                );
+        if !embedded {
+            let installed = match runtime.apply_traffic_policy(current.policy.clone()).await {
+                Ok(()) => {
+                    runtime
+                        .verify_traffic_policy(current.revision, current.content_hash.clone())
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = installed {
+                let reason_code = format!("runtime_sync.{}", error.message_key());
+                let workflow = TrafficRoutingWorkflowState::Stale {
+                    revision: current.revision,
+                    reason_code: reason_code.clone(),
+                };
+                if snapshot
+                    .traffic_routing_page
+                    .as_ref()
+                    .map(|page| &page.workflow)
+                    != Some(&workflow)
+                {
+                    tracing::warn!(revision = current.revision, %error, "已保存的流量设置尚未在运行时生效");
+                }
+                publish_traffic_routing_page(state, runtime, &current.policy, workflow, embedded)
+                    .await;
+                return Err(TrafficPolicyTransactionError::RuntimeFailed {
+                    stage: "startup_sync".into(),
+                    reason_code,
+                    message: error.to_string(),
+                });
             }
         }
         recovered.store(true, Ordering::Release);
@@ -2546,6 +2572,16 @@ async fn publish_traffic_routing_page(
     }
 }
 
+fn loaded_traffic_workflow(revision: u64, embedded: bool) -> TrafficRoutingWorkflowState {
+    if embedded {
+        return TrafficRoutingWorkflowState::Stale {
+            revision,
+            reason_code: "runtime_not_available".into(),
+        };
+    }
+    TrafficRoutingWorkflowState::Applied { revision }
+}
+
 async fn refresh_traffic_policy_state(
     state: &NodeStateStore,
     store: &TrafficPolicyTransactionStore,
@@ -2562,9 +2598,7 @@ async fn refresh_traffic_policy_state(
         state,
         runtime,
         &current.policy,
-        TrafficRoutingWorkflowState::Applied {
-            revision: current.revision,
-        },
+        loaded_traffic_workflow(current.revision, embedded),
         embedded,
     )
     .await;
@@ -2671,9 +2705,7 @@ async fn get_traffic_policy(
                 state,
                 runtime,
                 &current.policy,
-                TrafficRoutingWorkflowState::Applied {
-                    revision: current.revision,
-                },
+                loaded_traffic_workflow(current.revision, embedded),
                 embedded,
             )
             .await;
@@ -6511,6 +6543,112 @@ mod tests {
         };
         assert_eq!(snapshot.logs[0].message, "cached state");
         let _ = std::fs::remove_dir_all(config_dir);
+    }
+
+    #[tokio::test]
+    async fn saved_traffic_settings_are_applied_only_after_runtime_verifies_them(
+    ) -> anyhow::Result<()> {
+        use crate::traffic_policy_transaction::TrafficPolicyDraft;
+        use fuckipv6_common::domain::TrafficAction;
+
+        let dir = std::env::temp_dir().join(format!(
+            "fuckipv6-traffic-startup-{}-{}",
+            std::process::id(),
+            unix_time_ms()
+        ));
+        let configs = ConfigManager::new_for_dir(dir.clone())?;
+        let events = NodeEventBus::default();
+        let owner = NodeId::from_public_key(b"startup-traffic-owner");
+        let state = NodeStateStore::with_events(events.clone());
+        state
+            .update(|snapshot| {
+                snapshot.identity = Some(super::super::NodeIdentitySnapshot {
+                    node_id: owner.to_string(),
+                    display_name: None,
+                    public_key_fingerprint: String::new(),
+                    created_at_unix_ms: None,
+                });
+            })
+            .await;
+        let file_owner = FileOwnerService::new(configs.config_dir(), owner.clone(), state.clone())?;
+        let spawn_runtime = || {
+            let services = EmbeddedServiceManager::spawn_with_config(2, configs.clone());
+            NetworkRuntimeManager::spawn_with_platform(
+                configs.clone(),
+                Default::default(),
+                state.clone(),
+                events.clone(),
+                super::super::NodeLifecycle::new(),
+                MultiNetworkRegistry::new(),
+                services,
+                file_owner.network_runtime(),
+                None,
+                None,
+            )
+        };
+        let runtime = spawn_runtime();
+        let snapshot = state.snapshot().await;
+        let initial = fallback_traffic_policy(&snapshot)?;
+        let context = validation_context_from_snapshot(&snapshot)?;
+        let store = TrafficPolicyTransactionStore::new(dir.join("traffic-test"));
+        let mut draft = TrafficPolicyDraft::from_applied(&initial);
+        draft.default_policy.action = TrafficAction::Reject;
+        let saved = {
+            let store = store.clone();
+            let adapter = ProductionTrafficPolicyRuntimeAdapter::new(
+                runtime.clone(),
+                tokio::runtime::Handle::current(),
+            );
+            tokio::task::spawn_blocking(move || {
+                store.apply(
+                    &initial,
+                    1,
+                    draft,
+                    &context,
+                    &TrafficPolicyAuthorization::allowed(owner.as_str(), "test"),
+                    &adapter,
+                )
+            })
+            .await??
+        };
+        assert_eq!(saved.revision, 2);
+        runtime.shutdown().await?;
+        runtime.join_actor().await?;
+
+        let recovered = AtomicBool::new(false);
+        assert!(
+            refresh_traffic_policy_state(&state, &store, &runtime, &recovered, false)
+                .await
+                .is_err()
+        );
+        assert!(!recovered.load(Ordering::Acquire));
+        let page = state.snapshot().await.traffic_routing_page.unwrap();
+        assert_eq!(page.authority_revision, saved.revision);
+        assert!(
+            matches!(page.workflow, TrafficRoutingWorkflowState::Stale { reason_code, .. } if reason_code.starts_with("runtime_sync."))
+        );
+
+        let restarted = spawn_runtime();
+        refresh_traffic_policy_state(&state, &store, &restarted, &recovered, false).await?;
+        restarted
+            .verify_traffic_policy(saved.revision, saved.content_hash)
+            .await?;
+        assert!(recovered.load(Ordering::Acquire));
+        assert_eq!(
+            state
+                .snapshot()
+                .await
+                .traffic_routing_page
+                .unwrap()
+                .workflow,
+            TrafficRoutingWorkflowState::Applied {
+                revision: saved.revision
+            }
+        );
+        restarted.shutdown().await?;
+        restarted.join_actor().await?;
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[tokio::test]

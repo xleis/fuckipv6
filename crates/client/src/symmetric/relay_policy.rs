@@ -15,7 +15,10 @@ use fuckipv6_common::domain::{
     RelayAuthorizationDecision, RelayLimitPolicy, RelayLimitSource, RelayMemberGrant,
     RelayMemberPolicyContext,
 };
-use fuckipv6_coordinator::{relay::server::RelayPolicyAuthority, signaling::GroupRosterSource};
+use fuckipv6_coordinator::{
+    relay::server::{RelayAuthorizationUnavailable, RelayPolicyAuthority},
+    signaling::GroupRosterSource,
+};
 
 use crate::config_manager::ConfigManager;
 use crate::policy_transaction::{PolicySnapshot, PolicyTransactionStore};
@@ -184,19 +187,22 @@ fn policy_from_snapshot(
         .context("无法加载 Relay 提供者身份")?;
     let provider_node_id = NodeId::from_public_key(&identity.public_key());
     if !record.members.contains(&provider_node_id) {
-        anyhow::bail!("本节点不是该网络的成员，拒绝提供 Relay");
+        return Err(RelayAuthorizationUnavailable::Denied("本节点不是该网络的成员").into());
     }
 
     let provider_role = network_role(record, &provider_node_id);
-    let provider_local = snapshot
-        .local_policy
-        .clone()
-        .context("缺少节点 owner 编写的 Relay 本地授权策略")?;
+    let provider_local =
+        snapshot
+            .local_policy
+            .clone()
+            .ok_or(RelayAuthorizationUnavailable::NotConfigured(
+                "本机尚未设置中继授权",
+            ))?;
     if provider_local.node_id != provider_node_id {
-        anyhow::bail!("Relay 本地授权策略属于其他节点");
+        return Err(RelayAuthorizationUnavailable::Denied("本机的中继授权属于其他节点").into());
     }
     if !provider_local.network_scope.allows(&record.network_id) {
-        anyhow::bail!("Relay 本地授权策略不允许此网络");
+        return Err(RelayAuthorizationUnavailable::Denied("本机的中继授权未包含此网络").into());
     }
     provider_local
         .validate_at(now)
@@ -207,7 +213,9 @@ fn policy_from_snapshot(
         .iter()
         .find(|acl| acl.network_id == record.network_id)
         .cloned()
-        .context("缺少网络管理员编写的 Relay ACL")?;
+        .ok_or(RelayAuthorizationUnavailable::NotConfigured(
+            "此网络尚未设置中继授权",
+        ))?;
     network_acl
         .validate_at(now)
         .context("Relay 网络 ACL 无效或已过期")?;
@@ -234,7 +242,10 @@ fn policy_from_snapshot(
         provider,
         existing_session_policy: Default::default(),
         revision: policy_revision(record, snapshot, &network_acl, &provider_local),
-        updated_at_unix_ms: now,
+        updated_at_unix_ms: record
+            .updated_at_unix_ms
+            .max(provider_local.issued_at_unix_ms)
+            .max(network_acl.issued_at_unix_ms),
         network_rules: Vec::new(),
         network_acl: Some(network_acl),
         members,

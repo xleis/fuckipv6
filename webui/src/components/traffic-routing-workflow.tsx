@@ -839,6 +839,9 @@ export function TrafficRoutingWorkflow({
   const activeState = state;
   const dirty = !rulesEqual(activeState.rules, cloneRules(activePage));
   const staleDraft = activeState.baseRevision !== activePage.authority_revision;
+  const waitingForApply = activePage.workflow.status === "stale" &&
+    activePage.workflow.reason_code.startsWith("runtime_sync.");
+  const waitingForApplyText = waitingForApply ? label(locale, "traffic.routing.state.waiting_for_apply") : "";
   const matcherValidationReason = activeState.rules.some(
     (rule) => matcherErrors[rule.rule_id],
   )
@@ -850,7 +853,7 @@ export function TrafficRoutingWorkflow({
       ? label(locale, "traffic.routing.state.applying")
       : staleDraft
         ? label(locale, "traffic.routing.state.stale_draft")
-        : pageReason;
+        : waitingForApplyText || pageReason;
   const testBlockedReason = actionReason(testAction, [
     !activeState.test.networkId &&
       label(locale, "traffic.routing.test.network.required"),
@@ -1234,7 +1237,10 @@ export function TrafficRoutingWorkflow({
     workflowStates.push({ id: "failed", text: label(locale, "traffic.routing.state.failed"), tone: "danger" });
   }
   if (activePage.workflow.status === "stale") {
-    workflowStates.push({ id: "authority_stale", text: label(locale, "traffic.routing.state.stale"), tone: "warning" });
+    const key = activePage.workflow.reason_code === "runtime_not_available"
+      ? "traffic.routing.state.runtime_not_available"
+      : "traffic.routing.state.stale";
+    workflowStates.push({ id: "authority_stale", text: waitingForApplyText || label(locale, key), tone: "warning" });
   }
   if (activePage.workflow.status === "unconfigured") {
     workflowStates.push({ id: "unconfigured", text: label(locale, "traffic.routing.state.unconfigured"), tone: "neutral" });

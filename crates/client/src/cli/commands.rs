@@ -1797,7 +1797,7 @@ pub(crate) async fn prepare_client_runtime_ext(
     };
     #[cfg(target_os = "linux")]
     let mut tun = tun;
-    let acl = fuckipv6_common::AclEngine::new(&config.acl);
+    let acl = fuckipv6_common::AclEngine::new(&config.acl)?;
 
     let mut route_engine = SmartRouteEngine::new(config.routing.mode);
     route_engine.set_virtual_networks(

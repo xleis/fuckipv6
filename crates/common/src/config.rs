@@ -79,6 +79,7 @@ impl ClientConfig {
         validate_tun_config(&self.tun)?;
         validate_p2p_config(&self.p2p)?;
         validate_log_config(&self.log)?;
+        crate::acl::AclEngine::new(&self.acl)?;
 
         if self.private_key_path.as_os_str().is_empty() {
             anyhow::bail!("private_key_path 不能为空");
@@ -100,6 +101,23 @@ impl ClientConfig {
         let content = toml::to_string_pretty(self).context("序列化客户端配置失败")?;
         atomic_write(path, content.as_bytes())
             .with_context(|| format!("写入客户端配置失败: {}", path.display()))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn client_toml_rejects_malformed_acl_cidr_but_accepts_omitted_cidr() {
+    let input = r#"
+coordinator_url = "ws://localhost:9000"
+[network]
+[[acl.rules]]
+action = "allow"
+"#;
+    assert!(ClientConfig::from_toml_str(input).is_ok());
+    for (field, invalid) in [("src_cidr", "fd00::/129"), ("dst_cidr", "10.20.*")] {
+        let error =
+            ClientConfig::from_toml_str(&format!("{input}{field} = {invalid:?}")).unwrap_err();
+        assert!(format!("{error:#}").contains(&format!("acl.rules[0].{field}")));
     }
 }
 

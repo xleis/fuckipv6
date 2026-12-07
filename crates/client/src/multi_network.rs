@@ -671,6 +671,7 @@ mod tests {
             p2p_tx_bytes: 8,
             tun_read_errors: 9,
             tun_write_errors: 10,
+            tun_write_queue_drops: 0,
             p2p_send_errors: 11,
             p2p_recv_errors: 12,
             outbound_queue_full: 0,

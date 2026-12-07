@@ -58,7 +58,8 @@ struct GlobalCounters {
     p2p_tx_packets: AtomicU64,
     p2p_tx_bytes: AtomicU64,
     tun_read_errors: AtomicU64,
-    tun_write_errors: AtomicU64,
+    tun_device_write_errors: AtomicU64,
+    tun_write_queue_drops: AtomicU64,
     p2p_send_errors: AtomicU64,
     p2p_recv_errors: AtomicU64,
     outbound_queue_full: AtomicU64,
@@ -81,7 +82,8 @@ impl GlobalCounters {
             p2p_tx_packets: AtomicU64::new(0),
             p2p_tx_bytes: AtomicU64::new(0),
             tun_read_errors: AtomicU64::new(0),
-            tun_write_errors: AtomicU64::new(0),
+            tun_device_write_errors: AtomicU64::new(0),
+            tun_write_queue_drops: AtomicU64::new(0),
             p2p_send_errors: AtomicU64::new(0),
             p2p_recv_errors: AtomicU64::new(0),
             outbound_queue_full: AtomicU64::new(0),
@@ -93,6 +95,8 @@ impl GlobalCounters {
     }
 
     fn snapshot(&self) -> GlobalStats {
+        let tun_device_write_errors = self.tun_device_write_errors.load(Ordering::Relaxed);
+        let tun_write_queue_drops = self.tun_write_queue_drops.load(Ordering::Relaxed);
         GlobalStats {
             start_time: self.start_time,
             tun_rx_packets: self.tun_rx_packets.load(Ordering::Relaxed),
@@ -104,7 +108,8 @@ impl GlobalCounters {
             p2p_tx_packets: self.p2p_tx_packets.load(Ordering::Relaxed),
             p2p_tx_bytes: self.p2p_tx_bytes.load(Ordering::Relaxed),
             tun_read_errors: self.tun_read_errors.load(Ordering::Relaxed),
-            tun_write_errors: self.tun_write_errors.load(Ordering::Relaxed),
+            tun_write_errors: tun_device_write_errors.saturating_add(tun_write_queue_drops),
+            tun_write_queue_drops,
             p2p_send_errors: self.p2p_send_errors.load(Ordering::Relaxed),
             p2p_recv_errors: self.p2p_recv_errors.load(Ordering::Relaxed),
             outbound_queue_full: self.outbound_queue_full.load(Ordering::Relaxed),
@@ -216,6 +221,7 @@ pub struct GlobalStats {
     /// 错误计数
     pub tun_read_errors: u64,
     pub tun_write_errors: u64,
+    pub tun_write_queue_drops: u64,
     pub p2p_send_errors: u64,
     pub p2p_recv_errors: u64,
     pub outbound_queue_full: u64,
@@ -330,14 +336,15 @@ impl StatsCollector {
         self.global.tun_read_errors.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// 记录TUN写入错误
-    pub async fn record_tun_write_error(&self) {
-        self.record_tun_write_errors(1);
+    pub(crate) fn record_tun_device_write_errors(&self, count: u64) {
+        self.global
+            .tun_device_write_errors
+            .fetch_add(count, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_tun_write_errors(&self, count: u64) {
+    pub(crate) fn record_tun_write_queue_drops(&self, count: u64) {
         self.global
-            .tun_write_errors
+            .tun_write_queue_drops
             .fetch_add(count, Ordering::Relaxed);
     }
 

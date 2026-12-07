@@ -302,7 +302,11 @@ pub struct GlobalStatsSnapshot {
     pub p2p_tx_packets: u64,
     pub p2p_tx_bytes: u64,
     pub tun_read_errors: u64,
+    /// Packets rejected by the host writer or by its queue.
     pub tun_write_errors: u64,
+    /// Of `tun_write_errors`, packets rejected before I/O.
+    #[serde(default)]
+    pub tun_write_queue_drops: u64,
     pub p2p_send_errors: u64,
     pub p2p_recv_errors: u64,
     #[serde(default)]
@@ -1249,6 +1253,7 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
                 p2p_tx_bytes: 0,
                 tun_read_errors: 0,
                 tun_write_errors: 0,
+                tun_write_queue_drops: 0,
                 p2p_send_errors: 0,
                 p2p_recv_errors: 0,
                 outbound_queue_full: 0,
@@ -1278,6 +1283,7 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
         p2p_tx_bytes: 0,
         tun_read_errors: 0,
         tun_write_errors: 0,
+        tun_write_queue_drops: 0,
         p2p_send_errors: 0,
         p2p_recv_errors: 0,
         outbound_queue_full: 0,
@@ -1308,6 +1314,7 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
         total_global.p2p_tx_bytes += snap.global.p2p_tx_bytes;
         total_global.tun_read_errors += snap.global.tun_read_errors;
         total_global.tun_write_errors += snap.global.tun_write_errors;
+        total_global.tun_write_queue_drops += snap.global.tun_write_queue_drops;
         total_global.p2p_send_errors += snap.global.p2p_send_errors;
         total_global.p2p_recv_errors += snap.global.p2p_recv_errors;
         total_global.outbound_queue_full += snap.global.outbound_queue_full;
@@ -1408,6 +1415,7 @@ fn global_stats_snapshot(global: crate::stats::GlobalStats) -> GlobalStatsSnapsh
         p2p_tx_bytes: global.p2p_tx_bytes,
         tun_read_errors: global.tun_read_errors,
         tun_write_errors: global.tun_write_errors,
+        tun_write_queue_drops: global.tun_write_queue_drops,
         p2p_send_errors: global.p2p_send_errors,
         p2p_recv_errors: global.p2p_recv_errors,
         outbound_queue_full: global.outbound_queue_full,

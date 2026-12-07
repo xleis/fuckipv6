@@ -309,18 +309,27 @@ impl RuntimeTunIo {
     /// has not kept up, in which case the caller counts the loss instead of
     /// waiting: a stalled host must never own an event-loop turn.
     fn submit_kernel_payload(&self, payload: InboundPayload) -> bool {
-        let Some(sender) = self.kernel_tx.as_ref() else {
-            return false;
-        };
-        sender.try_send(HostPackets::Single(payload)) == 1
+        let accepted = self
+            .kernel_tx
+            .as_ref()
+            .is_some_and(|sender| sender.try_send(HostPackets::Single(payload)) == 1);
+        if !accepted {
+            self.stats.record_tun_write_queue_drops(1);
+        }
+        accepted
     }
 
     fn submit_kernel_batch(&self, payloads: Vec<InboundPayload>) -> usize {
         let count = payloads.len();
-        let Some(sender) = self.kernel_tx.as_ref() else {
-            return count;
-        };
-        count - sender.try_send(HostPackets::Batch(payloads))
+        let accepted = self
+            .kernel_tx
+            .as_ref()
+            .map_or(0, |sender| sender.try_send(HostPackets::Batch(payloads)));
+        let dropped = count - accepted;
+        if dropped > 0 {
+            self.stats.record_tun_write_queue_drops(dropped as u64);
+        }
+        dropped
     }
 
     fn abort_kernel_writer(&mut self) {
@@ -6772,7 +6781,6 @@ async fn handle_inbound_packet(runtime: &mut ClientRuntime, packet: InboundPacke
     match admit_inbound_packet(runtime, packet).await {
         Some(InboundAdmission::Payload(payload)) => {
             if !runtime.tun_io.submit_kernel_payload(payload) {
-                runtime.stats.record_tun_write_error().await;
                 tracing::debug!("主机侧取包不足，丢弃入站数据包 (来源: {source})");
             }
         }
@@ -6850,7 +6858,6 @@ async fn handle_inbound_packet_batch(
     }
     let dropped = runtime.tun_io.submit_kernel_batch(payloads);
     if dropped > 0 {
-        runtime.stats.record_tun_write_errors(dropped as u64);
         tracing::debug!(dropped, "主机侧取包不足，丢弃入站数据包 (来源: {source})");
     }
 }
@@ -7244,10 +7251,15 @@ async fn write_payloads_to_tun(
         return;
     }
 
-    let packet_refs: Vec<&[u8]> = payloads.iter().map(InboundPayload::as_slice).collect();
-    let results = tun.write_batch(&packet_refs).await;
+    let mut packet_refs: [&[u8]; DATA_PLANE_BATCH_SIZE] = [&[]; DATA_PLANE_BATCH_SIZE];
+    let packet_refs = &mut packet_refs[..payloads.len()];
+    for (slot, payload) in packet_refs.iter_mut().zip(payloads) {
+        *slot = payload.as_slice();
+    }
+    let results = tun.write_batch(packet_refs).await;
     let mut written = 0;
     let mut bytes = 0;
+    let mut first_error = None;
     for (payload, result) in payloads.iter().zip(results) {
         match result {
             Ok(()) => {
@@ -7255,10 +7267,16 @@ async fn write_payloads_to_tun(
                 bytes += payload.len();
             }
             Err(error) => {
-                stats.record_tun_write_error().await;
-                tracing::error!("TUN 批量写入数据失败 (来源: {}): {:?}", source, error);
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
             }
         }
+    }
+    let failed = payloads.len() as u64 - written;
+    if failed > 0 {
+        stats.record_tun_device_write_errors(failed);
+        tracing::error!(failed, error = ?first_error, "TUN 批量写入数据失败 (来源: {source})");
     }
     stats.record_tun_tx_batch(written, bytes);
 }
@@ -11598,6 +11616,9 @@ mod tests {
         assert_eq!(runtime.submit_kernel_batch(batch), 8);
         assert!(!runtime.submit_kernel_payload(InboundPayload::from_vec(vec![0u8; 64])));
         assert!(host.try_recv().is_err());
+        let counters = stats.get_global_stats().await;
+        assert_eq!(counters.tun_write_queue_drops, 9);
+        assert_eq!(counters.tun_write_errors, 9);
         runtime.delete().await.unwrap();
         assert!(runtime.kernel_task.is_none());
     }

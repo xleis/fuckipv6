@@ -171,12 +171,9 @@ impl EmbeddedNodeRuntime {
                 };
             })
             .await;
+        host.supervisor.refresh_state_projections().await;
         let request = NodeCommandRequest::new(next_request_id(), NodeCommand::StartNode);
-        let started = async {
-            host.snapshot().await?;
-            host.execute(request).await
-        }
-        .await;
+        let started = host.execute(request).await;
         match started {
             Ok(NodeCommandOutcome::Rejected(problem)) | Err(problem) => {
                 host.stop().await?;

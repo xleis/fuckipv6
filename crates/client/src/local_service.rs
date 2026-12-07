@@ -4,7 +4,7 @@
 //! timeouts. This module owns connection lifecycle and delegates every command
 //! to the same [`NodeCommandBus`] used by CLI, desktop and WebUI adapters.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -43,7 +43,6 @@ pub const FILE_OWNER_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_CONNECTIONS: usize = 64;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
-static NEXT_SNAPSHOT_REFRESH_REQUEST_ID: AtomicU64 = AtomicU64::new(1 << 63);
 
 /// Serve authenticated node commands and ordered events until `shutdown`.
 ///
@@ -309,34 +308,9 @@ async fn serve_connection(
 
         match request.command {
             LocalCommand::Snapshot | LocalCommand::CachedSnapshot => {
-                if request.command == LocalCommand::Snapshot {
-                    // The local service can outlive any individual adapter. Host
-                    // interfaces, runtime networks and persisted projections are
-                    // refreshed by GetSnapshot, so a raw cached read would keep
-                    // showing a removed TUN after down or a stale membership after
-                    // startup. Refresh through the same command bus before taking
-                    // the event boundary; failures keep the service available and
-                    // return the last authoritative snapshot.
-                    let request_id =
-                        NEXT_SNAPSHOT_REFRESH_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
-                    let cached = state.snapshot().await;
-                    let context = NodeCommandContext::local_owner_for_snapshot(
-                        &cached,
-                        "local_ipc:snapshot_refresh",
-                    );
-                    if let Err(error) = commands
-                        .execute(
-                            context,
-                            crate::node::NodeCommandRequest::new(
-                                request_id,
-                                crate::node::NodeCommand::GetSnapshot,
-                            ),
-                        )
-                        .await
-                    {
-                        warn!(%error, "刷新本地 IPC 快照失败，返回上一份权威快照");
-                    }
-                }
+                // State producers publish projections independently. Snapshot
+                // requests only read the current store and never run persistence,
+                // service observation, or host-interface enumeration.
                 // Capture the boundary before the snapshot. If a state update
                 // races this read, its event remains after the returned
                 // boundary and the client can safely apply it later.
@@ -1294,7 +1268,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn snapshot_request_refreshes_the_authoritative_state_before_returning() -> Result<()> {
+    async fn snapshot_request_reads_the_authoritative_state_without_running_a_command() -> Result<()>
+    {
         let events = NodeEventBus::new(8);
         let state = NodeStateStore::with_events(events.clone());
         let handler = Arc::new(ClearNetworkOnSnapshotHandler {
@@ -1355,11 +1330,13 @@ mod tests {
         )
         .await?;
         match response {
-            LocalResponse::Snapshot { snapshot, .. } => {
-                assert!(
-                    snapshot.networks.is_empty(),
-                    "snapshot IPC must execute GetSnapshot before returning cached state"
-                );
+            LocalResponse::Snapshot {
+                snapshot,
+                event_sequence,
+            } => {
+                assert_eq!(snapshot.networks.len(), 1);
+                assert_eq!(event_sequence, boundary);
+                assert_eq!(fixture.events.latest_sequence(), boundary);
             }
             other => panic!("unexpected snapshot response: {other:?}"),
         }
@@ -1487,7 +1464,7 @@ mod tests {
                 event_sequence,
             } => {
                 assert_eq!(received.revision, snapshot.revision);
-                assert_eq!(event_sequence, 1);
+                assert_eq!(event_sequence, fixture.events.latest_sequence());
             }
             other => panic!("unexpected snapshot response: {other:?}"),
         }

@@ -12,10 +12,18 @@ use crate::node::runtime_metadata;
 use crate::node::{
     NetworkRuntimeManager, NodeCommandBus, NodeEventBus, NodeEventKind, NodeLifecycle,
     NodeLifecycleSnapshot, NodeNetworkSnapshot, NodeNetworkStatus, NodePeerSnapshot,
-    NodeRuntimeHandler, NodeRuntimePlan, NodeStateStore, NodeTrafficSnapshot,
+    NodeRuntimeHandler, NodeRuntimePlan, NodeStateRefresher, NodeStateStore, NodeTrafficSnapshot,
 };
 use crate::owner_security::audit::OwnerSecurityAudit;
 use crate::symmetric::EmbeddedServiceManager;
+
+impl Drop for MultiNetworkSupervisor {
+    fn drop(&mut self) {
+        for task in &self.state_refresh_tasks {
+            task.abort();
+        }
+    }
+}
 
 /// 根据网络名称与用户配置生成唯一的 TUN 虚拟网卡接口名称
 /// Linux IFNAMSIZ 限制为 16 字节（包含空终止符 \0），最大有效长度为 15 字符。
@@ -74,6 +82,8 @@ pub struct MultiNetworkSupervisor {
     services: EmbeddedServiceManager,
     runtimes: NetworkRuntimeManager,
     file_owner: FileOwnerService,
+    state_refresher: NodeStateRefresher,
+    state_refresh_tasks: Vec<tokio::task::JoinHandle<()>>,
     shutdown_complete: AtomicBool,
     embedded: bool,
 }
@@ -144,6 +154,8 @@ impl MultiNetworkSupervisor {
         if embedded.is_some() {
             handler = handler.with_embedded_file_owner(file_owner.clone());
         }
+        let state_refresher = handler.state_refresher();
+        let state_refresh_tasks = state_refresher.spawn_periodic_tasks();
         let commands = NodeCommandBus::spawn_with_state_and_durable_audit(
             Arc::new(handler),
             events.clone(),
@@ -160,6 +172,8 @@ impl MultiNetworkSupervisor {
             services,
             runtimes,
             file_owner,
+            state_refresher,
+            state_refresh_tasks,
             shutdown_complete: AtomicBool::new(false),
             embedded: embedded.is_some(),
         })
@@ -228,6 +242,9 @@ impl MultiNetworkSupervisor {
         if self.shutdown_complete.load(Ordering::Acquire) {
             return Ok(());
         }
+        for task in &self.state_refresh_tasks {
+            task.abort();
+        }
         self.mark_network_status(None, NodeNetworkStatus::Stopping)
             .await;
         let lifecycle = self.lifecycle.begin_stop().await;
@@ -293,12 +310,25 @@ impl MultiNetworkSupervisor {
         refresh_runtime_state(&self.state, &self.registry, &self.file_owner).await;
     }
 
+    pub(crate) async fn refresh_state_projections(&self) {
+        self.state_refresher.refresh_once().await;
+    }
+
     /// Start the node control plane and its selected network sessions.
     ///
     /// An empty plan is valid: the node and its UI remain available so a
     /// network can be created or joined from either interface.
     pub async fn run_plan(&self, plan: NodeRuntimePlan) -> Result<()> {
         let configured_networks = plan.len();
+        if tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            self.refresh_state_projections(),
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!("节点状态投影初始化超时，现有状态仍可读取");
+        }
 
         self.state
             .update(|snapshot| {

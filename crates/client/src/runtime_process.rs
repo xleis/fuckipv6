@@ -29,7 +29,7 @@ use crate::local_ipc::{
 use crate::local_service::serve_owned_node;
 use crate::logging;
 use crate::multi_network::MultiNetworkSupervisor;
-use crate::node::{NodeCommand, NodeCommandBus, NodeCommandContext, NodeCommandRequest};
+use crate::node::{NodeCommand, NodeCommandContext, NodeCommandRequest};
 
 const CONTROL_ARGUMENT: &str = "__control";
 const NODE_ARGUMENT: &str = "__node";
@@ -491,11 +491,8 @@ async fn run_node(options: InternalOptions) -> Result<()> {
             );
         }
     }
-    // StartNode restores the data plane, while GetSnapshot is the command that
-    // projects persisted memberships and network profiles into the shared state
-    // store. Run that projection before reporting readiness so an immediate raw
-    // snapshot from the IPC endpoint cannot expose an empty membership list.
-    refresh_node_snapshot_bounded(&commands, startup_context).await;
+    // Publish persisted and observed state before accepting IPC snapshots.
+    refresh_node_projections_bounded(&supervisor).await;
     refresh_node_state_bounded(&supervisor).await;
 
     ready.store(true, Ordering::Release);
@@ -1262,6 +1259,17 @@ async fn terminate_child(child: &mut Child) -> Result<()> {
     }
 }
 
+async fn refresh_node_projections_bounded(supervisor: &MultiNetworkSupervisor) {
+    if let Err(error) = complete_with_timeout("节点状态投影", NODE_STATE_REFRESH_TIMEOUT, async {
+        supervisor.refresh_state_projections().await;
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
+    {
+        tracing::warn!(%error, "节点状态投影未完成，保留节点 IPC 可用性");
+    }
+}
+
 async fn refresh_node_state_bounded(supervisor: &MultiNetworkSupervisor) {
     if let Err(error) = complete_with_timeout("节点状态刷新", NODE_STATE_REFRESH_TIMEOUT, async {
         supervisor.refresh_runtime_state().await;
@@ -1270,30 +1278,6 @@ async fn refresh_node_state_bounded(supervisor: &MultiNetworkSupervisor) {
     .await
     {
         tracing::warn!(%error, "节点状态刷新未完成，保留节点 IPC 可用性");
-    }
-}
-
-async fn refresh_node_snapshot_bounded(commands: &NodeCommandBus, context: NodeCommandContext) {
-    let result = complete_with_timeout("节点启动快照投影", NODE_STATE_REFRESH_TIMEOUT, async {
-        commands
-            .execute(
-                context,
-                NodeCommandRequest::new(u64::MAX - 2, NodeCommand::GetSnapshot),
-            )
-            .await
-            .map_err(anyhow::Error::from)
-    })
-    .await;
-    match result {
-        Ok(result) if result.is_success() => {
-            tracing::debug!(?result.outcome, "节点启动快照投影完成");
-        }
-        Ok(result) => {
-            tracing::warn!(?result.outcome, "节点启动快照投影未成功，IPC 保持可用");
-        }
-        Err(error) => {
-            tracing::warn!(%error, "节点启动快照投影未完成，IPC 保持可用");
-        }
     }
 }
 

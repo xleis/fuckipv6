@@ -21,6 +21,7 @@ use fuckipv6_common::ExitNodeCapabilities;
 
 use super::{NodeEventBus, NodeEventKind, NodeLifecycleSnapshot, NodePhase};
 use crate::discovery_index::NodeDiscoveryIndexSnapshot;
+use crate::policy_transaction::{PolicyCurrent, PolicySnapshot};
 use crate::tun::TunCapabilities;
 use crate::ui::UiModeResolution;
 
@@ -1903,6 +1904,7 @@ impl NodeProblem {
 #[derive(Clone)]
 pub struct NodeStateStore {
     snapshot: Arc<RwLock<NodeSnapshot>>,
+    policy_current: Arc<RwLock<PolicyCurrent>>,
     updates: watch::Sender<NodeSnapshot>,
     events: Option<NodeEventBus>,
     /// Authoritative member rosters, keyed by network. They are cached only so
@@ -1927,6 +1929,10 @@ impl NodeStateStore {
         let (updates, _) = watch::channel(snapshot.clone());
         Self {
             snapshot: Arc::new(RwLock::new(snapshot)),
+            policy_current: Arc::new(RwLock::new(PolicyCurrent {
+                revision: 0,
+                snapshot: PolicySnapshot::default(),
+            })),
             updates,
             events: None,
             directories: Arc::new(RwLock::new(BTreeMap::new())),
@@ -1958,12 +1964,35 @@ impl NodeStateStore {
         let (updates, _) = watch::channel(snapshot.clone());
         Self {
             snapshot: Arc::new(RwLock::new(snapshot)),
+            policy_current: Arc::new(RwLock::new(PolicyCurrent {
+                revision: 0,
+                snapshot: PolicySnapshot::default(),
+            })),
             updates,
             events: Some(events),
             directories: Arc::new(RwLock::new(BTreeMap::new())),
             directory_received_at: Arc::new(RwLock::new(BTreeMap::new())),
             local_directory_evidence_seen: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub async fn policy_current(&self) -> PolicyCurrent {
+        self.policy_current.read().await.clone()
+    }
+
+    pub(crate) async fn publish_policy_current(&self, current: PolicyCurrent) -> bool {
+        let changed = *self.policy_current.read().await != current;
+        if !changed {
+            return false;
+        }
+        let snapshot = current.snapshot.clone();
+        *self.policy_current.write().await = current;
+        self.update_if_changed(|state| {
+            state.access_control.local_policy = snapshot.local_policy;
+            state.access_control.network_acls = snapshot.network_acls;
+        })
+        .await;
+        true
     }
 
     pub async fn snapshot(&self) -> NodeSnapshot {

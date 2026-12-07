@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -44,7 +45,9 @@ use crate::node::command::{
     NodeMemberRemovalPreviewCommand, NodeNetworkProfileCommand, NodeResubmitJoinRequestCommand,
     NodeSubmitJoinRequestCommand,
 };
-use crate::policy_transaction::{PolicySnapshot, PolicyTransactionError, PolicyTransactionStore};
+use crate::policy_transaction::{
+    PolicyCurrent, PolicySnapshot, PolicyTransactionError, PolicyTransactionStore,
+};
 use crate::symmetric::EmbeddedServiceManager;
 use crate::traffic_policy_runtime::{
     build_traffic_routing_page_model, fallback_traffic_policy, validate_supported_runtime_matchers,
@@ -62,6 +65,211 @@ struct NodeCommandAuditContext {
     actor: String,
     source: String,
     operation_id: Option<OperationId>,
+}
+
+/// Owns the producers that project persisted and observed data into the
+/// shared node state. Snapshot commands only read that state.
+#[derive(Clone)]
+pub(crate) struct NodeStateRefresher {
+    state: NodeStateStore,
+    registry: MultiNetworkRegistry,
+    services: EmbeddedServiceManager,
+    runtime: Option<NetworkRuntimeManager>,
+    configs: Option<ConfigManager>,
+    policy_store: Option<PolicyTransactionStore>,
+    traffic_policy_store: Option<TrafficPolicyTransactionStore>,
+    discovery: Option<DiscoveryIndexManager>,
+    policy_gate: Arc<Mutex<()>>,
+    traffic_policy_gate: Arc<Mutex<()>>,
+    traffic_policy_recovered: Arc<AtomicBool>,
+    embedded_file_owner: Option<FileOwnerService>,
+    embedded: bool,
+}
+
+impl NodeStateRefresher {
+    pub(crate) async fn refresh_once(&self) {
+        tokio::join!(
+            self.refresh_embedded_runtime(),
+            self.refresh_policy(),
+            self.refresh_discovery(),
+            self.refresh_profiles(),
+            self.refresh_memberships(),
+            self.refresh_local_exit_intent(),
+            self.refresh_services(),
+            self.refresh_interfaces(),
+            self.refresh_traffic_policy(),
+        );
+    }
+
+    pub(crate) fn spawn_periodic_tasks(&self) -> Vec<tokio::task::JoinHandle<()>> {
+        let mut tasks = Vec::new();
+
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_policy().await }
+        }));
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_discovery().await }
+        }));
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_profiles().await }
+        }));
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_memberships().await }
+        }));
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_local_exit_intent().await }
+        }));
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_services().await }
+        }));
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_interfaces().await }
+        }));
+        let refresher = self.clone();
+        tasks.push(spawn_refresh_task(move || {
+            let refresher = refresher.clone();
+            async move { refresher.refresh_traffic_policy().await }
+        }));
+        if self.embedded {
+            let refresher = self.clone();
+            tasks.push(spawn_refresh_task(move || {
+                let refresher = refresher.clone();
+                async move { refresher.refresh_embedded_runtime().await }
+            }));
+        }
+
+        tasks
+    }
+
+    async fn refresh_policy(&self) {
+        let Some(policy_store) = self.policy_store.as_ref() else {
+            return;
+        };
+        let _guard = self.policy_gate.lock().await;
+        if let Err(error) = refresh_policy_state(&self.state, policy_store).await {
+            tracing::warn!(%error, "刷新策略状态失败，保留上一份快照");
+        }
+    }
+
+    async fn refresh_discovery(&self) {
+        if let Some(discovery) = self.discovery.as_ref() {
+            self.state
+                .replace_discovery_index(discovery.snapshot())
+                .await;
+        }
+    }
+
+    async fn refresh_profiles(&self) {
+        if let Some(configs) = self.configs.as_ref() {
+            refresh_network_profiles(&self.state, configs).await;
+        }
+    }
+
+    async fn refresh_memberships(&self) {
+        if let Some(configs) = self.configs.as_ref() {
+            if let Err(error) = refresh_network_memberships(&self.state, configs).await {
+                tracing::warn!(%error, "刷新本地网络成员关系失败，保留上一份快照");
+            }
+        }
+    }
+
+    async fn refresh_local_exit_intent(&self) {
+        if let Some(configs) = self.configs.as_ref() {
+            refresh_local_exit_owner_intent(&self.state, configs).await;
+        }
+    }
+
+    async fn refresh_services(&self) {
+        refresh_embedded_services(&self.state, &self.services).await;
+    }
+
+    async fn refresh_interfaces(&self) {
+        let live_tun_names = match self.runtime.as_ref() {
+            Some(runtime) => match runtime.live_tun_names().await {
+                Ok(names) => Some(names),
+                Err(error) => {
+                    tracing::warn!(%error, "读取活动 TUN 接口失败");
+                    None
+                }
+            },
+            None => None,
+        };
+        let product_names = live_tun_names.clone().unwrap_or_default();
+        let mut capture = if self.embedded {
+            super::network_interfaces::InterfaceCapture::default()
+        } else {
+            super::network_interfaces::collect_interfaces(product_names).await
+        };
+        if live_tun_names.is_none() && self.runtime.is_some() {
+            capture.problems.push(
+                super::NodeProblem::new(
+                    NodeProblemCode::Unavailable,
+                    "无法从节点运行时读取活动 TUN 信息",
+                )
+                .with_param("operation", "live_tun_names")
+                .retryable(true),
+            );
+        }
+        self.state
+            .refresh_interface_capture(capture, live_tun_names.as_ref())
+            .await;
+    }
+
+    async fn refresh_traffic_policy(&self) {
+        let (Some(store), Some(runtime)) =
+            (self.traffic_policy_store.as_ref(), self.runtime.as_ref())
+        else {
+            return;
+        };
+        let Ok(_guard) = self.traffic_policy_gate.try_lock() else {
+            return;
+        };
+        if let Err(error) = refresh_traffic_policy_state(
+            &self.state,
+            store,
+            runtime,
+            &self.traffic_policy_recovered,
+            self.embedded,
+        )
+        .await
+        {
+            tracing::warn!(%error, "刷新流量策略权威视图失败，保留上一份快照");
+        }
+    }
+
+    async fn refresh_embedded_runtime(&self) {
+        if let Some(file_owner) = self.embedded_file_owner.as_ref() {
+            crate::multi_network::refresh_runtime_state(&self.state, &self.registry, file_owner)
+                .await;
+        }
+    }
+}
+
+fn spawn_refresh_task<F, Fut>(mut refresh: F) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            refresh().await;
+        }
+    })
 }
 
 /// Production handler for operations backed by the live node runtime.
@@ -145,6 +353,24 @@ impl NodeRuntimeHandler {
         self
     }
 
+    pub(crate) fn state_refresher(&self) -> NodeStateRefresher {
+        NodeStateRefresher {
+            state: self.state.clone(),
+            registry: self.registry.clone(),
+            services: self.services.clone(),
+            runtime: self.runtime.clone(),
+            configs: self.configs.clone(),
+            policy_store: self.policy_store.clone(),
+            traffic_policy_store: self.traffic_policy_store.clone(),
+            discovery: self.discovery.clone(),
+            policy_gate: self.policy_gate.clone(),
+            traffic_policy_gate: self.traffic_policy_gate.clone(),
+            traffic_policy_recovered: self.traffic_policy_recovered.clone(),
+            embedded_file_owner: self.embedded_file_owner.clone(),
+            embedded: self.embedded_file_owner.is_some(),
+        }
+    }
+
     fn execute(
         &self,
         context: Option<NodeCommandAuditContext>,
@@ -180,90 +406,18 @@ impl NodeRuntimeHandler {
                         | super::NodeCommand::RollbackTrafficPolicy(_)
                 )
             {
-                return NodeCommandResult::rejected(request_id, NodeProblem::new(
-                    NodeProblemCode::Unsupported,
-                    "Host diagnostics and host traffic-policy installation require an embedded platform adapter",
-                ));
+                return NodeCommandResult::rejected(
+                    request_id,
+                    NodeProblem::new(
+                        NodeProblemCode::Unsupported,
+                        "Host diagnostics and host traffic-policy installation require an embedded platform adapter",
+                    ),
+                );
             }
 
             match request.command {
                 super::NodeCommand::GetSnapshot => {
-                    // Embedded hosts have no desktop supervisor polling loop.
-                    if let Some(file_owner) = embedded_file_owner.as_ref() {
-                        crate::multi_network::refresh_runtime_state(&state, &registry, file_owner)
-                            .await;
-                    }
-                    if let Some(policy_store) = policy_store.as_ref() {
-                        let _guard = policy_gate.lock().await;
-                        if let Err(error) = refresh_policy_state(&state, policy_store).await {
-                            return policy_transaction_rejection(request_id, error);
-                        }
-                    }
-                    if let Some(discovery) = discovery.as_ref() {
-                        state.replace_discovery_index(discovery.snapshot()).await;
-                    }
-                    if let Some(configs) = configs.as_ref() {
-                        refresh_network_profiles(&state, configs).await;
-                        if let Err(error) = refresh_network_memberships(&state, configs).await {
-                            tracing::warn!(%error, "刷新本地网络成员关系失败，保留上一份快照");
-                        }
-                        refresh_local_exit_owner_intent(&state, configs).await;
-                    }
-                    refresh_embedded_services(&state, &services).await;
-                    let (live_tun_names, runtime_problem) = match runtime.as_ref() {
-                        Some(runtime) => match runtime.live_tun_names().await {
-                            Ok(names) => (Some(names), None),
-                            Err(error) => (
-                                None,
-                                Some(
-                                    super::NodeProblem::new(
-                                        error.problem_code(),
-                                        "无法从节点运行时读取活动 TUN 信息",
-                                    )
-                                    .with_param("operation", "live_tun_names")
-                                    .retryable(true),
-                                ),
-                            ),
-                        },
-                        None => (None, None),
-                    };
-                    let product_names = live_tun_names.clone().unwrap_or_default();
-                    let mut capture = if embedded {
-                        super::network_interfaces::InterfaceCapture::default()
-                    } else {
-                        super::network_interfaces::collect_interfaces(product_names).await
-                    };
-                    if let Some(problem) = runtime_problem {
-                        capture.problems.push(problem);
-                    }
-                    let mut snapshot = state
-                        .refresh_interface_capture(capture, live_tun_names.as_ref())
-                        .await;
-                    // Serving a snapshot must not queue behind a routing transaction.
-                    if let (Some(traffic_store), Some(runtime), Ok(_guard)) = (
-                        traffic_policy_store.as_ref(),
-                        runtime.as_ref(),
-                        traffic_policy_gate.try_lock(),
-                    )
-                    {
-                        if let Err(error) = refresh_traffic_policy_state(
-                            &state,
-                            traffic_store,
-                            runtime,
-                            &traffic_policy_recovered,
-                            embedded,
-                        )
-                        .await
-                        {
-                            tracing::warn!(
-                                %error,
-                                "刷新流量策略权威视图失败，保留上一份快照"
-                            );
-                        } else {
-                            snapshot = state.snapshot().await;
-                        }
-                    }
-                    NodeCommandResult::snapshot(request_id, snapshot)
+                    NodeCommandResult::snapshot(request_id, state.snapshot().await)
                 }
                 super::NodeCommand::GetUiManifest => {
                     NodeCommandResult::ui_manifest(request_id, super::node_ui_manifest())
@@ -330,12 +484,7 @@ impl NodeRuntimeHandler {
                     Some(configs) => configuration_history(&configs, request_id).await,
                     None => unavailable(request_id, "读取配置历史需要节点配置管理器"),
                 },
-                super::NodeCommand::GetPolicy => match policy_store {
-                    Some(policy_store) => {
-                        get_policy(&state, &policy_store, &policy_gate, request_id).await
-                    }
-                    None => unavailable(request_id, "读取策略需要节点配置管理器"),
-                },
+                super::NodeCommand::GetPolicy => get_policy(&state, request_id).await,
                 super::NodeCommand::PreviewPolicy(command) => match policy_store {
                     Some(policy_store) => {
                         preview_policy(&state, &policy_store, request_id, command).await
@@ -1298,20 +1447,31 @@ impl NodeCommandHandler for NodeRuntimeHandler {
 async fn refresh_network_profiles(state: &NodeStateStore, configs: &ConfigManager) {
     let configs = configs.clone();
     let profiles = tokio::task::spawn_blocking(move || {
-        let Ok(list) = configs.list_networks() else {
-            return Vec::new();
-        };
-        let mut profiles = list
+        let mut profiles = configs
+            .list_networks()
+            .map_err(|error| error.to_string())?
             .into_iter()
-            .filter_map(|network| configs.load_network_record(&network.name).ok())
-            .map(network_profile_snapshot)
-            .collect::<Vec<_>>();
+            .map(|network| {
+                configs
+                    .load_network_record(&network.name)
+                    .map(network_profile_snapshot)
+                    .map_err(|error| error.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         profiles.sort_by(|left, right| left.name.cmp(&right.name));
-        profiles
+        Ok::<_, String>(profiles)
     })
     .await;
-    if let Ok(profiles) = profiles {
-        state.replace_network_profiles(profiles).await;
+    match profiles {
+        Ok(Ok(profiles)) => {
+            state.replace_network_profiles(profiles).await;
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "读取网络资料失败，保留上一份快照");
+        }
+        Err(error) => {
+            tracing::warn!(%error, "网络资料刷新任务失败，保留上一份快照");
+        }
     }
 }
 
@@ -2005,20 +2165,8 @@ async fn policy_fallback(state: &NodeStateStore) -> PolicySnapshot {
 
 /// Replace only the policy-owned portion of the authoritative snapshot. Field
 /// privacy documents are governed separately and must survive policy writes.
-async fn publish_policy_snapshot(state: &NodeStateStore, snapshot: PolicySnapshot) -> bool {
-    let current = state.snapshot().await;
-    if current.access_control.local_policy == snapshot.local_policy
-        && current.access_control.network_acls == snapshot.network_acls
-    {
-        return false;
-    }
-    state
-        .update(|current| {
-            current.access_control.local_policy = snapshot.local_policy;
-            current.access_control.network_acls = snapshot.network_acls;
-        })
-        .await;
-    true
+async fn publish_policy_current(state: &NodeStateStore, current: PolicyCurrent) -> bool {
+    state.publish_policy_current(current).await
 }
 
 async fn refresh_policy_state(
@@ -2030,7 +2178,7 @@ async fn refresh_policy_state(
     let current = tokio::task::spawn_blocking(move || store.current(&fallback))
         .await
         .map_err(|error| PolicyTransactionError::Persistence(error.to_string()))??;
-    publish_policy_snapshot(state, current.snapshot).await;
+    publish_policy_current(state, current).await;
     Ok(())
 }
 
@@ -2090,26 +2238,11 @@ fn policy_transaction_rejection(
     NodeCommandResult::rejected(request_id, problem)
 }
 
-async fn get_policy(
-    state: &NodeStateStore,
-    store: &PolicyTransactionStore,
-    policy_gate: &Mutex<()>,
-    request_id: u64,
-) -> NodeCommandResult {
-    let _guard = policy_gate.lock().await;
-    let fallback = policy_fallback(state).await;
-    let store = store.clone();
-    match tokio::task::spawn_blocking(move || store.current(&fallback)).await {
-        Ok(Ok(current)) => {
-            publish_policy_snapshot(state, current.snapshot.clone()).await;
-            NodeCommandResult::completed(request_id, NodeCommandOutcome::Policy(current))
-        }
-        Ok(Err(error)) => policy_transaction_rejection(request_id, error),
-        Err(error) => policy_transaction_rejection(
-            request_id,
-            PolicyTransactionError::Persistence(format!("读取策略任务异常终止: {error}")),
-        ),
-    }
+async fn get_policy(state: &NodeStateStore, request_id: u64) -> NodeCommandResult {
+    NodeCommandResult::completed(
+        request_id,
+        NodeCommandOutcome::Policy(state.policy_current().await),
+    )
 }
 
 async fn preview_policy(
@@ -2222,7 +2355,14 @@ async fn apply_policy(
                     &result.snapshot,
                 )
                 .await;
-                publish_policy_snapshot(state, snapshot).await;
+                publish_policy_current(
+                    state,
+                    PolicyCurrent {
+                        revision: result.revision,
+                        snapshot,
+                    },
+                )
+                .await;
             }
             NodeCommandResult::completed(
                 request_id,
@@ -2269,7 +2409,14 @@ async fn rollback_policy(
             let snapshot =
                 authoritative_policy_snapshot(&authoritative_store, &fallback, &result.snapshot)
                     .await;
-            publish_policy_snapshot(state, snapshot).await;
+            publish_policy_current(
+                state,
+                PolicyCurrent {
+                    revision: result.revision,
+                    snapshot,
+                },
+            )
+            .await;
             NodeCommandResult::completed(
                 request_id,
                 NodeCommandOutcome::PolicyRolledBack(Box::new(result)),
@@ -3792,7 +3939,7 @@ async fn redeem_invitation(
     {
         Ok(preview) => preview,
         Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string())
+            return runtime_rejection_for_network(request_id, error, network_id.to_string());
         }
     };
     if let Err(problem) = validate_invitation_preview(&command.request, &preview, unix_time_ms()) {
@@ -3834,7 +3981,7 @@ async fn redeem_invitation(
     {
         Ok(redemption) => redemption,
         Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string())
+            return runtime_rejection_for_network(request_id, error, network_id.to_string());
         }
     };
     if let Err(problem) = validate_invitation_redemption(&preview, &redemption) {
@@ -3861,7 +4008,7 @@ async fn redeem_invitation(
                 .with_param("error_kind", "storage")
                 .retryable(true)
                 .for_network(preview.network_name.clone()),
-            )
+            );
         }
     }
     if let Err(error) = refresh_network_memberships(state, configs).await {
@@ -3951,7 +4098,7 @@ async fn acknowledge_membership_policy(
                 NodeProblem::new(NodeProblemCode::NotFound, "本地不存在该网络的成员关系")
                     .with_message_key("membership.policy.error.not_found")
                     .retryable(false),
-            )
+            );
         }
         Ok(Err(error)) => {
             return NodeCommandResult::rejected(
@@ -3962,7 +4109,7 @@ async fn acknowledge_membership_policy(
                 )
                 .with_message_key("membership.policy.error.storage")
                 .retryable(true),
-            )
+            );
         }
         Err(error) => {
             return NodeCommandResult::rejected(
@@ -3973,7 +4120,7 @@ async fn acknowledge_membership_policy(
                 )
                 .with_message_key("membership.policy.error.storage")
                 .retryable(true),
-            )
+            );
         }
     };
     let Some(current_terms) = joined.membership.current_terms.as_ref() else {
@@ -4074,7 +4221,7 @@ async fn acknowledge_membership_policy(
                 )
                 .with_message_key("membership.policy.error.storage")
                 .retryable(true),
-            )
+            );
         }
     };
     if let Err(error) = refresh_network_memberships(state, configs).await {
@@ -4116,7 +4263,7 @@ async fn submit_join_request(
                 request_id,
                 "join_request.error.invalid_network_id",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let record = match discovery.approval_join_record(network_id.as_str()).await {
@@ -4148,7 +4295,7 @@ async fn submit_join_request(
                 request_id,
                 "join_request.error.invalid_request",
                 format!("构造加入申请失败: {error}"),
-            )
+            );
         }
     };
     match runtime
@@ -4181,7 +4328,7 @@ async fn list_join_requests(
                 request_id,
                 "join_request.error.invalid_network_id",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
@@ -4337,7 +4484,7 @@ async fn execute_network_groups(
     {
         Ok(reply) => reply,
         Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string())
+            return runtime_rejection_for_network(request_id, error, network_id.to_string());
         }
     };
     let error = match reply {
@@ -4345,13 +4492,13 @@ async fn execute_network_groups(
             return NodeCommandResult::completed(
                 request_id,
                 NodeCommandOutcome::NetworkGroups(state),
-            )
+            );
         }
         NetworkGroupReply::Preview(preview) => {
             return NodeCommandResult::completed(
                 request_id,
                 NodeCommandOutcome::NetworkGroupPreview(preview),
-            )
+            );
         }
         NetworkGroupReply::Rejected(error) => error,
         NetworkGroupReply::Resolved(_) => NetworkGroupError::Invalid,
@@ -4425,7 +4572,7 @@ async fn list_network_members(
                 request_id,
                 "join_request.error.invalid_network_id",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
@@ -4459,7 +4606,7 @@ async fn preview_member_removal(
                 request_id,
                 "member_lifecycle.error.invalid_network",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let target_node_id = match NodeId::parse(command.target_node_id) {
@@ -4469,7 +4616,7 @@ async fn preview_member_removal(
                 request_id,
                 "member_lifecycle.error.invalid_target",
                 "目标节点 ID 格式无效",
-            )
+            );
         }
     };
     let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
@@ -4502,7 +4649,7 @@ async fn change_member_lifecycle(
                 request_id,
                 "member_lifecycle.error.invalid_network",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let target_node_id = match NodeId::parse(command.target_node_id) {
@@ -4512,7 +4659,7 @@ async fn change_member_lifecycle(
                 request_id,
                 "member_lifecycle.error.invalid_target",
                 "目标节点 ID 格式无效",
-            )
+            );
         }
     };
     let request = member_lifecycle_request(
@@ -4624,7 +4771,7 @@ async fn review_join_requests(
                 request_id,
                 "join_request.error.invalid_network_id",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let reviews = match domain_join_request_reviews(reviews) {
@@ -4667,7 +4814,7 @@ async fn withdraw_join_request(
                 request_id,
                 "join_request.error.invalid_network_id",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let join_request_id = match JoinRequestId::parse(join_request_id) {
@@ -4677,7 +4824,7 @@ async fn withdraw_join_request(
                 request_id,
                 "join_request.error.invalid_request_id",
                 "加入申请 ID 格式无效",
-            )
+            );
         }
     };
     let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
@@ -4695,11 +4842,11 @@ async fn withdraw_join_request(
                     request_id,
                     RuntimeControlError::NotFound("加入申请不存在或已被清理".into()),
                     network_id.to_string(),
-                )
+                );
             }
         },
         Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string())
+            return runtime_rejection_for_network(request_id, error, network_id.to_string());
         }
     };
     match runtime
@@ -4730,7 +4877,7 @@ async fn resubmit_join_request(
                 request_id,
                 "join_request.error.invalid_network_id",
                 "网络 ID 格式无效",
-            )
+            );
         }
     };
     let join_request_id = match JoinRequestId::parse(command.request_id) {
@@ -4740,7 +4887,7 @@ async fn resubmit_join_request(
                 request_id,
                 "join_request.error.invalid_request_id",
                 "加入申请 ID 格式无效",
-            )
+            );
         }
     };
     let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
@@ -4758,11 +4905,11 @@ async fn resubmit_join_request(
                     request_id,
                     RuntimeControlError::NotFound("加入申请不存在或已被清理".into()),
                     network_id.to_string(),
-                )
+                );
             }
         },
         Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string())
+            return runtime_rejection_for_network(request_id, error, network_id.to_string());
         }
     };
     let reason = command.reason;
@@ -5720,22 +5867,18 @@ fn unavailable(request_id: u64, message: impl Into<String>) -> NodeCommandResult
 }
 
 async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedServiceManager) {
-    let runtime_services = match tokio::time::timeout(
-        EMBEDDED_SERVICE_SNAPSHOT_TIMEOUT,
-        services.list(),
-    )
-    .await
-    {
-        Ok(Ok(services)) => services,
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "刷新内嵌服务状态失败，保留上一份快照");
-            return;
-        }
-        Err(_) => {
-            tracing::debug!("刷新内嵌服务状态超时，保留上一份快照");
-            return;
-        }
-    };
+    let runtime_services =
+        match tokio::time::timeout(EMBEDDED_SERVICE_SNAPSHOT_TIMEOUT, services.list()).await {
+            Ok(Ok(services)) => services,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "刷新内嵌服务状态失败，保留上一份快照");
+                return;
+            }
+            Err(_) => {
+                tracing::debug!("刷新内嵌服务状态超时，保留上一份快照");
+                return;
+            }
+        };
     state
         .update_if_changed(|snapshot| {
             for service in &runtime_services {
@@ -6292,14 +6435,56 @@ mod tests {
 
         match result.outcome {
             NodeCommandOutcome::Snapshot(snapshot) => {
-                // GetSnapshot refreshes the authoritative host-interface
-                // projection and may legitimately advance the revision when
-                // the first real capture differs from the default snapshot.
-                assert!(snapshot.revision >= stored_revision);
+                assert_eq!(snapshot.revision, stored_revision);
                 assert_eq!(snapshot.logs[0].message, "shared");
             }
             outcome => panic!("unexpected outcome: {outcome:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn snapshot_read_does_not_wait_for_a_blocked_policy_refresh() {
+        let config_dir = std::env::temp_dir().join(format!(
+            "fuckipv6-snapshot-read-policy-lock-{}-{}",
+            std::process::id(),
+            unix_time_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&config_dir);
+        let configs = ConfigManager::new_for_dir(config_dir.clone()).expect("config manager");
+        let state = NodeStateStore::new();
+        state
+            .update(|snapshot| {
+                snapshot.logs.push(crate::node::NodeLogEntry {
+                    unix_ms: 42,
+                    level: crate::node::NodeLogLevel::Info,
+                    target: "test".into(),
+                    message: "cached state".into(),
+                })
+            })
+            .await;
+        let mut handler = NodeRuntimeHandler::with_services(
+            state.clone(),
+            MultiNetworkRegistry::new(),
+            EmbeddedServiceManager::spawn_with_config(1, configs),
+        );
+        handler.policy_store = Some(PolicyTransactionStore::new(config_dir.clone()));
+        let refresher = handler.state_refresher();
+        let _policy_guard = refresher.policy_gate.lock().await;
+        let bus =
+            NodeCommandBus::spawn_with_state(Arc::new(handler), NodeEventBus::default(), 8, state);
+
+        let result = tokio::time::timeout(
+            Duration::from_millis(100),
+            bus.execute_test(NodeCommandRequest::new(501, NodeCommand::GetSnapshot)),
+        )
+        .await
+        .expect("snapshot read must not wait for policy refresh")
+        .expect("snapshot command");
+        let NodeCommandOutcome::Snapshot(snapshot) = result.outcome else {
+            panic!("unexpected snapshot outcome");
+        };
+        assert_eq!(snapshot.logs[0].message, "cached state");
+        let _ = std::fs::remove_dir_all(config_dir);
     }
 
     #[tokio::test]
@@ -6319,7 +6504,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_snapshot_refreshes_authoritative_relay_health_from_the_service_owner() {
+    async fn service_producer_publishes_authoritative_relay_health() {
         let config_dir = std::env::temp_dir().join(format!(
             "fuckipv6-runtime-handler-relay-health-{}-{}",
             std::process::id(),
@@ -6336,12 +6521,15 @@ mod tests {
             )
             .await
             .expect("start embedded service");
-        let bus = spawn_command_bus_with_services(
-            NodeStateStore::new(),
+        let state = NodeStateStore::new();
+        let handler = NodeRuntimeHandler::with_services(
+            state.clone(),
             MultiNetworkRegistry::new(),
-            NodeEventBus::default(),
             services.clone(),
         );
+        handler.state_refresher().refresh_services().await;
+        let bus =
+            NodeCommandBus::spawn_with_state(Arc::new(handler), NodeEventBus::default(), 32, state);
 
         let result = bus
             .execute_test(NodeCommandRequest::new(26, NodeCommand::GetSnapshot))
@@ -6371,7 +6559,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_snapshot_projects_persisted_membership_before_first_raw_read() {
+    async fn membership_producer_publishes_persisted_membership_before_snapshot_read() {
         use crate::config_manager::ConfigManager;
         use fuckipv6_common::domain::{
             ExitContributionMode, ExitContributionObligation, ExitContributionScope, JoinTermsAck,
@@ -6425,6 +6613,8 @@ mod tests {
             EmbeddedServiceManager::spawn_with_config(2, configs.clone()),
         );
         handler.configs = Some(configs.clone());
+        let refresher = handler.state_refresher();
+        refresher.refresh_memberships().await;
         let bus = NodeCommandBus::spawn_with_state(Arc::new(handler), events, 32, state);
 
         let result = bus
@@ -6545,7 +6735,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_snapshot_projects_persisted_local_exit_owner_intent_without_runtime_actor() {
+    async fn exit_intent_producer_publishes_owner_setting_before_snapshot_read() {
         let config_dir = std::env::temp_dir().join(format!(
             "fuckipv6-local-exit-owner-projection-{}-{}",
             std::process::id(),
@@ -6578,6 +6768,8 @@ mod tests {
             EmbeddedServiceManager::spawn_with_config(2, configs.clone()),
         );
         handler.configs = Some(configs.clone());
+        let refresher = handler.state_refresher();
+        refresher.refresh_local_exit_intent().await;
         let bus = NodeCommandBus::spawn_with_state(Arc::new(handler), events, 32, state);
 
         let result = bus
@@ -6598,6 +6790,7 @@ mod tests {
         configs
             .set_node_local_exit_enabled(false)
             .expect("persist disabled owner intent");
+        refresher.refresh_local_exit_intent().await;
         let result = bus
             .execute_test(NodeCommandRequest::new(100, NodeCommand::GetSnapshot))
             .await
@@ -7364,7 +7557,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_snapshot_refreshes_policy_written_by_an_external_store_operation() {
+    async fn policy_producer_publishes_external_store_changes_before_snapshot_read() {
         let (bus, state, _events, store, dir) = policy_runtime_bus("external").await;
         let base = policy_transaction_snapshot();
         let candidate = policy_transaction_candidate(2);
@@ -7386,6 +7579,9 @@ mod tests {
             base.local_policy
         );
 
+        refresh_policy_state(&state, &store)
+            .await
+            .expect("refresh externally written policy");
         let result = bus
             .execute_test(NodeCommandRequest::new(98, NodeCommand::GetSnapshot))
             .await

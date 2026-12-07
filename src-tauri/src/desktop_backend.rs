@@ -4,14 +4,15 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use std::{future::Future, io};
 
-use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Empty};
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Empty, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 
 #[cfg(unix)]
@@ -47,27 +48,83 @@ struct Access {
     exchanged: AtomicBool,
 }
 
-pub async fn start(port: u16) -> Result<tauri::Url, &'static str> {
-    let authority = format!("127.0.0.1:{port}");
-    let ready = tokio::time::timeout(Duration::from_secs(3), async {
-        let mut socket = connect_service().await?;
-        let request = format!("GET / HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
-        socket.write_all(request.as_bytes()).await?;
-        let mut prefix = [0; 13];
-        socket.read_exact(&mut prefix).await?;
-        Ok::<_, std::io::Error>(prefix == *b"HTTP/1.1 200 ")
-    })
-    .await;
-    if !matches!(ready, Ok(Ok(true))) {
-        #[cfg(target_os = "linux")]
-        return Err(
-            "桌面系统服务不可用。请检查 fuckipv6.service 是否运行，以及安装时指定的用户和端口。",
-        );
-        #[cfg(windows)]
-        return Err("桌面系统服务不可用。请检查 Windows 服务 fuckipv6 是否运行，以及安装时指定的 SID 和端口。");
-        #[cfg(target_os = "macos")]
-        return Err("桌面系统服务不可用。请检查 launchd 服务 cc.xlei.fuckipv6 是否运行，以及安装时指定的用户和端口。");
+#[derive(Debug)]
+enum BackendError {
+    Connection(io::Error),
+    Http(hyper::Error),
+    Status(StatusCode),
+    Timeout,
+}
+
+impl BackendError {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::Connection(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                StatusCode::FORBIDDEN
+            }
+            Self::Connection(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Timeout => StatusCode::GATEWAY_TIMEOUT,
+            Self::Http(_) | Self::Status(_) => StatusCode::BAD_GATEWAY,
+        }
     }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Connection(error) => match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+                    "未连接到桌面系统服务。请确认 fuckipv6 系统服务已运行。".into()
+                }
+                io::ErrorKind::PermissionDenied => {
+                    "当前账户无法连接桌面系统服务。请检查安装时绑定的账户。".into()
+                }
+                _ => format!("无法连接桌面系统服务（{error}）。"),
+            },
+            Self::Http(error) => format!("桌面系统服务的响应无法读取（{error}）。"),
+            Self::Status(status) => format!(
+                "桌面系统服务返回 HTTP {}。请检查服务设置中的端口。",
+                status.as_u16()
+            ),
+            Self::Timeout => "等待桌面系统服务响应超时。".into(),
+        }
+    }
+}
+
+async fn probe_service<Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    authority: &str,
+    connect: impl Future<Output = io::Result<Stream>>,
+    deadline: Duration,
+) -> Result<(), BackendError> {
+    tokio::time::timeout(deadline, async {
+        let stream = connect.await.map_err(BackendError::Connection)?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(BackendError::Http)?;
+        let task = tokio::spawn(connection);
+        let request = Request::builder()
+            .uri("/")
+            .header(header::HOST, authority)
+            .header(header::CONNECTION, "close")
+            .header(header::USER_AGENT, SERVICE_USER_AGENT)
+            .body(Empty::<Bytes>::new())
+            .expect("loopback authority is a valid header value");
+        let response = sender.send_request(request).await;
+        task.abort();
+        let status = response.map_err(BackendError::Http)?.status();
+        if status == StatusCode::OK {
+            Ok(())
+        } else {
+            Err(BackendError::Status(status))
+        }
+    })
+    .await
+    .map_err(|_| BackendError::Timeout)?
+}
+
+pub async fn start(port: u16) -> Result<tauri::Url, String> {
+    let authority = format!("127.0.0.1:{port}");
+    probe_service(&authority, connect_service(), Duration::from_secs(3))
+        .await
+        .map_err(|error| error.message())?;
 
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
         .await
@@ -160,25 +217,32 @@ async fn handle(
     request
         .headers_mut()
         .insert(header::USER_AGENT, SERVICE_USER_AGENT.parse().unwrap());
-    Ok(forward(request)
-        .await
-        .unwrap_or_else(|_| empty_response(StatusCode::BAD_GATEWAY)))
+    let is_api = request.uri().path().starts_with("/api/");
+    Ok(match forward(request).await {
+        Ok(response) => response,
+        Err(error) => backend_error_response(error, is_api),
+    })
 }
 
-async fn forward(
-    mut request: Request<Incoming>,
-) -> Result<Response<Body>, Box<dyn std::error::Error + Send + Sync>> {
+async fn forward(mut request: Request<Incoming>) -> Result<Response<Body>, BackendError> {
     let client_upgrade = request
         .headers()
         .contains_key(header::UPGRADE)
         .then(|| hyper::upgrade::on(&mut request));
-    let socket = connect_service().await?;
-    let (mut sender, connection) =
-        hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+    let socket = tokio::time::timeout(Duration::from_secs(3), connect_service())
+        .await
+        .map_err(|_| BackendError::Timeout)?
+        .map_err(BackendError::Connection)?;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
+        .await
+        .map_err(BackendError::Http)?;
     tauri::async_runtime::spawn(async move {
         let _ = connection.with_upgrades().await;
     });
-    let mut response = sender.send_request(request).await?;
+    let mut response = sender
+        .send_request(request)
+        .await
+        .map_err(BackendError::Http)?;
     if response.status() == StatusCode::SWITCHING_PROTOCOLS {
         if let Some(client_upgrade) = client_upgrade {
             let service_upgrade = hyper::upgrade::on(&mut response);
@@ -196,6 +260,29 @@ async fn forward(
     Ok(response.map(BodyExt::boxed_unsync))
 }
 
+fn backend_error_response(error: BackendError, is_api: bool) -> Response<Body> {
+    let status = error.status();
+    let message = error.message();
+    let (content_type, body) = if is_api {
+        (
+            "application/json",
+            serde_json::json!({ "message": message }).to_string(),
+        )
+    } else {
+        ("text/plain; charset=utf-8", message)
+    };
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(
+            Full::new(Bytes::from(body))
+                .map_err(|error| match error {})
+                .boxed_unsync(),
+        )
+        .expect("desktop error response uses valid headers")
+}
+
 fn empty_response(status: StatusCode) -> Response<Body> {
     let mut response = Response::new(Empty::new().map_err(|error| match error {}).boxed_unsync());
     *response.status_mut() = status;
@@ -203,4 +290,74 @@ fn empty_response(status: StatusCode) -> Response<Body> {
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream};
+
+    #[tokio::test]
+    async fn readiness_reports_service_status_and_response_errors() {
+        async fn probe(response: &'static [u8]) -> Result<(), BackendError> {
+            let (client, mut server) = duplex(1024);
+            tokio::spawn(async move {
+                let mut request = [0; 1024];
+                server.read(&mut request).await.unwrap();
+                server.write_all(response).await.unwrap();
+            });
+            probe_service(
+                "127.0.0.1:41868",
+                async { Ok(client) },
+                Duration::from_secs(2),
+            )
+            .await
+        }
+        assert!(probe(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .is_ok());
+        assert!(matches!(
+            probe(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n").await,
+            Err(BackendError::Status(StatusCode::SERVICE_UNAVAILABLE))
+        ));
+        assert!(matches!(
+            probe(b"bad response\r\n\r\n").await,
+            Err(BackendError::Http(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn readiness_keeps_connection_errors_and_proxy_timeout_visible() {
+        for (kind, status) in [
+            (io::ErrorKind::NotFound, StatusCode::SERVICE_UNAVAILABLE),
+            (io::ErrorKind::PermissionDenied, StatusCode::FORBIDDEN),
+        ] {
+            let failure = probe_service(
+                "127.0.0.1:41868",
+                async { Err::<DuplexStream, _>(kind.into()) },
+                Duration::from_secs(1),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(&failure, BackendError::Connection(error) if error.kind() == kind));
+            let response = backend_error_response(failure, true);
+            assert_eq!(response.status(), status);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap()["message"].is_string()
+            );
+        }
+        let failure = probe_service(
+            "127.0.0.1:41868",
+            std::future::pending::<io::Result<DuplexStream>>(),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(failure, BackendError::Timeout));
+        assert_eq!(
+            backend_error_response(failure, false).status(),
+            StatusCode::GATEWAY_TIMEOUT
+        );
+    }
 }

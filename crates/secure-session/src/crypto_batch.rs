@@ -144,14 +144,19 @@ fn initialize_worker(
 
 /// Try to execute one batch job on the persistent pool.
 ///
-/// Returns `None` when initialization failed or every in-flight slot is busy.
-/// The caller must then execute the same operation serially.
+/// Returns `None` when the pool cannot run the batch in parallel or every
+/// in-flight slot is busy. The caller executes the same operation serially.
 pub(crate) fn try_run<R: Send>(job: impl FnOnce() -> R + Send) -> Option<R> {
     let worker = worker()?;
     try_run_on(worker, job)
 }
 
 fn try_run_on<R: Send>(worker: &CryptoWorker, job: impl FnOnce() -> R + Send) -> Option<R> {
+    // install() blocks the caller. With one worker it adds a cross-thread
+    // handoff to each batch without parallelizing any part of that batch.
+    if worker.worker_threads == 1 {
+        return None;
+    }
     acquire_slot(worker)?;
     struct Permit<'a>(&'a AtomicUsize);
     impl Drop for Permit<'_> {
@@ -240,15 +245,15 @@ mod tests {
         );
         assert!(initialize_worker(&failed, || panic!("must not retry per packet")).is_none());
         let fresh = OnceLock::new();
-        let worker = initialize_worker(&fresh, || CryptoWorker::new(1)).unwrap();
+        let worker = initialize_worker(&fresh, || CryptoWorker::new(2)).unwrap();
         let batch = || (0..16).map(|value| value * 2).collect::<Vec<_>>();
         assert_eq!(try_run_on(worker, batch), Some(batch()));
     }
 
     #[test]
     fn full_in_flight_gate_falls_back_and_records_overload() {
-        let worker = CryptoWorker::new(1).expect("create isolated crypto worker");
-        worker.in_flight.store(1, Ordering::Release);
+        let worker = CryptoWorker::new(2).expect("create isolated crypto worker");
+        worker.in_flight.store(2, Ordering::Release);
 
         assert_eq!(try_run_on(&worker, || 7usize), None);
         assert_eq!(worker.metrics.overloaded_jobs.load(Ordering::Relaxed), 1);
@@ -256,5 +261,15 @@ mod tests {
         worker.in_flight.store(0, Ordering::Release);
         assert_eq!(try_run_on(&worker, || 9usize), Some(9));
         assert_eq!(worker.in_flight.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn single_worker_leaves_batches_on_the_caller() {
+        let worker = CryptoWorker::new(1).unwrap();
+        assert_eq!(
+            try_run_on(&worker, || panic!("unnecessary handoff")),
+            None::<()>
+        );
+        assert_eq!(worker.metrics.overloaded_jobs.load(Ordering::Relaxed), 0);
     }
 }

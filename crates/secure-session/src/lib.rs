@@ -2237,13 +2237,17 @@ mod tests {
         );
 
         let after = crate::crypto_batch_metrics();
-        assert!(after.parallel_jobs > before.parallel_jobs);
-        assert!(
-            after
-                .parallel_packets
-                .saturating_sub(before.parallel_packets)
-                >= payloads.len() as u64
-        );
+        if after.worker_threads == 1 {
+            assert!(after.serial_jobs > before.serial_jobs);
+        } else {
+            assert!(after.parallel_jobs > before.parallel_jobs);
+            assert!(
+                after
+                    .parallel_packets
+                    .saturating_sub(before.parallel_packets)
+                    >= payloads.len() as u64
+            );
+        }
         for (index, packet_len) in lengths.iter().copied().enumerate() {
             let offset = index * stride;
             let header = DataHeader::decode(&packets[offset..offset + packet_len])
@@ -2289,8 +2293,12 @@ mod tests {
         );
 
         let after = crate::crypto_batch_metrics();
-        assert!(after.parallel_jobs > before.parallel_jobs);
-        assert!(after.parallel_packets >= before.parallel_packets + packets.len() as u64);
+        if after.worker_threads == 1 {
+            assert!(after.serial_jobs > before.serial_jobs);
+        } else {
+            assert!(after.parallel_jobs > before.parallel_jobs);
+            assert!(after.parallel_packets >= before.parallel_packets + packets.len() as u64);
+        }
         for (packet, payload) in packets.iter().zip(payloads.iter().rev()) {
             assert_eq!(
                 &packet[DATA_HEADER_LEN..DATA_HEADER_LEN + payload.len()],

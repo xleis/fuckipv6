@@ -139,3 +139,16 @@ TCP 8 流另采集了 `perf record -g` 调用栈。调用栈符号化超时，�
 ## TUN 背压和 NAPI 探索（2026-12-08）
 
 [`backpressure-smoke-2026-12-08.json`](backpressure-smoke-2026-12-08.json)记录了 TUN `IFF_BACKPRESSURE` 与 `txqueuelen=128` 的 1 × 8 秒短 A/B，以及 `IFF_NAPI` 的一次有效探索样本。背压样本表明在该拓扑下，开启背压时 64 B 饱和 UDP 的接收端丢包和 ICMP 探针丢失显著低于关闭背压时；但 1 个样本不足以验收吞吐变化，且接收 UDP socket 仍记录 `Udp6RcvbufErrors`。TUN NAPI 的短样本未显示可重复的 TCP/延迟收益，因此目前仅保留为显式 opt-in，不默认启用。该文件明确区分 TUN/P2P 丢包计数与 iperf 接收 socket 丢包。
+
+## 2026-12-08 ChaCha20-Poly1305 与丢包诊断
+
+[aead-loss-5x30-2026-12-08.json](aead-loss-5x30-2026-12-08.json) 保存逐次结果。`final-1` 为最终构建的 20 个同核 30 秒样本，`final-controlled-1` 为同构建的 4 个受控 UDP 短样本。`baseline` 是在 `f930a91` 工作区构建的单次短跑，`candidate` 是仍经单 worker 交接的中间构建。各组共享构建时工作区中已有的客户端和成员资料改动。`wg` 使用本轮本地重编的 wireguard-go，对比其历史 5 × 30 秒记录时以二进制 SHA256 区分。排空探针使用 CPU `0-1`、`6-7` 和 `8`，在正式长跑期间使用独立网络命名空间。宿主负载以及不同采样时间均可能影响跨组对照。
+
+```bash
+cargo build --locked --release -p fuckipv6-client --bin fuckipv6
+sudo env FIP6_BENCH_RUNS=5 FIP6_BENCH_DURATION=30 \
+  FIP6_BENCH_CASES='tcp1 tcp8 udp64 udp_mtu' FIP6_BENCH_METRICS=1 \
+  FIP6_BENCH_REQUIRE_ZERO_LOSS=1 bash scripts/test-w12-p2p-invite-netns.sh
+```
+
+运行器确认双向直连后开始采样。TCP 忽略首秒，UDP 无省略阶段，便于比较总收发数据报。UDP 缺口按总收发字节除以有效负载大小计算，同时记录 iperf3 的序列缺口。收发差包括测试结束时未交付到应用的尾部数据。ICMP 缺口按发出的探针数减去收到的回复数计算。接受门要求 UDP 收发差、UDP 序列缺口和 ICMP 缺口均为 0，并在整个矩阵完成后报告失败。基准目录中的统计抽取了必要字段，原始日志仍在测试机器的隔离工作目录。

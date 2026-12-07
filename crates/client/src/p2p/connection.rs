@@ -3845,6 +3845,21 @@ fn bind_dual_stack_udp(port: u16) -> Result<UdpSocket> {
     )
     .context("无法创建双栈 UDP socket")?;
     socket.set_only_v6(false).context("无法启用 UDP 双栈模式")?;
+    #[cfg(target_os = "linux")]
+    {
+        // UDP GRO can enqueue several large skbs before the receiver runs.
+        // Linux doubles the requested size for socket accounting. Respect a
+        // larger administrator default and leave lower kernel caps in force.
+        const REQUESTED_RCVBUF: usize = 512 * 1024;
+        if socket
+            .recv_buffer_size()
+            .is_ok_and(|current| current < 2 * REQUESTED_RCVBUF)
+        {
+            if let Err(error) = socket.set_recv_buffer_size(REQUESTED_RCVBUF) {
+                tracing::debug!(%error, "Could not increase P2P UDP receive buffer");
+            }
+        }
+    }
     socket
         .set_nonblocking(true)
         .context("无法设置 UDP socket 为非阻塞")?;

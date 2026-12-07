@@ -20,6 +20,9 @@
 # Set FIP6_BENCH_METRICS=1 with a binary supporting the dataplane_metrics IPC request.
 # FIP6_BENCH_CASES selects a space-separated subset, including tcp2 and tcp4.
 # FIP6_BENCH_PERF_EVENTS overrides the perf stat event list.
+# FIP6_BENCH_UDP_GSRO=1 enables iperf3's application-side UDP offload for comparison.
+# FIP6_BENCH_UDP_WINDOW sets the iperf3 socket buffer size for UDP comparisons.
+# FIP6_BENCH_REQUIRE_ZERO_LOSS=1 fails on any UDP datagram or ICMP probe loss.
 # FIP6_VERIFY_UDP_SEGMENT=1 adds a Linux UDP_SEGMENT echo check.
 
 set -Eeuo pipefail
@@ -65,7 +68,7 @@ require_tools() {
     local tool
     local -a tools=(git ip jq mount perl ping python3 ss unshare)
     if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
-        tools+=(iperf3 perf taskset)
+        tools+=(iperf3 perf taskset tc)
         if [ "$BENCH_IMPL" = wireguard-go ]; then
             tools+=(wg)
         fi
@@ -537,8 +540,69 @@ snapshot_dataplane_diagnostic() {
     fi
 }
 
+snapshot_dataplane_counters() {
+    local raw=$1 side ns tun underlay
+    for side in 1 2; do
+        if [ "$side" -eq 1 ]; then
+            ns=$NS1 tun=$TUN1 underlay=$VN1
+        else
+            ns=$NS2 tun=$TUN2 underlay=$VN2
+        fi
+        ip netns exec "$ns" cat /proc/net/snmp /proc/net/snmp6 >"$raw$side.snmp"
+        ip -n "$ns" -s -j link show >"$raw$side.links.json"
+        ip netns exec "$ns" tc -s -j qdisc show dev "$tun" >"$raw$side.tun-qdisc.json"
+        ip netns exec "$ns" tc -s -j qdisc show dev "$underlay" >"$raw$side.underlay-qdisc.json"
+    done
+    ip -n "$NSH" -s -j link show >"$raw.router.links.json"
+}
+
+warm_dataplane_diagnostic() {
+    local attempt
+    for attempt in $(seq 1 10); do
+        if ip netns exec "$NS1" ping -6 -n -c 4 -i 0.2 -W 1 "$IP2" >>"$WORK/warmup.ping"; then
+            if [ "$BENCH_IMPL" = wireguard-go ]; then
+                return 0
+            fi
+            snapshot_to "$NODE1_SOCK" "$WORK/warmup1.json"
+            snapshot_to "$NODE2_SOCK" "$WORK/warmup2.json"
+            if jq -e --arg peer "$IP2" 'any(.data.peers[];
+                    .virtual_ipv6 == $peer and .p2p_active and .last_tx_path == "direct")' \
+                    "$WORK/warmup1.json" >/dev/null &&
+                jq -e --arg peer "$IP1" 'any(.data.peers[];
+                    .virtual_ipv6 == $peer and .p2p_active and .last_tx_path == "direct")' \
+                    "$WORK/warmup2.json" >/dev/null; then
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    fail "diagnostic warmup failed to establish a bidirectional direct path"
+}
+
+record_dataplane_loss() {
+    local raw=$1 payload=$2 sent received missing sequence_loss probe_sent probe_received
+    read -r probe_sent probe_received < <(awk '/packets transmitted/ { print $1, $4 }' "$raw.ping")
+    if [ "$payload" -gt 0 ]; then
+        # UDP runs start at sequence zero with no omitted traffic. Byte totals
+        # also expose missing tail packets beyond the last received sequence.
+        read -r sent received sequence_loss < <(jq -er --argjson payload "$payload" '
+            [.end.sum_sent.bytes / $payload, .end.sum_received.bytes / $payload,
+             .end.sum_received.lost_packets]
+            | select(all(.[]; type == "number" and . == floor and . >= 0)) | @tsv' "$raw.json")
+        missing=$((sent - received))
+    else
+        sent=null received=null missing=null sequence_loss=null
+    fi
+    jq -n --argjson sent "$sent" --argjson received "$received" --argjson missing "$missing" \
+        --argjson sequence_loss "$sequence_loss" --argjson probe_sent "$probe_sent" \
+        --argjson probe_received "$probe_received" '
+        {udp: {sent: $sent, received: $received, send_receive_gap: $missing, sequence_loss: $sequence_loss},
+         icmp: {sent: $probe_sent, received: $probe_received, lost: ($probe_sent - $probe_received)}}' \
+        >"$raw.loss.json"
+}
+
 run_dataplane_diagnostic() {
-    local mtu repeat name large_payload
+    local mtu repeat name large_payload acceptance_failed=0
     local -a cases
     read -ra cases <<<"${FIP6_BENCH_CASES:-tcp1 tcp8 udp_mtu udp64 udp_mtu_controlled udp64_controlled}"
     [ "${#cases[@]}" -gt 0 ] || fail "no benchmark cases selected"
@@ -571,32 +635,42 @@ run_dataplane_diagnostic() {
         >"$WORK/iperf3-server.log" 2>&1 &
     TCP_ECHO2_PID=$!
     wait_for_echo_port "$NS2" "$IP2" "$TCP_ECHO_PORT" iperf3
-    ip netns exec "$NS1" ping -6 -n -c 6 -i 0.2 -W 2 "$IP2" >"$WORK/warmup.ping"
+    warm_dataplane_diagnostic
 
     for repeat in $(seq 1 "$FIP6_BENCH_RUNS"); do
         for name in "${cases[@]}"; do
-            local -a flags
+            local -a flags=()
+            local payload=0 omit=0
             local raw="$WORK/$name-$repeat"
             case "$name" in
-                tcp1|tcp2|tcp4|tcp8) flags=(-P "${name#tcp}");;
-                udp_mtu) flags=(-u -l "$large_payload" -b 0);;
-                udp64) flags=(-u -l 64 -b 0);;
-                udp_mtu_controlled) flags=(-u -l "$large_payload" -b 50M);;
-                udp64_controlled) flags=(-u -l 64 -b 5M);;
+                tcp1|tcp2|tcp4|tcp8) omit=1; flags=(-P "${name#tcp}");;
+                udp_mtu) payload=$large_payload; flags=(-u -l "$payload" -b 0);;
+                udp64) payload=64; flags=(-u -l "$payload" -b 0);;
+                udp_mtu_controlled) payload=$large_payload; flags=(-u -l "$payload" -b 50M);;
+                udp64_controlled) payload=64; flags=(-u -l "$payload" -b 5M);;
             esac
+            if [ "$payload" -gt 0 ] && [ "${FIP6_BENCH_UDP_GSRO:-0}" = 1 ]; then
+                flags+=(--gsro)
+            fi
+            if [ "$payload" -gt 0 ] && [ -n "${FIP6_BENCH_UDP_WINDOW:-}" ]; then
+                flags+=(-w "$FIP6_BENCH_UDP_WINDOW")
+            fi
             cat /proc/loadavg >"$raw.load.before"
             snapshot_dataplane_diagnostic "$raw.before"
+            snapshot_dataplane_counters "$raw.before"
             local ping_pid
-            ip netns exec "$NS1" taskset -c 2-3 ping -6 -n -D -i 0.01 "$IP2" >"$raw.ping" 2>&1 &
+            LC_ALL=C ip netns exec "$NS1" taskset -c 2-3 ping -6 -n -D -i 0.01 "$IP2" >"$raw.ping" 2>&1 &
             ping_pid=$!
             local test_ok=1
             perf stat -a -C 2-5 -x, -e "${FIP6_BENCH_PERF_EVENTS:-cycles,instructions,task-clock}" -o "$raw.perf" -- \
                 ip netns exec "$NS1" taskset -c 2-3 iperf3 -6 -c "$IP2" -p "$TCP_ECHO_PORT" \
-                    -t "${FIP6_BENCH_DURATION:-10}" -O 1 -J "${flags[@]}" >"$raw.json" || test_ok=0
+                    -t "${FIP6_BENCH_DURATION:-10}" -O "$omit" -J "${flags[@]}" >"$raw.json" || test_ok=0
             kill_pid_checked "$ping_pid" INT
             wait "$ping_pid" || true
             [ "$test_ok" -eq 1 ] || fail "iperf3 failed on $name run $repeat"
+            snapshot_dataplane_counters "$raw.after"
             snapshot_dataplane_diagnostic "$raw.after"
+            record_dataplane_loss "$raw" "$payload"
             cat /proc/loadavg >"$raw.load.after"
             local side remote_ip remote_endpoint
             local direct=true no_relay=null
@@ -637,9 +711,19 @@ run_dataplane_diagnostic() {
             fi
             printf '{"direct_at_end":%s,"no_relay_observed":%s}\n' "$direct" "$no_relay" >"$raw.path.json"
             info "completed $name run $repeat (direct at end: $direct, no relay observed: $no_relay)"
+            if [ "${FIP6_BENCH_REQUIRE_ZERO_LOSS:-0}" = 1 ] && {
+                [ "$direct" != true ] || [ "$no_relay" = false ] || ! jq -e '
+                    .icmp.sent > 0 and .icmp.lost == 0 and
+                    (.udp.sent == null or (.udp.sent > 0 and .udp.send_receive_gap == 0 and .udp.sequence_loss == 0))
+                ' "$raw.loss.json" >/dev/null
+            }; then
+                info "$name run $repeat failed the direct-path zero-loss check"
+                acceptance_failed=1
+            fi
         done
     done
     cat /proc/loadavg >"$WORK/load.after"
+    [ "$acceptance_failed" -eq 0 ] || fail "direct-path zero-loss check failed"
 }
 
 main() {
@@ -648,6 +732,9 @@ main() {
     if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
         [[ "$FIP6_BENCH_RUNS" =~ ^[1-9][0-9]*$ ]] || fail "invalid diagnostic repetition count"
         [[ "${FIP6_BENCH_DURATION:-10}" =~ ^[1-9][0-9]*$ ]] || fail "invalid diagnostic duration"
+        if [ "${FIP6_BENCH_REQUIRE_ZERO_LOSS:-0}" = 1 ] && [ "$BENCH_IMPL" = fuckipv6 ]; then
+            [ "${FIP6_BENCH_METRICS:-0}" = 1 ] || fail "the direct-path zero-loss check requires FIP6_BENCH_METRICS=1"
+        fi
     fi
     case "$BENCH_IMPL" in
         fuckipv6) [ -x "$BIN" ] || fail "missing release binary: $BIN (run cargo build --release)" ;;

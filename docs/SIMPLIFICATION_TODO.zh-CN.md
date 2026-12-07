@@ -1,0 +1,63 @@
+# 实现与界面整改 TODO
+
+原审计的 30 项沿用原编号。第 31 至 35 项来自对 WebUI、Tauri 共用界面、移动端和项目文档的补查。补查时 `main` 位于 `b4644db`。文中的浏览器记录来自本地测试服务。
+
+按编号逐项修复，核对验收后勾选。涉及整块删除、跨层重构、持久化格式或授权语义变更的方案，按用户要求先报告并取得批准。第 01 项已在配置页完成。第 02 项涉及命令结果与持久审计的提交时序，需要先决定接口怎样表达已经执行的操作。
+
+## 原审计 01–08
+
+- [x] **01 配置草稿与原始版本一起保存。** 重新进入设置时，已有草稿沿用编辑开始时的配置和版本。手动重新读取采用新配置，有草稿时显示“放弃修改并重新读取”。回归测试覆盖旧草稿、版本冲突、主动重读和干净编辑器刷新。Chrome 上验证了服务端版本变化后保存仍使用原版本，并能主动重新读取。 [加载配置](../webui/src/components/configuration-workflow.tsx) · [回归测试](../webui/src/components/configuration-workflow.test.tsx)
+- [ ] **02 返回命令真实结果。** 调整命令回执和持久审计的提交时序。对已执行的操作返回实际回执和审计状态，对强制审计的写入明确提交边界。验收覆盖命令已生效而审计落盘失败、重试、完成事件和界面反馈。 [命令总线](../crates/client/src/node/command.rs)
+- [ ] **03 状态查询只读。** 把成员和策略的持久化、服务观测、系统接口枚举移到相应生产者或独立刷新任务，查询读取已有状态。模拟一个数据源阻塞或失败，验证其他状态仍可读取。 [状态查询](../crates/client/src/node/runtime_handler.rs)
+- [ ] **04 Coordinator 检查按命令实际影响范围执行。** 本机改名走本机授权，网络管理写入针对目标网络，跨网络的密钥轮换核对它实际影响的网络。验收覆盖缺失候选状态、本机操作、选中网络与写入目标不同、多网络和真正暂停管理写入的场景。 [前端判断](../webui/src/contract/invariants.ts) · [后端授权](../crates/client/src/node/authorization.rs)
+- [ ] **05 可选功能缺失只影响对应入口。** 收敛前后端重复的页面、动作和翻译全集检查。验收覆盖单个动作缺失、页面乱序、翻译缺项、真实版本不兼容和无法安全解释的命令。 [前端检查](../webui/src/contract/invariants.ts) · [后端清单](../crates/client/src/node/http_adapter.rs)
+- [ ] **06 批量审批与成员变更一致。** 给批量审批实现逐项回执或可恢复提交，取舍需随事务方案批准。注入第二项失败，核对申请、成员、反馈及重试。 [批量审批](../crates/coordinator/src/signaling/join_requests.rs)
+- [ ] **07 回滚读取区分原文件缺失和读失败。** 复查邀请、入网申请、成员生命周期和管理员恢复的文件锁及回滚。备份读失败时保留原始数据和真实原因。验收覆盖一次性读错、确实缺文件、并行写入和恢复再次失败。 [邀请回滚](../crates/coordinator/src/signaling/invitations.rs) · [成员生命周期](../crates/coordinator/src/signaling/member_lifecycle.rs) · [管理员恢复](../crates/coordinator/src/signaling/admin_recovery.rs)
+- [ ] **08 让部署更新 systemd 实际执行的文件。** 清理旧路径、全局同名进程强杀和仅检查 active 的做法，统一到安装与更新入口。用隔离环境验证实际运行的构建及 WebUI 可用性，远程发布另按用户指示执行。 [部署脚本](../scripts/deploy_remote.sh) · [安装脚本](../scripts/install-node.sh) · [服务单元](../scripts/fuckipv6.service)
+
+## 原审计 09–16
+
+- [ ] **09 删除加入和邀请的通用确认复选框。** 普通加入和接受邀请一次提交，应用自动附带对应预览记录。真实的新 Exit 义务有一次写明影响的同意。验收覆盖普通加入、邀请、可选 Exit 和必须贡献 Exit。 [加入与邀请](../webui/src/components/action-panel.tsx)
+- [ ] **10 从轮换表单移除可编辑当前指纹。** 使用界面当前所见身份生成并发校验值。验收覆盖直接确认、身份已被另一处轮换、授权和重新认证。 [身份操作](../crates/client/src/node/ui_manifest.rs) · [轮换表单](../webui/src/components/action-panel.tsx)
+- [ ] **11 用面向任务的表单替代裸协议输入。** Coordinator 候选用列表选择，时间用日期或预设，版本随记录自动附带，外部签名材料可从文件导入。浏览器走一遍正常操作，核对生成的命令参数。 [动作清单](../crates/client/src/node/ui_manifest.rs) · [通用表单](../webui/src/components/action-panel.tsx)
+- [ ] **12 按资源处理操作等待和可编辑性。** 分开处理查看、编辑和提交，后台慢操作只影响关联资源。模拟全局事件中断、一个页面的数据读取失败及两个独立操作同时进行。 [全局提交](../webui/src/App.tsx) · [动作禁用](../webui/src/components/action-panel.tsx)
+- [ ] **13 收敛配置、访问权限和路由的重复保存流程。** 普通连接设置一次提交并收到字段反馈，高影响修改只呈现有意义的变更预览。验收检查普通保存请求数、路由实际影响、失败后的草稿，以及版本冲突时的行为。 [连接配置](../webui/src/components/configuration-workflow.tsx) · [访问权限](../webui/src/components/policy-workflow.tsx) · [路由](../webui/src/components/traffic-routing-workflow.tsx)
+- [ ] **14 邀请到期时及时更新按钮。** 用当前时间判断已有预览，并以服务端结果为准。时钟测试覆盖过期前后、无限期和重新预览。 [邀请预览](../webui/src/components/action-panel.tsx)
+- [ ] **15 只刷新事件实际影响的数据。** 普通实时事件更新业务状态，功能或权限变化才刷新对应的动作信息。统计常态事件、断线重连、操作结束的请求数量和页面结果。 [事件与缓存](../webui/src/App.tsx)
+- [ ] **16 结束轮询时中止实际请求并释放操作键。** 将截止时间和取消信号传到请求，幂等键限定在同一逻辑提交及必要重试的生命周期内。验收覆盖挂起请求、取消、失败重试和连续批量提交。 [操作轮询](../webui/src/api/client.ts) · [幂等键](../webui/src/App.tsx)
+
+## 原审计 17–24
+
+- [ ] **17 读失败与真实空列表分别呈现。** 统一网络资料、成员、嵌入服务以及运行时的错误表达，保留最后一次成功的值并记录来源和更新时间。验证单一来源断开时列表及其他功能的状态。 [网络资料和嵌入服务](../crates/client/src/node/runtime_handler.rs) · [运行时](../crates/client/src/node/runtime_control.rs)
+- [ ] **18 分别记录已保存和已生效的流量设置。** 启动同步失败时保留失败原因，并由运行端重试实际应用。验收覆盖启动首次失败、恢复成功、重启后实际采用的配置与页面一致。 [流量设置恢复](../crates/client/src/node/runtime_handler.rs)
+- [ ] **19 热重载成功处理后再更新文件标记。** 保留读取和解析原因。让同一 mtime 的临时错误恢复后可以重新加载，并验证持续无效文件不会反复刷屏。 [热重载](../crates/client/src/config_reload.rs)
+- [ ] **20 Relay 读取一份授权结果并用在状态和诊断中。** 分开表达未配置、无权使用、读取失败和运行正常，日志只记录有意义的状态变化。验收验证读取次数、警告次数及转发授权结果。 [服务状态](../crates/client/src/symmetric/actor.rs) · [Relay 健康](../crates/coordinator/src/relay/server.rs)
+- [ ] **21 File 和网络资料回滚报告真实结果。** 让恢复配置、恢复文件共享及恢复资料失败的结果传到调用方。验证首次保存失败、恢复失败和重试后磁盘与运行状态。 [File 恢复](../crates/client/src/file_share/owner_service.rs) · [资料保存](../crates/client/src/config_manager.rs)
+- [ ] **22 给正在执行的命令设置容量。** 明确哪些操作可以并发，记录任务异常，避免慢任务拖住读取和退出。测试压力下的命令数量、队列等待和退出回执。 [命令调度](../crates/client/src/node/command.rs)
+- [ ] **23 收敛两种启动形态，清理 GPUI 残留。** 从正常启动决策移除废弃探测和组合。旧数据如仍需解码，统一在读入边界处理。验收桌面环境无参进入 Tauri、无桌面进入 WebUI、旧 IPC 能正确处理。 [主入口](../crates/client/src/main.rs) · [启动模式](../crates/client/src/ui/mode.rs)
+- [ ] **24 Tauri 显示就绪和代理错误的实际原因。** 使用 HTTP 状态解析和已有连接错误，区分服务未启动、连接权限、超时和服务响应异常。验收覆盖不同启动结果及错误可见性。 [Tauri 服务代理](../src-tauri/src/desktop_backend.rs)
+
+## 原审计 25–30
+
+- [ ] **25 Android 在必要路由或 DNS 安装失败时反馈失败。** 明确可选和必需的设置，旧入口按调用取证后合并或删除。验收覆盖错误路由、系统拒绝、应用排除与成功建立隧道。 [Android 隧道服务](../android/app/src/main/kotlin/cc/xlei/fuckipv6/android/service/FuckIpv6VpnService.kt)
+- [ ] **26 iOS 按类型准备网络和报告状态。** 使用查找或具备明确已存在结果的准备接口，取消中英文字符串匹配，给首次状态读取失败提供可见结果。验证新建、已有网络、路径失败和已起隧道但状态读取失败。 [iOS 隧道](../ios/FuckIpv6Tunnel/PacketTunnelProvider.swift)
+- [ ] **27 统一 Linux Exit 探测和清理结果。** 区分确实没有 IPv6 默认路由、探测失败和资源已清理，明确由谁负责重试清理。用现有隔离网络用例覆盖启停、探测权限和回滚失败。 [Linux Exit](../crates/client/src/routing/linux_exit.rs)
+- [ ] **28 拒绝无效 ACL 地址段。** 把校验集中在读入或编译边界，区分省略和解析失败，并给出具体字段。用有效、缺省和误填配置验证应用结果，查清旧配置入口的处理方式。 [ACL 编译](../crates/common/src/acl.rs) · [配置校验](../crates/client/src/config_transaction.rs)
+- [ ] **29 给加密工作池的串行降级保留真实原因。** 复查初始化失败类型和可恢复性，确定何时重试或提示重启。验收覆盖初始化失败、原因可见、可恢复路径及串行结果一致。 [工作池](../crates/secure-session/src/crypto_batch.rs)
+- [ ] **30 清点旧 Web API 调用方并合并入口。** 已确认无调用方的路由可删除，仍有调用方的先迁移或接同一命令和错误模型。覆盖旧黑名单入口的参数错误、读失败、写成功及迁移后的客户端。 [旧 Web API](../crates/client/src/webui/mod.rs)
+
+## 补查 31–35
+
+- [ ] **31 用实际用途组织菜单、页签和卡片。** 中文 Chrome 实见“路由策略”下再写“流量路由”，设置列出“本机与完整安全策略包”。继续核查“策略、快照、治理、契约、故障、兜底、规则”和对应英文的挂载位置。菜单用“路由”“访问权限”等可辨识任务，删除重复标题和仅复述标题的描述。验收走通概览、网络、节点、路由、设置和移动端相关页面。 [导航](../webui/src/navigation.ts) · [文案表](../crates/common/assets/i18n.json)
+- [ ] **32 从日常界面移出协议字段和原始响应。** 路由编辑页突出 `authority_revision`，节点与诊断显示原因码，iOS 主页面直接列出 JSON 快照和 Provider IPC 回包。删除日常流程中无用途的值。有核对身份、排查或导入需求的字段放在对应入口。验收覆盖设置、轮换、路由、网络控制、诊断和 iOS 主界面。 [路由界面](../webui/src/components/traffic-routing-workflow.tsx) · [页面投影](../webui/src/components/page-content.tsx) · [iOS 主界面](../ios/FuckIpv6/App/RootView.swift)
+- [ ] **33 用具体对象、状态和下一步替换空泛提示。** 中文 Chrome 实见“控制面状态未观测 · 治理只读票数 0/0”接原始 `coordinator.control_plane.unobserved`。逐条核对“治理冻结”“证据不足”“已失败关闭”“故障”“兜底”等在对应页面会影响什么。普通用户看到如“暂时无法修改此网络的成员”，诊断入口可查专业原因。验收覆盖密码、打开页面、权限、Relay、Exit 和文件错误。 [中文文案](../crates/common/assets/i18n.json) · [节点状态投影](../webui/src/components/page-content.tsx)
+- [ ] **34 删除凭缺省对象拼出的诊断和无操作价值的空面板。** Exit 诊断当前在报告缺失时构造空证据、虚构请求时间，并附带预设影响层。泄漏检测缺报告也会构造结论对象。用“尚未检测”“检测失败”和实测结果对应真实来源。检查每个空面板是该删除，还是应提供设置、检查或查看结果的入口。验收覆盖零网络、未启用、未检测、检测失败和确实受影响五种情况。 [诊断投影](../webui/src/components/page-content.tsx)
+- [ ] **35 清理把过时名称和展示结构锁进验收的产物。** `PRODUCT_UI_REDESIGN` 仍以 GPUI 描述产品，原文案、固定字段和页面布局也留在快照、fixture 与测试。清点活跃文档、翻译键、测试、生成物和发布检查的引用。归档历史规格，删除确认无调用的产物，验收以实际能否操作、是否正确表达结果为准。 [旧 UI 规格](../docs/PRODUCT_UI_REDESIGN.zh-CN.md) · [跨端检查](../scripts/check-surface-state-parity.py) · [平台证据检查](../scripts/check-platform-matrix.py) · [浏览器流程](../webui/scripts/e2e-workflows.mjs)
+
+## 待确认的侵入式变更
+
+第 02 项的具体改动跨命令总线、操作记录与 WebUI。当前命令执行器先发出完成事件，后续写审计失败时，操作记录却改成“节点命令执行中断”。拟复用现有操作回执来记录真实结果，单独标出审计记录写入异常，并核对需要审计才能提交的命令。用注入写入失败的测试核对操作结果、回执、完成事件和重试含义。 [执行结果](../crates/client/src/node/command.rs) · [操作记录](../crates/client/src/node/operation_service.rs)
+
+- 02、06、07、18、21 涉及跨存储或副作用与回执的提交边界。需要同意按真实结果梳理事务，包括允许回执表达已执行且审计异常、批量逐项结果及可恢复的中间状态。
+- 03–05、12、13、15、17、20、22 涉及状态读取、操作权限和前后端数据流。需要同意将 UI 清单和全局门禁拆开，并按实际资源调整命令与状态。
+- 08、23、25–30、32、34、35 中涉及的整块删除、对外接口变化、系统安装以及移动端和数据面行为变动，需要同意相应范围。旧接口和格式先确认现有调用方与迁移方式。已观察到的文案与字段逐项验证实际页面。

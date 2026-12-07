@@ -286,6 +286,70 @@ describe("transactional configuration workflow", () => {
     ).toBeDisabled();
   });
 
+  it("keeps the original version with a restored draft until the user discards it", async () => {
+    const user = userEvent.setup();
+    const original = documentAt(5);
+    const latest = documentAt(6, 1400);
+    const editor = JSON.stringify(documentAt(5, 1500).networks, null, 2);
+    const onSubmit = vi.fn(async (action: NodeUiAction): Promise<NodeCommandOutcome> => {
+      if (action.id === "get_configuration") return { status: "configuration", data: latest };
+      if (action.id === "get_configuration_history") return { status: "configuration_history", data: [] };
+      if (action.id === "preview_configuration") return {
+        status: "configuration_preview",
+        data: previewAt(5, 1500, {
+          current: latest, current_revision: 6, revision_conflict: true, can_apply: false,
+        }),
+      };
+      throw new Error(`unexpected action ${action.id}`);
+    });
+    const onDraftChange = vi.fn<(draft: ConfigurationDraftMemo) => void>();
+    renderWorkflow(onSubmit, {
+      draft: { document: original, editor, history: [], preview: null, applied: null, importName: "", activeIssuePath: "" },
+      onDraftChange,
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("translated:configuration.draft_outdated");
+    const textbox = screen.getByRole("textbox", { name: "translated:configuration.editor.label" });
+    expect(textbox).toHaveValue(editor);
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ document: original, editor }));
+
+    const previewButton = screen.getByRole("button", { name: "translated:configuration.preview" });
+    await waitFor(() => expect(previewButton).toBeEnabled());
+    await user.click(previewButton);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ id: "preview_configuration" }), {
+      expected_revision: "5", networks: editor,
+    });
+    expect(screen.getByRole("button", { name: "translated:configuration.apply" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "translated:configuration.discard_and_reload" }));
+    await waitFor(() => expect(textbox).toHaveValue(JSON.stringify(latest.networks, null, 2)));
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ document: latest }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("replaces a clean editor and its version when reloading", async () => {
+    const user = userEvent.setup();
+    let current = documentAt(5);
+    const onSubmit = vi.fn(async (action: NodeUiAction): Promise<NodeCommandOutcome> => {
+      if (action.id === "get_configuration") return { status: "configuration", data: current };
+      if (action.id === "get_configuration_history") return { status: "configuration_history", data: [] };
+      throw new Error(`unexpected action ${action.id}`);
+    });
+    const onDraftChange = vi.fn<(draft: ConfigurationDraftMemo) => void>();
+    renderWorkflow(onSubmit, { onDraftChange });
+    const textbox = await screen.findByRole("textbox", { name: "translated:configuration.editor.label" });
+    expect(textbox).toHaveValue(JSON.stringify(current.networks, null, 2));
+
+    const reload = screen.getByRole("button", { name: "translated:configuration.reload_latest" });
+    await waitFor(() => expect(reload).toBeEnabled());
+    current = documentAt(6, 1400);
+    await user.click(reload);
+
+    const editor = JSON.stringify(current.networks, null, 2);
+    await waitFor(() => expect(textbox).toHaveValue(editor));
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ document: current, editor }));
+  });
+
   it("confirms rollback and exposes the resulting audit details", async () => {
     const user = userEvent.setup();
     const rollbackEntry = historyAt(4, "rollback");

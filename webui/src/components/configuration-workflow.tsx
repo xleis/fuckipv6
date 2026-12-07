@@ -255,6 +255,10 @@ export function ConfigurationWorkflow({
   const dirty = Boolean(
     document && editor !== configurationJson(document),
   );
+  const reloadLabel = label(
+    locale,
+    dirty ? "configuration.discard_and_reload" : "configuration.reload_latest",
+  );
   const pending = Boolean(pendingAction) || busy !== null;
   const canApply = Boolean(
     preview?.can_apply &&
@@ -355,7 +359,7 @@ export function ConfigurationWorkflow({
     }
   }
 
-  async function loadAll(preserveEditor: boolean): Promise<void> {
+  async function loadAll(preserveDraft: boolean): Promise<void> {
     if (!getAction) return;
     setBusy("load");
     setError("");
@@ -368,10 +372,16 @@ export function ConfigurationWorkflow({
           label(locale, "common.operation_failed_generic"),
         );
       }
-      setDocument(outcome.data);
-      if (!preserveEditor || !editor) setEditor(configurationJson(outcome.data));
-      setPreview(null);
-      setApplied(null);
+      if (preserveDraft && document) {
+        setPreview(null);
+        setApplied(null);
+        if (document.revision !== outcome.data.revision) {
+          setError(label(locale, "configuration.draft_outdated"));
+        }
+      } else {
+        setDocument(outcome.data);
+        replaceEditor(configurationJson(outcome.data));
+      }
       await refreshHistory();
     } catch (loadFailure) {
       setError(errorText(loadFailure, locale));
@@ -406,7 +416,7 @@ export function ConfigurationWorkflow({
   useEffect(() => {
     if (!getAction || viewBlocked || initialLoadStarted.current) return;
     initialLoadStarted.current = true;
-    void loadAll(Boolean(draft?.document));
+    void loadAll(dirty);
     // The initial load is deliberately once per mounted settings page. Command
     // callbacks are recreated by AppShell and must not restart the workflow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -611,9 +621,9 @@ export function ConfigurationWorkflow({
       {connectionForm ? (
         <div className="configuration-heading-actions connection-toolbar">
           <span className="visually-hidden" id={titleId}>{label(locale, "page.configuration")}</span>
-          <button className="icon-button" type="button" disabled={Boolean(reloadReason)}
-            aria-label={label(locale, "configuration.reload_latest")} onClick={() => void loadAll(dirty)}>
-            <RefreshCw size={16} />
+          <button className={dirty ? "secondary-button" : "icon-button"} type="button"
+            disabled={Boolean(reloadReason)} aria-label={reloadLabel} onClick={() => void loadAll(false)}>
+            {dirty ? reloadLabel : <RefreshCw size={16} />}
           </button>
           <button className="secondary-button" type="button" aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced((current) => !current)}>
@@ -647,14 +657,14 @@ export function ConfigurationWorkflow({
               className="secondary-button"
               type="button"
               disabled={Boolean(reloadReason)}
-              onClick={() => void loadAll(Boolean(editor))}
+              onClick={() => void loadAll(false)}
             >
               {busy === "load" ? (
                 <LoaderCircle className="spin" size={15} />
               ) : (
                 <RefreshCw size={15} />
               )}
-              {label(locale, "configuration.reload_latest")}
+              {reloadLabel}
             </button>
             {reloadReason ? (
               <small className="control-reason" role="status">
@@ -772,6 +782,7 @@ export function ConfigurationWorkflow({
                 id={editorId}
                 className="configuration-editor"
                 value={editor}
+                readOnly={busy === "load"}
                 spellCheck={false}
                 aria-describedby={`${editorId}-help`}
                 onChange={(event) => replaceEditor(event.target.value, importName)}

@@ -23,11 +23,14 @@ describe("desktop navigation", () => {
     expect(navigationModuleForPage("missing").id).toBe("overview");
   });
 
-  it("keeps every manifest command reachable through real UI pages", () => {
+  it("keeps generic manifest commands reachable through real UI pages", () => {
     const navigationIds = NAVIGATION_MODULES.flatMap((module) => [...module.pageIds, ...module.secondaryPageIds]);
     expect([...navigationIds].sort()).toEqual(pages.map((page) => page.id).sort());
     const projectedActions = pages.flatMap((page) => page.actions.map((action) => action.id));
-    expect([...new Set(projectedActions)].sort()).toEqual(manifest.pages.flatMap((page) => page.actions.map((action) => action.id)).sort());
+    // The Exit consent card has its own submission test in page-content.test.tsx.
+    const genericActions = manifest.pages.flatMap((page) => page.actions.map((action) => action.id))
+      .filter((id) => id !== "acknowledge_membership_policy");
+    expect([...new Set(projectedActions)].sort()).toEqual(genericActions.sort());
   });
 
   it("separates discovery, authenticated network governance, and node controls", () => {

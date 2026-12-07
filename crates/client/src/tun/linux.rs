@@ -22,6 +22,7 @@ const TUN_DELETE_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct LinuxTun {
     reader: Arc<AsyncFd<File>>,
     offload: Option<Arc<tokio::sync::Mutex<ReadFrame>>>,
+    udp_offload: bool,
     mtu: usize,
     write_scratch: Vec<u8>,
     writer: Arc<AsyncFd<File>>,
@@ -95,6 +96,7 @@ impl Clone for LinuxTun {
         Self {
             reader: self.reader.clone(),
             offload: self.offload.clone(),
+            udp_offload: self.udp_offload,
             mtu: self.mtu,
             write_scratch: Vec::new(),
             writer: self.writer.clone(),
@@ -152,7 +154,7 @@ impl LinuxTun {
                 configure_ipv6_route(name, ipv6, ipv6_prefix).await?;
             }
 
-            let (reader, vnet) = open_tun_device(name).await?;
+            let (reader, vnet, udp_offload) = open_tun_device(name).await?;
             let writer_fd = duplicate_fd(reader.as_raw_fd()).context("复制 TUN 文件描述符失败")?;
             // SAFETY: duplicate_fd returned a new owned descriptor, and File
             // assumes responsibility for closing it exactly once.
@@ -167,23 +169,25 @@ impl LinuxTun {
             let writer =
                 unsafe { AsyncFd::register(writer_file) }.context("注册 TUN 写事件失败")?;
 
-            Ok::<_, anyhow::Error>((reader, writer, vnet))
+            Ok::<_, anyhow::Error>((reader, writer, vnet, udp_offload))
         }
         .await;
 
-        let (reader, writer, vnet) = cleanup_after_failed_setup(setup_result, || async {
-            if let Err(error) = delete_link(name).await {
-                tracing::error!(%error, "删除初始化失败的 TUN 设备时出错: {}", name);
-            }
-        })
-        .await
-        .map_err(|error| network_setup::ensure_stage(error, NetworkSetupStage::TunCreate))?;
+        let (reader, writer, vnet, udp_offload) =
+            cleanup_after_failed_setup(setup_result, || async {
+                if let Err(error) = delete_link(name).await {
+                    tracing::error!(%error, "删除初始化失败的 TUN 设备时出错: {}", name);
+                }
+            })
+            .await
+            .map_err(|error| network_setup::ensure_stage(error, NetworkSetupStage::TunCreate))?;
 
         tracing::info!("TUN 设备已完全配置并打开: {}", name);
 
         Ok(Self {
             reader: Arc::new(reader),
             offload: vnet.then(|| Arc::new(tokio::sync::Mutex::new(ReadFrame::default()))),
+            udp_offload,
             mtu: mtu.into(),
             write_scratch: Vec::new(),
             writer: Arc::new(writer),
@@ -336,7 +340,7 @@ impl LinuxTun {
         let mut remaining = packets;
         while let Some((packet, tail)) = remaining.split_first() {
             if self.offload.is_some() && !tail.is_empty() {
-                let count = offload::coalesce(remaining, &mut frame);
+                let count = offload::coalesce(remaining, &mut frame, self.udp_offload);
                 if count > 1 {
                     match self.write_frame(&frame, true).await {
                         Ok(()) => {
@@ -852,23 +856,23 @@ async fn configure_ipv4_route(name: &str, ip: Ipv4Addr, prefix_len: u8) -> Resul
     }
 }
 
-async fn open_tun_device(name: &str) -> Result<(File, bool)> {
+async fn open_tun_device(name: &str) -> Result<(File, bool, bool)> {
     let name = name.to_owned();
     tokio::task::spawn_blocking(move || {
         if std::env::var_os("FUCKIPV6_DISABLE_TUN_OFFLOAD").is_none() {
             match attach_tun(&name, true) {
-                Ok(file) => return Ok((file, true)),
+                Ok((file, udp_offload)) => return Ok((file, true, udp_offload)),
                 Err(error) => tracing::debug!(%error, "TUN offload unavailable"),
             }
         }
-        attach_tun(&name, false).map(|file| (file, false))
+        attach_tun(&name, false).map(|(file, _)| (file, false, false))
     })
     .await
     .context("TUN open blocking task failed to join")?
     .context("打开 TUN 设备失败")
 }
 
-fn attach_tun(name: &str, vnet: bool) -> io::Result<File> {
+fn attach_tun(name: &str, vnet: bool) -> io::Result<(File, bool)> {
     if name.len() >= libc::IFNAMSIZ || name.as_bytes().contains(&0) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -902,13 +906,18 @@ fn attach_tun(name: &str, vnet: bool) -> io::Result<File> {
         {
             return Err(io::Error::last_os_error());
         }
+        let udp = (libc::TUN_F_USO4 | libc::TUN_F_USO6) as libc::c_ulong;
+        // Older kernels reject the optional UDP flags while retaining TCP.
+        // SAFETY: the fd is live and the feature bits are passed by value.
+        let udp_offload = unsafe { libc::ioctl(fd, libc::TUNSETOFFLOAD, features | udp) } == 0;
+        return Ok((file, udp_offload));
     } else {
         // A failed negotiation may have attached to the persistent interface.
         // Clear its offload features before switching back to raw packets.
         // SAFETY: TUNSETOFFLOAD takes an integer by value.
         let _ = unsafe { libc::ioctl(fd, libc::TUNSETOFFLOAD, 0 as libc::c_ulong) };
     }
-    Ok(file)
+    Ok((file, false))
 }
 
 fn command_time_remaining(deadline: Instant) -> Duration {

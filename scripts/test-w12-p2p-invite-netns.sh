@@ -18,6 +18,9 @@
 # FIP6_BENCH_IMPL=wireguard-go runs the same workloads on a WireGuard tunnel.
 # Set WG_GO_BIN to a pinned wireguard-go executable.
 # Set FIP6_BENCH_METRICS=1 with a binary supporting the dataplane_metrics IPC request.
+# FIP6_BENCH_CASES selects a space-separated subset, including tcp2 and tcp4.
+# FIP6_BENCH_PERF_EVENTS overrides the perf stat event list.
+# FIP6_VERIFY_UDP_SEGMENT=1 adds a Linux UDP_SEGMENT echo check.
 
 set -Eeuo pipefail
 
@@ -412,6 +415,30 @@ run_udp_echo_test() {
     jq -e '.ok == true' "$WORK/$label-udp.json" >/dev/null || fail "$label UDP echo verification failed"
 }
 
+verify_udp_segmentation() {
+    local ns=$1 peer_ip=$2 label=$3
+    timeout 30s ip netns exec "$ns" python3 - "$peer_ip" "$UDP_ECHO_PORT" >"$WORK/$label-udp-segment.json" <<'PYUDP'
+import json
+import socket
+import struct
+import sys
+
+address, port = sys.argv[1], int(sys.argv[2])
+family = socket.AF_INET6 if ":" in address else socket.AF_INET
+segment_size = 257
+segments = [bytes([index]) * segment_size for index in range(16)] + [b"short tail"]
+with socket.socket(family, socket.SOCK_DGRAM) as stream:
+    stream.settimeout(3)
+    stream.connect((address, port))
+    # UDP_SEGMENT uses a native-endian uint16 ancillary value on Linux.
+    stream.sendmsg(segments, [(socket.IPPROTO_UDP, 103, struct.pack("=H", segment_size))])
+    received = [stream.recv(65536) for _ in segments]
+if received != segments:
+    raise RuntimeError("segmented UDP echo did not preserve datagram contents and order")
+print(json.dumps({"datagrams": len(received), "short_tail_bytes": len(received[-1])}))
+PYUDP
+}
+
 wait_for_echo_port() {
     local ns=$1 address=$2 port=$3 label=$4 attempts=${5:-30}
     local i
@@ -512,6 +539,15 @@ snapshot_dataplane_diagnostic() {
 
 run_dataplane_diagnostic() {
     local mtu repeat name large_payload
+    local -a cases
+    read -ra cases <<<"${FIP6_BENCH_CASES:-tcp1 tcp8 udp_mtu udp64 udp_mtu_controlled udp64_controlled}"
+    [ "${#cases[@]}" -gt 0 ] || fail "no benchmark cases selected"
+    for name in "${cases[@]}"; do
+        case "$name" in
+            tcp1|tcp2|tcp4|tcp8|udp_mtu|udp64|udp_mtu_controlled|udp64_controlled) ;;
+            *) fail "unknown benchmark case: $name" ;;
+        esac
+    done
     ip -n "$NS1" -d -j link show "$TUN1" >"$WORK/tun1.json"
     ip -n "$NS2" -d -j link show "$TUN2" >"$WORK/tun2.json"
     mtu=$(jq -er '.[0].mtu' "$WORK/tun1.json")
@@ -538,12 +574,11 @@ run_dataplane_diagnostic() {
     ip netns exec "$NS1" ping -6 -n -c 6 -i 0.2 -W 2 "$IP2" >"$WORK/warmup.ping"
 
     for repeat in $(seq 1 "$FIP6_BENCH_RUNS"); do
-        for name in tcp1 tcp8 udp_mtu udp64 udp_mtu_controlled udp64_controlled; do
+        for name in "${cases[@]}"; do
             local -a flags
             local raw="$WORK/$name-$repeat"
             case "$name" in
-                tcp1) flags=(-P 1);;
-                tcp8) flags=(-P 8);;
+                tcp1|tcp2|tcp4|tcp8) flags=(-P "${name#tcp}");;
                 udp_mtu) flags=(-u -l "$large_payload" -b 0);;
                 udp64) flags=(-u -l 64 -b 0);;
                 udp_mtu_controlled) flags=(-u -l "$large_payload" -b 50M);;
@@ -555,7 +590,7 @@ run_dataplane_diagnostic() {
             ip netns exec "$NS1" taskset -c 2-3 ping -6 -n -D -i 0.01 "$IP2" >"$raw.ping" 2>&1 &
             ping_pid=$!
             local test_ok=1
-            perf stat -a -C 2-5 -x, -e cycles,instructions,task-clock -o "$raw.perf" -- \
+            perf stat -a -C 2-5 -x, -e "${FIP6_BENCH_PERF_EVENTS:-cycles,instructions,task-clock}" -o "$raw.perf" -- \
                 ip netns exec "$NS1" taskset -c 2-3 iperf3 -6 -c "$IP2" -p "$TCP_ECHO_PORT" \
                     -t "${FIP6_BENCH_DURATION:-10}" -O 1 -J "${flags[@]}" >"$raw.json" || test_ok=0
             kill_pid_checked "$ping_pid" INT
@@ -1076,6 +1111,14 @@ SH
     run_tcp_echo_test "$NS2" "$IP1_V4" node2-to-node1-ipv4
     run_udp_echo_test "$NS1" "$IP2_V4" node1-to-node2-ipv4
     run_udp_echo_test "$NS2" "$IP1_V4" node2-to-node1-ipv4
+
+    if [ "${FIP6_VERIFY_UDP_SEGMENT:-0}" = 1 ]; then
+        info "verifying UDP_SEGMENT echo with a short final datagram on IPv4 and IPv6"
+        verify_udp_segmentation "$NS1" "$IP2" node1-to-node2
+        verify_udp_segmentation "$NS2" "$IP1" node2-to-node1
+        verify_udp_segmentation "$NS1" "$IP2_V4" node1-to-node2-ipv4
+        verify_udp_segmentation "$NS2" "$IP1_V4" node2-to-node1-ipv4
+    fi
 
     info "MTU boundary checks on the 1280-byte virtual interface"
     ip netns exec "$NS1" env LC_ALL=C ping -6 -M do -s 1232 -c 1 -W 2 "$IP2" >"$WORK/mtu-ipv6-ok.log" 2>&1 \

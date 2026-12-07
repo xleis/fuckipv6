@@ -1,5 +1,5 @@
-//! Linux virtio-net framing. Only TCP is negotiated for segmentation. Each
-//! segment still crosses the tunnel as a standalone, checksummed IP packet.
+//! Linux virtio-net framing. Each TCP or UDP segment crosses the tunnel as a
+//! standalone, checksummed IP packet.
 
 use std::io;
 
@@ -7,6 +7,8 @@ pub(super) const VNET_LEN: usize = 10;
 const NEEDS_CSUM: u8 = 1;
 const TCPV4: u8 = 1;
 const TCPV6: u8 = 4;
+const UDP_L4: u8 = 5;
+const MAX_UDP_SEGMENTS: usize = 64;
 const GSO_ECN: u8 = 0x80;
 const FIN: u8 = 1;
 const PSH: u8 = 8;
@@ -14,11 +16,12 @@ const ACK: u8 = 16;
 const CWR: u8 = 128;
 const MAX_FRAME: usize = 65_535;
 
-#[derive(Clone, Copy)]
-struct Tcp {
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Segment {
     start: usize,
     end: usize,
     v6: bool,
+    udp: bool,
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
@@ -50,15 +53,44 @@ fn fold(mut total: u32) -> u16 {
     total as u16
 }
 
-impl Tcp {
-    fn parse(packet: &[u8], start: usize, v6: bool) -> Option<Self> {
+impl Segment {
+    fn tcp(packet: &[u8], start: usize, v6: bool) -> Option<Self> {
         let tcp = packet.get(start..)?.get(..20)?;
         let length = usize::from(tcp[12] >> 4) * 4;
         (length >= 20 && start + length <= packet.len()).then_some(Self {
             start,
             end: start + length,
             v6,
+            udp: false,
         })
+    }
+
+    fn udp(packet: &[u8], start: usize, v6: bool) -> Option<Self> {
+        let end = start + 8;
+        (end <= packet.len()).then_some(Self {
+            start,
+            end,
+            v6,
+            udp: true,
+        })
+    }
+
+    fn checksum_offset(self) -> usize {
+        if self.udp {
+            6
+        } else {
+            16
+        }
+    }
+
+    fn gso_kind(self) -> u8 {
+        if self.udp {
+            UDP_L4
+        } else if self.v6 {
+            TCPV6
+        } else {
+            TCPV4
+        }
     }
 
     fn pseudo_sum(self, packet: &[u8]) -> u32 {
@@ -67,11 +99,15 @@ impl Tcp {
         } else {
             &packet[12..20]
         };
-        sum(addresses) + 6 + (packet.len() - self.start) as u32
+        let protocol = if self.udp { 17 } else { 6 };
+        sum(addresses) + protocol + (packet.len() - self.start) as u32
     }
 
     fn set_ip_length(self, packet: &mut [u8]) {
         let len = packet.len();
+        if self.udp {
+            set_u16(packet, self.start + 4, (len - self.start) as u16);
+        }
         if self.v6 {
             set_u16(packet, 4, (len - 40) as u16);
         } else {
@@ -92,7 +128,7 @@ pub(super) struct ReadFrame {
     bytes: Vec<u8>,
     len: usize,
     offset: usize,
-    gso: Option<(Tcp, usize)>,
+    gso: Option<(Segment, usize)>,
 }
 
 impl ReadFrame {
@@ -127,22 +163,30 @@ impl ReadFrame {
                     return Err(invalid());
                 }
             }
-            kind @ (TCPV4 | TCPV6) => {
-                let v6 = kind == TCPV6;
+            kind @ (TCPV4 | TCPV6 | UDP_L4) => {
+                let v6 = ip[0] >> 4 == 6;
                 let min_ip = if v6 { 40 } else { 20 };
-                if ip[0] >> 4 != if v6 { 6 } else { 4 }
-                    || start < min_ip
-                    || check_offset != 16
-                    || (!v6 && start != usize::from(ip[0] & 15) * 4)
+                if start < min_ip
+                    || (!v6 && (ip[0] >> 4 != 4 || start != usize::from(ip[0] & 15) * 4))
                 {
                     return Err(invalid());
                 }
-                let tcp = Tcp::parse(ip, start, v6).ok_or_else(invalid)?;
+                let segment = if kind == UDP_L4 {
+                    Segment::udp(ip, start, v6)
+                } else {
+                    Segment::tcp(ip, start, v6)
+                }
+                .ok_or_else(invalid)?;
                 let mss = usize::from(u16::from_ne_bytes([header[4], header[5]]));
-                if mss == 0 || tcp.end + mss > mtu || tcp.end == ip.len() {
+                if segment.gso_kind() != kind
+                    || segment.checksum_offset() != check_offset
+                    || mss == 0
+                    || segment.end + mss > mtu
+                    || segment.end == ip.len()
+                {
                     return Err(invalid());
                 }
-                self.gso = Some((tcp, mss));
+                self.gso = Some((segment, mss));
             }
             _ => return Err(invalid()),
         }
@@ -155,34 +199,45 @@ impl ReadFrame {
             return Ok(None);
         }
         let ip = &self.bytes[VNET_LEN..VNET_LEN + self.len];
-        let Some((tcp, mss)) = self.gso else {
+        let Some((segment, mss)) = self.gso else {
             let len = std::mem::take(&mut self.len);
             copy(output, ip)?;
             return Ok(Some(len));
         };
-        let payload = &ip[tcp.end + self.offset..];
+        let payload = &ip[segment.end + self.offset..];
         let take = mss.min(payload.len());
-        let len = tcp.end + take;
+        let len = segment.end + take;
         let out = output.get_mut(..len).ok_or_else(buffer_small)?;
-        out[..tcp.end].copy_from_slice(&ip[..tcp.end]);
-        out[tcp.end..].copy_from_slice(&payload[..take]);
-        let flags = &mut out[tcp.start + 13];
-        if take < payload.len() {
-            *flags &= !(PSH | FIN);
+        out[..segment.end].copy_from_slice(&ip[..segment.end]);
+        out[segment.end..].copy_from_slice(&payload[..take]);
+        if !segment.udp {
+            let flags = &mut out[segment.start + 13];
+            if take < payload.len() {
+                *flags &= !(PSH | FIN);
+            }
+            if self.offset != 0 {
+                *flags &= !CWR;
+            }
+            let seq = segment.sequence(ip).wrapping_add(self.offset as u32);
+            out[segment.start + 4..segment.start + 8].copy_from_slice(&seq.to_be_bytes());
         }
-        if self.offset != 0 {
-            *flags &= !CWR;
-        }
-        let seq = tcp.sequence(ip).wrapping_add(self.offset as u32);
-        out[tcp.start + 4..tcp.start + 8].copy_from_slice(&seq.to_be_bytes());
-        if !tcp.v6 {
+        if !segment.v6 {
             let id = u16_at(ip, 4).wrapping_add((self.offset / mss) as u16);
             set_u16(out, 4, id);
         }
-        tcp.set_ip_length(out);
-        set_u16(out, tcp.start + 16, 0);
-        let check = !fold(tcp.pseudo_sum(out) + sum(&out[tcp.start..]));
-        set_u16(out, tcp.start + 16, check);
+        segment.set_ip_length(out);
+        let checksum_offset = segment.start + segment.checksum_offset();
+        set_u16(out, checksum_offset, 0);
+        let check = !fold(segment.pseudo_sum(out) + sum(&out[segment.start..]));
+        set_u16(
+            out,
+            checksum_offset,
+            if segment.udp && check == 0 {
+                u16::MAX
+            } else {
+                check
+            },
+        );
         self.offset += take;
         if take == payload.len() {
             self.len = 0;
@@ -206,33 +261,36 @@ fn copy(output: &mut [u8], input: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Select a contiguous run with compatible headers and validated checksums.
-/// A run always has the same ACK/window/options and consecutive sequence
-/// numbers. Any unusual header or failed checksum stays on the raw path.
-pub(super) fn coalesce(packets: &[&[u8]], frame: &mut Vec<u8>) -> usize {
+/// Aggregate a contiguous run from one flow. Fragments, inconsistent IP
+/// headers and invalid checksums go through the ordinary packet write path.
+pub(super) fn coalesce(packets: &[&[u8]], frame: &mut Vec<u8>, udp_offload: bool) -> usize {
     let first = packets[0];
-    let Some(tcp) = simple_tcp(first) else {
+    let Some(segment) = simple_segment(first, udp_offload) else {
         return 1;
     };
-    let mss = first.len() - tcp.end;
-    if mss == 0 || first[tcp.start + 13] != ACK || !valid_checksum(tcp, first) {
+    let mss = first.len() - segment.end;
+    if mss == 0
+        || (!segment.udp && first[segment.start + 13] != ACK)
+        || !valid_checksum(segment, first)
+    {
         return 1;
     }
     let mut count = 1;
     let mut len = first.len();
     for next in &packets[1..] {
-        if next.len() <= tcp.end
+        if next.len() <= segment.end
             || next.len() > first.len()
-            || len + next.len() - tcp.end > MAX_FRAME
-            || simple_tcp(next).is_none_or(|other| other.start != tcp.start || other.end != tcp.end)
-            || !compatible(tcp, first, next, count, mss)
-            || !valid_checksum(tcp, next)
+            || len + next.len() - segment.end > MAX_FRAME
+            || (segment.udp && count == MAX_UDP_SEGMENTS)
+            || simple_segment(next, udp_offload).is_none_or(|other| other != segment)
+            || !compatible(segment, first, next, count, mss)
+            || !valid_checksum(segment, next)
         {
             break;
         }
         count += 1;
-        len += next.len() - tcp.end;
-        if next.len() < first.len() || next[tcp.start + 13] & PSH != 0 {
+        len += next.len() - segment.end;
+        if next.len() < first.len() || (!segment.udp && next[segment.start + 13] & PSH != 0) {
             break;
         }
     }
@@ -242,47 +300,62 @@ pub(super) fn coalesce(packets: &[&[u8]], frame: &mut Vec<u8>) -> usize {
     frame.clear();
     frame.resize(VNET_LEN, 0);
     frame[0] = NEEDS_CSUM;
-    frame[1] = if tcp.v6 { TCPV6 } else { TCPV4 };
-    frame[2..4].copy_from_slice(&(tcp.end as u16).to_ne_bytes());
+    frame[1] = segment.gso_kind();
+    frame[2..4].copy_from_slice(&(segment.end as u16).to_ne_bytes());
     frame[4..6].copy_from_slice(&(mss as u16).to_ne_bytes());
-    frame[6..8].copy_from_slice(&(tcp.start as u16).to_ne_bytes());
-    frame[8..10].copy_from_slice(&16u16.to_ne_bytes());
+    frame[6..8].copy_from_slice(&(segment.start as u16).to_ne_bytes());
+    frame[8..10].copy_from_slice(&(segment.checksum_offset() as u16).to_ne_bytes());
     frame.extend_from_slice(first);
     for next in &packets[1..count] {
-        frame.extend_from_slice(&next[tcp.end..]);
+        frame.extend_from_slice(&next[segment.end..]);
     }
     let ip = &mut frame[VNET_LEN..];
-    ip[tcp.start + 13] = packets[count - 1][tcp.start + 13];
-    tcp.set_ip_length(ip);
-    set_u16(ip, tcp.start + 16, fold(tcp.pseudo_sum(ip)));
+    if !segment.udp {
+        ip[segment.start + 13] = packets[count - 1][segment.start + 13];
+    }
+    segment.set_ip_length(ip);
+    set_u16(
+        ip,
+        segment.start + segment.checksum_offset(),
+        fold(segment.pseudo_sum(ip)),
+    );
     count
 }
 
-fn simple_tcp(ip: &[u8]) -> Option<Tcp> {
-    match ip.first().map(|byte| byte >> 4) {
+fn simple_segment(ip: &[u8], udp_offload: bool) -> Option<Segment> {
+    let (start, protocol, v6) = match ip.first().map(|byte| byte >> 4) {
         Some(4)
-            if ip.len() >= 40
+            if ip.len() >= 20
                 && ip[0] == 0x45
-                && ip[9] == 6
                 && usize::from(u16_at(ip, 2)) == ip.len()
                 && u16_at(ip, 6) & !0x4000 == 0 =>
         {
-            Tcp::parse(ip, 20, false)
+            (20, ip[9], false)
         }
-        Some(6) if ip.len() >= 60 && ip[6] == 6 && usize::from(u16_at(ip, 4)) + 40 == ip.len() => {
-            Tcp::parse(ip, 40, true)
+        Some(6) if ip.len() >= 40 && usize::from(u16_at(ip, 4)) + 40 == ip.len() => {
+            (40, ip[6], true)
         }
+        _ => return None,
+    };
+    match protocol {
+        6 => Segment::tcp(ip, start, v6),
+        17 if udp_offload => Segment::udp(ip, start, v6).filter(|segment| {
+            usize::from(u16_at(ip, segment.start + 4)) == ip.len() - start
+                // IPv4 UDP is allowed to omit the checksum. Preserve it on
+                // the ordinary path instead of synthesizing one.
+                && u16_at(ip, segment.start + 6) != 0
+        }),
         _ => None,
     }
 }
 
-fn valid_checksum(tcp: Tcp, ip: &[u8]) -> bool {
-    (tcp.v6 || fold(sum(&ip[..tcp.start])) == 0xffff)
-        && fold(tcp.pseudo_sum(ip) + sum(&ip[tcp.start..])) == 0xffff
+fn valid_checksum(segment: Segment, ip: &[u8]) -> bool {
+    (segment.v6 || fold(sum(&ip[..segment.start])) == 0xffff)
+        && fold(segment.pseudo_sum(ip) + sum(&ip[segment.start..])) == 0xffff
 }
 
-fn compatible(tcp: Tcp, first: &[u8], next: &[u8], count: usize, mss: usize) -> bool {
-    let header_matches = if tcp.v6 {
+fn compatible(segment: Segment, first: &[u8], next: &[u8], count: usize, mss: usize) -> bool {
+    let header_matches = if segment.v6 {
         first[..4] == next[..4] && first[6..40] == next[6..40]
     } else {
         first[..2] == next[..2]
@@ -290,14 +363,18 @@ fn compatible(tcp: Tcp, first: &[u8], next: &[u8], count: usize, mss: usize) -> 
             && first[12..20] == next[12..20]
             && u16_at(first, 4).wrapping_add(count as u16) == u16_at(next, 4)
     };
-    let offset = tcp.start;
-    header_matches
-        && tcp.sequence(first).wrapping_add((count * mss) as u32) == tcp.sequence(next)
-        && first[offset..offset + 4] == next[offset..offset + 4]
+    let offset = segment.start;
+    if !header_matches || first[offset..offset + 4] != next[offset..offset + 4] {
+        return false;
+    }
+    if segment.udp {
+        return true;
+    }
+    segment.sequence(first).wrapping_add((count * mss) as u32) == segment.sequence(next)
         && first[offset + 8..offset + 13] == next[offset + 8..offset + 13]
         && next[offset + 13] & !PSH == ACK
         && first[offset + 14..offset + 16] == next[offset + 14..offset + 16]
-        && first[offset + 18..tcp.end] == next[offset + 18..tcp.end]
+        && first[offset + 18..segment.end] == next[offset + 18..segment.end]
 }
 
 #[cfg(test)]
@@ -306,10 +383,11 @@ mod tests {
 
     fn segment(v6: bool, seq: u32, id: u16, flags: u8, payload: &[u8]) -> Vec<u8> {
         let start = if v6 { 40 } else { 20 };
-        let tcp = Tcp {
+        let tcp = Segment {
             start,
             end: start + 20,
             v6,
+            udp: false,
         };
         let mut packet = vec![0; tcp.end];
         packet[0] = if v6 { 0x60 } else { 0x45 };
@@ -342,7 +420,7 @@ mod tests {
             let middle = segment(v6, 3, 0, ACK, b"fghij");
             let last = segment(v6, 8, 1, ACK | PSH, b"klm");
             let mut frame = Vec::new();
-            assert_eq!(coalesce(&[&first, &middle, &last], &mut frame), 3);
+            assert_eq!(coalesce(&[&first, &middle, &last], &mut frame, true), 3);
             let mut reader = ReadFrame::default();
             reader.buffer()[..frame.len()].copy_from_slice(&frame);
             reader.prepare(frame.len(), 1420).unwrap();
@@ -360,11 +438,82 @@ mod tests {
         let first = segment(true, 3, 0, ACK, b"abc");
         let mut next = segment(true, 6, 0, ACK, b"def");
         let mut frame = Vec::new();
-        assert_eq!(coalesce(&[&first, &next], &mut frame), 2);
+        assert_eq!(coalesce(&[&first, &next], &mut frame, true), 2);
         next[60] ^= 1;
-        assert_eq!(coalesce(&[&first, &next], &mut frame), 1);
+        assert_eq!(coalesce(&[&first, &next], &mut frame, true), 1);
         let gap = segment(true, 7, 0, ACK, b"def");
-        assert_eq!(coalesce(&[&first, &gap], &mut frame), 1);
+        assert_eq!(coalesce(&[&first, &gap], &mut frame, true), 1);
+    }
+
+    fn datagram(v6: bool, id: u16, payload: &[u8]) -> Vec<u8> {
+        let start = if v6 { 40 } else { 20 };
+        let mut packet = vec![0; start + 8];
+        packet[0] = if v6 { 0x60 } else { 0x45 };
+        if v6 {
+            packet[6] = 17;
+            packet[7] = 64;
+            packet[8..40].fill(0x42);
+        } else {
+            set_u16(&mut packet, 4, id);
+            packet[8] = 64;
+            packet[9] = 17;
+            packet[12..20].fill(0x42);
+        }
+        packet[start..start + 4].copy_from_slice(&[0x30, 0x39, 0x01, 0xbb]);
+        packet.extend_from_slice(payload);
+        let udp = Segment::udp(&packet, start, v6).unwrap();
+        udp.set_ip_length(&mut packet);
+        let checksum = !fold(udp.pseudo_sum(&packet) + sum(&packet[start..]));
+        set_u16(
+            &mut packet,
+            start + 6,
+            if checksum == 0 { u16::MAX } else { checksum },
+        );
+        packet
+    }
+
+    #[test]
+    fn coalesced_udp_preserves_both_address_families_and_a_short_tail() {
+        for v6 in [false, true] {
+            let first = datagram(v6, u16::MAX, &[9; 63]);
+            let next = datagram(v6, 0, &[8; 63]);
+            let last = datagram(v6, 1, &[7; 6]);
+            let mut frame = Vec::new();
+            let packets = [first.as_slice(), next.as_slice(), last.as_slice()];
+            assert_eq!(coalesce(&packets, &mut frame, false), 1);
+            assert_eq!(coalesce(&packets, &mut frame, true), 3);
+            assert_eq!(frame[1], UDP_L4);
+            let mut reader = ReadFrame::default();
+            reader.buffer()[..frame.len()].copy_from_slice(&frame);
+            reader.prepare(frame.len(), 1280).unwrap();
+            let mut output = [0u8; 1280];
+            for expected in packets {
+                let length = reader.take(&mut output).unwrap().unwrap();
+                assert_eq!(&output[..length], expected);
+            }
+            assert_eq!(reader.take(&mut output).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn udp_with_a_missing_checksum_or_different_ports_stays_unaggregated() {
+        let first = datagram(false, 1, &[0; 64]);
+        let mut no_checksum = datagram(false, 2, &[1; 64]);
+        set_u16(&mut no_checksum, 26, 0);
+        let mut different_port = datagram(false, 2, &[1; 64]);
+        set_u16(&mut different_port, 20, 2000);
+        let udp = Segment::udp(&different_port, 20, false).unwrap();
+        set_u16(&mut different_port, 26, 0);
+        let checksum = !fold(udp.pseudo_sum(&different_port) + sum(&different_port[20..]));
+        set_u16(
+            &mut different_port,
+            26,
+            if checksum == 0 { u16::MAX } else { checksum },
+        );
+        assert!(valid_checksum(udp, &different_port));
+        let mut frame = Vec::new();
+        assert_eq!(coalesce(&[&first, &no_checksum], &mut frame, true), 1);
+        assert_eq!(coalesce(&[&first, &different_port], &mut frame, true), 1);
     }
 
     #[test]
@@ -372,7 +521,7 @@ mod tests {
         let first = segment(true, 3, 0, ACK, b"abc");
         let next = segment(true, 6, 0, ACK, b"def");
         let mut frame = Vec::new();
-        assert_eq!(coalesce(&[&first, &next], &mut frame), 2);
+        assert_eq!(coalesce(&[&first, &next], &mut frame, true), 2);
         frame[4..6].fill(0);
         let mut reader = ReadFrame::default();
         reader.buffer()[..frame.len()].copy_from_slice(&frame);

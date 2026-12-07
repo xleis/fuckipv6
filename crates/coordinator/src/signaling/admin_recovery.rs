@@ -16,7 +16,9 @@ use tokio::sync::Mutex as AsyncMutex;
 use super::invitations::InvitationStore;
 use super::join_requests::JoinRequestStore;
 use super::session::SessionManager;
-use super::{read_optional_file, rollback_error};
+use super::{
+    combine_rollback_results, read_optional_file, restore_file_if_current, rollback_error,
+};
 
 const ADMIN_RECOVERY_FILE_SCHEMA_VERSION: u16 = 1;
 
@@ -414,6 +416,7 @@ impl AdminRecoveryStore {
         let _file_lock = self.lock_file()?;
         let _profile_lock = lock_profile_exclusive(&self.network_record_path)?;
         let mut file = self.load_unlocked()?;
+        let previous_file_bytes = read_optional_file(&self.path)?;
         let stored = file
             .requests
             .get(request_id)
@@ -493,17 +496,40 @@ impl AdminRecoveryStore {
             ]),
         )?;
         file.validate()?;
+        let written_network_bytes =
+            serde_json::to_vec_pretty(&network).context("cannot serialize network record")?;
+        let written_file_bytes =
+            serde_json::to_vec_pretty(&file).context("cannot serialize admin recovery store")?;
         if let Err(error) = persist_network_record(&self.network_record_path, &network) {
+            let rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &written_network_bytes,
+                restore_file,
+            );
             return Err(rollback_error(
                 error,
-                restore_file(&self.network_record_path, previous_network_bytes.as_deref()),
+                rollback,
                 "admin recovery rollback failed",
             ));
         }
         if let Err(error) = self.persist(&file) {
+            let network_rollback = restore_file_if_current(
+                &self.network_record_path,
+                previous_network_bytes.as_deref(),
+                &written_network_bytes,
+                restore_file,
+            );
+            let file_rollback = restore_file_if_current(
+                &self.path,
+                previous_file_bytes.as_deref(),
+                &written_file_bytes,
+                restore_file,
+            );
+            let rollback = combine_rollback_results([network_rollback, file_rollback]);
             return Err(rollback_error(
                 error,
-                restore_file(&self.network_record_path, previous_network_bytes.as_deref()),
+                rollback,
                 "admin recovery rollback failed",
             ));
         }

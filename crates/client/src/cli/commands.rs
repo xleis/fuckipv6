@@ -30,7 +30,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::{mpsc, watch, RwLock};
+use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, RwLock, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, Duration, Instant};
 
@@ -219,7 +219,7 @@ pub(crate) struct RuntimeTunIo {
     buffer_tx: mpsc::UnboundedSender<TunPacket>,
     reader_task: Option<JoinHandle<()>>,
     /// Bounded queue to the host writer; `None` once the device is gone.
-    kernel_tx: Option<mpsc::Sender<InboundPayload>>,
+    kernel_tx: Option<HostWriteQueue>,
     kernel_task: Option<JoinHandle<()>>,
     name: String,
     descriptor: Option<TunIoDescriptor>,
@@ -312,7 +312,15 @@ impl RuntimeTunIo {
         let Some(sender) = self.kernel_tx.as_ref() else {
             return false;
         };
-        sender.try_send(payload).is_ok()
+        sender.try_send(HostPackets::Single(payload)) == 1
+    }
+
+    fn submit_kernel_batch(&self, payloads: Vec<InboundPayload>) -> usize {
+        let count = payloads.len();
+        let Some(sender) = self.kernel_tx.as_ref() else {
+            return count;
+        };
+        count - sender.try_send(HostPackets::Batch(payloads))
     }
 
     fn abort_kernel_writer(&mut self) {
@@ -6840,16 +6848,9 @@ async fn handle_inbound_packet_batch(
     for (peer, (count, bytes)) in peers {
         runtime.stats.record_p2p_rx_batch(peer, count, bytes).await;
     }
-    let mut dropped = 0usize;
-    for payload in payloads {
-        if !runtime.tun_io.submit_kernel_payload(payload) {
-            dropped += 1;
-        }
-    }
-    for _ in 0..dropped {
-        runtime.stats.record_tun_write_error().await;
-    }
+    let dropped = runtime.tun_io.submit_kernel_batch(payloads);
     if dropped > 0 {
+        runtime.stats.record_tun_write_errors(dropped as u64);
         tracing::debug!(dropped, "主机侧取包不足，丢弃入站数据包 (来源: {source})");
     }
 }
@@ -7473,17 +7474,69 @@ fn spawn_tun_reader_pool(
     (tun_packet_rx, tun_buffer_tx, reader_task)
 }
 
+enum HostPackets {
+    Single(InboundPayload),
+    Batch(Vec<InboundPayload>),
+}
+
+struct QueuedHostPackets {
+    packets: HostPackets,
+    _slots: OwnedSemaphorePermit,
+}
+
+struct HostWriteQueue {
+    tx: mpsc::Sender<QueuedHostPackets>,
+    slots: Arc<Semaphore>,
+}
+
+impl HostWriteQueue {
+    /// Reserve space in packets, then hand off the ordered prefix once. Dropping
+    /// a rejected or cancelled message releases the same packet slots.
+    fn try_send(&self, mut packets: HostPackets) -> usize {
+        let count = match &packets {
+            HostPackets::Single(_) => 1,
+            HostPackets::Batch(batch) => batch.len(),
+        };
+        let accepted = count.min(self.slots.available_permits());
+        if accepted == 0 {
+            return 0;
+        }
+        let Ok(slots) = self.slots.clone().try_acquire_many_owned(accepted as u32) else {
+            return 0;
+        };
+        if let HostPackets::Batch(batch) = &mut packets {
+            batch.truncate(accepted);
+        }
+        if self
+            .tx
+            .try_send(QueuedHostPackets {
+                packets,
+                _slots: slots,
+            })
+            .is_ok()
+        {
+            accepted
+        } else {
+            0
+        }
+    }
+}
+
 fn spawn_tun_writer(
     tun: &dyn PacketDevice,
     stats: &StatsCollector,
-) -> (mpsc::Sender<InboundPayload>, JoinHandle<()>) {
+) -> (HostWriteQueue, JoinHandle<()>) {
     let (kernel_tx, kernel_rx) = mpsc::channel(TUN_WRITE_QUEUE_CAPACITY);
     let writer_task = tokio::spawn(write_kernel_packets(
         tun.clone_box(),
         kernel_rx,
         stats.clone(),
     ));
-    (kernel_tx, writer_task)
+    let queue = HostWriteQueue {
+        tx: kernel_tx,
+        slots: Arc::new(Semaphore::new(TUN_WRITE_QUEUE_CAPACITY)),
+    };
+    (queue, writer_task)
 }
 
 /// Copies host-bound packets out of the data plane on its own task. The event
@@ -7492,20 +7545,27 @@ fn spawn_tun_writer(
 /// starving control requests, shutdown and TUN reads alike.
 async fn write_kernel_packets(
     mut tun: Box<dyn PacketDevice>,
-    mut kernel_rx: mpsc::Receiver<InboundPayload>,
+    mut kernel_rx: mpsc::Receiver<QueuedHostPackets>,
     stats: StatsCollector,
 ) {
     let mut batch: Vec<InboundPayload> = Vec::with_capacity(DATA_PLANE_BATCH_SIZE);
-    while let Some(packet) = kernel_rx.recv().await {
-        batch.push(packet);
-        while batch.len() < DATA_PLANE_BATCH_SIZE {
-            match kernel_rx.try_recv() {
-                Ok(packet) => batch.push(packet),
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => break,
+    while let Some(first) = kernel_rx.recv().await {
+        let mut next = Some(first);
+        while let Some(entry) = next {
+            match entry.packets {
+                HostPackets::Single(packet) => batch.push(packet),
+                HostPackets::Batch(packets) => batch.extend(packets),
             }
+            drop(entry._slots);
+            next = if batch.len() < DATA_PLANE_BATCH_SIZE {
+                kernel_rx.try_recv().ok()
+            } else {
+                None
+            };
         }
-        write_payloads_to_tun(tun.as_mut(), &stats, &batch, "P2P packet").await;
+        for packets in batch.chunks(DATA_PLANE_BATCH_SIZE) {
+            write_payloads_to_tun(tun.as_mut(), &stats, packets, "P2P packet").await;
+        }
         batch.clear();
     }
 }
@@ -11529,16 +11589,43 @@ mod tests {
         let mut runtime = RuntimeTunIo::new(&config, &ips, device, &stats, false);
         // No await between submissions, so the writer task cannot drain yet: the
         // queue fills to capacity and the surplus is dropped rather than awaited.
-        let mut accepted = 0usize;
-        for _ in 0..TUN_WRITE_QUEUE_CAPACITY + 8 {
-            if runtime.submit_kernel_payload(InboundPayload::from_vec(vec![0u8; 64])) {
-                accepted += 1;
-            }
+        for _ in 0..TUN_WRITE_QUEUE_CAPACITY - 2 {
+            assert!(runtime.submit_kernel_payload(InboundPayload::from_vec(vec![0u8; 64])));
         }
-        assert_eq!(accepted, TUN_WRITE_QUEUE_CAPACITY);
+        let batch = (0..10)
+            .map(|index| InboundPayload::from_vec(vec![index; 64]))
+            .collect();
+        assert_eq!(runtime.submit_kernel_batch(batch), 8);
+        assert!(!runtime.submit_kernel_payload(InboundPayload::from_vec(vec![0u8; 64])));
         assert!(host.try_recv().is_err());
         runtime.delete().await.unwrap();
         assert!(runtime.kernel_task.is_none());
+    }
+
+    #[test]
+    fn host_write_queue_admits_a_prefix_and_returns_reserved_slots() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let queue = HostWriteQueue {
+            tx,
+            slots: Arc::new(Semaphore::new(2)),
+        };
+        let batch = (0..3)
+            .map(|id| InboundPayload::from_vec(vec![id; 64]))
+            .collect();
+        assert_eq!(queue.try_send(HostPackets::Batch(batch)), 2);
+        assert_eq!(queue.slots.available_permits(), 0);
+        let entry = rx.try_recv().unwrap();
+        let HostPackets::Batch(prefix) = entry.packets else {
+            panic!("expected a batch");
+        };
+        assert_eq!(prefix[0].as_slice(), &[0; 64]);
+        assert_eq!(prefix[1].as_slice(), &[1; 64]);
+        drop(entry._slots);
+        assert_eq!(queue.slots.available_permits(), 2);
+        drop(rx);
+        let packet = InboundPayload::from_vec(vec![0; 64]);
+        assert_eq!(queue.try_send(HostPackets::Single(packet)), 0);
+        assert_eq!(queue.slots.available_permits(), 2);
     }
 
     #[tokio::test]

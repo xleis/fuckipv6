@@ -332,7 +332,13 @@ impl StatsCollector {
 
     /// 记录TUN写入错误
     pub async fn record_tun_write_error(&self) {
-        self.global.tun_write_errors.fetch_add(1, Ordering::Relaxed);
+        self.record_tun_write_errors(1);
+    }
+
+    pub(crate) fn record_tun_write_errors(&self, count: u64) {
+        self.global
+            .tun_write_errors
+            .fetch_add(count, Ordering::Relaxed);
     }
 
     /// 记录P2P发送错误

@@ -1780,8 +1780,9 @@ describe("React WebUI shell", () => {
     await user.click(within(joined).getByText("home"));
     await user.click(await screen.findByRole("button", { name: "translated:action.create_invitation" }));
     const form = await screen.findByTestId("action-card-create_invitation");
+    await user.click(within(form).getByText("translated:common.advanced_options"));
     const maxUses = within(form).getByLabelText("translated:field.invitation_max_uses");
-    fireEvent.change(maxUses, { target: { value: "3" } });
+    await user.selectOptions(maxUses, "3");
     const submit = actionSubmitButton(form, "create_invitation");
     expect(submit).toBeEnabled();
     vi.mocked(loadManifest).mockRejectedValueOnce(new HttpError(504, null));

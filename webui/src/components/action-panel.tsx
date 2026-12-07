@@ -70,6 +70,7 @@ import {
   executionBlockReason,
   i18n,
   initialActionValues,
+  invitationNetworkOptions,
   isInvitationLinkInput,
   label,
   operationStateIsTerminal,
@@ -350,12 +351,14 @@ function FieldControl({
   field,
   locale,
   snapshot,
+  options,
   value,
   onChange,
 }: {
   field: NodeUiField;
   locale: Locale;
   snapshot: NodeSnapshot;
+  options?: { value: string; text: string }[];
   value: string | boolean;
   onChange(value: string | boolean): void;
 }) {
@@ -374,7 +377,7 @@ function FieldControl({
       </label>
     );
   }
-  if (selectInputs.has(field.input)) {
+  if (options || selectInputs.has(field.input)) {
     return (
       <label className="form-field" htmlFor={id}>
         <span>{fieldLabel}</span>
@@ -383,7 +386,7 @@ function FieldControl({
           value={String(value)}
           onChange={(event) => onChange(event.target.value)}
         >
-          {selectOptions(field, snapshot, locale).map((option) => (
+          {(options ?? selectOptions(field, snapshot, locale)).map((option) => (
             <option key={option.value} value={option.value}>
               {option.text}
             </option>
@@ -1189,17 +1192,21 @@ function InvitationMetadata({
         <dd>{capabilityList(invitation.capabilities, locale)}</dd>
       </div>
       <div>
-        <dt>{label(locale, "invitations.used_count")}</dt>
+        <dt>{label(locale, "invitations.used")}</dt>
         <dd>
-          {tr(locale, "invitations.used_count", {
-            used: i18n().formatInteger(locale, invitation.used_count),
-            max: i18n().formatInteger(locale, invitation.max_uses),
-          })}
+          {invitation.max_uses === 0
+            ? i18n().formatInteger(locale, invitation.used_count)
+            : tr(locale, "invitations.used_count", {
+                used: i18n().formatInteger(locale, invitation.used_count),
+                max: i18n().formatInteger(locale, invitation.max_uses),
+              })}
         </dd>
       </div>
       <div>
         <dt>{label(locale, "invitations.remaining_uses")}</dt>
-        <dd>{i18n().formatInteger(locale, remainingUses)}</dd>
+        <dd>{invitation.max_uses === 0
+          ? label(locale, "invitations.unlimited_uses")
+          : i18n().formatInteger(locale, remainingUses)}</dd>
       </div>
       <div>
         <dt>{label(locale, "invitations.expires_at")}</dt>
@@ -3329,30 +3336,85 @@ function ActionCard({
     !Object.hasOwn(lockedValues ?? {}, field.id) &&
     (!linkOnlyJoin || field.id === "target") &&
     (action.id !== "preview_invitation" || !["network_id", "coordinator_url", "code"].includes(field.id)) &&
-    (action.id !== "create_invitation" || field.id !== "expires_in_ms") &&
     (!["create_network", "preview_network_profile", "update_network_profile"].includes(action.id) || field.id !== "exit_contribution"),
   );
-  const primaryFieldIds = ["name", "purpose", "join_mode", "auto_connect"];
-  const basicFields = action.id === "create_network"
-    ? visibleFields.filter((field) => primaryFieldIds.includes(field.id))
-    : visibleFields;
-  const advancedFields = action.id === "create_network"
-    ? visibleFields.filter((field) => !primaryFieldIds.includes(field.id))
-    : [];
+  function isAdvancedField({ id }: NodeUiField): boolean {
+    if (action.id === "create_network")
+      return !["name", "purpose", "join_mode", "auto_connect"].includes(id);
+    return action.id === "create_invitation" && ["max_uses", "expires_in_ms"].includes(id);
+  }
+  const basicFields = visibleFields.filter((field) => !isAdvancedField(field));
+  const advancedFields = visibleFields.filter(isAdvancedField);
 
   function renderField(field: NodeUiField): JSX.Element {
+    let options: { value: string; text: string }[] | undefined;
+    if (action.id === "create_invitation") {
+      if (field.id === "network_id") {
+        options = invitationNetworkOptions(snapshot);
+      } else if (field.id === "max_uses") {
+        options = [0, 1, 3, 5, 10, 25, 50, 100].map((count) => ({
+          value: String(count),
+          text: count === 0
+            ? label(locale, "invitations.unlimited_uses")
+            : i18n().formatInteger(locale, count),
+        }));
+      } else if (field.id === "expires_in_ms") {
+        options = [
+          { value: "0", text: label(locale, "invitations.no_expiry") },
+          ...[1, 24, 24 * 7, 24 * 30].map((hours) => ({
+            value: String(hours * 60 * 60 * 1000),
+            text: label(locale, `invitations.expiry_hours.${hours}`),
+          })),
+        ];
+      } else if (field.id === "capabilities") {
+        const capabilities = snapshot.network_profiles?.find(
+          (profile) => profile.network_id === values.network_id,
+        )?.capability_declarations ?? [];
+        const selected = String(values.capabilities ?? "").split(",");
+        return (
+          <fieldset key={field.id} className="invitation-capability-fields">
+            <legend>{label(locale, "invitations.capabilities")}</legend>
+            {capabilities.length ? capabilities.map((capability) => (
+              <label key={capability} className="check-field">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(capability)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setValues((current) => ({
+                      ...current,
+                      capabilities: capabilities.filter((kind) =>
+                        kind === capability ? checked : selected.includes(kind),
+                      ).join(","),
+                    }));
+                  }}
+                />
+                <span>{label(locale, `capability.${capability}`)}</span>
+              </label>
+            )) : <small>{label(locale, "common.none")}</small>}
+          </fieldset>
+        );
+      }
+    }
     return (
       <FieldControl
         key={field.id}
         field={action.id === "join_network" && field.id === "target"
           ? { ...field, label_key: "join.link" }
-          : field}
+          : action.id === "create_invitation" && field.id === "expires_in_ms"
+            ? { ...field, label_key: "invitations.expiry_duration" }
+            : field}
         locale={locale}
         snapshot={snapshot}
+        options={options}
         value={values[field.id] ?? ""}
         onChange={(value) => {
           editedFields.current.add(field.id);
-          setValues((current) => ({ ...current, [field.id]: value }));
+          setValues((current) => ({
+            ...current,
+            [field.id]: value,
+            ...(action.id === "create_invitation" && field.id === "network_id" ? { capabilities: "" } : {}),
+          }));
           if (action.id === "join_network" && field.id === "target") {
             setErrors([]);
             setFailure("");

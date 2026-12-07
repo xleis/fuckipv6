@@ -28,6 +28,14 @@ downgrade or best-effort decoding is forbidden.
 `NodeCommandKind`, but generated UI-manifest schemas only permit the nine
 user-visible action commands.
 
+For invitations, an explicit `max_uses: 0` requests unlimited redemptions;
+`remaining_uses: 4294967295` represents unlimited capacity. Check `state` and
+`can_accept` for whether a preview actually permits redemption. Finite counts
+retain their meaning. `expires_in_ms: 0` requests no expiration. The WebUI sends
+both zero values explicitly by default. Upgrade the Coordinator before issuing
+unlimited invitations: older Coordinators reject creation and cannot load a
+ledger containing `max_uses: 0` records.
+
 ## Consumer checks
 
 Install the pinned TypeScript dependency once, then run the complete local gate:

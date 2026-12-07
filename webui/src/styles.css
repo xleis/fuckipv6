@@ -3832,6 +3832,26 @@ button:disabled {
 .check-field input {
   accent-color: var(--accent);
 }
+.invitation-capability-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.invitation-capability-fields legend {
+  margin-bottom: var(--space-1);
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+}
+.invitation-capability-fields small {
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+}
 .form-errors {
   margin: 0;
   padding-left: 18px;

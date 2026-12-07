@@ -29,7 +29,7 @@ import type {
   NodeUiAction,
   NodeUiManifest,
 } from "../../../contracts/typescript/node-contract-v1";
-import type { ActionValues } from "../contract/invariants";
+import { buildCommand, type ActionValues } from "../contract/invariants";
 import type { PageStateKind } from "../state-matrix";
 import { installTestI18nRuntime } from "../test/runtime";
 import { ActionPanel, type ActionSubmission } from "./action-panel";
@@ -1767,18 +1767,22 @@ describe("action panel operation status", () => {
 });
 
 describe("action panel private invitation workflows", () => {
-  it("creates and copies one invitation link", async () => {
+  it.each([false, true])("creates and copies an invitation link (finite limits: %s)", async (limited) => {
     const user = userEvent.setup();
     const writeText = vi
       .spyOn(navigator.clipboard, "writeText")
       .mockResolvedValue(undefined);
-    const administratorIssued: IssuedInvitation = {
+    const issued: IssuedInvitation = {
       ...issuedInvitation,
       status: {
         ...issuedInvitation.status,
+        remaining_uses: limited ? 3 : 0xffffffff,
         invitation: {
           ...issuedInvitation.status.invitation,
-          role: "administrator",
+          role: limited ? "administrator" : "member",
+          capabilities: limited ? ["file"] : [],
+          max_uses: limited ? 3 : 0,
+          expires_at_unix_ms: limited ? invitationCreatedAt + 86_400_000 : 0,
         },
       },
     };
@@ -1791,14 +1795,24 @@ describe("action panel private invitation workflows", () => {
     >(async () => ({
       outcome: {
         status: "invitation_created",
-        data: administratorIssued,
+        data: issued,
       } as NodeCommandOutcome,
     }));
     render(
       <ActionPanel
         actions={[createInvitation]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={{
+          ...profileSnapshot,
+          network_profiles: profileSnapshot.network_profiles?.map((profile) => ({
+            ...profile, capability_declarations: ["file", "relay"],
+          })),
+          memberships: [{
+            network_id: invitationNetworkId, network_name: "home", node_id: "node-owner",
+            role: "owner", state: "active", local_policy_revision: 1,
+            created_at_unix_ms: invitationCreatedAt, updated_at_unix_ms: invitationCreatedAt,
+          }],
+        }}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -1825,27 +1839,33 @@ describe("action panel private invitation workflows", () => {
       "translated:join_request.role.administrator",
     ]);
 
-    const network = screen.getByRole("textbox", {
+    const form = screen.getByTestId("action-card-create_invitation");
+    expect(within(form).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(form).queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", {
       name: "translated:field.network_id",
-    });
-    await user.clear(network);
-    await user.type(network, invitationNetworkId);
-    await user.selectOptions(role, "administrator");
-    await user.type(
-      screen.getByRole("textbox", {
-        name: "translated:field.capability_declarations",
-      }),
-      "file",
-    );
-    await user.type(
-      screen.getByRole("textbox", {
-        name: "translated:field.invitation_max_uses",
-      }),
-      "2",
-    );
-    expect(screen.queryByRole("spinbutton", {
-      name: "translated:field.invitation_expires_in_ms",
-    })).not.toBeInTheDocument();
+    })).toHaveValue(invitationNetworkId);
+    const file = within(form).getByRole("checkbox", { name: "translated:capability.file" });
+    const relay = within(form).getByRole("checkbox", { name: "translated:capability.relay" });
+    expect(file).not.toBeChecked();
+    expect(relay).not.toBeChecked();
+    expect(within(form).getAllByRole("checkbox")).toHaveLength(2);
+    const advanced = within(form).getByText("translated:common.advanced_options");
+    expect(advanced.closest("details")).not.toHaveAttribute("open");
+    if (limited) {
+      await user.selectOptions(role, "administrator");
+      await user.click(file);
+      await user.click(relay);
+      await user.click(relay);
+      await user.click(advanced);
+      expect(advanced.closest("details")).toHaveAttribute("open");
+      const maxUses = within(form).getByLabelText("translated:field.invitation_max_uses");
+      const expiry = within(form).getByLabelText("translated:invitations.expiry_duration");
+      expect(maxUses).toHaveValue("0");
+      expect(expiry).toHaveValue("0");
+      await user.selectOptions(maxUses, "3");
+      await user.selectOptions(expiry, "86400000");
+    }
     await user.click(actionSubmitButton(createInvitation));
     const confirmation = await screen.findByTestId("action-confirmation");
     expect(confirmation).toHaveTextContent(
@@ -1860,12 +1880,15 @@ describe("action panel private invitation workflows", () => {
     const created = await screen.findByTestId("invitation-created");
     expect(onSubmit).toHaveBeenCalledOnce();
     expect(onSubmit.mock.calls[0]?.[0]).toBe(createInvitation);
-    expect(onSubmit.mock.calls[0]?.[1]).toMatchObject({
-      network_id: invitationNetworkId,
-      role: "administrator",
-      capabilities: "file",
-      max_uses: "2",
-      expires_in_ms: "",
+    expect(buildCommand(createInvitation, onSubmit.mock.calls[0][1], "zh-CN")).toEqual({
+      command: "create_invitation",
+      payload: {
+        network_id: invitationNetworkId,
+        role: limited ? "administrator" : "member",
+        capabilities: limited ? ["file"] : [],
+        max_uses: limited ? 3 : 0,
+        expires_in_ms: limited ? 86_400_000 : 0,
+      },
     });
     const shareLink = within(created).getByTestId("invitation-link");
     const shareLinkValue = (shareLink as HTMLInputElement).value;
@@ -1879,8 +1902,12 @@ describe("action panel private invitation workflows", () => {
       "ws://coordinator.example.test:29666",
     );
     expect(created).toHaveTextContent(
-      "translated:join_request.role.administrator",
+      `translated:join_request.role.${limited ? "administrator" : "member"}`,
     );
+    if (!limited) {
+      expect(created).toHaveTextContent("translated:invitations.unlimited_uses");
+      expect(created).toHaveTextContent("translated:invitations.no_expiry");
+    }
     const article = created.closest("article");
     expect(article?.querySelector(".form-success")).toHaveTextContent(
       "translated:invitations.created_notice",

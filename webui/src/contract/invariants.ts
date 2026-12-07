@@ -966,6 +966,26 @@ export function blockReasonText(
   return reason ? label(locale, `blocked.${reason}`) : "";
 }
 
+export function invitationNetworkOptions(snapshot: NodeSnapshot) {
+  const targets = new Map<string, string>();
+  const profiles = new Map(snapshot.network_profiles?.map((profile) => [profile.network_id, profile]));
+  for (const entry of [
+    ...(snapshot.memberships ?? []).map((entry) => ({
+      id: entry.network_id, name: entry.network_name, role: entry.role,
+    })),
+    ...(snapshot.topology?.boundaries ?? []).map((entry) => ({
+      id: entry.network_id, name: entry.name, role: entry.viewer_role,
+    })),
+  ]) {
+    if (entry.role !== "owner" && entry.role !== "administrator") continue;
+    const profile = profiles.get(entry.id);
+    if (!profile || profile.join_mode === "invite_only") {
+      targets.set(entry.id, entry.name);
+    }
+  }
+  return Array.from(targets, ([value, text]) => ({ value, text }));
+}
+
 export function defaultFieldValue(
   action: NodeUiAction,
   field: NodeUiField,
@@ -973,6 +993,13 @@ export function defaultFieldValue(
   selectedNetwork: string,
 ): string | boolean {
   const network = defaultNetworkName(snapshot, selectedNetwork);
+  if (action.id === "create_invitation") {
+    if (field.id === "max_uses" || field.id === "expires_in_ms") return "0";
+    if (field.id === "network_id") {
+      const targets = invitationNetworkOptions(snapshot);
+      return targets.find(({ text }) => text === network)?.value ?? targets[0]?.value ?? "";
+    }
+  }
   const profileAction =
     action.id === "preview_network_profile" ||
     action.id === "update_network_profile";
@@ -2913,7 +2940,8 @@ export function validateActionValues(
       errors.push(label(locale, "validation.network_mode_invalid"));
     } else if (field.validation === "positive_timeout") {
       const timeout = Number(value);
-      if (!Number.isInteger(timeout) || timeout <= 0) {
+      const noExpiry = action.id === "create_invitation" && field.id === "expires_in_ms" && String(value) === "0";
+      if (!noExpiry && (!Number.isInteger(timeout) || timeout <= 0)) {
         errors.push(
           i18n().tr(locale, "validation.positive_integer", {
             field: label(locale, field.label_key),

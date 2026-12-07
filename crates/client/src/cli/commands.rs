@@ -8,7 +8,7 @@ use fuckipv6_common::domain::{
     RelayCandidate, RelayGovernanceAction, RelayHealthStatus, RelayLimitPolicy, RelayMemberGrant,
     RelaySelectionPolicy, ResourceKind, ResourceRef, SharedPath, TrafficAction, TrafficFailureKind,
     TrafficFailureRouteContext, TrafficPolicy, TrafficProtectionState, TrafficSessionSnapshot,
-    TransferId, TransferState,
+    TransferId, TransferState, INVITATION_UNLIMITED_REMAINING_USES,
 };
 #[cfg(test)]
 use fuckipv6_common::is_encrypted_config_path;
@@ -9544,7 +9544,7 @@ pub async fn create_invitation(
                 println!("网络:       {}", issued.status.invitation.network_id);
                 println!("邀请 ID:    {}", issued.status.invitation.invitation_id);
                 println!("角色:       {:?}", issued.status.invitation.role);
-                println!("剩余次数:   {}", issued.status.remaining_uses);
+                print_invitation_remaining_uses(issued.status.remaining_uses);
                 print_invitation_expiry(issued.status.invitation.expires_at_unix_ms);
                 println!("邀请码:     {}", issued.code.as_str());
             }
@@ -9683,6 +9683,14 @@ fn print_invitation_expiry(expires_at_unix_ms: u64) {
     }
 }
 
+fn print_invitation_remaining_uses(remaining_uses: u32) {
+    if remaining_uses == INVITATION_UNLIMITED_REMAINING_USES {
+        println!("剩余次数:   不限");
+    } else {
+        println!("剩余次数:   {remaining_uses}");
+    }
+}
+
 fn print_invitation_preview(preview: &fuckipv6_common::domain::InvitationPreview) {
     println!("邀请条款预览");
     println!(
@@ -9692,7 +9700,7 @@ fn print_invitation_preview(preview: &fuckipv6_common::domain::InvitationPreview
     println!("邀请 ID:    {}", preview.invitation_id);
     println!("角色:       {:?}", preview.role);
     println!("能力:       {:?}", preview.capabilities);
-    println!("剩余次数:   {}", preview.remaining_uses);
+    print_invitation_remaining_uses(preview.remaining_uses);
     print_invitation_expiry(preview.expires_at_unix_ms);
     println!("状态:       {:?}", preview.state);
     println!(

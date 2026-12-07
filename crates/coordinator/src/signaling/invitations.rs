@@ -61,11 +61,8 @@ impl InvitationFile {
             if !digests.insert(stored.digest.clone()) {
                 bail!("invitation digest is duplicated");
             }
-            let redeemed = self
-                .redemptions
-                .get(invitation_id)
-                .map(BTreeMap::len)
-                .unwrap_or_default() as u32;
+            let redeemed = self.redemptions.get(invitation_id).map_or(0, BTreeMap::len);
+            let redeemed = u32::try_from(redeemed).unwrap_or(u32::MAX);
             if stored.record.used_count != redeemed {
                 bail!("invitation use count does not match its redemption ledger");
             }
@@ -1047,7 +1044,7 @@ mod tests {
             network_id: network_id(),
             code: issued.code.clone(),
             invitation_id: issued.status.invitation.invitation_id.clone(),
-            expected_invitation_revision: issued.status.invitation.revision,
+            expected_invitation_revision: preview.invitation_revision,
             preview_digest: preview.preview_digest.clone(),
             terms_hash: preview.terms_hash.clone(),
             acknowledged_at_unix_ms,
@@ -1108,6 +1105,64 @@ mod tests {
             .unwrap();
         let listed = store.list(&network_id(), &owner(), later).unwrap();
         assert_eq!(listed[0].state, InvitationState::Exhausted);
+    }
+
+    #[test]
+    fn unlimited_invitation_survives_multiple_redemptions_and_reload() {
+        use fuckipv6_common::domain::{
+            INVITATION_NO_EXPIRY, INVITATION_NO_USE_LIMIT, INVITATION_UNLIMITED_REMAINING_USES,
+        };
+
+        let dir = test_dir("unlimited");
+        write_network_record(&dir, &network_record(vec![]));
+        let store = open_store(&dir);
+        let issued = store
+            .create(
+                &network_id(),
+                &owner(),
+                InvitationCreateRequest::new(
+                    network_id(),
+                    MembershipRole::Member,
+                    vec![],
+                    INVITATION_NO_USE_LIMIT,
+                    INVITATION_NO_EXPIRY,
+                ),
+                NOW,
+            )
+            .unwrap();
+
+        let later = NOW + 45 * 24 * 60 * 60 * 1_000;
+        for (offset, name) in ["first", "second"].into_iter().enumerate() {
+            let actor = invitee(name);
+            let now = later + offset as u64;
+            let preview = store
+                .preview(&network_id(), &actor, &issued.code, now)
+                .unwrap();
+            assert!(preview.can_accept);
+            assert_eq!(preview.remaining_uses, INVITATION_UNLIMITED_REMAINING_USES);
+            store
+                .redeem(redemption_request(&issued, &preview, now), &actor, now)
+                .unwrap();
+        }
+
+        let reopened = open_store(&dir);
+        let listed = reopened.list(&network_id(), &owner(), later + 2).unwrap();
+        assert_eq!(listed[0].invitation.used_count, 2);
+        assert_eq!(
+            listed[0].remaining_uses,
+            INVITATION_UNLIMITED_REMAINING_USES
+        );
+        assert_eq!(listed[0].state, InvitationState::Active);
+        let revoked = reopened
+            .revoke(
+                &network_id(),
+                &owner(),
+                &listed[0].invitation.invitation_id,
+                listed[0].invitation.revision,
+                later + 3,
+            )
+            .unwrap();
+        assert_eq!(revoked.state, InvitationState::Revoked);
     }
 
     #[test]

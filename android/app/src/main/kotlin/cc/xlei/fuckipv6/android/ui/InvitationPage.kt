@@ -109,8 +109,12 @@ fun InvitationListContent(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
-                                text = (invitation.remainingUses ?: 0).toString() + "/" +
-                                    (invitation.maxUses ?: 0).toString(),
+                                text = if (invitation.maxUses == 0L) {
+                                    contracts.i18n.translate(locale, "invitations.unlimited_uses")
+                                } else {
+                                    (invitation.remainingUses ?: 0).toString() + "/" +
+                                        (invitation.maxUses ?: 0).toString()
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

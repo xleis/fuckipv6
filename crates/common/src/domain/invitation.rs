@@ -14,6 +14,10 @@ use super::{DomainError, DomainResult};
 pub const INVITATION_CODE_PREFIX: &str = "fkinv_";
 pub const INVITATION_CODE_BYTES: usize = 32;
 pub const INVITATION_MAX_USES: u32 = 100;
+/// Zero in a request or record means the invitation has no usage limit.
+pub const INVITATION_NO_USE_LIMIT: u32 = 0;
+/// Nonzero wire value so older clients can still accept an unlimited invitation.
+pub const INVITATION_UNLIMITED_REMAINING_USES: u32 = u32::MAX;
 pub const INVITATION_MIN_TTL_MS: u64 = 60_000;
 pub const INVITATION_MAX_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// A zero lifetime or expiry timestamp means the invitation has no expiry.
@@ -122,6 +126,7 @@ pub struct InvitationCreateRequest {
     pub role: MembershipRole,
     #[serde(default)]
     pub capabilities: Vec<CapabilityKind>,
+    // Zero means unlimited; omitted on older requests defaults to one use.
     #[serde(default = "default_invitation_max_uses")]
     pub max_uses: u32,
     #[serde(default)]
@@ -154,9 +159,9 @@ impl InvitationCreateRequest {
                 "invitations cannot grant network ownership",
             ));
         }
-        if self.max_uses == 0 || self.max_uses > INVITATION_MAX_USES {
+        if self.max_uses > INVITATION_MAX_USES {
             return Err(DomainError::invalid_value(
-                "invitation use count must be between 1 and 100",
+                "invitation use count must be at most 100 or zero for unlimited",
             ));
         }
         if self.expires_in_ms != INVITATION_NO_EXPIRY
@@ -199,6 +204,7 @@ pub struct InvitationRecord {
     pub role: MembershipRole,
     #[serde(default)]
     pub capabilities: Vec<CapabilityKind>,
+    // Zero for an invitation without a usage limit.
     pub max_uses: u32,
     pub used_count: u32,
     pub created_at_unix_ms: u64,
@@ -250,12 +256,12 @@ impl InvitationRecord {
                 "invitation record cannot grant network ownership",
             ));
         }
-        if self.max_uses == 0 || self.max_uses > INVITATION_MAX_USES {
+        if self.max_uses > INVITATION_MAX_USES {
             return Err(DomainError::invalid_value(
                 "invitation record use count is invalid",
             ));
         }
-        if self.used_count > self.max_uses {
+        if self.max_uses != INVITATION_NO_USE_LIMIT && self.used_count > self.max_uses {
             return Err(DomainError::invariant("invitation usage exceeds its bound"));
         }
         if invitation_has_expired(self.expires_at_unix_ms, self.created_at_unix_ms) {
@@ -295,7 +301,7 @@ impl InvitationRecord {
             InvitationState::Revoked
         } else if invitation_has_expired(self.expires_at_unix_ms, now_unix_ms) {
             InvitationState::Expired
-        } else if self.used_count >= self.max_uses {
+        } else if self.remaining_uses() == 0 {
             InvitationState::Exhausted
         } else {
             InvitationState::Active
@@ -303,7 +309,11 @@ impl InvitationRecord {
     }
 
     pub fn remaining_uses(&self) -> u32 {
-        self.max_uses.saturating_sub(self.used_count)
+        if self.max_uses == INVITATION_NO_USE_LIMIT {
+            INVITATION_UNLIMITED_REMAINING_USES
+        } else {
+            self.max_uses.saturating_sub(self.used_count)
+        }
     }
 
     pub fn revoke(&mut self, actor: NodeId, now_unix_ms: u64) -> DomainResult<bool> {
@@ -332,7 +342,7 @@ impl InvitationRecord {
                 "invitation cannot be consumed",
             ));
         }
-        self.used_count += 1;
+        self.used_count = self.used_count.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
         self.validate()
     }
@@ -342,6 +352,7 @@ impl InvitationRecord {
 pub struct InvitationStatusView {
     pub invitation: InvitationRecord,
     pub state: InvitationState,
+    // `u32::MAX` means unlimited; zero means a finite limit has been reached.
     pub remaining_uses: u32,
 }
 
@@ -430,6 +441,7 @@ pub struct InvitationPreview {
     pub network_revision: u64,
     pub role: MembershipRole,
     pub capabilities: Vec<CapabilityKind>,
+    // `u32::MAX` means unlimited; zero means a finite limit has been reached.
     pub remaining_uses: u32,
     pub expires_at_unix_ms: u64,
     pub state: InvitationState,
@@ -565,8 +577,30 @@ mod tests {
     }
 
     #[test]
+    fn unlimited_uses_do_not_exhaust_and_can_still_expire_or_be_revoked() {
+        let mut invitation = record();
+        invitation.max_uses = INVITATION_NO_USE_LIMIT;
+        for _ in 0..=INVITATION_MAX_USES {
+            invitation.consume_one(500).unwrap();
+        }
+        assert_eq!(invitation.used_count, INVITATION_MAX_USES + 1);
+        assert_eq!(
+            invitation.remaining_uses(),
+            INVITATION_UNLIMITED_REMAINING_USES
+        );
+        assert_eq!(invitation.state_at(999), InvitationState::Active);
+        assert_eq!(invitation.state_at(1_000), InvitationState::Expired);
+        assert!(invitation.consume_one(1_000).is_err());
+        invitation
+            .revoke(NodeId::from_public_key(b"admin"), 600)
+            .unwrap();
+        assert_eq!(invitation.state_at(600), InvitationState::Revoked);
+        assert!(invitation.consume_one(600).is_err());
+    }
+
+    #[test]
     fn create_request_rejects_owner_and_invalid_bounds() {
-        let request = InvitationCreateRequest {
+        let mut request = InvitationCreateRequest {
             network_id: NetworkId::from_public_key(b"network"),
             role: MembershipRole::Owner,
             capabilities: vec![],
@@ -577,6 +611,10 @@ mod tests {
             request.validate().unwrap_err().code(),
             "domain.invalid_value"
         );
+        request.role = MembershipRole::Member;
+        request.validate().unwrap();
+        request.max_uses = INVITATION_MAX_USES + 1;
+        assert!(request.validate().is_err());
     }
 
     #[test]

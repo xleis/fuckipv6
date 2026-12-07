@@ -1,0 +1,828 @@
+{
+  "offload-on": {
+    "revision": "02fc330",
+    "binary_sha256": "888a91aff48133e11dba0d2b5caea396057c0c2ac5ff129b72f58ab16dba5fe7",
+    "runner_sha256": "20aac6eaf6d28df510846dc09d2e02a7bb93a24f30396fe747608cd212a7d90d",
+    "kernel": "7.3.6-zen1-2-zen",
+    "mtu": 1280,
+    "vnet_header": [
+      true,
+      true
+    ],
+    "governors": [
+      "performance",
+      "performance",
+      "performance",
+      "performance"
+    ],
+    "load_before": [
+      "6.68",
+      "7.00",
+      "9.19"
+    ],
+    "load_after": [
+      "12.90",
+      "8.65",
+      "9.13"
+    ],
+    "runs": [
+      {
+        "case": "tcp1",
+        "run": 1,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 1,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.000194,
+          "seconds": 8.000194,
+          "bytes": 41943040,
+          "bits_per_second": 41942022.905944526,
+          "retransmits": 82,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.118426,
+          "seconds": 8.118426,
+          "bytes": 41025536,
+          "bits_per_second": 40427083.77214993,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 15912621369,
+          "instructions": 13960041658,
+          "task-clock": 28295.68
+        },
+        "probe_count": 20843,
+        "probe_replies": 20843,
+        "probe_p99_ms": 181.0,
+        "load_average": [
+          [
+            "6.68",
+            "7.00",
+            "9.19"
+          ],
+          [
+            "6.42",
+            "7.00",
+            "8.68"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 10769,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 0,
+            "syscalls:sys_enter_writev": 6420
+          },
+          {
+            "syscalls:sys_enter_read": 8701,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 9208,
+            "syscalls:sys_enter_writev": 3727
+          }
+        ]
+      },
+      {
+        "case": "tcp1",
+        "run": 2,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 1,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.000028,
+          "seconds": 8.000028,
+          "bytes": 1611923456,
+          "bits_per_second": 1611917814.28765,
+          "retransmits": 1591,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.002206,
+          "seconds": 8.002206,
+          "bytes": 1611792384,
+          "bits_per_second": 1611348054.7738962,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 74659576043,
+          "instructions": 83526076317,
+          "task-clock": 27034.18
+        },
+        "probe_count": 903,
+        "probe_replies": 903,
+        "probe_p99_ms": 8.14,
+        "load_average": [
+          [
+            "7.40",
+            "7.20",
+            "8.70"
+          ],
+          [
+            "8.19",
+            "7.37",
+            "8.74"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 32916,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 0,
+            "syscalls:sys_enter_writev": 67904
+          },
+          {
+            "syscalls:sys_enter_read": 124102,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 73211,
+            "syscalls:sys_enter_writev": 2788
+          }
+        ]
+      },
+      {
+        "case": "tcp1",
+        "run": 3,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 1,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.000343,
+          "seconds": 8.000343,
+          "bytes": 1608908800,
+          "bits_per_second": 1608839820.9926748,
+          "retransmits": 1850,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.002552,
+          "seconds": 8.002552,
+          "bytes": 1608646656,
+          "bits_per_second": 1608133661.3620255,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 74827349697,
+          "instructions": 83506997647,
+          "task-clock": 27039.2
+        },
+        "probe_count": 905,
+        "probe_replies": 904,
+        "probe_p99_ms": 3.66,
+        "load_average": [
+          [
+            "11.08",
+            "8.02",
+            "8.94"
+          ],
+          [
+            "12.77",
+            "8.48",
+            "9.08"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 33479,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 0,
+            "syscalls:sys_enter_writev": 67649
+          },
+          {
+            "syscalls:sys_enter_read": 123143,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 72806,
+            "syscalls:sys_enter_writev": 2812
+          }
+        ]
+      },
+      {
+        "case": "tcp8",
+        "run": 1,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 8,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.002435,
+          "seconds": 8.002435,
+          "bytes": 1590165504,
+          "bits_per_second": 1589681644.64941,
+          "retransmits": 5709,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.004946,
+          "seconds": 8.004946,
+          "bytes": 1591214080,
+          "bits_per_second": 1590230919.7338746,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 77737466803,
+          "instructions": 84741947376,
+          "task-clock": 27067.36
+        },
+        "probe_count": 2130,
+        "probe_replies": 2130,
+        "probe_p99_ms": 40.5,
+        "load_average": [
+          [
+            "6.42",
+            "7.00",
+            "8.68"
+          ],
+          [
+            "7.40",
+            "7.20",
+            "8.70"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 61285,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 1,
+            "syscalls:sys_enter_writev": 94580
+          },
+          {
+            "syscalls:sys_enter_read": 160840,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 100258,
+            "syscalls:sys_enter_writev": 5176
+          }
+        ]
+      },
+      {
+        "case": "tcp8",
+        "run": 2,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 8,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.000533,
+          "seconds": 8.000533,
+          "bytes": 1463943168,
+          "bits_per_second": 1463845639.2842824,
+          "retransmits": 10994,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.004436,
+          "seconds": 8.004436,
+          "bytes": 1463418880,
+          "bits_per_second": 1462607863.9394455,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 75483830710,
+          "instructions": 80708416594,
+          "task-clock": 27074.85
+        },
+        "probe_count": 893,
+        "probe_replies": 892,
+        "probe_p99_ms": 20.8,
+        "load_average": [
+          [
+            "8.19",
+            "7.37",
+            "8.74"
+          ],
+          [
+            "11.08",
+            "8.02",
+            "8.94"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 75945,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 1,
+            "syscalls:sys_enter_writev": 103788
+          },
+          {
+            "syscalls:sys_enter_read": 171421,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 109005,
+            "syscalls:sys_enter_writev": 6372
+          }
+        ]
+      },
+      {
+        "case": "tcp8",
+        "run": 3,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 8,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.000708,
+          "seconds": 8.000708,
+          "bytes": 1479278592,
+          "bits_per_second": 1479147687.4296625,
+          "retransmits": 9397,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.006991,
+          "seconds": 8.006991,
+          "bytes": 1478230016,
+          "bits_per_second": 1476939355.6206071,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 75774204715,
+          "instructions": 80884364931,
+          "task-clock": 27083.79
+        },
+        "probe_count": 905,
+        "probe_replies": 904,
+        "probe_p99_ms": 19.9,
+        "load_average": [
+          [
+            "12.77",
+            "8.48",
+            "9.08"
+          ],
+          [
+            "12.90",
+            "8.65",
+            "9.13"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 75064,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 1,
+            "syscalls:sys_enter_writev": 102881
+          },
+          {
+            "syscalls:sys_enter_read": 170387,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 108637,
+            "syscalls:sys_enter_writev": 6503
+          }
+        ]
+      }
+    ]
+  },
+  "offload-off": {
+    "revision": "02fc330",
+    "binary_sha256": "888a91aff48133e11dba0d2b5caea396057c0c2ac5ff129b72f58ab16dba5fe7",
+    "runner_sha256": "6f04dddfb5d54d5ddb647244e506ed7bf42c46ff35b2b422aeadf0e9e5f245d8",
+    "kernel": "7.3.6-zen1-2-zen",
+    "mtu": 1280,
+    "vnet_header": [
+      false,
+      false
+    ],
+    "governors": [
+      "performance",
+      "performance",
+      "performance",
+      "performance"
+    ],
+    "load_before": [
+      "12.66",
+      "8.74",
+      "9.15"
+    ],
+    "load_after": [
+      "13.41",
+      "9.66",
+      "9.44"
+    ],
+    "runs": [
+      {
+        "case": "tcp1",
+        "run": 1,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 1,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.000307,
+          "seconds": 8.000307,
+          "bytes": 1093009408,
+          "bits_per_second": 1092967465.3735163,
+          "retransmits": 1217,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.00297,
+          "seconds": 8.00297,
+          "bytes": 1093926912,
+          "bits_per_second": 1093520942.3501525,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 77990023540,
+          "instructions": 74696722667,
+          "task-clock": 27042.31
+        },
+        "probe_count": 1144,
+        "probe_replies": 1144,
+        "probe_p99_ms": 4.37,
+        "load_average": [
+          [
+            "12.66",
+            "8.74",
+            "9.15"
+          ],
+          [
+            "12.90",
+            "8.91",
+            "9.20"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 1017853,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 214108,
+            "syscalls:sys_enter_writev": 0
+          },
+          {
+            "syscalls:sys_enter_read": 278536,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 1012116,
+            "syscalls:sys_enter_writev": 0
+          }
+        ]
+      },
+      {
+        "case": "tcp1",
+        "run": 2,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 1,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.0002,
+          "seconds": 8.0002,
+          "bytes": 1123155968,
+          "bits_per_second": 1123127889.8027549,
+          "retransmits": 1113,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.002946,
+          "seconds": 8.002946,
+          "bytes": 1123024896,
+          "bits_per_second": 1122611494.3172178,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 78454422881,
+          "instructions": 76768628269,
+          "task-clock": 27045.45
+        },
+        "probe_count": 904,
+        "probe_replies": 903,
+        "probe_p99_ms": 4.39,
+        "load_average": [
+          [
+            "12.56",
+            "9.03",
+            "9.24"
+          ],
+          [
+            "12.55",
+            "9.15",
+            "9.27"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 1043181,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 227356,
+            "syscalls:sys_enter_writev": 0
+          },
+          {
+            "syscalls:sys_enter_read": 295022,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 1038236,
+            "syscalls:sys_enter_writev": 0
+          }
+        ]
+      },
+      {
+        "case": "tcp1",
+        "run": 3,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 1,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.00029,
+          "seconds": 8.00029,
+          "bytes": 1114636288,
+          "bits_per_second": 1114595883.8992088,
+          "retransmits": 1026,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.003024,
+          "seconds": 8.003024,
+          "bytes": 1114505216,
+          "bits_per_second": 1114084092.2131433,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 79052327184,
+          "instructions": 77550113727,
+          "task-clock": 27050.84
+        },
+        "probe_count": 903,
+        "probe_replies": 901,
+        "probe_p99_ms": 5.25,
+        "load_average": [
+          [
+            "12.62",
+            "9.28",
+            "9.31"
+          ],
+          [
+            "12.77",
+            "9.42",
+            "9.36"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 1042691,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 226633,
+            "syscalls:sys_enter_writev": 0
+          },
+          {
+            "syscalls:sys_enter_read": 291311,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 1037099,
+            "syscalls:sys_enter_writev": 0
+          }
+        ]
+      },
+      {
+        "case": "tcp8",
+        "run": 1,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 8,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.00071,
+          "seconds": 8.00071,
+          "bytes": 990117888,
+          "bits_per_second": 990030022.8354734,
+          "retransmits": 6284,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.005648,
+          "seconds": 8.005648,
+          "bytes": 990248960,
+          "bits_per_second": 989550337.461752,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 78996284212,
+          "instructions": 73966639508,
+          "task-clock": 27078.16
+        },
+        "probe_count": 1150,
+        "probe_replies": 1147,
+        "probe_p99_ms": 7.35,
+        "load_average": [
+          [
+            "12.90",
+            "8.91",
+            "9.20"
+          ],
+          [
+            "12.56",
+            "9.03",
+            "9.24"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 928443,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 253234,
+            "syscalls:sys_enter_writev": 0
+          },
+          {
+            "syscalls:sys_enter_read": 342012,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 920981,
+            "syscalls:sys_enter_writev": 0
+          }
+        ]
+      },
+      {
+        "case": "tcp8",
+        "run": 2,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 8,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.000958,
+          "seconds": 8.000958,
+          "bytes": 1001914368,
+          "bits_per_second": 1001794403.1202263,
+          "retransmits": 7082,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.006816,
+          "seconds": 8.006816,
+          "bytes": 1000734720,
+          "bits_per_second": 999882819.8374984,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 79426741941,
+          "instructions": 74321994939,
+          "task-clock": 27078.34
+        },
+        "probe_count": 911,
+        "probe_replies": 906,
+        "probe_p99_ms": 7.7,
+        "load_average": [
+          [
+            "12.55",
+            "9.15",
+            "9.27"
+          ],
+          [
+            "12.62",
+            "9.28",
+            "9.31"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 939345,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 249550,
+            "syscalls:sys_enter_writev": 0
+          },
+          {
+            "syscalls:sys_enter_read": 339962,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 931525,
+            "syscalls:sys_enter_writev": 0
+          }
+        ]
+      },
+      {
+        "case": "tcp8",
+        "run": 3,
+        "direct_at_end": true,
+        "parameters": {
+          "protocol": "TCP",
+          "num_streams": 8,
+          "blksize": 131072,
+          "omit": 1,
+          "duration": 8,
+          "target_bitrate": 0
+        },
+        "iperf3_sum_sent": {
+          "start": 0,
+          "end": 8.001558,
+          "seconds": 8.001558,
+          "bytes": 1034420224,
+          "bits_per_second": 1034218809.8867747,
+          "retransmits": 5898,
+          "sender": true
+        },
+        "iperf3_sum_received": {
+          "start": 0,
+          "end": 8.006404,
+          "seconds": 8.006404,
+          "bytes": 1034551296,
+          "bits_per_second": 1033723800.0980215,
+          "sender": true
+        },
+        "perf": {
+          "cycles": 79970754955,
+          "instructions": 76062572072,
+          "task-clock": 27080.62
+        },
+        "probe_count": 915,
+        "probe_replies": 909,
+        "probe_p99_ms": 7.21,
+        "load_average": [
+          [
+            "12.77",
+            "9.42",
+            "9.36"
+          ],
+          [
+            "13.41",
+            "9.66",
+            "9.44"
+          ]
+        ],
+        "tun_perf": [
+          {
+            "syscalls:sys_enter_read": 967765,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 254588,
+            "syscalls:sys_enter_writev": 0
+          },
+          {
+            "syscalls:sys_enter_read": 347893,
+            "syscalls:sys_enter_readv": 0,
+            "syscalls:sys_enter_write": 961430,
+            "syscalls:sys_enter_writev": 0
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+# Linux 数据面基准（2026-12-07）
+
+## 环境
+
+- AMD Ryzen 7 255，8 个物理核和 16 个逻辑 CPU。Linux `7.3.6-zen1-2-zen`，iperf3 `3.22.1`，perf `7.3.8-1`。测试虚拟接口 MTU 1280，外层为路由连接的 IPv4 veth，内层为 IPv6。
+- 发送端、接收端和 Coordinator 分别固定在 CPU `2-3`、`4-5`、`6`，均使用 `performance` governor。宿主仍运行后台负载。逐次接收吞吐使用 `iperf3` 接收侧数据，`perf` 周期统计覆盖 CPU `2-5`，包括客户端、服务端、隧道和这些核心上的其他工作。
+- 每个样本预热 1 秒。受控 UDP 分别用 1232 B 载荷以 50 Mbit/s 发送、64 B 载荷以 5 Mbit/s 发送。饱和 UDP 使用不限速发送，统计接收吞吐和丢包。并行 ICMP 负载探针每 10 ms 发送一次，p99 使用收到的回复。
+- 对 fuckipv6，`direct_at_end` 表示测试结束时两端均报告同一个目标 peer 的最近发送路径为直连、端点匹配测试 underlay，且测试前后双向 P2P 包计数有增长。对 wireguard-go，单一配置 peer 的双向 WireGuard 流量计数均增长。fuckipv6 的快照判定只覆盖结束状态和区间计数，缺少全程回退包计数。
+
+## 3 × 10 秒诊断
+
+[results.json](results.json)保存改动前 `6876bbf` 和较早候选构建的 36 次逐次记录。较早构建早于 `02fc330` 中 IPv4/IPv6 共用出站队列和 TUN 写入临时缓冲复用的收尾工作。
+
+下表只汇总 `direct_at_end=true` 的样本。基线有 5 次结束时报告中继，较早候选的 18 次均通过结束状态检查。排除的样本仍保存在数据文件中。
+
+| 用例 | 改动前接收中位数（Mbit/s） | 较早候选接收中位数（Mbit/s） |
+|---|---:|---:|
+| TCP 1 流 | 395.00 | 1105.27 |
+| TCP 8 流 | 372.44 | 964.16 |
+| UDP 1232 B 饱和 | 443.21 | 986.81 |
+| UDP 64 B 饱和 | 28.81 | 72.70 |
+
+TCP 1 流及 8 流的 cycles/byte 中位数分别从 `277.2` 降至 `90.7`、从 `499.4` 降至 `109.5`。较早候选的 6 次受控 UDP 测试全部零丢包。
+
+## 复现
+
+用 `cargo build --release --locked --no-default-features -p fuckipv6-client` 构建每个提交。为每个提交保留独立二进制。逐个运行，固定相同 CPU 和 governor。
+
+```bash
+sudo env FIP6_BENCH_BIN=/path/to/fuckipv6 FIP6_BENCH_RUNS=5 FIP6_BENCH_DURATION=30 \
+  scripts/test-w12-p2p-invite-netns.sh
+sudo env FIP6_BENCH_IMPL=wireguard-go WG_GO_BIN=/path/to/wireguard-go \
+  FIP6_BENCH_RUNS=5 FIP6_BENCH_DURATION=30 scripts/test-w12-p2p-invite-netns.sh
+```
+
+支持 `dataplane_metrics` 的版本可增加 `FIP6_BENCH_METRICS=1`。脚本会读取经过认证的本地 IPC，并通过用例前后的 relay、UDP、队列、缓冲池、TUN 错误及 crypto 计数检查数据路径。
+
+脚本在输出的 `workdir` 中保留 iperf3 JSON、perf 计数、ICMP 记录和路径快照。工作目录还含临时身份与邀请数据。发布基准时仅提取测试数值和必要的运行设置。历史 `scripts/bench-dataplane.sh` 的 fuckipv6 启动入口使用旧版配置接口，本次从当前生产入口运行。
+
+## TUN offload 对照
+
+[offload-ab.json](offload-ab.json)记录 `02fc330` 同一个二进制开启和关闭 TUN offload 的结果。每种配置测试 3×8 秒，发送端绑定 CPU 0，接收端绑定 CPU 1 和 7，Coordinator 绑定 CPU 8。外层 UDP offload 保持开启。用 `perf` tracepoint 按进程和 TUN 文件描述符统计 `read`、`readv`、`write`、`writev` 的调用尝试次数。
+
+| 用例 | TUN offload 关闭 → 开启的接收吞吐中位数 | 发送端 TUN 读取调用中位数 | 接收端 TUN 写入调用中位数 |
+|---|---:|---:|---:|
+| TCP 1 流 | 1114 → 1608 Mbit/s | 1,042,691 → 32,916 | 1,037,099 → 75,618 |
+| TCP 8 流 | 1000 → 1477 Mbit/s | 939,345 → 75,064 | 931,525 → 115,140 |
+
+开启组的第一个 TCP 单流样本只有 40.43 Mbit/s。该样本的 `perf record` 在退出阶段卡住，已终止，结果仍保留在逐次记录中。两个组各有 6 个样本，结束时两端均报告直连。饱和探针的 p99 依赖发送成功率和包丢失，本实验同时保留发送、回复次数与吞吐。
+
+## 5 × 30 秒基线和第一阶段优化
+
+[baseline-5x30.json](baseline-5x30.json) 与 [candidate-5x30.json](candidate-5x30.json) 对应 `6876bbf` 和 `02fc330`。两组共 60 个样本均通过结束状态的直连检查。基线脚本在最后一个用例和末次负载写入完成后，因脚本文件在运行期间被改写而返回 shell 解析错误。30 份 iperf3、路径断言、计数与延迟记录均已保存，命名空间已清理。
+
+单位为 Mbit/s，表中给出中位数及最小值至最大值。
+
+| 用例 | `6876bbf` | `02fc330` |
+|---|---:|---:|
+| TCP 1 流 | 494.44 [195.60, 737.68] | 1990.92 [1684.96, 2002.29] |
+| TCP 8 流 | 541.88 [341.13, 763.83] | 1847.49 [1515.66, 1863.04] |
+| UDP 1232 B 饱和 | 632.08 [203.70, 744.24] | 1384.44 [1267.00, 1400.07] |
+| UDP 64 B 饱和 | 35.16 [27.85, 40.66] | 102.38 [97.77, 108.14] |
+| UDP 1232 B / 50 Mbit/s | 50.00 [50.00, 50.00] | 50.00 [50.00, 50.00] |
+| UDP 64 B / 5 Mbit/s | 5.00 [5.00, 5.00] | 5.00 [5.00, 5.00] |
+
+TCP 1 流与 8 流的 cycles/byte 中位数从 `194.7` 与 `180.7` 降至 `47.0` 与 `55.5`。两组共 20 个受控 UDP 用例零丢包。`02fc330` 的 1232 B 和 64 B 饱和 UDP 丢包范围分别为 `40.73%–44.14%` 和 `63.26%–64.08%`。宿主负载和接收吞吐逐次记录在数据文件中。

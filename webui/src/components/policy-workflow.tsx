@@ -1417,7 +1417,6 @@ export function PolicyWorkflow({
   const runReasonId = useId();
   const applyReasonId = useId();
   const rollbackReasonId = useId();
-  const applyDialogId = useId();
   const rollbackDialogId = useId();
   const historyReasonId = useId();
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -1478,7 +1477,6 @@ export function PolicyWorkflow({
   );
   const [confirmPrivilegeExpansion, setConfirmPrivilegeExpansion] =
     useState(false);
-  const [confirmingApply, setConfirmingApply] = useState(false);
   const [confirmingRollback, setConfirmingRollback] = useState(false);
 
   const pageBlocked = interactionBlocked
@@ -2023,18 +2021,21 @@ export function PolicyWorkflow({
 
   async function applyPreview(): Promise<void> {
     if (!applyAction || !preview || !canApply || rollbackPreview) return;
-    setConfirmingApply(false);
     setBusy("apply");
     setTransactionError("");
     setNotice("");
     try {
-      const outcome = await request(applyAction, {
+      const outcome = await onSubmit(applyAction, {
         expected_revision: String(preview.expected_revision),
         candidate_json: policyJson(preview.candidate),
         network_ids: preview.network_ids.join(","),
         includes_local_policy: String(preview.includes_local_policy),
         confirm_privilege_expansion: String(confirmPrivilegeExpansion),
       });
+      if (outcome.status === "rejected") {
+        if (outcome.data.code === "conflict") invalidateTransactionPreview();
+        throw new Error(problemText(outcome.data, locale));
+      }
       if (outcome.status !== "policy_applied") {
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
@@ -2584,7 +2585,7 @@ export function PolicyWorkflow({
                       aria-describedby={
                         applyReason ? applyReasonId : undefined
                       }
-                      onClick={() => setConfirmingApply(true)}
+                      onClick={() => void applyPreview()}
                     >
                       {busy === "apply" ? (
                         <LoaderCircle className="spin" size={15} />
@@ -3802,73 +3803,6 @@ export function PolicyWorkflow({
           )}
         </aside>
       </div>
-
-      <Dialog.Root open={confirmingApply} onOpenChange={setConfirmingApply}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content className="dialog-content confirm-dialog danger-confirm-dialog">
-            <div className="dialog-heading">
-              <div className="dialog-icon danger">
-                <ShieldCheck size={20} />
-              </div>
-              <div>
-                <Dialog.Title>
-                  {label(locale, "confirm.apply_policy.title")}
-                </Dialog.Title>
-                <Dialog.Description>
-                  {label(locale, "confirm.apply_policy.consequence")}
-                </Dialog.Description>
-              </div>
-            </div>
-            {preview ? (
-              <PolicyDangerConfirmationFacts
-                locale={locale}
-                preview={preview}
-                rollback={false}
-              />
-            ) : null}
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <button className="secondary-button" type="button">
-                  {label(locale, "common.cancel")}
-                </button>
-              </Dialog.Close>
-              <div className="configuration-control dialog-control">
-                <button
-                  id={`${applyDialogId}-confirm`}
-                  className="danger-button"
-                  type="button"
-                  disabled={!canApply || Boolean(applyReason)}
-                  aria-describedby={
-                    applyReason ? `${applyDialogId}-reason` : undefined
-                  }
-                  onClick={() => void applyPreview()}
-                >
-                  {label(locale, "confirm.apply_policy.action")}
-                </button>
-                {applyReason ? (
-                  <small
-                    id={`${applyDialogId}-reason`}
-                    className="control-reason"
-                    role="status"
-                  >
-                    {applyReason}
-                  </small>
-                ) : null}
-              </div>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                className="icon-button dialog-close"
-                type="button"
-                aria-label={label(locale, "common.close")}
-              >
-                <X size={17} />
-              </button>
-            </Dialog.Close>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
 
       <Dialog.Root
         open={confirmingRollback}

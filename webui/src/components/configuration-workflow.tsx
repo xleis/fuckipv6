@@ -21,6 +21,7 @@ import type {
   ConfigurationHistoryEntry,
   ConfigurationPreview,
   NodeCommandOutcome,
+  NodeValidationIssue,
   NodeSnapshot,
   NodeUiAction,
 } from "../../../contracts/typescript/node-contract-v1";
@@ -72,16 +73,11 @@ function configurationJson(document: ConfigurationDocument | null): string {
   return document ? JSON.stringify(document.networks, null, 2) : "";
 }
 
-function rejectedMessage(
-  outcome: NodeCommandOutcome,
-  locale: Locale,
-): string | null {
-  return outcome.status === "rejected"
-    ? problemText(outcome.data, locale)
-    : null;
+class ConfigurationWorkflowError extends Error {
+  constructor(message: string, readonly issues: NodeValidationIssue[] = []) {
+    super(message);
+  }
 }
-
-class ConfigurationWorkflowError extends Error {}
 
 function errorText(error: unknown, locale: Locale): string {
   return error instanceof ConfigurationWorkflowError
@@ -225,6 +221,7 @@ export function ConfigurationWorkflow({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState("");
+  const [connectionIssues, setConnectionIssues] = useState<NodeValidationIssue[]>([]);
   const [notice, setNotice] = useState("");
   const [importName, setImportName] = useState(draft?.importName ?? "");
   const [activeIssuePath, setActiveIssuePath] = useState(
@@ -338,8 +335,15 @@ export function ConfigurationWorkflow({
     } catch {
       throw new Error(label(locale, "common.operation_failed_generic"));
     }
-    const rejected = rejectedMessage(outcome, locale);
-    if (rejected) throw new ConfigurationWorkflowError(rejected);
+    if (outcome.status === "rejected") {
+      const problem = outcome.data;
+      throw new ConfigurationWorkflowError(
+        problem.details?.current_revision != null && problem.code === "conflict"
+          ? label(locale, "configuration.revision_conflict")
+          : problemText(problem, locale),
+        problem.details?.validation_issues,
+      );
+    }
     return outcome;
   }
 
@@ -425,6 +429,7 @@ export function ConfigurationWorkflow({
   function replaceEditor(value: string, importedName = ""): void {
     setEditor(value);
     setImportName(importedName);
+    setConnectionIssues([]);
     setPreview(null);
     setApplied(null);
     setNotice("");
@@ -501,28 +506,16 @@ export function ConfigurationWorkflow({
     }
   }
 
-  async function saveConnection(networks: ConfigurationDocument["networks"]): Promise<boolean> {
-    if (!document || pending || pageBlocked || previewBlocked || applyBlocked) return false;
+  async function saveConnection(networks: ConfigurationDocument["networks"]): Promise<void> {
+    if (!document || !applyAction || pending || pageBlocked || applyBlocked) return;
     setBusy("apply");
     setError("");
     setNotice("");
     setApplied(null);
     setPreview(null);
+    setConnectionIssues([]);
     try {
       const values = { expected_revision: String(document.revision), networks: JSON.stringify(networks) };
-      const checked = await request(previewAction, values);
-      if (checked.status !== "configuration_preview") throw new Error();
-      if (checked.data.revision_conflict) {
-        throw new ConfigurationWorkflowError(label(locale, "configuration.revision_conflict"));
-      }
-      if (checked.data.validation_errors.length) {
-        throw new ConfigurationWorkflowError(label(locale, "configuration.apply.invalid"));
-      }
-      if (!checked.data.has_changes) {
-        setNotice(label(locale, "configuration.applied.unchanged"));
-        return true;
-      }
-      if (!checked.data.can_apply) throw new ConfigurationWorkflowError(label(locale, "configuration.apply.blocked"));
       const saved = await request(applyAction, values);
       if (saved.status !== "configuration_applied") throw new Error();
       setApplied(saved.data);
@@ -530,11 +523,9 @@ export function ConfigurationWorkflow({
       setEditor(configurationJson(saved.data.document));
       const restart = saved.data.diffs.some((diff) => diff.impact === "restart_required");
       setNotice(restart ? label(locale, "management.restart_to_apply") : outcomeSummary(saved, locale));
-      await refreshHistory();
-      return true;
     } catch (failure) {
+      if (failure instanceof ConfigurationWorkflowError) setConnectionIssues(failure.issues);
       setError(errorText(failure, locale));
-      return false;
     } finally {
       setBusy(null);
     }
@@ -717,7 +708,8 @@ export function ConfigurationWorkflow({
           selectedNetwork={selectedNetwork}
           locale={locale}
           busy={pending}
-          blockedReason={firstReason(pageReason, blockReasonText(previewBlocked, locale), blockReasonText(applyBlocked, locale))}
+          blockedReason={firstReason(pageReason, blockReasonText(applyBlocked, locale))}
+          issues={connectionIssues}
           onSave={saveConnection}
         />
       ) : null}

@@ -762,26 +762,7 @@ describe("explainable policy workflow", () => {
     expect(applyButton).toBeEnabled();
     await user.click(applyButton);
 
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByText("translated:confirm.apply_policy.title"),
-    ).toBeInTheDocument();
-    expect(
-      Array.from(dialog.querySelectorAll("[data-confirm-fact]")).map((fact) =>
-        fact.getAttribute("data-confirm-fact"),
-      ),
-    ).toEqual(confirmFactOrder);
-    expect(
-      within(dialog).getByText("translated:confirm.policy.duration"),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText("translated:confirm.policy.undo"),
-    ).toBeInTheDocument();
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: "translated:confirm.apply_policy.action",
-      }),
-    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     await waitFor(() =>
       expect(callsFor(onSubmit, "apply_policy")).toHaveLength(1),

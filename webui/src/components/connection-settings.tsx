@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { ConfigurationDocument } from "../../../contracts/typescript/node-contract-v1";
+import { useId, useState } from "react";
+import type { ConfigurationDocument, NodeValidationIssue } from "../../../contracts/typescript/node-contract-v1";
 import { label } from "../contract/invariants";
 import { CONNECTION_FIELDS } from "../settings";
 import { numericOptions, PresetNumber } from "./form-options";
@@ -23,16 +23,21 @@ type Props = {
   busy: boolean;
   dirty: boolean;
   onChange(networks: ConfigurationDocument["networks"]): void;
-  onSave(networks: ConfigurationDocument["networks"]): Promise<boolean>;
+  issues: NodeValidationIssue[];
+  onSave(networks: ConfigurationDocument["networks"]): Promise<void>;
 };
 
-export function ConnectionSettings({ networks, selectedNetwork, locale, blockedReason, busy, dirty, onChange, onSave }: Props) {
+export function ConnectionSettings({ networks, selectedNetwork, locale, blockedReason, busy, dirty, issues, onChange, onSave }: Props) {
   const names = Object.keys(networks);
+  const fieldId = useId();
   const [selected, setSelected] = useState(selectedNetwork);
   const networkName = names.includes(selected) ? selected : names[0];
   if (!networkName) return <div className="empty-state">{label(locale, "discovery.empty.joined")}</div>;
   const config = networks[networkName] as NetworkConfiguration;
   const disabled = Boolean(blockedReason) || busy;
+  const networkPrefix = `/networks/${networkName.replaceAll("~", "~0").replaceAll("/", "~1")}/`;
+  const fieldPath = (field: typeof CONNECTION_FIELDS[number]) => `${networkPrefix}${field.section}/${field.id}`;
+  const unmatchedIssues = issues.filter((issue) => !CONNECTION_FIELDS.some((field) => issue.path === fieldPath(field)));
 
   function update(section: "p2p" | "tun" | "log", values: Record<string, unknown>) {
     onChange({
@@ -54,8 +59,11 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
           {CONNECTION_FIELDS.map((field) => {
             const value = field.id === "mtu" ? config.tun?.mtu : config.p2p?.[field.id];
             const fieldLabel = label(locale, field.labelKey);
+            const fieldIssues = issues.filter((issue) => issue.path === fieldPath(field));
+            const issueId = `${fieldId}-${field.id}`;
             return (
-              <div className="form-field" key={field.id}>
+              <div className="form-field" key={field.id} role="group" aria-label={fieldLabel}
+                aria-describedby={fieldIssues.length ? issueId : undefined}>
                 <span>{fieldLabel}</span>
                 <PresetNumber
                   name={fieldLabel}
@@ -68,6 +76,9 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
                     [field.id]: next === "" ? "" : Number(next),
                   })}
                 />
+                {fieldIssues.length > 0 && <p id={issueId} className="form-error">
+                  {fieldIssues.map((issue) => issue.message).join(" · ")}
+                </p>}
               </div>
             );
           })}
@@ -87,6 +98,9 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
               })} />
           </label>
         </fieldset>
+        {unmatchedIssues.length > 0 && <ul className="form-error">
+          {unmatchedIssues.map((issue) => <li key={`${issue.path}:${issue.code}`}>{issue.message}</li>)}
+        </ul>}
         {blockedReason ? <p className="control-reason" role="status">{blockedReason}</p> : null}
         <div className="dialog-actions">
           <button type="submit" className="primary-button" disabled={disabled || !dirty}>

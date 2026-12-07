@@ -359,7 +359,9 @@ impl EmbeddedServiceManager {
                         let _ = reply.send(result);
                     }
                     EmbeddedServiceCommand::List { reply } => {
-                        if reply.is_closed() { continue; }
+                        if reply.is_closed() {
+                            continue;
+                        }
                         let mut snapshots = Vec::with_capacity(services.len());
                         for coordinator in services.values() {
                             snapshots.push(embedded_service_snapshot(coordinator).await);

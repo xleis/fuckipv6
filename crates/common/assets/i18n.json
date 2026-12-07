@@ -3,6 +3,11 @@
   "default_locale": "en",
   "messages": {
     "zh-CN": {
+      "read_failure.profiles": "暂时无法读取网络资料。",
+      "read_failure.memberships": "暂时无法读取成员信息。",
+      "read_failure.services": "暂时无法读取本机服务状态。",
+      "read_failure.runtime": "暂时无法读取本机网络接口。",
+      "read_failure.last_read": "下方显示上次读取的数据（{time}）。",
       "nav.overview": "概览",
       "nav.networks": "网络",
       "network.tab.mine": "我的网络",
@@ -3696,6 +3701,11 @@
       "overview.network.peers": "{peers} 台设备"
     },
     "en": {
+      "read_failure.profiles": "Network details are temporarily unavailable.",
+      "read_failure.memberships": "Membership information is temporarily unavailable.",
+      "read_failure.services": "Local service status is temporarily unavailable.",
+      "read_failure.runtime": "Local network interfaces are temporarily unavailable.",
+      "read_failure.last_read": "Showing data last read at {time}.",
       "nav.overview": "Overview",
       "nav.networks": "Networks",
       "network.tab.mine": "My networks",

@@ -27,6 +27,23 @@ use crate::ui::UiModeResolution;
 
 pub(crate) const RECENT_ACTIVITY_RETENTION_LIMIT: usize = 256;
 
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, JsonSchema, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeReadSource {
+    Profiles,
+    Memberships,
+    Services,
+    Runtime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeSourceReadFailure {
+    pub source: NodeReadSource,
+    pub last_success_at_unix_ms: Option<u64>,
+}
+
 /// Stable, transport-neutral state rendered by every node UI adapter.
 #[derive(Debug, Clone, Default, PartialEq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeSnapshot {
@@ -86,6 +103,8 @@ pub struct NodeSnapshot {
     /// they are tied to a network lifecycle transition.
     #[serde(default)]
     pub interface_problems: Vec<NodeProblem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_read_failures: Vec<NodeSourceReadFailure>,
     /// Authoritative per-network traffic-policy summaries. The node runtime is
     /// the only writer; UI adapters never derive "applied" state from editable
     /// configuration. Missing data from older peers deserializes as empty.
@@ -1905,6 +1924,7 @@ impl NodeProblem {
 pub struct NodeStateStore {
     snapshot: Arc<RwLock<NodeSnapshot>>,
     policy_current: Arc<RwLock<PolicyCurrent>>,
+    source_read_times: Arc<tokio::sync::Mutex<BTreeMap<NodeReadSource, u64>>>,
     updates: watch::Sender<NodeSnapshot>,
     events: Option<NodeEventBus>,
     /// Authoritative member rosters, keyed by network. They are cached only so
@@ -1929,6 +1949,7 @@ impl NodeStateStore {
         let (updates, _) = watch::channel(snapshot.clone());
         Self {
             snapshot: Arc::new(RwLock::new(snapshot)),
+            source_read_times: Default::default(),
             policy_current: Arc::new(RwLock::new(PolicyCurrent {
                 revision: 0,
                 snapshot: PolicySnapshot::default(),
@@ -1964,6 +1985,7 @@ impl NodeStateStore {
         let (updates, _) = watch::channel(snapshot.clone());
         Self {
             snapshot: Arc::new(RwLock::new(snapshot)),
+            source_read_times: Default::default(),
             policy_current: Arc::new(RwLock::new(PolicyCurrent {
                 revision: 0,
                 snapshot: PolicySnapshot::default(),
@@ -2138,6 +2160,58 @@ impl NodeStateStore {
             });
         }
         Some(published)
+    }
+
+    pub(crate) async fn record_source_read(
+        &self,
+        source: NodeReadSource,
+        result: Result<(), &str>,
+    ) {
+        let mut read_times = self.source_read_times.lock().await;
+        match result {
+            Ok(()) => {
+                read_times.insert(source, unix_time_ms());
+                if self
+                    .snapshot
+                    .read()
+                    .await
+                    .source_read_failures
+                    .iter()
+                    .any(|entry| entry.source == source)
+                {
+                    self.update_if_changed(|snapshot| {
+                        snapshot
+                            .source_read_failures
+                            .retain(|entry| entry.source != source);
+                    })
+                    .await;
+                }
+            }
+            Err(error) => {
+                if self
+                    .snapshot
+                    .read()
+                    .await
+                    .source_read_failures
+                    .iter()
+                    .any(|entry| entry.source == source)
+                {
+                    return;
+                }
+                tracing::warn!(?source, %error, "无法读取节点状态");
+                let failure = NodeSourceReadFailure {
+                    source,
+                    last_success_at_unix_ms: read_times.get(&source).copied(),
+                };
+                self.update_if_changed(|snapshot| {
+                    snapshot.source_read_failures.push(failure);
+                    snapshot
+                        .source_read_failures
+                        .sort_by_key(|entry| entry.source);
+                })
+                .await;
+            }
+        }
     }
 
     pub async fn set_lifecycle(&self, lifecycle: NodeLifecycleSnapshot) -> NodeSnapshot {

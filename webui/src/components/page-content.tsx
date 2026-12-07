@@ -1852,6 +1852,19 @@ function DiagnosticsPanel({
   );
 }
 
+type SourceReadFailure = NonNullable<NodeSnapshot["source_read_failures"]>[number];
+
+function SourceReadNotice({ failure, locale }: { failure: SourceReadFailure; locale: Locale }) {
+  return (
+    <p className="empty-state" role="status">
+      {label(locale, `read_failure.${failure.source}`)}
+      {failure.last_success_at_unix_ms != null && <> {tr(locale, "read_failure.last_read", {
+        time: formatTimestamp(locale, failure.last_success_at_unix_ms),
+      })}</>}
+    </p>
+  );
+}
+
 function NodeRuntime({
   snapshot,
   locale,
@@ -1872,6 +1885,8 @@ function NodeRuntime({
   const lastError = snapshot.last_error
     ? problemTextWithRecovery(snapshot.last_error, locale)
     : label(locale, "common.none");
+  const interfaceReadFailure = snapshot.source_read_failures?.find(({ source }) => source === "runtime");
+  const serviceReadFailure = snapshot.source_read_failures?.find(({ source }) => source === "services");
   const interfaces = snapshot.interfaces ?? [];
   const interfaceProblems = snapshot.interface_problems ?? [];
   const routingSummaries = snapshot.routing_summaries ?? [];
@@ -2052,8 +2067,9 @@ function NodeRuntime({
           <h3>{label(locale, "runtime.section.interfaces")}</h3>
           <span>{interfaces.length}</span>
         </div>
+        {interfaceReadFailure && <SourceReadNotice failure={interfaceReadFailure} locale={locale} />}
         {interfaces.length === 0
-          ? empty(label(locale, "runtime.empty.interfaces"))
+          ? !interfaceReadFailure && empty(label(locale, "runtime.empty.interfaces"))
           : interfaces.map((iface) => {
               const addresses = iface.addresses.length
                 ? iface.addresses
@@ -2209,8 +2225,9 @@ function NodeRuntime({
           <h3>{label(locale, "runtime.section.services")}</h3>
           <span>{embeddedServices.length}</span>
         </div>
+        {serviceReadFailure && <SourceReadNotice failure={serviceReadFailure} locale={locale} />}
         {embeddedServices.length === 0
-          ? empty(label(locale, "runtime.empty.services"))
+          ? !serviceReadFailure && empty(label(locale, "runtime.empty.services"))
           : embeddedServices.map((service) => (
               <div className="compact-row" key={service.network_name}>
                 <RadioTower size={15} className={statusTone(service.status)} />
@@ -2232,7 +2249,7 @@ function NodeRuntime({
             ))}
       </section>
 
-      <CoordinatorState embeddedServices={embeddedServices} locale={locale} identity={snapshot.identity} />
+      {(embeddedServices.length > 0 || !serviceReadFailure) && <CoordinatorState embeddedServices={embeddedServices} locale={locale} identity={snapshot.identity} />}
     </div>
   );
 }
@@ -2585,6 +2602,7 @@ function JoinedNetworks(props: PageContentProps) {
     membership.policy_confirmation_required && membership.current_terms?.exit_contribution_scope === "all_members",
   );
   const configuredOnly = knownNetworkNames(snapshot).filter((name) => !snapshot.networks.some((entry) => entry.name === name));
+  const readFailures = (snapshot.source_read_failures ?? []).filter(({ source }) => source === "profiles" || source === "memberships");
 
   return (
     <div className="network-page-stack">
@@ -2596,10 +2614,9 @@ function JoinedNetworks(props: PageContentProps) {
           <h3>{label(locale, "discovery.section.joined")}</h3>
           <span>{snapshot.networks.length + configuredOnly.length}</span>
         </div>
+        {readFailures.map((failure) => <SourceReadNotice key={failure.source} failure={failure} locale={locale} />)}
         {snapshot.networks.length === 0 && configuredOnly.length === 0 ? (
-          <div className="empty-state">
-            {label(locale, "discovery.empty.joined")}
-          </div>
+          readFailures.length === 0 && empty(label(locale, "discovery.empty.joined"))
         ) : (
           <div className="network-grid">
             {snapshot.networks.map((network) => {
@@ -5872,6 +5889,10 @@ function NetworkDetailWorkspace(props: PageContentProps) {
   const context = useMemo(() => networkContext(snapshot, selectedNetwork), [snapshot, selectedNetwork]);
   const scoped = useMemo(() => scopedNetworkSnapshot(snapshot, context), [snapshot, context]);
   const scopedProps = { ...props, snapshot: scoped };
+  const readFailures = (snapshot.source_read_failures ?? []).filter(({ source }) =>
+    source === "profiles" || source === "memberships" ||
+    (source === "services" && (page.id === "network_relay" || page.id === "network_coordinator")),
+  );
   let content: ReactNode = null;
   if (context.exists && networkTabs.some((tab) => tab.id === page.id)) {
     switch (page.id) {
@@ -5916,7 +5937,8 @@ function NetworkDetailWorkspace(props: PageContentProps) {
       case "network_coordinator":
         content = <>
           <NetworkCapabilityMembers snapshot={scoped} locale={locale} kind="coordinator" />
-          <CoordinatorState embeddedServices={scoped.embedded_services ?? []} locale={locale} identity={scoped.identity} />
+          {((scoped.embedded_services?.length ?? 0) > 0 || !readFailures.some(({ source }) => source === "services")) &&
+            <CoordinatorState embeddedServices={scoped.embedded_services ?? []} locale={locale} identity={scoped.identity} />}
         </>;
         break;
       case "network_files":
@@ -5945,8 +5967,9 @@ function NetworkDetailWorkspace(props: PageContentProps) {
         </nav>
       ) : null}
       {props.pageStatus}
+      {readFailures.map((failure) => <SourceReadNotice key={failure.source} failure={failure} locale={locale} />)}
       {content ? <div className="page-stack network-detail-body">{content}</div>
-        : empty(label(locale, context.exists ? "network.capability_unavailable" : "network.no_longer_available"))}
+        : (context.exists || readFailures.length === 0) && empty(label(locale, context.exists ? "network.capability_unavailable" : "network.no_longer_available"))}
     </section>
   );
 }

@@ -11056,6 +11056,15 @@
       ],
       "type": "object"
     },
+    "NodeReadSource": {
+      "enum": [
+        "profiles",
+        "memberships",
+        "services",
+        "runtime"
+      ],
+      "type": "string"
+    },
     "NodeRedeemInvitationCommand": {
       "properties": {
         "coordinator_url": {
@@ -11595,6 +11604,25 @@
       "required": [
         "schema_version",
         "snapshot"
+      ],
+      "type": "object"
+    },
+    "NodeSourceReadFailure": {
+      "properties": {
+        "last_success_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/NodeReadSource"
+        }
+      },
+      "required": [
+        "source"
       ],
       "type": "object"
     },
@@ -15558,6 +15586,12 @@
         "routing_summaries": {
           "items": {
             "$ref": "#/$defs/NodeRoutingSummarySnapshot"
+          },
+          "type": "array"
+        },
+        "source_read_failures": {
+          "items": {
+            "$ref": "#/$defs/NodeSourceReadFailure"
           },
           "type": "array"
         },

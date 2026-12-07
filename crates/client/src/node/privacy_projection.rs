@@ -40,7 +40,7 @@ use super::state::{
     NodeInterfaceOwnership, NodeInterfaceStatus, NodeLogEntry, NodeNetworkMembershipSnapshot,
     NodeNetworkRole, NodeNetworkSnapshot, NodeNetworkStatus, NodePeerSnapshot,
     NodePermissionSnapshot, NodeProblem, NodeRoutingSummarySnapshot, NodeSnapshot,
-    NodeTrafficSnapshot,
+    NodeSourceReadFailure, NodeTrafficSnapshot,
 };
 use super::{NodeLifecycleSnapshot, NodeLogLevel, NodeRoutingMode, NodeUiManifest};
 use crate::config_transaction::{
@@ -97,6 +97,8 @@ pub struct ProjectedNodeSnapshot {
     pub interfaces: Vec<ProjectedNodeInterfaceSnapshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interface_problems: Vec<NodeProblem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_read_failures: Vec<NodeSourceReadFailure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routing_summaries: Vec<NodeRoutingSummarySnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1338,6 +1340,11 @@ pub fn project_node_snapshot(
         } else {
             Vec::new()
         },
+        source_read_failures: if owner {
+            snapshot.source_read_failures.clone()
+        } else {
+            Vec::new()
+        },
         routing_summaries: if owner {
             snapshot.routing_summaries.clone()
         } else {
@@ -1785,6 +1792,7 @@ mod tests {
                 default_ipv6: false,
             }],
             interface_problems: Vec::new(),
+            source_read_failures: Vec::new(),
             routing_summaries: Vec::new(),
             traffic_routing_page: None,
             traffic_session: Default::default(),

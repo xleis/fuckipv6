@@ -277,11 +277,16 @@ impl ConfigManager {
 
     fn load_joined_membership_file(&self) -> Result<JoinedMembershipFile> {
         let path = self.joined_memberships_path();
-        if !path.exists() {
-            return Ok(JoinedMembershipFile::default());
-        }
-        let content = std::fs::read(&path)
-            .with_context(|| format!("无法读取本地成员关系: {}", path.display()))?;
+        let content = match std::fs::read(&path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(JoinedMembershipFile::default());
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("无法读取本地成员关系: {}", path.display()))
+            }
+        };
         let file: JoinedMembershipFile = serde_json::from_slice(&content)
             .with_context(|| format!("无法解析本地成员关系: {}", path.display()))?;
         if file.schema_version != JOINED_MEMBERSHIPS_SCHEMA_VERSION {
@@ -622,14 +627,18 @@ impl ConfigManager {
     fn load_network_list(&self) -> Result<NetworkList> {
         let networks_file = self.get_networks_file();
 
-        if networks_file.exists() {
-            let content = std::fs::read_to_string(&networks_file)
-                .with_context(|| format!("无法读取网络列表: {}", networks_file.display()))?;
-            Ok(serde_json::from_str(&content)
-                .with_context(|| format!("无法解析网络列表: {}", networks_file.display()))?)
-        } else {
-            Ok(NetworkList::default())
-        }
+        let content = match std::fs::read_to_string(&networks_file) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(NetworkList::default())
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("无法读取网络列表: {}", networks_file.display()))
+            }
+        };
+        serde_json::from_str(&content)
+            .with_context(|| format!("无法解析网络列表: {}", networks_file.display()))
     }
 
     /// 保存网络列表
@@ -672,19 +681,36 @@ impl ConfigManager {
         &self,
         network_name: &str,
     ) -> std::result::Result<NetworkRecord, NetworkCreationError> {
+        self.load_optional_network_record(network_name)?
+            .ok_or_else(|| {
+                NetworkCreationError::Storage(format!("网络 [{network_name}] 没有本地资料"))
+            })
+    }
+
+    pub(crate) fn load_optional_network_record(
+        &self,
+        network_name: &str,
+    ) -> std::result::Result<Option<NetworkRecord>, NetworkCreationError> {
         let path = self
             .network_record_path(network_name)
             .map_err(|error| NetworkCreationError::Invalid(error.to_string()))?;
-        let content = std::fs::read_to_string(&path).map_err(|error| {
-            NetworkCreationError::Storage(format!("无法读取 {}: {error}", path.display()))
-        })?;
+        let content = match std::fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(NetworkCreationError::Storage(format!(
+                    "无法读取 {}: {error}",
+                    path.display()
+                )))
+            }
+        };
         let record = serde_json::from_str::<NetworkRecord>(&content).map_err(|error| {
             NetworkCreationError::Storage(format!("无法解析 {}: {error}", path.display()))
         })?;
         record
             .validate()
             .map_err(|error| NetworkCreationError::Invalid(error.to_string()))?;
-        Ok(record)
+        Ok(Some(record))
     }
 
     /// Preview an owner-editable public profile against the exact persisted
@@ -696,8 +722,9 @@ impl ConfigManager {
         update: NetworkProfileUpdate,
     ) -> std::result::Result<NetworkProfilePreview, NetworkProfileError> {
         let record = self
-            .load_network_record(network_name)
-            .map_err(map_network_profile_load_error)?;
+            .load_optional_network_record(network_name)
+            .map_err(map_network_profile_load_error)?
+            .ok_or_else(|| NetworkProfileError::NotFound(network_name.into()))?;
         preview_network_profile(
             network_name,
             &record,
@@ -731,9 +758,6 @@ impl ConfigManager {
         let governance_path = self
             .network_governance_path(network_name)
             .map_err(|error| NetworkProfileError::Invalid(error.to_string()))?;
-        if !record_path.exists() {
-            return Err(NetworkProfileError::NotFound(network_name.into()));
-        }
         let lock_path = record_path.with_file_name(".profile.lock");
         let lock_file = std::fs::OpenOptions::new()
             .create(true)
@@ -741,14 +765,18 @@ impl ConfigManager {
             .read(true)
             .write(true)
             .open(&lock_path)
-            .map_err(|error| NetworkProfileError::Storage(format!("无法打开资料锁: {error}")))?;
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => NetworkProfileError::NotFound(network_name.into()),
+                _ => NetworkProfileError::Storage(format!("无法打开资料锁: {error}")),
+            })?;
         lock_file
             .lock_exclusive()
             .map_err(|error| NetworkProfileError::Storage(format!("无法锁定网络资料: {error}")))?;
 
         let result = (|| {
-            let old_bytes = std::fs::read(&record_path).map_err(|error| {
-                NetworkProfileError::Storage(format!("无法读取当前网络资料: {error}"))
+            let old_bytes = std::fs::read(&record_path).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => NetworkProfileError::NotFound(network_name.into()),
+                _ => NetworkProfileError::Storage(format!("无法读取当前网络资料: {error}")),
             })?;
             let record = self
                 .load_network_record(network_name)
@@ -1608,13 +1636,7 @@ fn map_network_profile_load_error(error: NetworkCreationError) -> NetworkProfile
         NetworkCreationError::DuplicateName(name)
         | NetworkCreationError::DuplicateId(name)
         | NetworkCreationError::PermissionDenied(name) => NetworkProfileError::Invalid(name),
-        NetworkCreationError::Storage(message) => {
-            if message.contains("No such file") || message.contains("os error 2") {
-                NetworkProfileError::NotFound(message)
-            } else {
-                NetworkProfileError::Storage(message)
-            }
-        }
+        NetworkCreationError::Storage(message) => NetworkProfileError::Storage(message),
     }
 }
 

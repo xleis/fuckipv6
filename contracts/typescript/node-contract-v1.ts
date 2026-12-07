@@ -2684,6 +2684,8 @@ export type NodePublishCoordinatorCandidateDeclarationCommand = {
   "willingness": CoordinatorCandidateWillingness;
 };
 
+export type NodeReadSource = "profiles" | "memberships" | "services" | "runtime";
+
 export type NodeRedeemInvitationCommand = {
   "coordinator_url": string;
   "request": InvitationRedeemRequest;
@@ -2832,6 +2834,7 @@ export type NodeSnapshot = {
   "recent_activity"?: Array<ActivityEntry>;
   "revision": number;
   "routing_summaries"?: Array<NodeRoutingSummarySnapshot>;
+  "source_read_failures"?: Array<NodeSourceReadFailure>;
   "topology"?: TopologySnapshot | null;
   "traffic_exit_name"?: string | null;
   "traffic_routing_page"?: TrafficRoutingPageModel | null;
@@ -2843,6 +2846,11 @@ export type NodeSnapshot = {
 export type NodeSnapshotResponse = {
   "schema_version": number;
   "snapshot": ProjectedNodeSnapshot;
+};
+
+export type NodeSourceReadFailure = {
+  "last_success_at_unix_ms"?: number | null;
+  "source": NodeReadSource;
 };
 
 export type NodeSubmitAdminRecoveryCommand = {
@@ -3584,6 +3592,7 @@ export type ProjectedNodeSnapshot = {
   "recent_activity"?: Array<ProjectedActivityEntry>;
   "revision": number;
   "routing_summaries"?: Array<NodeRoutingSummarySnapshot>;
+  "source_read_failures"?: Array<NodeSourceReadFailure>;
   "topology"?: TopologySnapshot | null;
   "traffic_exit_name"?: string | null;
   "traffic_routing_page"?: TrafficRoutingPageModel | null;
@@ -4325,6 +4334,7 @@ export const NODE_NETWORK_STATUS_VALUES = ["offline", "connecting", "online", "d
 export const NODE_PERMISSION_VALUES = ["view_state", "manage_networks", "change_routing", "manage_roles", "probe_peers", "stop_node", "view_logs"] as const;
 export const NODE_PHASE_VALUES = ["stopped", "starting", "running", "stopping", "failed"] as const;
 export const NODE_PROBLEM_CODE_VALUES = ["authentication_required", "invalid_request", "not_found", "conflict", "unavailable", "permission_denied", "cancelled", "timed_out", "internal", "resource_exhausted", "unsupported"] as const;
+export const NODE_READ_SOURCE_VALUES = ["profiles", "memberships", "services", "runtime"] as const;
 export const NODE_ROUTING_MODE_VALUES = ["mesh_only", "bypass_mainland", "global_proxy"] as const;
 export const NODE_ROUTING_SUMMARY_STATUS_VALUES = ["current", "stale", "invalid", "apply_failed"] as const;
 export const NODE_UI_ACTION_BLOCK_REASON_VALUES = ["node_not_running", "node_not_stopped", "no_online_network", "no_network_selected", "permission_denied", "platform_unsupported", "exit_node_unsupported", "tun_platform_unsupported", "tun_permission_denied", "tun_device_unavailable", "tun_tool_unavailable", "tun_unavailable", "backend_unavailable"] as const;

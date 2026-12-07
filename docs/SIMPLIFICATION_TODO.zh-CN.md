@@ -28,7 +28,7 @@
 
 ## 原审计 17–24
 
-- [ ] **17 读失败与真实空列表分别呈现。** 统一网络资料、成员、嵌入服务以及运行时的错误表达，保留最后一次成功的值并记录来源和更新时间。验证单一来源断开时列表及其他功能的状态。 [网络资料和嵌入服务](../crates/client/src/node/runtime_handler.rs) · [运行时](../crates/client/src/node/runtime_control.rs)
+- [x] **17 读失败与真实空列表分别呈现。** 网络资料、成员、本机服务和接口读取失败时保留上次成功的数据，显示受影响的来源和读取时间。验证了资料损坏时列表保持可用、成员仍可读取，以及修复后提示消失。Rust 运行时 55 项、协议生成检查和 WebUI 428 项通过。 [网络资料和嵌入服务](../crates/client/src/node/runtime_handler.rs) · [运行时](../crates/client/src/node/runtime_control.rs)
 - [ ] **18 分别记录已保存和已生效的流量设置。** 启动同步失败时保留失败原因，并由运行端重试实际应用。验收覆盖启动首次失败、恢复成功、重启后实际采用的配置与页面一致。 [流量设置恢复](../crates/client/src/node/runtime_handler.rs)
 - [ ] **19 热重载成功处理后再更新文件标记。** 保留读取和解析原因。让同一 mtime 的临时错误恢复后可以重新加载，并验证持续无效文件不会反复刷屏。 [热重载](../crates/client/src/config_reload.rs)
 - [ ] **20 Relay 读取一份授权结果并用在状态和诊断中。** 分开表达未配置、无权使用、读取失败和运行正常，日志只记录有意义的状态变化。验收验证读取次数、警告次数及转发授权结果。 [服务状态](../crates/client/src/symmetric/actor.rs) · [Relay 健康](../crates/coordinator/src/relay/server.rs)

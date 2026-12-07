@@ -1080,6 +1080,39 @@ describe("local settings", () => {
   });
 });
 
+describe("network read status", () => {
+  it("keeps cached networks and identifies the failed source", () => {
+    renderNetworks({
+      ...baseSnapshot,
+      source_read_failures: [{ source: "profiles", last_success_at_unix_ms: 1_700_000_000_000 }],
+    });
+    const list = within(screen.getByTestId("joined-networks-section"));
+    expect(list.getByText("home")).toBeInTheDocument();
+    expect(list.getByRole("status")).toHaveTextContent(translated("read_failure.profiles"));
+    expect(list.getByRole("status")).toHaveTextContent(translated("read_failure.last_read"));
+  });
+
+  it("distinguishes unavailable memberships from an empty network list", () => {
+    const snapshot: NodeSnapshot = {
+      ...baseSnapshot,
+      networks: [],
+      network_profiles: [],
+      memberships: [],
+      configuration: { ...baseSnapshot.configuration, networks: [] },
+    };
+    renderNetworks({
+      ...snapshot,
+      source_read_failures: [{ source: "memberships", last_success_at_unix_ms: null }],
+    });
+    const list = within(screen.getByTestId("joined-networks-section"));
+    expect(list.getByRole("status")).toHaveTextContent(translated("read_failure.memberships"));
+    expect(list.queryByText(translated("discovery.empty.joined"))).not.toBeInTheDocument();
+    cleanup();
+    renderNetworks(snapshot);
+    expect(screen.getByText(translated("discovery.empty.joined"))).toBeInTheDocument();
+  });
+});
+
 describe("joined-network controls", () => {
   it("shows only the chosen network’s peers and distinguishes observed paths from offline or unknown", () => {
     const snapshot = policySnapshot(false);

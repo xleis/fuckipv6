@@ -181,9 +181,13 @@ impl NodeStateRefresher {
 
     async fn refresh_memberships(&self) {
         if let Some(configs) = self.configs.as_ref() {
-            if let Err(error) = refresh_network_memberships(&self.state, configs).await {
-                tracing::warn!(%error, "刷新本地网络成员关系失败，保留上一份快照");
-            }
+            let result = refresh_network_memberships(&self.state, configs).await;
+            self.state
+                .record_source_read(
+                    super::state::NodeReadSource::Memberships,
+                    result.as_ref().map(|_| ()).map_err(String::as_str),
+                )
+                .await;
         }
     }
 
@@ -198,35 +202,38 @@ impl NodeStateRefresher {
     }
 
     async fn refresh_interfaces(&self) {
+        use super::state::NodeReadSource::Runtime;
+
         let live_tun_names = match self.runtime.as_ref() {
             Some(runtime) => match runtime.live_tun_names().await {
                 Ok(names) => Some(names),
                 Err(error) => {
-                    tracing::warn!(%error, "读取活动 TUN 接口失败");
-                    None
+                    self.state
+                        .record_source_read(Runtime, Err(&error.to_string()))
+                        .await;
+                    return;
                 }
             },
             None => None,
         };
-        let product_names = live_tun_names.clone().unwrap_or_default();
-        let mut capture = if self.embedded {
+        let capture = if self.embedded {
             super::network_interfaces::InterfaceCapture::default()
         } else {
-            super::network_interfaces::collect_interfaces(product_names).await
+            super::network_interfaces::collect_interfaces(
+                live_tun_names.clone().unwrap_or_default(),
+            )
+            .await
         };
-        if live_tun_names.is_none() && self.runtime.is_some() {
-            capture.problems.push(
-                super::NodeProblem::new(
-                    NodeProblemCode::Unavailable,
-                    "无法从节点运行时读取活动 TUN 信息",
-                )
-                .with_param("operation", "live_tun_names")
-                .retryable(true),
-            );
+        if let Some(problem) = capture.problems.first() {
+            self.state
+                .record_source_read(Runtime, Err(&problem.message))
+                .await;
+            return;
         }
         self.state
             .refresh_interface_capture(capture, live_tun_names.as_ref())
             .await;
+        self.state.record_source_read(Runtime, Ok(())).await;
     }
 
     async fn refresh_traffic_policy(&self) {
@@ -1446,32 +1453,30 @@ impl NodeCommandHandler for NodeRuntimeHandler {
 
 async fn refresh_network_profiles(state: &NodeStateStore, configs: &ConfigManager) {
     let configs = configs.clone();
+    use super::state::NodeReadSource::Profiles;
+
     let profiles = tokio::task::spawn_blocking(move || {
-        let mut profiles = configs
-            .list_networks()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .map(|network| {
-                configs
-                    .load_network_record(&network.name)
-                    .map(network_profile_snapshot)
-                    .map_err(|error| error.to_string())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut profiles = Vec::new();
+        for network in configs.list_networks().map_err(|error| error.to_string())? {
+            if let Some(record) = configs
+                .load_optional_network_record(&network.name)
+                .map_err(|error| error.to_string())?
+            {
+                profiles.push(network_profile_snapshot(record));
+            }
+        }
         profiles.sort_by(|left, right| left.name.cmp(&right.name));
         Ok::<_, String>(profiles)
     })
-    .await;
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|profiles| profiles);
     match profiles {
-        Ok(Ok(profiles)) => {
+        Ok(profiles) => {
             state.replace_network_profiles(profiles).await;
+            state.record_source_read(Profiles, Ok(())).await;
         }
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "读取网络资料失败，保留上一份快照");
-        }
-        Err(error) => {
-            tracing::warn!(%error, "网络资料刷新任务失败，保留上一份快照");
-        }
+        Err(error) => state.record_source_read(Profiles, Err(&error)).await,
     }
 }
 
@@ -5867,20 +5872,36 @@ fn unavailable(request_id: u64, message: impl Into<String>) -> NodeCommandResult
 }
 
 async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedServiceManager) {
+    use super::state::NodeReadSource::Services;
+
+    let previous_services = state.snapshot().await.embedded_services;
     let runtime_services =
         match tokio::time::timeout(EMBEDDED_SERVICE_SNAPSHOT_TIMEOUT, services.list()).await {
             Ok(Ok(services)) => services,
             Ok(Err(error)) => {
-                tracing::warn!(%error, "刷新内嵌服务状态失败，保留上一份快照");
+                state
+                    .record_source_read(Services, Err(&error.to_string()))
+                    .await;
                 return;
             }
-            Err(_) => {
-                tracing::debug!("刷新内嵌服务状态超时，保留上一份快照");
+            Err(error) => {
+                state
+                    .record_source_read(Services, Err(&error.to_string()))
+                    .await;
                 return;
             }
         };
     state
         .update_if_changed(|snapshot| {
+            // Commands own lifecycle transitions. Drop only unchanged running entries
+            // that the service manager no longer reports.
+            snapshot.embedded_services.retain(|service| {
+                service.status != super::NodeEmbeddedServiceStatus::Running
+                    || !previous_services.contains(service)
+                    || runtime_services
+                        .iter()
+                        .any(|live| live.network_name == service.network_name)
+            });
             for service in &runtime_services {
                 let projected = super::NodeEmbeddedServiceSnapshot::running_from_embedded(service);
                 if let Some(existing) = snapshot
@@ -5888,7 +5909,11 @@ async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedSe
                     .iter_mut()
                     .find(|existing| existing.network_name == projected.network_name)
                 {
-                    *existing = projected;
+                    if existing.status == super::NodeEmbeddedServiceStatus::Running
+                        && previous_services.contains(existing)
+                    {
+                        *existing = projected;
+                    }
                 } else {
                     snapshot.embedded_services.push(projected);
                 }
@@ -5898,6 +5923,7 @@ async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedSe
                 .sort_by(|left, right| left.network_name.cmp(&right.network_name));
         })
         .await;
+    state.record_source_read(Services, Ok(())).await;
 }
 
 /// Shared command bus backed by a live node runtime.
@@ -6675,6 +6701,30 @@ mod tests {
         configs
             .persist_owned_network_membership(&created.record)
             .expect("persist owner membership");
+
+        let state = NodeStateStore::new();
+        refresh_network_profiles(&state, &configs).await;
+        let good = state.snapshot().await;
+        assert_eq!(good.network_profiles.len(), 1);
+        let record_path = configs.network_record_path("w12e9-local").unwrap();
+        let bytes = std::fs::read(&record_path).unwrap();
+        std::fs::write(&record_path, b"{").unwrap();
+        refresh_network_profiles(&state, &configs).await;
+        let failed = state.snapshot().await;
+        assert_eq!(failed.network_profiles, good.network_profiles);
+        assert_eq!(failed.source_read_failures.len(), 1);
+        assert_eq!(
+            failed.source_read_failures[0].source,
+            super::super::state::NodeReadSource::Profiles
+        );
+        assert!(failed.source_read_failures[0]
+            .last_success_at_unix_ms
+            .is_some());
+        refresh_network_memberships(&state, &configs).await.unwrap();
+        assert_eq!(state.snapshot().await.memberships.len(), 1);
+        std::fs::write(&record_path, bytes).unwrap();
+        refresh_network_profiles(&state, &configs).await;
+        assert!(state.snapshot().await.source_read_failures.is_empty());
 
         let mut update = NetworkProfileUpdate::from_record(&created.record);
         update.exit_contribution_mode = ExitContributionMode::Autonomous;

@@ -1160,37 +1160,46 @@ describe("action panel Coordinator governance gate", () => {
 });
 
 describe("action panel identity rotation", () => {
-  it("does not render the current fingerprint as an editable field", async () => {
+  it("confirms the identity shown when rotation was opened", async () => {
     const user = userEvent.setup();
-    render(
-      <ActionPanel
-        actions={[rotate]}
-        actionGroups={actionGroups}
-        snapshot={identitySnapshot}
-        selectedNetwork=""
-        locale="zh-CN"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={vi.fn(async (): Promise<ActionSubmission> => ({
-          outcome: { status: "completed", data: {} } as NodeCommandOutcome,
-        }))}
-      />,
-    );
+    const onSubmit = vi.fn(async (): Promise<ActionSubmission> => ({
+      outcome: { status: "completed", data: {} } as NodeCommandOutcome,
+    }));
+    function panel(state: NodeSnapshot) {
+      return (
+        <ActionPanel
+          actions={[rotate]}
+          actionGroups={actionGroups}
+          snapshot={state}
+          selectedNetwork=""
+          locale="zh-CN"
+          pendingAction={null}
+          interactionBlocked={null}
+          requestedAction={null}
+          operation={null}
+          onRequestedActionOpened={() => {}}
+          onCancel={vi.fn(async () => {})}
+          onSubmit={onSubmit}
+        />
+      );
+    }
+    const view = render(panel(identitySnapshot));
 
-    await user.click(await commandMenuItem(user, manifestAction("rotate_node_identity")));
+    await user.click(await commandMenuItem(user, rotate));
     const confirmation = await screen.findByTestId("action-confirmation");
-    expect(
-      within(confirmation).queryByRole("textbox", {
-        name: "translated:field.expected_fingerprint",
-      }),
-    ).not.toBeInTheDocument();
+    expect(within(confirmation).queryByRole("textbox")).not.toBeInTheDocument();
+    const initialIdentity = identitySnapshot.identity!;
+    view.rerender(panel({
+      ...identitySnapshot,
+      identity: { ...initialIdentity, public_key_fingerprint: "B".repeat(43) },
+    }));
     await user.click(
       within(confirmation).getByRole("button", { name: confirmationButtonName }),
     );
+    expect(onSubmit.mock.calls).toHaveLength(1);
+    expect(onSubmit).toHaveBeenCalledWith(rotate, {
+      expected_fingerprint: initialIdentity.public_key_fingerprint,
+    }, expect.any(Function));
   });
 });
 

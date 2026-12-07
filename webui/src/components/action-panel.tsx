@@ -4444,7 +4444,13 @@ export function ActionPanel(props: ActionPanelProps) {
       setFeedback({ message: blocked, failed: true });
       return;
     }
-    const values = { ...requestedValues, ...lockedActionValues(action) };
+    const values = {
+      ...requestedValues,
+      ...lockedActionValues(action),
+      ...(action.id === "rotate_node_identity" && {
+        expected_fingerprint: props.snapshot.identity?.public_key_fingerprint ?? "",
+      }),
+    };
     if (actionMode(action) === "confirm") {
       setConfirmation({ actionId: action.id, values, opener: opener ?? null });
     } else {

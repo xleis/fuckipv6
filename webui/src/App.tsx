@@ -1281,12 +1281,6 @@ function AppShell({
       throw new Error(label(locale, "network.no_longer_available"));
     }
     values = detailContext ? { ...values, ...networkActionTarget(action, detailContext) } : values;
-    if (action.id === "rotate_node_identity") {
-      values = {
-        ...values,
-        expected_fingerprint: snapshot.identity?.public_key_fingerprint ?? "",
-      };
-    }
     setPendingAction(action.id);
     const fingerprint = JSON.stringify([
       action.id,

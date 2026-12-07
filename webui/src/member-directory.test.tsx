@@ -495,10 +495,8 @@ describe("MemberDirectoryCard", () => {
       expect(impact).toHaveTextContent(`translated:${key}`);
     }
 
-    await user.type(
-      screen.getByLabelText("translated:field.lifecycle_reason"),
-      "  repeated abuse  ",
-    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "translated:field.lifecycle_reason" }),
+      "translated:form.reason.device_retired");
     await user.click(screen.getByTestId("member-governance-confirm"));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
@@ -509,7 +507,7 @@ describe("MemberDirectoryCard", () => {
       action: "remove",
       role: "owner",
       expected_revision: "7",
-      reason: "repeated abuse",
+      reason: "translated:form.reason.device_retired",
     });
     expect(onLifecycleChanged).toHaveBeenCalledWith(change);
     expect(

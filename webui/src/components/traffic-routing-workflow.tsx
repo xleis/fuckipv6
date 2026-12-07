@@ -63,6 +63,7 @@ import {
 } from "../contract/invariants";
 import { tr } from "../i18n";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
+import { AdvancedFields, COMMON_PORTS, numericOptions, PresetNumber, ValueChecks } from "./form-options";
 
 export const TRAFFIC_POLICY_ACTION_IDS = new Set([
   "get_traffic_policy",
@@ -507,6 +508,12 @@ function MatcherEditor({
     onChange(next);
   }
 
+  function setPorts(value: string): void {
+    const parsed = parsePorts(value);
+    setPortsState({ key: JSON.stringify(parsed.error ? matcher.destination_ports ?? [] : parsed.ranges), value, error: parsed.error });
+    onValidityChange(parsed.error);
+    if (!parsed.error) update({ ...matcher, destination_ports: parsed.ranges });
+  }
 
   function toggleProtocol(protocol: TrafficProtocol, checked: boolean): void {
     const selected = new Set(matcher.protocols ?? []);
@@ -535,7 +542,11 @@ function MatcherEditor({
 
   return (
     <div className="traffic-matcher-editor">
-      <div className="traffic-match-grid">
+      <ValueChecks name={label(locale, "traffic.routing.match.destination_ports")} disabled={disabled}
+        selected={(matcher.destination_ports ?? []).map(portText)} options={numericOptions(locale, COMMON_PORTS)}
+        onChange={(values) => setPorts(values.join(", "))} />
+      <AdvancedFields locale={locale}>
+        <div className="traffic-match-grid">
         <ListEditor
           disabled={disabled}
           labelKey="traffic.routing.match.exact_domains"
@@ -569,19 +580,7 @@ function MatcherEditor({
             placeholder="443, 8000-8080"
             aria-invalid={Boolean(portError)}
             aria-describedby={portError ? `${id}-ports-error` : undefined}
-            onChange={(event) => {
-              const value = event.target.value;
-              const parsed = parsePorts(value);
-              setPortsState({
-                key: portKey,
-                value,
-                error: parsed.error,
-              });
-              onValidityChange(parsed.error);
-              if (!parsed.error) {
-                update({ ...matcher, destination_ports: parsed.ranges });
-              }
-            }}
+            onChange={(event) => setPorts(event.currentTarget.value)}
           />
           {portError ? (
             <small className="form-error" id={`${id}-ports-error`}>
@@ -591,7 +590,8 @@ function MatcherEditor({
             </small>
           ) : null}
         </label>
-      </div>
+        </div>
+      </AdvancedFields>
 
       <fieldset className="traffic-protocol-fieldset" disabled={disabled}>
         <legend>{label(locale, "traffic.routing.match.protocols")}</legend>
@@ -633,7 +633,8 @@ function MatcherEditor({
             </span>
           )}
         </div>
-        <div className="traffic-application-add">
+        <AdvancedFields locale={locale} title={label(locale, "traffic.routing.match.add_application")}>
+          <div className="traffic-application-add">
           <select
             disabled={disabled}
             value={applicationKind}
@@ -667,7 +668,8 @@ function MatcherEditor({
             <Plus size={13} />
             {label(locale, "traffic.routing.match.add_application")}
           </button>
-        </div>
+          </div>
+        </AdvancedFields>
       </div>
     </div>
   );
@@ -1613,17 +1615,19 @@ export function TrafficRoutingWorkflow({
               onChange={(event) => changeTest({ destinationIp: event.target.value })}
             />
           </label>
-          <label className="policy-field">
+          <div className="policy-field">
             <span>{label(locale, "traffic.routing.test.port")}</span>
-            <input
-              type="number"
+            <PresetNumber
+              name={label(locale, "traffic.routing.test.port")}
+              locale={locale}
               min={1}
               max={65_535}
               value={activeState.test.destinationPort}
               disabled={Boolean(pending)}
-              onChange={(event) => changeTest({ destinationPort: event.target.value })}
+              options={numericOptions(locale, COMMON_PORTS)}
+              onChange={(destinationPort) => changeTest({ destinationPort })}
             />
-          </label>
+          </div>
           <label className="policy-field">
             <span>{label(locale, "traffic.routing.test.protocol")}</span>
             <select

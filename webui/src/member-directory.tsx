@@ -7,6 +7,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { ReasonSelect } from "./components/form-options";
 import {
   useEffect,
   useId,
@@ -885,17 +886,8 @@ export function MemberDirectoryCard({
               )}
             </p>
           )}
-          <label className="form-field" htmlFor={`${titleId}-reason`}>
-            <span>{label(locale, "field.lifecycle_reason")}</span>
-            <input
-              id={`${titleId}-reason`}
-              type="text"
-              value={reason}
-              maxLength={512}
-              autoComplete="off"
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
+          <ReasonSelect name={label(locale, "field.lifecycle_reason")} locale={locale} kind="membership"
+            value={reason} onChange={setReason} />
           {governanceErrors.length > 0 ? (
             <ul className="form-error" role="alert">
               {governanceErrors.map((error) => (

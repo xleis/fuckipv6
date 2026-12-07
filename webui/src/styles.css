@@ -3852,6 +3852,36 @@ button:disabled {
   color: var(--text-faint);
   font-size: var(--font-size-xs);
 }
+.preset-field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.precision-fields > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  padding-block: var(--space-1);
+}
+.precision-fields[open] > summary {
+  margin-bottom: var(--space-1);
+}
+.precision-fields,
+.preset-field select,
+.invitation-capability-fields .check-field {
+  min-width: 0;
+  max-width: 100%;
+}
+.invitation-capability-fields .check-field span,
+.form-value code {
+  overflow-wrap: anywhere;
+}
+.form-value {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
 .form-errors {
   margin: 0;
   padding-left: 18px;

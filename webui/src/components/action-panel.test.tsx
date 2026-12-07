@@ -2519,6 +2519,19 @@ describe("action panel private invitation workflows", () => {
   );
 });
 
+const governedNodeId = `node_${"A".repeat(43)}`;
+const memberSnapshot: NodeSnapshot = {
+  ...profileSnapshot,
+  topology: {
+    revision: 1, generated_at_unix_ms: 1_700_000_000_000, viewer: "node-owner",
+    boundaries: [], connections: [], truncated: false,
+    nodes: [{ node_id: governedNodeId, display_name: "Governed member", health: "healthy", is_self: false,
+      networks: [{ network_id: "net_stable_home", role: "member", status: "active", health: "healthy",
+        presence: { source: "live_session", state: "online" } }],
+    }],
+  },
+};
+
 describe("action panel join request review list", () => {
   it("explains reason visibility and enforces its character limit", async () => {
     const user = userEvent.setup();
@@ -2540,9 +2553,11 @@ describe("action panel join request review list", () => {
     );
 
     await openAction(user, manifestAction("submit_join_request"));
-    const reason = screen.getByPlaceholderText(
-      "translated:placeholder.join_request_reason",
-    ) as HTMLInputElement;
+    const reasonSelect = screen.getByRole("combobox", { name: "translated:field.join_request_reason" });
+    await user.selectOptions(reasonSelect, "translated:form.reason.connect_devices");
+    expect(reasonSelect).toHaveValue("translated:form.reason.connect_devices");
+    await user.click(screen.getByText("translated:form.custom_text"));
+    const reason = screen.getByRole("textbox", { name: /translated:field.join_request_reason/ });
     expect(reason).toHaveAttribute("maxlength", "1000");
     const help = document.getElementById(
       reason.getAttribute("aria-describedby") ?? "",
@@ -2553,6 +2568,7 @@ describe("action panel join request review list", () => {
     expect(help).toHaveTextContent(
       "translated:join_requests.reason_input_counter",
     );
+    await user.clear(reason);
     await user.type(reason, "家庭网络");
     expect(help).toHaveAttribute("data-character-count", "4");
   });
@@ -2566,7 +2582,7 @@ describe("action panel join request review list", () => {
       <ActionPanel
         actions={[listJoinRequests]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -2581,8 +2597,7 @@ describe("action panel join request review list", () => {
 
     await openAction(user, manifestAction("list_join_requests"));
     const network = screen.getByLabelText("translated:field.network_id");
-    await user.clear(network);
-    await user.type(network, "net_stable_home");
+    await user.selectOptions(network, "net_stable_home");
     await user.click(actionSubmitButton(listJoinRequests));
 
     const list = await screen.findByTestId("join-request-list");
@@ -2613,7 +2628,7 @@ describe("action panel join request review list", () => {
       <ActionPanel
         actions={[listJoinRequests]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="studio"
         locale="zh-CN"
         pendingAction={null}
@@ -2636,7 +2651,7 @@ describe("action panel join request review list", () => {
       <ActionPanel
         actions={[listJoinRequests]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -2656,8 +2671,7 @@ describe("action panel join request review list", () => {
 
     await openAction(user, manifestAction("list_join_requests"));
     const network = screen.getByLabelText("translated:field.network_id");
-    await user.clear(network);
-    await user.type(network, "net_stable_home");
+    await user.selectOptions(network, "net_stable_home");
     await user.click(actionSubmitButton(listJoinRequests));
 
     expect(await screen.findByTestId("join-request-empty")).toHaveTextContent(
@@ -2697,7 +2711,7 @@ describe("action panel join request review list", () => {
       <ActionPanel
         actions={joinRequestReviewActions}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -2712,8 +2726,7 @@ describe("action panel join request review list", () => {
 
     await openAction(user, manifestAction("list_join_requests"));
     const network = screen.getByLabelText("translated:field.network_id");
-    await user.clear(network);
-    await user.type(network, "net_stable_home");
+    await user.selectOptions(network, "net_stable_home");
     await user.click(actionSubmitButton(listJoinRequests));
     const list = await screen.findByTestId("join-request-list");
     expect(
@@ -2817,7 +2830,7 @@ describe("action panel join request review list", () => {
       <ActionPanel
         actions={joinRequestReviewActions}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -2832,8 +2845,7 @@ describe("action panel join request review list", () => {
 
     await openAction(user, manifestAction("list_join_requests"));
     const network = screen.getByLabelText("translated:field.network_id");
-    await user.clear(network);
-    await user.type(network, "net_stable_home");
+    await user.selectOptions(network, "net_stable_home");
     await user.click(actionSubmitButton(listJoinRequests));
     const list = await screen.findByTestId("join-request-list");
     await user.click(
@@ -2854,11 +2866,11 @@ describe("action panel join request review list", () => {
     ).toBeInTheDocument();
     expect(onSubmit).toHaveBeenCalledOnce();
 
-    await user.type(
-      within(dialog).getByRole("textbox", {
+    await user.selectOptions(
+      within(dialog).getByRole("combobox", {
         name: "translated:field.join_request_note",
       }),
-      "Please list the devices and file-sharing scope.",
+      "translated:form.reason.identify_device",
     );
     await user.click(
       within(dialog).getByRole("button", {
@@ -2868,7 +2880,7 @@ describe("action panel join request review list", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
     expect(onSubmit.mock.calls[1][1]).toMatchObject({
       action: "request_information",
-      note: "Please list the devices and file-sharing scope.",
+      note: "translated:form.reason.identify_device",
     });
   });
 
@@ -2925,7 +2937,7 @@ describe("action panel join request review list", () => {
       <ActionPanel
         actions={joinRequestReviewActions}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -2940,8 +2952,7 @@ describe("action panel join request review list", () => {
 
     await openAction(user, manifestAction("list_join_requests"));
     const network = screen.getByLabelText("translated:field.network_id");
-    await user.clear(network);
-    await user.type(network, "net_stable_home");
+    await user.selectOptions(network, "net_stable_home");
     await user.click(actionSubmitButton(listJoinRequests));
     const list = await screen.findByTestId("join-request-list");
     await user.click(
@@ -3009,7 +3020,7 @@ describe("action panel network member directory", () => {
       <ActionPanel
         actions={[listNetworkMembers]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -3023,7 +3034,7 @@ describe("action panel network member directory", () => {
     );
 
     await openAction(user, manifestAction("list_network_members"));
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.network_id"),
       "net_stable_home",
     );
@@ -3044,7 +3055,7 @@ describe("action panel network member directory", () => {
       <ActionPanel
         actions={[listNetworkMembers]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -3069,7 +3080,7 @@ describe("action panel network member directory", () => {
     );
 
     await openAction(user, manifestAction("list_network_members"));
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.network_id"),
       "net_stable_home",
     );
@@ -3096,7 +3107,7 @@ describe("action panel network member directory", () => {
       <ActionPanel
         actions={[listNetworkMembers]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
         pendingAction={null}
@@ -3110,7 +3121,7 @@ describe("action panel network member directory", () => {
     );
 
     await openAction(user, manifestAction("list_network_members"));
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.network_id"),
       "net_stable_home",
     );
@@ -3123,7 +3134,7 @@ describe("action panel network member directory", () => {
       <ActionPanel
         actions={[listNetworkMembers]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="studio"
         locale="zh-CN"
         pendingAction={null}
@@ -3171,7 +3182,6 @@ describe("action panel member governance", () => {
     }
   });
 
-  const governedNodeId = `node_${"A".repeat(43)}`;
   const previewMemberRemoval = manifest.pages
     .flatMap((page) => page.actions)
     .find((action) => action.id === "preview_member_removal") as NodeUiAction;
@@ -3319,7 +3329,7 @@ describe("action panel member governance", () => {
           changeMemberLifecycle,
         ]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="en"
         pendingAction={null}
@@ -3333,7 +3343,7 @@ describe("action panel member governance", () => {
     );
 
     await openAction(user, manifestAction("list_network_members"));
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.network_id"),
       "net_stable_home",
     );
@@ -3453,7 +3463,7 @@ describe("action panel member governance", () => {
       <ActionPanel
         actions={[previewMemberRemoval]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="en"
         pendingAction={null}
@@ -3467,11 +3477,11 @@ describe("action panel member governance", () => {
     );
 
     await openAction(user, manifestAction("preview_member_removal"));
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.network_id"),
       "net_stable_home",
     );
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.target_node_id"),
       governedNodeId,
     );
@@ -3512,7 +3522,7 @@ describe("action panel member governance", () => {
       <ActionPanel
         actions={[changeMemberLifecycle]}
         actionGroups={actionGroups}
-        snapshot={snapshot}
+        snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="en"
         pendingAction={null}
@@ -3526,11 +3536,11 @@ describe("action panel member governance", () => {
     );
 
     await openAction(user, manifestAction("change_member_lifecycle"));
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.network_id"),
       "net_stable_home",
     );
-    await user.type(
+    await user.selectOptions(
       screen.getByLabelText("translated:field.target_node_id"),
       governedNodeId,
     );

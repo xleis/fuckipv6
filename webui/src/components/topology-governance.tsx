@@ -18,6 +18,7 @@ import {
   type ActionValues,
 } from "../contract/invariants";
 import { tr } from "../i18n";
+import { ReasonSelect } from "./form-options";
 import {
   buildBatchMemberPlan,
   planForBatchAction,
@@ -775,17 +776,8 @@ export function TopologyGovernancePanel({
               ))}
             </ul>
           ) : null}
-          <label className="form-field">
-            <span>{label(locale, "field.lifecycle_reason")}</span>
-            <input
-              type="text"
-              maxLength={512}
-              value={reason}
-              autoComplete="off"
-              disabled={busy || results.length > 0}
-              onChange={(event) => setReason(event.currentTarget.value)}
-            />
-          </label>
+          <ReasonSelect name={label(locale, "field.lifecycle_reason")} locale={locale} kind="membership"
+            value={reason} onChange={setReason} disabled={busy || results.length > 0} />
           {results.length > 0 ? (
             <section className="topology-batch-results" aria-live="polite">
               <h4>{resultSummary(results, locale)}</h4>

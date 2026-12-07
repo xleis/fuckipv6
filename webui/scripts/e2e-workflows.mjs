@@ -253,15 +253,34 @@ async function verifyPreferences(page, messages, record) {
   await record("settings-screenshot", () => page.screenshot({ path: join(OUTPUT_ROOT, "settings-1440.png"), fullPage: true }));
   await record("connection-form-shares-json-draft", async () => {
     await page.locator(".settings-content").getByRole("button", { name: messages["nav.configuration"], exact: true }).click();
-    const port = page.getByRole("spinbutton", { name: messages["settings.connection.listen_port"], exact: true });
+    const portName = messages["settings.connection.listen_port"];
+    const preset = page.getByRole("combobox", { name: portName, exact: true });
+    const port = page.getByRole("spinbutton", { name: `${portName} (${messages["form.exact_value"]})`, exact: true });
+    const details = preset.locator("..").locator("details");
+    assert.equal(await details.getAttribute("open"), null);
+    await preset.selectOption("51820");
+    assert.equal(await preset.inputValue(), "51820");
+    await details.locator("summary").click();
     await port.fill("31000");
     await page.getByRole("button", { name: messages["settings.json_editor"], exact: true }).click();
     const editor = page.getByRole("textbox", { name: messages["configuration.editor.label"], exact: true });
     assert.ok(Object.values(JSON.parse(await editor.inputValue())).some((network) => network.p2p.listen_port === 31000));
     await page.getByRole("button", { name: messages["settings.json_editor"], exact: true }).click();
-    assert.equal(await port.inputValue(), "31000");
+    assert.equal(await preset.inputValue(), "31000");
+    assert.equal(await port.isVisible(), false);
     assert.equal(await page.getByRole("button", { name: messages["settings.save"], exact: true }).isEnabled(), true);
     await page.screenshot({ path: join(OUTPUT_ROOT, "connection-1440.png"), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    try {
+      await details.locator("summary").click();
+      await port.scrollIntoViewIfNeeded();
+      assert.equal(await port.inputValue(), "31000");
+      const bounds = await port.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391);
+      await page.screenshot({ path: join(OUTPUT_ROOT, "connection-390.png"), fullPage: true });
+    } finally {
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
   });
   await record("network-policy-is-under-the-selected-network", async () => {
     await sidebar.getByRole("button", { name: messages["nav.overview"], exact: true }).click();
@@ -275,8 +294,65 @@ async function verifyPreferences(page, messages, record) {
     await security.getByRole("region", { name: messages["policy.current.title"], exact: true }).getByText(
       messages["policy.current.revision"].replace("{revision}", POLICY_REVISION), { exact: true },
     ).waitFor();
+    await security.getByRole("combobox", { name: messages["policy.field.resource_network_id"], exact: true }).waitFor();
+    assert.equal(await security.locator("#policy-object-id").isVisible(), false);
     await page.screenshot({ path: join(OUTPUT_ROOT, "network-security-1440.png"), fullPage: true });
   });
+}
+
+async function verifyCompactForms(page, messages, record) {
+  const sidebar = page.locator('[data-ui-region="sidebar"]');
+  const overview = sidebar.getByRole("button", { name: messages["nav.overview"], exact: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await record("activity-time-ranges-on-mobile", async () => {
+      await overview.click();
+      await page.getByRole("button", { name: messages["overview.activity.view_all"], exact: true }).click();
+      const range = page.getByRole("combobox", { name: messages["form.time_range"], exact: true });
+      const from = page.getByLabel(messages["activity.filter.from"], { exact: true });
+      await range.waitFor();
+      assert.equal(await from.isVisible(), false);
+      await range.selectOption("7d");
+      assert.equal(await range.inputValue(), "7d");
+      await page.getByText(messages["form.custom_range"], { exact: true }).click();
+      await from.fill("2026-01-01T00:00");
+      assert.equal(await range.inputValue(), "custom");
+      const bounds = await from.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391);
+      await range.selectOption("");
+      assert.equal(await from.inputValue(), "");
+      await page.screenshot({ path: join(OUTPUT_ROOT, "activity-390.png"), fullPage: true });
+    });
+    await record("invitation-defaults-to-no-limits-on-mobile", async () => {
+      await overview.click();
+      await page.locator(".overview-network-row").first().click();
+      await page.getByRole("button", { name: messages["action.create_invitation"], exact: true }).click();
+      const card = page.getByTestId("action-card-create_invitation");
+      const selection = (label) => card.locator("label.form-field").filter({
+        has: page.getByText(label, { exact: true }),
+      }).locator("select");
+      const uses = selection(messages["field.invitation_max_uses"]);
+      const expiry = selection(messages["invitations.expiry_duration"]);
+      try {
+        assert.equal(await uses.count(), 1);
+        assert.equal(await expiry.count(), 1);
+        assert.equal(await uses.isVisible(), false);
+        assert.equal(await expiry.isVisible(), false);
+        await card.getByText(messages["common.advanced_options"], { exact: true }).click();
+        assert.equal(await uses.inputValue(), "0");
+        assert.equal(await expiry.inputValue(), "0");
+        await uses.selectOption("3");
+        await page.screenshot({ path: join(OUTPUT_ROOT, "invitation-390.png"), fullPage: true });
+        await card.getByRole("button", { name: messages["action.create_invitation"], exact: true }).click();
+        await page.getByTestId("action-confirmation").waitFor();
+      } finally {
+        await page.keyboard.press("Escape");
+        if (await card.isVisible()) await page.keyboard.press("Escape");
+      }
+    });
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
 }
 
 async function main() {
@@ -292,6 +368,7 @@ async function main() {
     role: "owner", state: "active", local_policy_revision: 1,
     created_at_unix_ms: Date.UTC(2026, 0, 1), updated_at_unix_ms: Date.UTC(2026, 0, 1),
   }));
+  fixture.snapshot.embedded_services = [];
   const groupNetworkId = fixture.snapshot.memberships[0].network_id;
   fixture.snapshot.recent_activity = [{
     audit_id: "overview-layout-audit", actor: "node-owner", action: "network.create",
@@ -390,6 +467,7 @@ async function main() {
     await verifyRuntimeActions(page, server, fixture, messages.en, record);
     await verifyPreferences(page, messages.en, record);
     await verifyGroupPreview(page, groupNetworkId, messages.en, record);
+    await verifyCompactForms(page, messages.en, record);
     await page.locator('[data-ui-region="sidebar"]').getByRole("button", { name: messages.en["nav.overview"], exact: true }).click();
     await verifyDesktopOverview(page, record);
     await verifyCompactOverview(page, messages.en, record);

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ConfigurationDocument } from "../../../contracts/typescript/node-contract-v1";
 import { label } from "../contract/invariants";
 import { CONNECTION_FIELDS } from "../settings";
+import { numericOptions, PresetNumber } from "./form-options";
 
 type NetworkConfiguration = {
   p2p?: {
@@ -52,20 +53,22 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
         <fieldset disabled={disabled} className="connection-fields">
           {CONNECTION_FIELDS.map((field) => {
             const value = field.id === "mtu" ? config.tun?.mtu : config.p2p?.[field.id];
+            const fieldLabel = label(locale, field.labelKey);
             return (
-              <label className="form-field" key={field.id}>
-                <span>{label(locale, field.labelKey)}</span>
-                <input
-                  type="number"
+              <div className="form-field" key={field.id}>
+                <span>{fieldLabel}</span>
+                <PresetNumber
+                  name={fieldLabel}
+                  locale={locale}
                   min={field.min}
                   max={"max" in field ? field.max : undefined}
-                  required={value !== undefined}
-                  value={value ?? ""}
-                  onChange={(event) => update(field.section, {
-                    [field.id]: event.target.value === "" ? "" : Number(event.target.value),
+                  value={String(value ?? "")}
+                  options={numericOptions(locale, field.presets)}
+                  onChange={(next) => update(field.section, {
+                    [field.id]: next === "" ? "" : Number(next),
                   })}
                 />
-              </label>
+              </div>
             );
           })}
           <label className="form-field">

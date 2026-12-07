@@ -463,11 +463,14 @@ describe("explainable policy workflow", () => {
 
     expect(container.querySelector("textarea")).toBeNull();
     expect(
-      screen.getByRole("textbox", { name: "translated:policy.field.network_id" }),
+      screen.getByRole("combobox", { name: "translated:policy.field.network_id" }),
     ).toHaveValue(networkId);
     expect(
-      screen.getByRole("textbox", { name: "translated:policy.field.actor" }),
+      screen.getByRole("combobox", { name: "translated:policy.field.actor" }),
     ).toHaveValue(nodeId);
+    expect(screen.getByRole("combobox", { name: "translated:policy.field.resource_network_id" })).toHaveValue(networkId);
+    const objectId = container.querySelector("#policy-object-id")!;
+    expect(objectId.closest("details")).not.toHaveAttribute("open");
     expect(screen.getByText("translated:policy.not_applied")).toBeInTheDocument();
     expect(
       screen.getByText("translated:policy.deny_priority.no_recommendation"),
@@ -607,13 +610,11 @@ describe("explainable policy workflow", () => {
     expect(
       screen.getByRole("checkbox", { name: "translated:policy.include_acl" }),
     ).toBeChecked();
-    expect(
-      screen.getByRole("textbox", {
-        name: "translated:policy.field.local_revision",
-      }),
-    ).toHaveValue("9");
-    expect(screen.getAllByDisplayValue(ruleId)).toHaveLength(2);
-    expect(screen.getByDisplayValue(grantId)).toBeInTheDocument();
+    const localRevision = container.querySelector("#policy-local-revision")!;
+    expect(localRevision.closest("details")).not.toHaveAttribute("open");
+    expect(localRevision).toHaveValue("9");
+    expect(screen.getAllByText(ruleId, { selector: "code" })).toHaveLength(2);
+    expect(screen.getByText(grantId, { selector: "code" })).toBeInTheDocument();
     const localConnections = container.querySelector(
       "#policy-local-relay-limit-max-connections",
     ) as HTMLInputElement;
@@ -629,10 +630,12 @@ describe("explainable policy workflow", () => {
       container.querySelector("#policy-acl-relay-limit-quota-reset-at-unix-ms"),
     ).toHaveValue("1800000200000");
 
-    await user.clear(localConnections);
-    await user.type(localConnections, "6");
-    await user.clear(aclBytes);
-    await user.type(aclBytes, "250000");
+    await user.selectOptions(localConnections, "5");
+    const exact = aclBytes.closest(".preset-field")!.querySelector("details")!;
+    await user.click(within(exact).getByText("translated:form.exact_value"));
+    const exactBytes = within(exact).getByRole("spinbutton");
+    await user.clear(exactBytes);
+    await user.type(exactBytes, "250000");
     await user.click(
       screen.getByRole("button", { name: "translated:policy.run" }),
     );
@@ -643,7 +646,7 @@ describe("explainable policy workflow", () => {
       String(callsFor(onSubmit, "test_policy")[0][1].policy_json),
     ) as PolicyTestInput;
     expect(candidate.local_policy?.relay_limits).toMatchObject({
-      max_connections: 6,
+      max_connections: 5,
       max_concurrent_streams: 64,
       max_bandwidth_kbps: 9_000,
       max_bytes: 1_000_000,
@@ -1187,10 +1190,10 @@ describe("explainable policy workflow", () => {
     renderWorkflow(policyResponder());
 
     expect(
-      screen.getByRole("textbox", { name: "translated:policy.field.actor" }),
+      screen.getByRole("combobox", { name: "translated:policy.field.actor" }),
     ).toHaveValue("");
     expect(
-      screen.getByRole("textbox", { name: "translated:policy.field.network_id" }),
+      screen.getByRole("combobox", { name: "translated:policy.field.network_id" }),
     ).toHaveValue("");
   });
 });

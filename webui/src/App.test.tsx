@@ -2994,9 +2994,10 @@ describe("React WebUI shell", () => {
         const advanced = actionCard.querySelector("details");
         expect(advanced).not.toHaveAttribute("open");
         expect(within(actionCard).getByRole("textbox", { name: "translated:field.network_name" })).toBeInTheDocument();
-        expect(advanced).toContainElement(within(actionCard).getByRole("spinbutton", { name: "translated:field.signaling_port" }));
+        expect(advanced).toContainElement(within(actionCard).getByRole("combobox", { name: "translated:field.signaling_port" }));
         await user.click(within(actionCard).getByText("translated:common.advanced_options"));
-        expect(within(actionCard).getByRole("spinbutton", { name: "translated:field.signaling_port" })).toBeInTheDocument();
+        expect(within(actionCard).getByRole("combobox", { name: "translated:field.signaling_port" })).toHaveValue("6666");
+        expect(within(actionCard).getByRole("group", { name: "translated:field.capability_declarations" })).toBeInTheDocument();
         expect(within(actionCard).queryByRole("textbox", { name: "translated:field.exit_contribution" })).toBeNull();
         expect(within(actionCard).getByRole("combobox", { name: "translated:field.exit_contribution_scope" })).toBeInTheDocument();
       }

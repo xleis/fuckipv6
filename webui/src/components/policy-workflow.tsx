@@ -75,6 +75,7 @@ import {
 } from "../contract/policy-test";
 import { tr } from "../i18n";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
+import { AdvancedFields, numericOptions, PresetNumber, ValueChecks, ValueSelect, type FormOption } from "./form-options";
 
 export const POLICY_ACTION_IDS = new Set([
   "test_policy",
@@ -884,15 +885,16 @@ function Field({ id, labelText, children, help }: FieldProps): JSX.Element {
 const RELAY_LIMIT_FIELDS: Array<{
   draft: keyof PolicyRelayLimitDraft;
   field: keyof RelayLimitPolicy;
+  presets: number[];
 }> = [
-  { draft: "maxConnections", field: "max_connections" },
-  { draft: "maxConcurrentStreams", field: "max_concurrent_streams" },
-  { draft: "maxBandwidthKbps", field: "max_bandwidth_kbps" },
-  { draft: "maxBytes", field: "max_bytes" },
-  { draft: "maxCpuPercent", field: "max_cpu_percent" },
-  { draft: "maxMemoryBytes", field: "max_memory_bytes" },
-  { draft: "maxSessionDurationSecs", field: "max_session_duration_secs" },
-  { draft: "quotaResetAtUnixMs", field: "quota_reset_at_unix_ms" },
+  { draft: "maxConnections", field: "max_connections", presets: [1, 5, 10, 25, 50, 100] },
+  { draft: "maxConcurrentStreams", field: "max_concurrent_streams", presets: [1, 5, 10, 25, 50, 100] },
+  { draft: "maxBandwidthKbps", field: "max_bandwidth_kbps", presets: [1024, 5120, 10240, 51200] },
+  { draft: "maxBytes", field: "max_bytes", presets: [64, 256, 1024, 4096].map((size) => size * 1048576) },
+  { draft: "maxCpuPercent", field: "max_cpu_percent", presets: [10, 25, 50, 75, 100] },
+  { draft: "maxMemoryBytes", field: "max_memory_bytes", presets: [64, 128, 256, 512, 1024].map((size) => size * 1048576) },
+  { draft: "maxSessionDurationSecs", field: "max_session_duration_secs", presets: [60, 300, 900, 1800, 3600, 86400] },
+  { draft: "quotaResetAtUnixMs", field: "quota_reset_at_unix_ms", presets: [] },
 ];
 
 function RelayLimitsEditor({
@@ -911,23 +913,18 @@ function RelayLimitsEditor({
       className="policy-context-grid policy-metadata-grid"
       data-testid={idPrefix}
     >
-      {RELAY_LIMIT_FIELDS.map(({ draft, field }) => {
+      {RELAY_LIMIT_FIELDS.map(({ draft, field, presets }) => {
         const id = `${idPrefix}-${field.replaceAll("_", "-")}`;
+        const name = label(locale, `relay.limits.${field}`);
         return (
           <Field
             key={field}
             id={id}
-            labelText={label(locale, `relay.limits.${field}`)}
+            labelText={name}
           >
-            <input
-              id={id}
-              inputMode="numeric"
-              placeholder={label(locale, "relay.limit.none")}
-              value={limits[draft]}
-              onChange={(event) =>
-                onChange({ ...limits, [draft]: event.target.value })
-              }
-            />
+            <PresetNumber id={id} name={name} locale={locale} min={1} value={limits[draft]}
+              options={[{ value: "", text: label(locale, "relay.limit.none") }, ...numericOptions(locale, presets)]}
+              onChange={(value) => onChange({ ...limits, [draft]: value })} />
           </Field>
         );
       })}
@@ -937,18 +934,24 @@ function RelayLimitsEditor({
 
 type PolicyGroups = NonNullable<NetworkGroupState["catalog"]["groups"]>;
 
-function GroupSubjectSelect({ id, value, groups, locale, onChange }: {
+function policyOptions(locale: Locale, key: string, values: readonly string[]): FormOption[] {
+  return values.map((value) => ({ value, text: choice(locale, key, value) }));
+}
+
+function PolicySubjectValue({ id, value, kind, groups, nodes, locale, onChange }: {
   id: string;
   value: string;
-  groups: PolicyGroups;
+  kind: SubjectSelector["kind"];
+  groups?: PolicyGroups;
+  nodes: FormOption[];
   locale: Locale;
   onChange(value: string): void;
 }): JSX.Element {
-  return <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
-    <option value="">{label(locale, "policy.groups.choose")}</option>
-    {value && !groups.some(({ group_id }) => group_id === value) ? <option value={value}>{value}</option> : null}
-    {groups.map(({ group_id, name }) => <option key={group_id} value={group_id}>{name}</option>)}
-  </select>;
+  const options = kind === "role" ? policyOptions(locale, "policy.choice.role", NETWORK_ROLES) :
+    kind === "group" ? (groups ?? []).map(({ group_id, name }) => ({ value: group_id, text: name })) :
+    kind === "node" ? nodes : [];
+  return <ValueSelect id={id} value={value} disabled={kind === "any_member"} onChange={onChange}
+    options={[{ value: "", text: label(locale, kind === "group" ? "policy.groups.choose" : "common.none") }, ...options]} />;
 }
 
 function RuleEditor({
@@ -957,6 +960,8 @@ function RuleEditor({
   locale,
   source,
   groups,
+  nodes,
+  networkId,
   onChange,
   onRemove,
 }: {
@@ -965,6 +970,8 @@ function RuleEditor({
   locale: Locale;
   source: "local" | "acl";
   groups?: PolicyGroups;
+  nodes: FormOption[];
+  networkId: string;
   onChange(rule: PolicyRuleDraft): void;
   onRemove(): void;
 }): JSX.Element {
@@ -992,19 +999,6 @@ function RuleEditor({
         <Trash2 size={14} />
       </button>
       <div className="policy-rule-grid">
-        <Field
-          id={`${prefix}-id`}
-          labelText={label(locale, "policy.field.rule_id")}
-        >
-          <input
-            id={`${prefix}-id`}
-            value={rule.ruleId}
-            spellCheck={false}
-            onChange={(event) =>
-              onChange({ ...rule, ruleId: event.target.value })
-            }
-          />
-        </Field>
         <Field
           id={`${prefix}-effect`}
           labelText={label(locale, "policy.field.effect")}
@@ -1037,6 +1031,7 @@ function RuleEditor({
               onChange({
                 ...rule,
                 subjectKind: event.target.value as SubjectSelector["kind"],
+                subjectValue: "",
               })
             }
           >
@@ -1051,66 +1046,24 @@ function RuleEditor({
           id={`${prefix}-subject-value`}
           labelText={label(locale, "policy.field.subject_value")}
         >
-          {rule.subjectKind === "group" && groups ? (
-            <GroupSubjectSelect id={`${prefix}-subject-value`} value={rule.subjectValue} groups={groups} locale={locale}
-              onChange={(subjectValue) => onChange({ ...rule, subjectValue })} />
-          ) : <input
-            id={`${prefix}-subject-value`}
-            value={rule.subjectValue}
-            disabled={rule.subjectKind === "any_member"}
-            placeholder={
-              rule.subjectKind === "role"
-                ? "member"
-                : rule.subjectKind === "node"
-                  ? "node_..."
-                  : rule.subjectKind === "group"
-                    ? "group_..."
-                    : "—"
-            }
-            onChange={(event) =>
-              onChange({ ...rule, subjectValue: event.target.value })
-            }
-          />}
+          <PolicySubjectValue id={`${prefix}-subject-value`} value={rule.subjectValue} kind={rule.subjectKind}
+            groups={groups} nodes={nodes} locale={locale} onChange={(subjectValue) => onChange({ ...rule, subjectValue })} />
         </Field>
-        <Field
-          id={`${prefix}-resources`}
-          labelText={label(locale, "policy.field.resources")}
-        >
-          <input
-            id={`${prefix}-resources`}
-            value={rule.resources}
-            placeholder={label(locale, "policy.placeholder.csv")}
-            onChange={(event) =>
-              onChange({ ...rule, resources: event.target.value })
-            }
-          />
-        </Field>
-        <Field
-          id={`${prefix}-actions`}
-          labelText={label(locale, "policy.field.actions")}
-        >
-          <input
-            id={`${prefix}-actions`}
-            value={rule.actions}
-            placeholder={label(locale, "policy.placeholder.actions")}
-            onChange={(event) =>
-              onChange({ ...rule, actions: event.target.value })
-            }
-          />
-        </Field>
-        <Field
-          id={`${prefix}-conditions`}
-          labelText={label(locale, "policy.field.conditions")}
-        >
-          <input
-            id={`${prefix}-conditions`}
-            value={rule.conditions}
-            placeholder="membership_active,resource_in_network:net_..."
-            onChange={(event) =>
-              onChange({ ...rule, conditions: event.target.value })
-            }
-          />
-        </Field>
+        <ValueChecks name={label(locale, "policy.field.resources")} selected={csv(rule.resources)}
+          options={policyOptions(locale, "policy.choice.resource", RESOURCE_KINDS)}
+          onChange={(values) => onChange({ ...rule, resources: values.join(",") })} />
+        <ValueChecks name={label(locale, "policy.field.actions")} selected={csv(rule.actions)}
+          options={policyOptions(locale, "policy.choice.action", POLICY_ACTIONS)}
+          onChange={(values) => onChange({ ...rule, actions: values.join(",") })} />
+        <AdvancedFields locale={locale}>
+          <ValueChecks name={label(locale, "policy.field.conditions")} selected={csv(rule.conditions)}
+            options={[
+              ...policyOptions(locale, "policy.choice.condition", ["membership_active", "recent_reauthentication", "non_emergency_coordinator"]),
+              ...(networkId ? [{ value: `resource_in_network:${networkId}`, text: label(locale, "policy.choice.condition.resource_in_network") }] : []),
+            ]}
+            onChange={(values) => onChange({ ...rule, conditions: values.join(",") })} />
+          <p className="form-value"><span>{label(locale, "policy.field.rule_id")}</span><code>{rule.ruleId}</code></p>
+        </AdvancedFields>
       </div>
     </fieldset>
   );
@@ -1121,6 +1074,7 @@ function GrantEditor({
   index,
   locale,
   groups,
+  nodes,
   onChange,
   onRemove,
 }: {
@@ -1128,6 +1082,7 @@ function GrantEditor({
   index: number;
   locale: Locale;
   groups?: PolicyGroups;
+  nodes: FormOption[];
   onChange(grant: PolicyGrantDraft): void;
   onRemove(): void;
 }): JSX.Element {
@@ -1148,19 +1103,6 @@ function GrantEditor({
       </button>
       <div className="policy-rule-grid">
         <Field
-          id={`${prefix}-id`}
-          labelText={label(locale, "policy.field.grant_id")}
-        >
-          <input
-            id={`${prefix}-id`}
-            value={grant.grantId}
-            spellCheck={false}
-            onChange={(event) =>
-              onChange({ ...grant, grantId: event.target.value })
-            }
-          />
-        </Field>
-        <Field
           id={`${prefix}-subject-kind`}
           labelText={label(locale, "policy.field.subject_kind")}
         >
@@ -1171,6 +1113,7 @@ function GrantEditor({
               onChange({
                 ...grant,
                 subjectKind: event.target.value as SubjectSelector["kind"],
+                subjectValue: "",
               })
             }
           >
@@ -1185,42 +1128,24 @@ function GrantEditor({
           id={`${prefix}-subject-value`}
           labelText={label(locale, "policy.field.subject_value")}
         >
-          {grant.subjectKind === "group" && groups ? (
-            <GroupSubjectSelect id={`${prefix}-subject-value`} value={grant.subjectValue} groups={groups} locale={locale}
-              onChange={(subjectValue) => onChange({ ...grant, subjectValue })} />
-          ) : <input
-            id={`${prefix}-subject-value`}
-            value={grant.subjectValue}
-            disabled={grant.subjectKind === "any_member"}
-            onChange={(event) =>
-              onChange({ ...grant, subjectValue: event.target.value })
-            }
-          />}
+          <PolicySubjectValue id={`${prefix}-subject-value`} value={grant.subjectValue} kind={grant.subjectKind}
+            groups={groups} nodes={nodes} locale={locale} onChange={(subjectValue) => onChange({ ...grant, subjectValue })} />
         </Field>
-        <Field
-          id={`${prefix}-resources`}
-          labelText={label(locale, "policy.field.resources")}
-        >
-          <input
-            id={`${prefix}-resources`}
-            value={grant.resources}
-            onChange={(event) =>
-              onChange({ ...grant, resources: event.target.value })
-            }
-          />
+        <ValueChecks name={label(locale, "policy.field.resources")} selected={csv(grant.resources)}
+          options={policyOptions(locale, "policy.choice.resource", RESOURCE_KINDS)}
+          onChange={(values) => onChange({ ...grant, resources: values.join(",") })} />
+        <ValueChecks name={label(locale, "policy.field.actions")} selected={csv(grant.actions)}
+          options={policyOptions(locale, "policy.choice.action", POLICY_ACTIONS)}
+          onChange={(values) => onChange({ ...grant, actions: values.join(",") })} />
+        <Field id={`${prefix}-duration`} labelText={label(locale, "invitations.expiry_duration")}>
+          <ValueSelect id={`${prefix}-duration`} value={grant.expiresAt} onChange={(expiresAt) => onChange({ ...grant, expiresAt })}
+            options={[1, 24, 168, 720].map((hours) => ({
+              value: String(Number(grant.issuedAt) + hours * 3600000),
+              text: label(locale, `invitations.expiry_hours.${hours}`),
+            }))} />
         </Field>
-        <Field
-          id={`${prefix}-actions`}
-          labelText={label(locale, "policy.field.actions")}
-        >
-          <input
-            id={`${prefix}-actions`}
-            value={grant.actions}
-            onChange={(event) =>
-              onChange({ ...grant, actions: event.target.value })
-            }
-          />
-        </Field>
+        <AdvancedFields locale={locale}>
+        <p className="form-value"><span>{label(locale, "policy.field.grant_id")}</span><code>{grant.grantId}</code></p>
         <Field
           id={`${prefix}-issued`}
           labelText={label(locale, "policy.field.issued_at_unix_ms")}
@@ -1273,6 +1198,7 @@ function GrantEditor({
             }
           />
         </Field>
+        </AdvancedFields>
       </div>
       <label className="policy-check">
         <input
@@ -1306,7 +1232,6 @@ function VetoEditor({
   onChange(veto: PolicyVetoDraft): void;
   onRemove(): void;
 }): JSX.Element {
-  const prefix = `veto-${index}`;
   return (
     <fieldset className="policy-rule-card policy-veto-card">
       <legend>
@@ -1322,32 +1247,9 @@ function VetoEditor({
         <Trash2 size={14} />
       </button>
       <div className="policy-rule-grid policy-veto-grid">
-        <Field
-          id={`${prefix}-id`}
-          labelText={label(locale, "policy.field.veto_id")}
-        >
-          <input
-            id={`${prefix}-id`}
-            value={veto.vetoId}
-            spellCheck={false}
-            onChange={(event) =>
-              onChange({ ...veto, vetoId: event.target.value })
-            }
-          />
-        </Field>
-        <Field
-          id={`${prefix}-contributions`}
-          labelText={label(locale, "policy.field.contributions")}
-        >
-          <input
-            id={`${prefix}-contributions`}
-            value={veto.contributions}
-            placeholder={CONTRIBUTION_KINDS.join(",")}
-            onChange={(event) =>
-              onChange({ ...veto, contributions: event.target.value })
-            }
-          />
-        </Field>
+        <ValueChecks name={label(locale, "policy.field.contributions")} selected={csv(veto.contributions)}
+          options={policyOptions(locale, "policy.choice.contribution", CONTRIBUTION_KINDS)}
+          onChange={(values) => onChange({ ...veto, contributions: values.join(",") })} />
       </div>
     </fieldset>
   );
@@ -1555,6 +1457,14 @@ export function PolicyWorkflow({
   const [groupError, setGroupError] = useState("");
   const scopedGroups = groupState?.catalog.network_id === networkScopeId ? groupState : undefined;
   const groupOptions = scopedGroups ? scopedGroups.catalog.groups ?? [] : undefined;
+  const nodeOptions = Array.from(new Map([
+    ...(snapshot.identity?.node_id ? [[snapshot.identity.node_id, snapshot.identity.display_name ?? snapshot.identity.node_id] as const] : []),
+    ...(scopedGroups?.available_members ?? []).map(({ node_id, display_name }) => [node_id, display_name ?? node_id] as const),
+  ]), ([value, text]) => ({ value, text })).filter(({ value }) => NODE_ID.test(value));
+  const networkOptions = Array.from(new Map([
+    ...(snapshot.memberships ?? []).map(({ network_id, network_name }) => [network_id, network_name] as const),
+    ...(snapshot.network_profiles ?? []).map(({ network_id, name }) => [network_id, name] as const),
+  ]), ([value, text]) => ({ value, text })).filter(({ value }) => NETWORK_ID.test(value));
   const groupReadBlocked = groupAction ? executionBlockReason(groupAction, snapshot, selectedNetwork) : null;
   const actorInGroupRoster = scopedGroups?.available_members.some(({ node_id }) => node_id === structured.actor.trim());
   const [jsonError, setJsonError] = useState("");
@@ -3027,42 +2937,16 @@ export function PolicyWorkflow({
                     id="policy-network-id"
                     labelText={label(locale, "policy.field.network_id")}
                   >
-                    <input
-                      id="policy-network-id"
-                      readOnly={Boolean(networkScopeId)}
-                      value={structured.networkId}
-                      spellCheck={false}
-                      placeholder="net_..."
-                      onChange={(event) =>
-                        updateStructured({
-                          ...structured,
-                          networkId: event.target.value,
-                        })
-                      }
-                    />
+                    <ValueSelect id="policy-network-id" value={structured.networkId} disabled={Boolean(networkScopeId)}
+                      options={networkOptions} onChange={(networkId) => updateStructured({ ...structured, networkId })} />
                   </Field>
                   <Field
                     id="policy-actor"
                     labelText={label(locale, "policy.field.actor")}
                   >
-                    <input
-                      id="policy-actor"
-                      value={structured.actor}
-                      list={scopedGroups ? `${titleId}-group-members` : undefined}
-                      spellCheck={false}
-                      placeholder="node_..."
-                      onChange={(event) =>
-                        updateStructured({
-                          ...structured,
-                          actor: event.target.value,
-                        })
-                      }
-                    />
+                    <ValueSelect id="policy-actor" value={structured.actor} options={nodeOptions}
+                      onChange={(actor) => updateStructured({ ...structured, actor })} />
                   </Field>
-                  {scopedGroups && <datalist id={`${titleId}-group-members`}>
-                    {scopedGroups.available_members.map(({ node_id, display_name }) =>
-                      <option key={node_id} value={node_id} label={display_name ?? undefined} />)}
-                  </datalist>}
                   <Field
                     id="policy-role"
                     labelText={label(locale, "policy.field.role")}
@@ -3086,39 +2970,30 @@ export function PolicyWorkflow({
                       ))}
                     </select>
                   </Field>
-                  <Field
-                    id="policy-groups"
-                    labelText={label(locale, "policy.field.groups")}
-                  >
-                    <input
-                      id="policy-groups"
-                      value={structured.groups}
-                      placeholder="group_..."
-                      onChange={(event) =>
-                        updateStructured({
-                          ...structured,
-                          groups: event.target.value,
-                        })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    id="policy-now"
-                    labelText={label(locale, "policy.field.now_unix_ms")}
-                  >
-                    <input
-                      id="policy-now"
-                      inputMode="numeric"
-                      value={structured.nowUnixMs}
-                      onChange={(event) =>
-                        updateStructured({
-                          ...structured,
-                          nowUnixMs: event.target.value,
-                        })
-                      }
-                    />
-                  </Field>
+                  <ValueChecks name={label(locale, "policy.field.groups")} selected={csv(structured.groups)}
+                    options={(groupOptions ?? []).map(({ group_id, name }) => ({ value: group_id, text: name }))}
+                    onChange={(values) => updateStructured({ ...structured, groups: values.join(",") })} />
                 </div>
+                <AdvancedFields locale={locale}>
+                  <div className="policy-context-grid">
+                    {!networkScopeId ? <Field id="policy-custom-network" labelText={label(locale, "policy.field.network_id")}>
+                      <input id="policy-custom-network" value={structured.networkId} spellCheck={false}
+                        onChange={(event) => updateStructured({ ...structured, networkId: event.currentTarget.value })} />
+                    </Field> : null}
+                    <Field id="policy-custom-actor" labelText={label(locale, "policy.field.actor")}>
+                      <input id="policy-custom-actor" value={structured.actor} spellCheck={false}
+                        onChange={(event) => updateStructured({ ...structured, actor: event.currentTarget.value })} />
+                    </Field>
+                    <Field id="policy-custom-groups" labelText={label(locale, "policy.field.groups")}>
+                      <input id="policy-custom-groups" value={structured.groups} spellCheck={false}
+                        onChange={(event) => updateStructured({ ...structured, groups: event.currentTarget.value })} />
+                    </Field>
+                    <Field id="policy-now" labelText={label(locale, "policy.field.now_unix_ms")}>
+                      <input id="policy-now" inputMode="numeric" value={structured.nowUnixMs}
+                        onChange={(event) => updateStructured({ ...structured, nowUnixMs: event.currentTarget.value })} />
+                    </Field>
+                  </div>
+                </AdvancedFields>
                 <div className="policy-check-grid">
                   <label className="policy-check">
                     <input
@@ -3226,32 +3101,12 @@ export function PolicyWorkflow({
                       "policy.field.resource_network_id",
                     )}
                   >
-                    <input
+                    <ValueSelect
                       id="policy-resource-network"
-                      readOnly={Boolean(networkScopeId)}
+                      disabled={Boolean(networkScopeId)}
                       value={structured.resourceNetworkId}
-                      spellCheck={false}
-                      onChange={(event) =>
-                        updateStructured({
-                          ...structured,
-                          resourceNetworkId: event.target.value,
-                        })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    id="policy-object-id"
-                    labelText={label(locale, "policy.field.object_id")}
-                  >
-                    <input
-                      id="policy-object-id"
-                      value={structured.objectId}
-                      onChange={(event) =>
-                        updateStructured({
-                          ...structured,
-                          objectId: event.target.value,
-                        })
-                      }
+                      options={networkOptions}
+                      onChange={(resourceNetworkId) => updateStructured({ ...structured, resourceNetworkId })}
                     />
                   </Field>
                   <Field
@@ -3276,6 +3131,20 @@ export function PolicyWorkflow({
                     </select>
                   </Field>
                 </div>
+                <AdvancedFields locale={locale}>
+                  <div className="policy-context-grid">
+                    {!networkScopeId ? (
+                      <Field id="policy-custom-resource-network" labelText={label(locale, "policy.field.resource_network_id")}>
+                        <input id="policy-custom-resource-network" value={structured.resourceNetworkId} spellCheck={false}
+                          onChange={(event) => updateStructured({ ...structured, resourceNetworkId: event.currentTarget.value })} />
+                      </Field>
+                    ) : null}
+                    <Field id="policy-object-id" labelText={label(locale, "policy.field.object_id")}>
+                      <input id="policy-object-id" value={structured.objectId}
+                        onChange={(event) => updateStructured({ ...structured, objectId: event.currentTarget.value })} />
+                    </Field>
+                  </div>
+                </AdvancedFields>
               </section>
 
               <section
@@ -3304,61 +3173,21 @@ export function PolicyWorkflow({
                 </div>
                 {structured.includeLocalPolicy ? (
                   <>
-                    <div className="policy-context-grid policy-metadata-grid">
-                      <Field
-                        id="policy-local-revision"
-                        labelText={label(locale, "policy.field.local_revision")}
-                      >
-                        <input
-                          id="policy-local-revision"
-                          inputMode="numeric"
-                          value={structured.localRevision}
-                          onChange={(event) =>
-                            updateStructured({
-                              ...structured,
-                              localRevision: event.target.value,
-                            })
-                          }
-                        />
-                      </Field>
-                      <Field
-                        id="policy-local-issued"
-                        labelText={label(
-                          locale,
-                          "policy.field.issued_at_unix_ms",
-                        )}
-                      >
-                        <input
-                          id="policy-local-issued"
-                          inputMode="numeric"
-                          value={structured.localIssuedAt}
-                          onChange={(event) =>
-                            updateStructured({
-                              ...structured,
-                              localIssuedAt: event.target.value,
-                            })
-                          }
-                        />
-                      </Field>
-                      <Field
-                        id="policy-local-expires"
-                        labelText={label(
-                          locale,
-                          "policy.field.expires_at_unix_ms",
-                        )}
-                      >
-                        <input
-                          id="policy-local-expires"
-                          inputMode="numeric"
-                          value={structured.localExpiresAt}
-                          onChange={(event) =>
-                            updateStructured({
-                              ...structured,
-                              localExpiresAt: event.target.value,
-                            })
-                          }
-                        />
-                      </Field>
+                    <AdvancedFields locale={locale}>
+                      <div className="policy-context-grid policy-metadata-grid">
+                        {([
+                          ["revision", "local_revision", "localRevision"],
+                          ["issued", "issued_at_unix_ms", "localIssuedAt"],
+                          ["expires", "expires_at_unix_ms", "localExpiresAt"],
+                        ] as const).map(([id, key, property]) => (
+                          <Field key={id} id={`policy-local-${id}`} labelText={label(locale, `policy.field.${key}`)}>
+                            <input id={`policy-local-${id}`} inputMode="numeric" value={structured[property]}
+                              onChange={(event) => updateStructured({ ...structured, [property]: event.currentTarget.value })} />
+                          </Field>
+                        ))}
+                      </div>
+                    </AdvancedFields>
+                    <div className="policy-context-grid">
                       <Field
                         id="policy-local-scope"
                         labelText={label(locale, "policy.field.network_scope")}
@@ -3383,21 +3212,8 @@ export function PolicyWorkflow({
                         </select>
                       </Field>
                       {structured.networkScopeKind === "only" ? (
-                        <Field
-                          id="policy-local-network-ids"
-                          labelText={label(locale, "policy.field.network_ids")}
-                        >
-                          <input
-                            id="policy-local-network-ids"
-                            value={structured.networkIds}
-                            onChange={(event) =>
-                              updateStructured({
-                                ...structured,
-                                networkIds: event.target.value,
-                              })
-                            }
-                          />
-                        </Field>
+                        <ValueChecks name={label(locale, "policy.field.network_ids")} selected={csv(structured.networkIds)}
+                          options={networkOptions} onChange={(values) => updateStructured({ ...structured, networkIds: values.join(",") })} />
                       ) : null}
                     </div>
                     <div className="policy-list-heading">
@@ -3434,6 +3250,8 @@ export function PolicyWorkflow({
                           locale={locale}
                           source="local"
                           groups={groupOptions}
+                          nodes={nodeOptions}
+                          networkId={structured.networkId}
                           onChange={(next) => updateRule("local", index, next)}
                           onRemove={() => removeRule("local", index)}
                         />
@@ -3514,62 +3332,20 @@ export function PolicyWorkflow({
                 </div>
                 {structured.includeNetworkAcl ? (
                   <>
-                    <div className="policy-context-grid policy-metadata-grid">
-                      <Field
-                        id="policy-acl-revision"
-                        labelText={label(locale, "policy.field.acl_revision")}
-                      >
-                        <input
-                          id="policy-acl-revision"
-                          inputMode="numeric"
-                          value={structured.aclRevision}
-                          onChange={(event) =>
-                            updateStructured({
-                              ...structured,
-                              aclRevision: event.target.value,
-                            })
-                          }
-                        />
-                      </Field>
-                      <Field
-                        id="policy-acl-issued"
-                        labelText={label(
-                          locale,
-                          "policy.field.issued_at_unix_ms",
-                        )}
-                      >
-                        <input
-                          id="policy-acl-issued"
-                          inputMode="numeric"
-                          value={structured.aclIssuedAt}
-                          onChange={(event) =>
-                            updateStructured({
-                              ...structured,
-                              aclIssuedAt: event.target.value,
-                            })
-                          }
-                        />
-                      </Field>
-                      <Field
-                        id="policy-acl-expires"
-                        labelText={label(
-                          locale,
-                          "policy.field.expires_at_unix_ms",
-                        )}
-                      >
-                        <input
-                          id="policy-acl-expires"
-                          inputMode="numeric"
-                          value={structured.aclExpiresAt}
-                          onChange={(event) =>
-                            updateStructured({
-                              ...structured,
-                              aclExpiresAt: event.target.value,
-                            })
-                          }
-                        />
-                      </Field>
-                    </div>
+                    <AdvancedFields locale={locale}>
+                      <div className="policy-context-grid policy-metadata-grid">
+                        {([
+                          ["revision", "acl_revision", "aclRevision"],
+                          ["issued", "issued_at_unix_ms", "aclIssuedAt"],
+                          ["expires", "expires_at_unix_ms", "aclExpiresAt"],
+                        ] as const).map(([id, key, property]) => (
+                          <Field key={id} id={`policy-acl-${id}`} labelText={label(locale, `policy.field.${key}`)}>
+                            <input id={`policy-acl-${id}`} inputMode="numeric" value={structured[property]}
+                              onChange={(event) => updateStructured({ ...structured, [property]: event.currentTarget.value })} />
+                          </Field>
+                        ))}
+                      </div>
+                    </AdvancedFields>
                     <div className="policy-list-heading">
                       <h5>{label(locale, "policy.section.relay_limits")}</h5>
                     </div>
@@ -3604,6 +3380,8 @@ export function PolicyWorkflow({
                           locale={locale}
                           source="acl"
                           groups={groupOptions}
+                          nodes={nodeOptions}
+                          networkId={structured.networkId}
                           onChange={(next) => updateRule("acl", index, next)}
                           onRemove={() => removeRule("acl", index)}
                         />
@@ -3637,6 +3415,7 @@ export function PolicyWorkflow({
                           key={`${grant.grantId}-${index}`}
                           grant={grant}
                           groups={groupOptions}
+                          nodes={nodeOptions}
                           index={index}
                           locale={locale}
                           onChange={(next) =>

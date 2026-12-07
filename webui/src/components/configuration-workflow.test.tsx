@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import manifestFixture from "../../../contracts/typescript/fixtures/node-manifest.json";
@@ -564,16 +564,14 @@ describe("editable connection settings", () => {
     const user = userEvent.setup();
     const onSubmit = backend();
     renderWorkflow(onSubmit, { connectionForm: true });
-    const port = await screen.findByRole("spinbutton", { name: "translated:settings.connection.listen_port" });
-    await user.clear(port);
-    await user.type(port, "3999");
+    const port = await screen.findByRole("combobox", { name: "translated:settings.connection.listen_port" });
+    await user.selectOptions(port, "51820");
     const picker = screen.getByRole("combobox", { name: "translated:common.choose_network" });
     await user.selectOptions(picker, "studio");
-    const mtu = screen.getByRole("spinbutton", { name: "translated:settings.connection.mtu" });
-    await user.clear(mtu);
-    await user.type(mtu, "1500");
+    const mtu = screen.getByRole("combobox", { name: "translated:settings.connection.mtu" });
+    await user.selectOptions(mtu, "1500");
     await user.selectOptions(picker, "home");
-    expect(screen.getByRole("spinbutton", { name: "translated:settings.connection.listen_port" })).toHaveValue(3999);
+    expect(port).toHaveValue("51820");
     await user.click(screen.getByRole("button", { name: "translated:settings.save" }));
     await screen.findByText("translated:management.restart_to_apply");
     const writes = onSubmit.mock.calls.filter(([action]) => ["preview_configuration", "apply_configuration"].includes(action.id));
@@ -582,7 +580,7 @@ describe("editable connection settings", () => {
     expect(writes[1][1].expected_revision).toBe("5");
     expect(JSON.parse(String(writes[1][1].networks))).toEqual({
       home: { ...document.networks.home as object, p2p: {
-        listen_port: 3999, connect_timeout: 30, heartbeat_interval: 15,
+        listen_port: 51820, connect_timeout: 30, heartbeat_interval: 15,
         nat_detection: { enabled: true, stun_servers: ["stun.example:3478"] },
       } },
       studio: { p2p: { listen_port: 4000 }, tun: { mtu: 1500 } },
@@ -596,7 +594,11 @@ describe("editable connection settings", () => {
     let draft: ConfigurationDraftMemo | null = null;
     const onDraftChange = (next: ConfigurationDraftMemo) => { draft = next; };
     const first = renderWorkflow(onSubmit, { connectionForm: true, onDraftChange });
-    const timeout = await screen.findByRole("spinbutton", { name: "translated:settings.connection.timeout" });
+    const preset = await screen.findByRole("combobox", { name: "translated:settings.connection.timeout" });
+    const exact = preset.closest(".preset-field")!.querySelector("details")!;
+    expect(exact).not.toHaveAttribute("open");
+    await user.click(within(exact).getByText("translated:form.exact_value"));
+    const timeout = within(exact).getByRole("spinbutton");
     await user.clear(timeout);
     await user.type(timeout, "45");
     await user.click(screen.getByRole("button", { name: "translated:settings.json_editor" }));
@@ -604,7 +606,7 @@ describe("editable connection settings", () => {
     expect(JSON.parse((editor as HTMLTextAreaElement).value).home.p2p.connect_timeout).toBe(45);
     first.unmount();
     renderWorkflow(onSubmit, { connectionForm: true, draft, onDraftChange });
-    expect(await screen.findByRole("spinbutton", { name: "translated:settings.connection.timeout" })).toHaveValue(45);
+    expect(await screen.findByRole("combobox", { name: "translated:settings.connection.timeout" })).toHaveValue("45");
     await waitFor(() => expect(screen.getByRole("button", { name: "translated:settings.save" })).toBeEnabled());
   });
 
@@ -612,12 +614,11 @@ describe("editable connection settings", () => {
     const user = userEvent.setup();
     const onSubmit = backend(true);
     renderWorkflow(onSubmit, { connectionForm: true });
-    const mtu = await screen.findByRole("spinbutton", { name: "translated:settings.connection.mtu" });
-    await user.clear(mtu);
-    await user.type(mtu, "1500");
+    const mtu = await screen.findByRole("combobox", { name: "translated:settings.connection.mtu" });
+    await user.selectOptions(mtu, "1500");
     await user.click(screen.getByRole("button", { name: "translated:settings.save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("translated:configuration.revision_conflict");
-    expect(mtu).toHaveValue(1500);
+    expect(mtu).toHaveValue("1500");
     expect(onSubmit.mock.calls.map(([action]) => action.id)).not.toContain("apply_configuration");
   });
 });

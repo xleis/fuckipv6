@@ -37,6 +37,7 @@ import {
   type JSX,
 } from "react";
 import { createPortal } from "react-dom";
+import { CAPABILITY_KIND_VALUES } from "../../../contracts/typescript/node-contract-v1";
 import type {
   ExitContributionMode,
   ExitContributionObligation,
@@ -84,7 +85,8 @@ import { resolveNetworkMembershipId } from "../members";
 import { tr } from "../i18n";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 
-import { networkActionTarget, type NetworkContext } from "../network-workspace";
+import { knownNetworkNames, networkActionTarget, networkContext, type NetworkContext } from "../network-workspace";
+import { AdvancedFields, numericOptions, PresetNumber, ReasonSelect, ValueChecks, ValueSelect, type FormOption } from "./form-options";
 
 type ActionPanelProps = {
   actions: NodeUiAction[];
@@ -229,8 +231,15 @@ function commandActionIcon(actionId: string): JSX.Element {
   return <Icon size={15} aria-hidden="true" />;
 }
 
-const numberInputs = new Set(["port", "timeout_ms"]);
-const joinRequestReasonMaxLength = 1000;
+const actionNumberPresets: Record<string, readonly number[]> = {
+  timeout_ms: [500, 1000, 1500, 3000, 5000, 10000],
+  signaling_port: [6666, 16666, 29666, 39666],
+  relay_port: [6667, 16667, 29667, 39667],
+  cpu_cores: [1, 2, 4, 8, 16, 32],
+  memory_bytes: [64, 128, 256, 512, 1024].map((mb) => mb * 1024 * 1024),
+  max_connections: [25, 50, 100, 250, 500, 1000],
+  validity_ms: [60000, 300000, 900000, 3600000, 86400000],
+};
 const selectInputs = new Set([
   "network_mode",
   "network_selection",
@@ -358,12 +367,13 @@ function FieldControl({
   field: NodeUiField;
   locale: Locale;
   snapshot: NodeSnapshot;
-  options?: { value: string; text: string }[];
+  options?: FormOption[];
   value: string | boolean;
   onChange(value: string | boolean): void;
 }) {
   const id = useId();
   const fieldLabel = label(locale, field.label_key);
+  const stringValue = String(value);
   if (field.input === "boolean") {
     return (
       <label className="check-field" htmlFor={id}>
@@ -377,23 +387,42 @@ function FieldControl({
       </label>
     );
   }
+  if (field.input === "capability_declarations") {
+    return <ValueChecks name={fieldLabel}
+      selected={stringValue.split(",").map((item) => item.trim()).filter(Boolean)}
+      options={CAPABILITY_KIND_VALUES.map((kind) => ({ value: kind, text: label(locale, `capability.${kind}`) }))}
+      onChange={(selected) => onChange(selected.join(","))} />;
+  }
   if (options || selectInputs.has(field.input)) {
+    const customText = ["peer_target", "icon", "language"].includes(field.input);
+    if (customText) {
+      const customLabel = label(locale, "form.custom_text");
+      return (
+        <div className="form-field">
+          <label htmlFor={id}>{fieldLabel}</label>
+          <ValueSelect id={id} value={stringValue} options={options ?? []} onChange={onChange} />
+          <AdvancedFields locale={locale} title={customLabel}>
+            <input aria-label={`${fieldLabel} (${customLabel})`} value={stringValue} autoComplete="off"
+              onChange={(event) => onChange(event.currentTarget.value)} />
+          </AdvancedFields>
+        </div>
+      );
+    }
     return (
       <label className="form-field" htmlFor={id}>
         <span>{fieldLabel}</span>
-        <select
-          id={id}
-          value={String(value)}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          {(options ?? selectOptions(field, snapshot, locale)).map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.text}
-            </option>
-          ))}
-        </select>
+        <ValueSelect id={id} value={stringValue} options={options ?? selectOptions(field, snapshot, locale)} onChange={onChange} />
       </label>
     );
+  }
+  const presets = actionNumberPresets[field.id];
+  if (presets) {
+    return <div className="form-field">
+      <span>{fieldLabel}</span>
+      <PresetNumber id={id} name={fieldLabel} locale={locale} value={stringValue}
+        options={numericOptions(locale, presets)} min={1} max={field.input === "port" ? 65535 : undefined}
+        onChange={onChange} />
+    </div>;
   }
   if (field.input === "purpose") {
     return (
@@ -464,35 +493,11 @@ function FieldControl({
     );
   }
   if (field.input === "join_request_reason") {
-    const reason = String(value);
-    const helpId = `${id}-help`;
-    return (
-      <label className="form-field" htmlFor={id}>
-        <span>{fieldLabel}</span>
-        <input
-          id={id}
-          type="text"
-          value={reason}
-          required={field.required}
-          maxLength={joinRequestReasonMaxLength}
-          aria-describedby={helpId}
-          placeholder={label(locale, "placeholder.join_request_reason")}
-          autoComplete="off"
-          onChange={(event) => onChange(event.target.value)}
-        />
-        <small
-          className="field-help"
-          id={helpId}
-          data-character-count={[...reason].length}
-        >
-          {label(locale, "join_requests.reason_input_help")} ·{" "}
-          {tr(locale, "join_requests.reason_input_counter", {
-            count: [...reason].length,
-            max: joinRequestReasonMaxLength,
-          })}
-        </small>
-      </label>
-    );
+    return <ReasonSelect name={fieldLabel} locale={locale} kind="join" value={stringValue} required={field.required} onChange={onChange} />;
+  }
+  if (field.input === "member_lifecycle_reason" || field.input === "join_request_note") {
+    return <ReasonSelect name={fieldLabel} locale={locale} kind={field.input === "join_request_note" ? "review" : "membership"}
+      value={stringValue} required={field.required} onChange={onChange} />;
   }
   return (
     <label className="form-field" htmlFor={id}>
@@ -500,11 +505,7 @@ function FieldControl({
       <input
         id={id}
         type={
-          numberInputs.has(field.input)
-            ? "number"
-            : field.input === "discovery_index_url"
-              ? "url"
-              : "text"
+          field.input === "discovery_index_url" ? "url" : "text"
         }
         value={String(value)}
         required={field.required}
@@ -515,14 +516,6 @@ function FieldControl({
               ? label(locale, "placeholder.admin_recovery_request_id")
             : undefined
         }
-        min={
-          field.input === "port"
-            ? 1
-            : field.input === "timeout_ms"
-              ? 1
-              : undefined
-        }
-        inputMode={numberInputs.has(field.input) ? "numeric" : undefined}
         autoComplete="off"
         onChange={(event) => onChange(event.target.value)}
       />
@@ -2685,22 +2678,10 @@ function JoinRequestListCard({
               </section>
             ) : null}
             {dialog?.action !== "approve" ? (
-              <label className="form-field" htmlFor="join-request-review-note">
-                <span id="join-request-review-note-label">
-                  {label(locale, "field.join_request_note")}
-                </span>
-                <textarea
-                  id="join-request-review-note"
-                  aria-labelledby="join-request-review-note-label"
-                  aria-describedby="join-request-review-note-hint"
-                  value={note}
-                  rows={4}
-                  maxLength={500}
-                  required={dialog?.action === "request_information"}
-                  placeholder={label(locale, "placeholder.join_request_note")}
-                  onChange={(event) => setNote(event.target.value)}
-                />
-                <small id="join-request-review-note-hint">
+              <div className="form-field">
+                <ReasonSelect name={label(locale, "field.join_request_note")} locale={locale} kind="review"
+                  value={note} required={dialog?.action === "request_information"} onChange={setNote} />
+                <small>
                   {label(
                     locale,
                     dialog?.action === "request_information"
@@ -2708,7 +2689,7 @@ function JoinRequestListCard({
                       : "join_requests.note_optional",
                   )}
                 </small>
-              </label>
+              </div>
             ) : null}
             {reviewErrors.length > 0 ? (
               <ul className="form-errors" role="alert">
@@ -3341,13 +3322,14 @@ function ActionCard({
   function isAdvancedField({ id }: NodeUiField): boolean {
     if (action.id === "create_network")
       return !["name", "purpose", "join_mode", "auto_connect"].includes(id);
-    return action.id === "create_invitation" && ["max_uses", "expires_in_ms"].includes(id);
+    return (action.id === "create_invitation" && ["max_uses", "expires_in_ms"].includes(id)) ||
+      ["exit_selection_policy_json", "candidates_json", "expected_revision", "effective_from_unix_ms", "expires_at_unix_ms"].includes(id);
   }
   const basicFields = visibleFields.filter((field) => !isAdvancedField(field));
   const advancedFields = visibleFields.filter(isAdvancedField);
 
   function renderField(field: NodeUiField): JSX.Element {
-    let options: { value: string; text: string }[] | undefined;
+    let options: FormOption[] | undefined;
     if (action.id === "create_invitation") {
       if (field.id === "network_id") {
         options = invitationNetworkOptions(snapshot);
@@ -3396,6 +3378,44 @@ function ActionCard({
         );
       }
     }
+    if (!options && field.id === "network_name") {
+      options = knownNetworkNames(snapshot).map((name) => ({ value: name, text: name }));
+    } else if (!options && field.id === "network_id") {
+      const targets = knownNetworkNames(snapshot).flatMap((name) => {
+        const { id } = networkContext(snapshot, name);
+        return id ? [{ value: id, text: name }] : [];
+      });
+      options = targets;
+    }
+    const networkName = String(values.network_name || selectedNetwork);
+    const networkId = String(values.network_id || networkContext(snapshot, networkName).id || "");
+    if (field.input === "node_id") {
+      const members = (snapshot.topology?.nodes ?? []).filter((node) =>
+        node.networks.some(({ network_id }) => network_id === networkId),
+      );
+      options = members.map(({ node_id, display_name }) => ({ value: node_id, text: display_name ?? node_id }));
+    } else if (field.input === "peer_target") {
+      const peers = (snapshot.peers ?? []).filter(({ network_name }) => network_name === networkName);
+      options = peers.map(({ peer_id, virtual_ipv4, virtual_ipv6 }) => ({
+        value: virtual_ipv4 || virtual_ipv6 || peer_id, text: virtual_ipv4 || virtual_ipv6 || peer_id,
+      }));
+    }
+    if (field.input === "icon") {
+      options = ["network", "home.router_2", "users", "server", "globe"].map((value) => ({
+        value, text: label(locale, `form.network_icon.${value}`),
+      }));
+    } else if (field.input === "language" || field.input === "region") {
+      const type = field.input === "language" ? "language" : "region";
+      const names = new Intl.DisplayNames(locale, { type, fallback: "none" });
+      const codes = type === "language" ? ["und", "zh-CN", "zh-TW", "en", "ja", "ko", "de", "es", "fr", "pt", "ru", "ar", "hi"] :
+        Array.from({ length: 26 * 26 }, (_, index) => String.fromCharCode(65 + Math.floor(index / 26), 65 + index % 26))
+          .filter((code) => names.of(code));
+      options = codes.map((value) => ({ value, text: names.of(value) ?? value }))
+        .sort((left, right) => left.text.localeCompare(right.text, locale));
+    }
+    if (options && !options.some(({ value }) => value === "") && (!field.required || !values[field.id])) {
+      options = [{ value: "", text: label(locale, field.required ? "form.choose" : "common.none") }, ...options];
+    }
     return (
       <FieldControl
         key={field.id}
@@ -3414,6 +3434,8 @@ function ActionCard({
             ...current,
             [field.id]: value,
             ...(action.id === "create_invitation" && field.id === "network_id" ? { capabilities: "" } : {}),
+            ...(field.id === "network_id" && Object.hasOwn(current, "target_node_id") ? { target_node_id: "" } : {}),
+            ...(field.id === "network_name" && action.id === "probe_peer" ? { target: "" } : {}),
           }));
           if (action.id === "join_network" && field.id === "target") {
             setErrors([]);
@@ -4168,8 +4190,11 @@ function ActionCard({
       ) : null}
       {open && !contextualList && !invitationPreview && !invitationAccepted ? (
         <form className="action-form" onSubmit={handleSubmit} onInvalidCapture={(event) => {
-          const details = (event.target as HTMLElement).closest("details");
-          if (details) details.open = true;
+          let details = (event.target as HTMLElement).closest("details");
+          while (details) {
+            details.open = true;
+            details = details.parentElement?.closest("details") ?? null;
+          }
         }}>
           {pageBlocked || executionBlocked || governanceBlocked ? (
             <div className="inline-notice warning">
@@ -4205,10 +4230,9 @@ function ActionCard({
             ) : null}
             {basicFields.map(renderField)}
             {advancedFields.length ? (
-              <details className="action-advanced-fields advanced-disclosure">
-                <summary>{label(locale, "common.advanced_options")}</summary>
+              <AdvancedFields locale={locale}>
                 <div className="form-grid">{advancedFields.map(renderField)}</div>
-              </details>
+              </AdvancedFields>
             ) : null}
           </div>
           {errors.length > 0 ? (

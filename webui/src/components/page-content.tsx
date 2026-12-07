@@ -156,6 +156,7 @@ import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
 import { FilesPage } from "./files-page";
+import { DateRangeFields } from "./form-options";
 import { OverviewMetrics } from "./overview-metrics";
 import { isMeasuringNetwork, observedPaths } from "../overview-telemetry";
 import { TopologyPage } from "./topology-page";
@@ -3515,24 +3516,9 @@ function ActivityPage({
               ))}
             </select>
           </label>
-          <label>
-            <span>{label(locale, "activity.filter.from")}</span>
-            <input
-              aria-label={label(locale, "activity.filter.from")}
-              type="datetime-local"
-              value={fromValue}
-              onChange={(event) => setFromValue(event.target.value)}
-            />
-          </label>
-          <label>
-            <span>{label(locale, "activity.filter.to")}</span>
-            <input
-              aria-label={label(locale, "activity.filter.to")}
-              type="datetime-local"
-              value={toValue}
-              onChange={(event) => setToValue(event.target.value)}
-            />
-          </label>
+          <DateRangeFields locale={locale} from={fromValue} to={toValue}
+            fromLabel={label(locale, "activity.filter.from")} toLabel={label(locale, "activity.filter.to")}
+            onChange={(from, to) => { setFromValue(from); setToValue(to); }} />
         </div>
       </section>
 
@@ -5290,32 +5276,10 @@ function RelayDurableAuditDetails({
           : unavailableReason}
       </p>
       <form onSubmit={(event) => void submitExport(event)}>
-        <div className="form-grid cols-2">
-          <label className="form-field">
-            <span>{label(locale, "relay.durable_audit.from")}</span>
-            <input
-              type="datetime-local"
-              value={fromValue}
-              disabled={!networkId || !onExport || pending}
-              onChange={(event) => {
-                setFromValue(event.currentTarget.value);
-                clearFeedback();
-              }}
-            />
-          </label>
-          <label className="form-field">
-            <span>{label(locale, "relay.durable_audit.to")}</span>
-            <input
-              type="datetime-local"
-              value={toValue}
-              disabled={!networkId || !onExport || pending}
-              onChange={(event) => {
-                setToValue(event.currentTarget.value);
-                clearFeedback();
-              }}
-            />
-          </label>
-        </div>
+        <DateRangeFields locale={locale} from={fromValue} to={toValue}
+          fromLabel={label(locale, "relay.durable_audit.from")} toLabel={label(locale, "relay.durable_audit.to")}
+          disabled={!networkId || !onExport || pending}
+          onChange={(from, to) => { setFromValue(from); setToValue(to); clearFeedback(); }} />
         <label className="check-field">
           <input
             type="checkbox"

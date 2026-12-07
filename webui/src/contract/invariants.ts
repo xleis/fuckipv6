@@ -2789,6 +2789,31 @@ function parseExitSelectionPolicyJson(
   return parsed;
 }
 
+function isValidFingerprint(value: unknown, fieldId: string): boolean {
+  const fingerprint = String(value);
+  const prefix =
+    fieldId === "invitation_id"
+      ? "inv_"
+      : ["preview_digest", "terms_hash", "expected_terms_hash"].includes(
+            fieldId,
+          )
+        ? "hash_"
+        : "";
+  const encoded = prefix ? fingerprint.slice(prefix.length) : fingerprint;
+  if (
+    (prefix && !fingerprint.startsWith(prefix)) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(encoded)
+  ) {
+    return false;
+  }
+  try {
+    const decoded = atob(encoded.replace(/-/g, "+").replace(/_/g, "/") + "=");
+    return decoded.length === 32;
+  } catch {
+    return false;
+  }
+}
+
 function canonicalExitSelectionPolicy(
   policy: ExitSelectionPolicy,
 ): ExitSelectionPolicy {
@@ -3144,32 +3169,8 @@ export function validateActionValues(
         errors.push(label(locale, "validation.display_name_too_long"));
       }
     } else if (field.validation === "fingerprint") {
-      const fingerprint = String(value);
-      const prefix =
-        field.id === "invitation_id"
-          ? "inv_"
-          : ["preview_digest", "terms_hash", "expected_terms_hash"].includes(
-                field.id,
-              )
-            ? "hash_"
-            : "";
-      const encoded = prefix ? fingerprint.slice(prefix.length) : fingerprint;
-      if (
-        (prefix && !fingerprint.startsWith(prefix)) ||
-        !/^[A-Za-z0-9_-]{43}$/.test(encoded)
-      ) {
+      if (!isValidFingerprint(value, field.id)) {
         errors.push(label(locale, "validation.fingerprint_invalid"));
-      } else {
-        try {
-          const decoded = atob(
-            encoded.replace(/-/g, "+").replace(/_/g, "/") + "=",
-          );
-          if (decoded.length !== 32) {
-            errors.push(label(locale, "validation.fingerprint_invalid"));
-          }
-        } catch {
-          errors.push(label(locale, "validation.fingerprint_invalid"));
-        }
       }
     } else if (field.validation === "invitation_code") {
       const invitationCode = String(value).trim();
@@ -3190,6 +3191,11 @@ export function validateActionValues(
       !["willing", "unwilling"].includes(String(value))
     ) {
       errors.push(label(locale, "validation.coordinator_willingness_invalid"));
+    }
+  }
+  if (action.id === "rotate_node_identity") {
+    if (!isValidFingerprint(values.expected_fingerprint, "expected_fingerprint")) {
+      errors.push(label(locale, "validation.fingerprint_invalid"));
     }
   }
   if (previewJoin) {

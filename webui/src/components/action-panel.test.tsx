@@ -1159,10 +1159,10 @@ describe("action panel Coordinator governance gate", () => {
   });
 });
 
-describe("action panel field synchronization", () => {
-  it("adopts a refreshed fingerprint until the owner edits the field", async () => {
+describe("action panel identity rotation", () => {
+  it("does not render the current fingerprint as an editable field", async () => {
     const user = userEvent.setup();
-    const view = render(
+    render(
       <ActionPanel
         actions={[rotate]}
         actionGroups={actionGroups}
@@ -1181,59 +1181,16 @@ describe("action panel field synchronization", () => {
       />,
     );
 
-    await openAction(user, manifestAction("rotate_node_identity"));
-    const input = screen.getByRole("textbox", {
-      name: "translated:field.expected_fingerprint",
-    });
-    expect(input).toHaveValue(currentFingerprint);
-
-    view.rerender(
-      <ActionPanel
-        actions={[rotate]}
-        actionGroups={actionGroups}
-        snapshot={{
-          ...identitySnapshot,
-          identity: {
-            ...identitySnapshot.identity!,
-            public_key_fingerprint: nextFingerprint,
-          },
-        }}
-        selectedNetwork=""
-        locale="zh-CN"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={vi.fn(async (): Promise<ActionSubmission> => ({
-          outcome: { status: "completed", data: {} } as NodeCommandOutcome,
-        }))}
-      />,
+    await user.click(await commandMenuItem(user, manifestAction("rotate_node_identity")));
+    const confirmation = await screen.findByTestId("action-confirmation");
+    expect(
+      within(confirmation).queryByRole("textbox", {
+        name: "translated:field.expected_fingerprint",
+      }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(confirmation).getByRole("button", { name: confirmationButtonName }),
     );
-    expect(input).toHaveValue(nextFingerprint);
-
-    await user.clear(input);
-    await user.type(input, editedFingerprint);
-    view.rerender(
-      <ActionPanel
-        actions={[rotate]}
-        actionGroups={actionGroups}
-        snapshot={identitySnapshot}
-        selectedNetwork=""
-        locale="zh-CN"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={vi.fn(async (): Promise<ActionSubmission> => ({
-          outcome: { status: "completed", data: {} } as NodeCommandOutcome,
-        }))}
-      />,
-    );
-    expect(input).toHaveValue(editedFingerprint);
   });
 });
 

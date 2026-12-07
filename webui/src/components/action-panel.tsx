@@ -3207,8 +3207,6 @@ function ActionCard({
   const [invitationExitConfirmed, setInvitationExitConfirmed] = useState(false);
   const [failure, setFailure] = useState("");
   const editedFields = useRef(new Set<string>());
-  const fingerprint = snapshot.identity?.public_key_fingerprint ?? "";
-  const previousFingerprint = useRef(fingerprint);
   const pageBlocked = interactionBlocked
     ? pageStateDefinition(interactionBlocked)
     : null;
@@ -3465,20 +3463,6 @@ function ActionCard({
   useEffect(() => {
     if (profileOutcome) profileResultRef.current?.focus();
   }, [profileOutcome]);
-
-  useEffect(() => {
-    if (fingerprint === previousFingerprint.current) return;
-    previousFingerprint.current = fingerprint;
-    if (
-      action.fields.some((field) => field.id === "expected_fingerprint") &&
-      !editedFields.current.has("expected_fingerprint")
-    ) {
-      setValues((current) => ({
-        ...current,
-        expected_fingerprint: fingerprint,
-      }));
-    }
-  }, [action.fields, fingerprint]);
 
   function applyInvitationOutcome(outcome: NodeCommandOutcome): void {
     if (outcome.status === "invitation_created") {

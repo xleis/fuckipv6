@@ -1093,6 +1093,7 @@ describe("node UI contract invariants", () => {
       .flatMap((page) => page.actions)
       .find((action) => action.id === "rotate_node_identity");
     expect(rotate).toBeDefined();
+    expect(rotate!.fields).toEqual([]);
     const fingerprint = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     expect(

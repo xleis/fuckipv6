@@ -2801,13 +2801,7 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                         NodeUiBackendStatus::Implemented,
                         NodePermission::ManageNetworks,
                         NodeUiAvailability::Always,
-                        vec![field(
-                            "expected_fingerprint",
-                            "field.expected_fingerprint",
-                            NodeUiInputKind::Fingerprint,
-                            true,
-                            NodeUiValidation::Fingerprint,
-                        )],
+                        vec![],
                         Some(confirmation(
                             NodeCommandKind::RotateNodeIdentity,
                             "confirm.rotate_node_identity.title",

@@ -2650,15 +2650,7 @@
             "action": "node.identity.rotate"
           },
           "availability": "always",
-          "fields": [
-            {
-              "id": "expected_fingerprint",
-              "label_key": "field.expected_fingerprint",
-              "input": "fingerprint",
-              "required": true,
-              "validation": "fingerprint"
-            }
-          ],
+          "fields": [],
           "confirmation": {
             "title_key": "confirm.rotate_node_identity.title",
             "consequence_key": "confirm.rotate_node_identity.consequence",

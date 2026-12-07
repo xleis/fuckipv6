@@ -1099,14 +1099,13 @@ describe("React WebUI shell", () => {
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
     await selectModulePage(user, "nodes", "identity");
-    const actionCard = await openPageAction(user, "rotate_node_identity");
+    await clickPageAction(user, "rotate_node_identity");
+    const dialog = await screen.findByTestId("action-confirmation");
     expect(
-      within(actionCard).getByRole("textbox", {
+      within(dialog).queryByRole("textbox", {
         name: "translated:field.expected_fingerprint",
       }),
-    ).toHaveValue(oldFingerprint);
-    await user.click(actionSubmitButton(actionCard, "rotate_node_identity"));
-    const dialog = await screen.findByTestId("action-confirmation");
+    ).not.toBeInTheDocument();
     await user.click(
       within(dialog).getByRole("button", {
         name: "translated:common.confirm_action",

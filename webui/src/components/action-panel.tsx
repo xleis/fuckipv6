@@ -98,7 +98,7 @@ type ActionPanelProps = {
   networkTarget?: NetworkContext | null;
   selectedNetwork: string;
   locale: Locale;
-  pendingAction: string | null;
+  isActionPending?(action: NodeUiAction, values?: ActionValues): boolean;
   interactionBlocked: PageStateKind | null;
   requestedAction: {
     requestId?: number;
@@ -106,7 +106,7 @@ type ActionPanelProps = {
     values?: ActionValues;
   } | null;
   operation: NodeOperationSnapshot | null;
-  onRetryOperation?: () => Promise<void>;
+  onRetryOperation?: (operationId: string) => Promise<void>;
   onRequestedActionOpened(): void;
   onCancel(operationId: string): Promise<void>;
   onSubmit(
@@ -1657,7 +1657,7 @@ function InvitationListCard({
   revokeAction,
   statusBlockedReason,
   revokeBlockedReason,
-  pendingAction,
+  isActionPending,
   onSubmit,
   onOutcome,
 }: {
@@ -1668,7 +1668,7 @@ function InvitationListCard({
   revokeAction?: NodeUiAction;
   statusBlockedReason: string;
   revokeBlockedReason: string;
-  pendingAction: string | null;
+  isActionPending?: ActionPanelProps["isActionPending"];
   onSubmit(
     action: NodeUiAction,
     values: ActionValues,
@@ -1812,7 +1812,7 @@ function InvitationListCard({
                       }
                       onClick={() => void refreshInvitation(status)}
                     >
-                      {busy && pendingAction === statusAction?.id
+                      {busy && statusAction && isActionPending?.(statusAction)
                         ? label(locale, "common.operation_in_progress")
                         : label(locale, "invitations.status_refresh")}
                     </button>
@@ -2297,7 +2297,7 @@ function JoinRequestListCard({
   batchReviewAction,
   reviewBlockedReason,
   batchReviewBlockedReason,
-  activePendingAction,
+  isActionPending,
   onSubmit,
   onReviewed,
 }: {
@@ -2308,7 +2308,7 @@ function JoinRequestListCard({
   batchReviewAction?: NodeUiAction;
   reviewBlockedReason: string;
   batchReviewBlockedReason: string;
-  activePendingAction: string | null;
+  isActionPending?: ActionPanelProps["isActionPending"];
   onSubmit: ActionPanelProps["onSubmit"];
   onReviewed(ack: NodeJoinRequestReviewAck): void;
 }) {
@@ -2325,9 +2325,9 @@ function JoinRequestListCard({
   const selectedRequests = reviewableRequests.filter((request) =>
     selectedIds.includes(request.request_id),
   );
-  const reviewPending = activePendingAction === "review_join_request";
+  const reviewPending = Boolean(reviewAction && isActionPending?.(reviewAction));
   const batchReviewPending =
-    activePendingAction === "batch_review_join_requests";
+    Boolean(batchReviewAction && isActionPending?.(batchReviewAction));
   const pending = reviewPending || batchReviewPending || submitting;
 
   function toggleRequest(requestId: string): void {
@@ -3165,7 +3165,7 @@ function ActionCard({
   redeemInvitationAction,
   redeemInvitationPending,
   previewInvitationAction,
-  activePendingAction,
+  isActionPending,
   reviewJoinRequestAction,
   batchReviewJoinRequestsAction,
   previewMemberRemovalAction,
@@ -3197,7 +3197,7 @@ function ActionCard({
   redeemInvitationAction?: NodeUiAction;
   redeemInvitationPending: boolean;
   previewInvitationAction?: NodeUiAction;
-  activePendingAction: string | null;
+  isActionPending?: ActionPanelProps["isActionPending"];
   reviewJoinRequestAction?: NodeUiAction;
   batchReviewJoinRequestsAction?: NodeUiAction;
   previewMemberRemovalAction?: NodeUiAction;
@@ -3840,10 +3840,10 @@ function ActionCard({
 
   const loadContextualList = useEffectEvent(() => { void submit(); });
   useEffect(() => {
-    if (!open || !contextualList || blocked || activePendingAction || startedContextualList.current) return;
+    if (!open || !contextualList || blocked || pending || startedContextualList.current) return;
     startedContextualList.current = true;
     loadContextualList();
-  }, [open, contextualList, blocked, activePendingAction]);
+  }, [open, contextualList, blocked, pending]);
 
   async function confirmJoin(): Promise<void> {
     if (
@@ -4126,7 +4126,7 @@ function ActionCard({
           locale={locale}
           previewRemovalAction={previewMemberRemovalAction}
           changeLifecycleAction={changeMemberLifecycleAction}
-          activePendingAction={activePendingAction}
+          isActionPending={isActionPending}
           governanceBlockedReason={governanceBlockedReason}
           onSubmit={onSubmit}
           onLifecycleChanged={handleLifecycleChanged}
@@ -4160,7 +4160,7 @@ function ActionCard({
           batchReviewAction={batchReviewJoinRequestsAction}
           reviewBlockedReason={reviewBlockedReason}
           batchReviewBlockedReason={batchReviewBlockedReason}
-          activePendingAction={activePendingAction}
+          isActionPending={isActionPending}
           onSubmit={onSubmit}
           onReviewed={handleJoinRequestsReviewed}
         />
@@ -4200,7 +4200,7 @@ function ActionCard({
           revokeAction={revokeInvitationAction}
           statusBlockedReason={invitationStatusBlockedReason}
           revokeBlockedReason={invitationRevokeBlockedReason}
-          pendingAction={activePendingAction}
+          isActionPending={isActionPending}
           onSubmit={onSubmit}
           onOutcome={applyInvitationOutcome}
         />
@@ -4253,7 +4253,7 @@ function ActionCard({
             <p className="form-error" role="alert">{failure || errors.join(" · ") || confirmBlockedReason}</p>
           ) : null}
           {pending ? <span role="status">{label(locale, "common.operation_in_progress")}</span> : (
-            <button type="button" className="secondary-button" disabled={Boolean(blocked || activePendingAction)}
+            <button type="button" className="secondary-button" disabled={Boolean(blocked || pending)}
               onClick={() => void submit()}>
               <RefreshCw size={16} aria-hidden="true" /> {label(locale, "common.refresh")}
             </button>
@@ -4352,7 +4352,7 @@ function ActionCard({
 }
 
 export function ActionPanel(props: ActionPanelProps) {
-  const { actions, locale, pendingAction, onSubmit } = props;
+  const { actions, locale, isActionPending = () => false, onSubmit } = props;
   const governanceFreezeReason = coordinatorGovernanceFreezeReason(
     props.snapshot,
     props.selectedNetwork,
@@ -4387,7 +4387,7 @@ export function ActionPanel(props: ActionPanelProps) {
     opener: HTMLElement | null;
   } | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; failed: boolean } | null>(null);
-  const directInFlight = useRef(false);
+  const directInFlight = useRef(new Set<string>());
   const handledRequest = useRef<ActionPanelProps["requestedAction"]>(null);
   const commandSurfaceRef = useRef<HTMLDivElement>(null);
   const workspaceOpener = useRef<HTMLElement | null>(null);
@@ -4507,13 +4507,13 @@ export function ActionPanel(props: ActionPanelProps) {
   }
 
   function busyReason(action: NodeUiAction): string {
-    return actionBlockReason(action) || (pendingAction
+    return actionBlockReason(action) || (isActionPending(action)
       ? label(locale, "common.control_pending") : "");
   }
 
   async function execute(action: NodeUiAction, values: ActionValues): Promise<void> {
-    if (busyReason(action) || directInFlight.current) return;
-    directInFlight.current = true;
+    if (busyReason(action) || directInFlight.current.has(action.id)) return;
+    directInFlight.current.add(action.id);
     setFeedback(null);
     try {
       const { outcome, operation } = await onSubmit(action, values, () => {});
@@ -4524,7 +4524,7 @@ export function ActionPanel(props: ActionPanelProps) {
     } catch (error) {
       setFeedback({ message: actionFailureMessage(error, locale), failed: true });
     } finally {
-      directInFlight.current = false;
+      directInFlight.current.delete(action.id);
     }
   }
 
@@ -4606,7 +4606,7 @@ export function ActionPanel(props: ActionPanelProps) {
         snapshot={props.snapshot}
         selectedNetwork={props.selectedNetwork}
         locale={locale}
-        pending={pendingAction === action.id}
+        pending={isActionPending(action)}
         interactionBlocked={props.interactionBlocked}
         governanceBlockedReason={governanceBlockedReason}
         requested={props.requestedAction?.actionId === action.id}
@@ -4619,7 +4619,7 @@ export function ActionPanel(props: ActionPanelProps) {
         joinAction={actions.find(
           (candidate) => candidate.id === "join_network",
         )}
-        joinPending={pendingAction === "join_network"}
+        joinPending={actions.some((candidate) => candidate.id === "join_network" && isActionPending(candidate))}
         previewJoinAction={actions.find(
           (candidate) => candidate.id === "preview_join_network",
         )}
@@ -4632,11 +4632,11 @@ export function ActionPanel(props: ActionPanelProps) {
         redeemInvitationAction={actions.find(
           (candidate) => candidate.id === "redeem_invitation",
         )}
-        redeemInvitationPending={pendingAction === "redeem_invitation"}
+        redeemInvitationPending={actions.some((candidate) => candidate.id === "redeem_invitation" && isActionPending(candidate))}
         previewInvitationAction={actions.find(
           (candidate) => candidate.id === "preview_invitation",
         )}
-        activePendingAction={pendingAction}
+        isActionPending={isActionPending}
         reviewJoinRequestAction={actions.find(
           (candidate) => candidate.id === "review_join_request",
         )}
@@ -4713,11 +4713,11 @@ export function ActionPanel(props: ActionPanelProps) {
         key={action.id}
         type="button"
         className={className}
-        disabled={Boolean(blockedReason || pendingAction)}
+        disabled={Boolean(blockedReason || isActionPending(action))}
         title={blockedReason || (iconOnly ? label(locale, action.label_key) : undefined)}
         aria-label={iconOnly ? label(locale, action.label_key) : undefined}
         aria-haspopup={mode === "direct" ? undefined : "dialog"}
-        aria-busy={pendingAction === action.id || undefined}
+        aria-busy={isActionPending(action) || undefined}
         onClick={(event) => activate(action, undefined, event.currentTarget)}
       >
         {iconOnly ? commandActionIcon(action.id) : null}
@@ -4729,7 +4729,7 @@ export function ActionPanel(props: ActionPanelProps) {
 
   function menuItem(action: NodeUiAction, editIndex = false): JSX.Element {
     const blockedReason = actionBlockReason(action);
-    const disabled = Boolean(blockedReason || pendingAction);
+    const disabled = Boolean(blockedReason || isActionPending(action));
     const opensDialog = editIndex || actionMode(action) !== "direct";
     return (
       <button
@@ -4805,7 +4805,9 @@ export function ActionPanel(props: ActionPanelProps) {
           operation={props.operation}
           locale={locale}
           onCancel={props.onCancel}
-          onRetry={props.onRetryOperation}
+          onRetry={props.onRetryOperation
+            ? () => props.onRetryOperation!(props.operation!.operation_id)
+            : undefined}
         />
       ) : null}
       {menuOpen ? (

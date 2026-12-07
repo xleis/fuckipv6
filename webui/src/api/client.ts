@@ -380,9 +380,13 @@ export async function sendCommand(envelope: NodeCommandHttpRequest): Promise<Nod
   return payload;
 }
 
-export async function loadOperation(operationId: string): Promise<NodeOperationSnapshot> {
+export async function loadOperation(
+  operationId: string,
+  signal?: AbortSignal,
+): Promise<NodeOperationSnapshot> {
   const payload = await apiRequest<NodeApiOperationResponse>(
     `/api/v1/operations/${encodeURIComponent(operationId)}?schema_version=${NODE_CONTRACT_SCHEMA_VERSION}`,
+    signal ? { signal } : undefined,
   );
   return validateOperationResponse(payload, operationId);
 }
@@ -428,7 +432,7 @@ export async function waitForOperation(
   const timeoutMs = options.timeoutMs ?? 120_000;
   const deadline = Date.now() + timeoutMs;
   while (true) {
-    const operation = await loadOperation(operationId);
+    const operation = await loadOperation(operationId, options.signal);
     options.onOperation?.(operation);
     if (operationStateIsTerminal(operation.state)) return operation;
     if (Date.now() >= deadline)

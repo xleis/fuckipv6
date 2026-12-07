@@ -347,7 +347,7 @@ export function MemberDirectoryCard({
   locale,
   previewRemovalAction,
   changeLifecycleAction,
-  activePendingAction = null,
+  isActionPending,
   governanceBlockedReason = "",
   onSubmit,
   onLifecycleChanged,
@@ -356,7 +356,7 @@ export function MemberDirectoryCard({
   locale: Locale;
   previewRemovalAction?: NodeUiAction;
   changeLifecycleAction?: NodeUiAction;
-  activePendingAction?: string | null;
+  isActionPending?(action: NodeUiAction, values?: ActionValues): boolean;
   governanceBlockedReason?: string;
   onSubmit?: MemberGovernanceSubmit;
   onLifecycleChanged?(change: MemberLifecycleChange): void;
@@ -441,8 +441,8 @@ export function MemberDirectoryCard({
     governanceActions.length > 0;
   const governanceBusy =
     governing ||
-    activePendingAction === "preview_member_removal" ||
-    activePendingAction === "change_member_lifecycle";
+    (previewRemovalAction && isActionPending?.(previewRemovalAction)) ||
+    (changeLifecycleAction && isActionPending?.(changeLifecycleAction));
 
   function resetGovernanceMessages(): void {
     setGovernanceErrors([]);

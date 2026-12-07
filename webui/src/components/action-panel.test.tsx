@@ -631,7 +631,7 @@ function renderPanel(
       snapshot={snapshot}
       selectedNetwork=""
       locale="zh-CN"
-      pendingAction={null}
+
       interactionBlocked={interactionBlocked}
       requestedAction={null}
       operation={null}
@@ -664,7 +664,7 @@ describe("action panel command lifecycle gates", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -710,7 +710,7 @@ describe("action panel Exit confirmations", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -765,7 +765,7 @@ describe("action panel Exit confirmations", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -836,7 +836,7 @@ describe("action panel interaction gate", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked="stale"
         requestedAction={null}
         operation={null}
@@ -870,7 +870,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("status_missing")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -900,7 +900,7 @@ describe("action panel Coordinator governance gate", () => {
         selectedNetwork="home"
         locale="en"
         pageId="networks"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -935,7 +935,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot(status)}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -976,7 +976,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_pending")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1001,7 +1001,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("none")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1031,7 +1031,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_pending")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_join_requests",
@@ -1066,7 +1066,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_expired")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_invitations",
@@ -1108,7 +1108,7 @@ describe("action panel Coordinator governance gate", () => {
         snapshot={coordinatorGovernanceSnapshot("all_candidates_unavailable")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_invitation",
@@ -1170,7 +1170,7 @@ describe("action panel identity rotation", () => {
           snapshot={state}
           selectedNetwork=""
           locale="zh-CN"
-          pendingAction={null}
+
           interactionBlocked={null}
           requestedAction={null}
           operation={null}
@@ -1213,7 +1213,7 @@ describe("action panel selected network synchronization", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1234,7 +1234,7 @@ describe("action panel selected network synchronization", () => {
         snapshot={snapshot}
         selectedNetwork="studio"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1279,7 +1279,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={operation}
@@ -1339,7 +1339,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={operation}
@@ -1364,7 +1364,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={{ ...operation, state: "cancelled" }}
@@ -1404,7 +1404,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={operation}
@@ -1444,7 +1444,7 @@ describe("action panel operation status", () => {
         snapshot={profileSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1505,7 +1505,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_join_network",
@@ -1615,7 +1615,7 @@ describe("action panel operation status", () => {
         snapshot={snapshot}
         selectedNetwork=""
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_join_network",
@@ -1683,7 +1683,7 @@ describe("action panel operation status", () => {
         snapshot={profileSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1772,7 +1772,7 @@ describe("action panel private invitation workflows", () => {
         }}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1905,7 +1905,7 @@ describe("action panel private invitation workflows", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -1983,7 +1983,7 @@ describe("action panel private invitation workflows", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_invitations",
@@ -2106,7 +2106,7 @@ describe("action panel private invitation workflows", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "preview_invitation",
@@ -2227,7 +2227,7 @@ describe("action panel private invitation workflows", () => {
           snapshot={renderSnapshot}
           selectedNetwork="home"
           locale="zh-CN"
-          pendingAction={null}
+
           interactionBlocked={null}
           requestedAction={{
             actionId: "preview_invitation",
@@ -2390,7 +2390,7 @@ describe("action panel private invitation workflows", () => {
           snapshot={snapshot}
           selectedNetwork="home"
           locale="zh-CN"
-          pendingAction={null}
+
           interactionBlocked={null}
           requestedAction={{
             actionId: "preview_invitation",
@@ -2485,7 +2485,7 @@ describe("action panel join request review list", () => {
         snapshot={snapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2528,7 +2528,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2574,7 +2574,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="studio"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2597,7 +2597,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2657,7 +2657,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2776,7 +2776,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2883,7 +2883,7 @@ describe("action panel join request review list", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -2966,7 +2966,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3001,7 +3001,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3053,7 +3053,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3080,7 +3080,7 @@ describe("action panel network member directory", () => {
         snapshot={memberSnapshot}
         selectedNetwork="studio"
         locale="zh-CN"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3275,7 +3275,7 @@ describe("action panel member governance", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}
@@ -3360,7 +3360,7 @@ describe("action panel member governance", () => {
         snapshot={coordinatorGovernanceSnapshot("configuration_pending")}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={{
           actionId: "list_network_members",
@@ -3409,7 +3409,7 @@ describe("action panel member governance", () => {
         snapshot={memberSnapshot}
         selectedNetwork="home"
         locale="en"
-        pendingAction={null}
+
         interactionBlocked={null}
         requestedAction={null}
         operation={null}

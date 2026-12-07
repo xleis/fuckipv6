@@ -1377,6 +1377,90 @@ describe("React WebUI shell", () => {
     expect(sendCommand).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps diagnostics and restart independent and follows both operations across navigation", async () => {
+    authenticate({ ...snapshot, lifecycle: { ...snapshot.lifecycle, phase: "running" } });
+    const finish = new Map<string, (operation: NodeOperationSnapshot) => void>();
+    vi.mocked(waitForOperation).mockImplementation((id) => new Promise((resolve) => finish.set(id, resolve)));
+    vi.mocked(sendCommand).mockImplementation(async ({ request }) => ({
+      schema_version: 1,
+      request_id: request.request_id,
+      server_time: "2026-11-03T00:00:00Z",
+      operation: operationFixture({ operation_id: request.command.command, state: "running" }),
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    await selectModulePage(user, "nodes", "node_runtime");
+    await clickPageAction(user, "get_node_diagnostics");
+    await screen.findByTestId("operation-status");
+    await clickPageAction(user, "restart_node");
+    const confirmation = await screen.findByTestId("action-confirmation");
+    await user.click(within(confirmation).getByRole("button", { name: "translated:common.confirm_action" }));
+    expect(await screen.findAllByTestId("operation-status")).toHaveLength(2);
+
+    await selectModulePage(user, "nodes", "identity");
+    expect(screen.queryByTestId("operation-status")).not.toBeInTheDocument();
+    await selectModulePage(user, "nodes", "node_runtime");
+    expect(await screen.findAllByTestId("operation-status")).toHaveLength(2);
+    await clickPageAction(user, "get_node_diagnostics");
+    await clickPageAction(user, "restart_node");
+    expect(screen.queryByTestId("action-confirmation")).not.toBeInTheDocument();
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      for (const [id, resolve] of finish) resolve(operationFixture({ operation_id: id, state: "cancelled" }));
+    });
+    for (const status of screen.getAllByTestId("operation-status")) {
+      expect(status).toHaveTextContent("translated:operation.state.cancelled");
+    }
+  });
+
+  it("shows a network operation only for the network that submitted it", async () => {
+    authenticate({
+      ...populatedSnapshot,
+      embedded_services: [],
+      memberships: ["home", "studio"].map((network_name) => ({
+        network_name,
+        network_id: `net_${network_name}`,
+        node_id: "node-visual-01",
+        state: "active" as const,
+        role: "owner" as const,
+        local_policy_revision: 1,
+        created_at_unix_ms: 1_700_000_000_000,
+        updated_at_unix_ms: 1_700_000_000_000,
+      })),
+    });
+    const pending = operationFixture({ operation_id: "home-invitation", state: "running" });
+    let finish!: (operation: NodeOperationSnapshot) => void;
+    vi.mocked(waitForOperation).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    vi.mocked(sendCommand).mockImplementation(async ({ request }) => ({
+      schema_version: 1, request_id: request.request_id,
+      server_time: "2026-11-03T00:00:00Z", operation: pending,
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    const openNetwork = async (name: string) => {
+      const joined = await showJoinedNetworks();
+      await user.click(within(joined).getByText(name));
+    };
+    await openNetwork("home");
+    await user.click(screen.getByRole("button", { name: "translated:action.create_invitation" }));
+    const form = await screen.findByTestId("action-card-create_invitation");
+    await user.click(actionSubmitButton(form, "create_invitation"));
+    const confirmation = await screen.findByTestId("action-confirmation");
+    await user.click(within(confirmation).getByRole("button", { name: "translated:common.confirm_action" }));
+    await user.keyboard("{Escape}");
+    await screen.findByTestId("operation-status");
+
+    await openNetwork("studio");
+    expect(screen.queryByTestId("operation-status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "translated:action.create_invitation" })).toBeEnabled();
+    await openNetwork("home");
+    expect(await screen.findByTestId("operation-status")).toHaveTextContent("translated:operation.state.running");
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ ...pending, state: "cancelled" }); });
+  });
+
   it("keeps cancellation non-terminal until the authoritative operation lookup finishes", async () => {
     authenticate({
       ...snapshot,
@@ -1768,7 +1852,7 @@ describe("React WebUI shell", () => {
     },
   );
 
-  it("keeps an open invitation draft blocked until both HTTP reads recover", async () => {
+  it("keeps an open invitation draft usable through event loss and a failed manifest read", async () => {
     const user = userEvent.setup();
     authenticate({
       ...populatedSnapshot,
@@ -1806,8 +1890,7 @@ describe("React WebUI shell", () => {
     const socket = SilentWebSocket.instances.at(-1);
     if (!socket) throw new Error("WebSocket was not created");
     act(() => socket.emit("close"));
-    expect(submit).toBeDisabled();
-    expect(form).toHaveTextContent("translated:state.stale.title");
+    expect(submit).toBeEnabled();
 
     await waitFor(() => {
       expect(container.querySelector("[data-page-state]")).toHaveAttribute(
@@ -1815,13 +1898,6 @@ describe("React WebUI shell", () => {
         "error",
       );
     });
-    await user.click(submit);
-    expect(sendCommand).not.toHaveBeenCalled();
-    await waitFor(() => expect(SilentWebSocket.instances).toHaveLength(2), { timeout: 3_000 });
-    act(() => SilentWebSocket.instances[1].emit("close"));
-
-    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 6_000 });
-    expect(container.querySelector(".stale-indicator")).toHaveTextContent("translated:state.events.polling");
     expect(maxUses).toHaveValue("3");
     await user.click(submit);
     const confirmation = await screen.findByTestId("action-confirmation");

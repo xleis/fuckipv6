@@ -162,6 +162,37 @@ const MANIFEST_QUERY_KEY = ["node-manifest", 1] as const;
 const SNAPSHOT_QUERY_KEY = ["node-snapshot", 1] as const;
 const EVENT_FALLBACK_REFRESH_MS = 5_000;
 
+const NETWORK_LIFECYCLE = new Set(["start_networks", "stop_networks", "restart_networks"]);
+
+function operationResourceKey(action: NodeUiAction, network: string | null): string {
+  const id = action.id;
+  if (/^(get|list|probe|refresh|retry|test|preview|export)_/.test(id)) {
+    return `read:${id}:${network ?? "local"}`;
+  }
+  if (POLICY_ACTION_IDS.has(id)) return `access:${network ?? "local"}`;
+  if (TRAFFIC_POLICY_ACTION_IDS.has(id) || id === "update_routing") return "traffic";
+  if (["rotate_node_identity", "set_node_display_name"].includes(id)) return "identity";
+  if (["start_node", "stop_node", "restart_node", "shutdown_node", "cleanup_node_residuals", "rebuild_tun"].includes(id)) return "runtime";
+  if (CONFIGURATION_ACTION_IDS.has(id)) return "configuration";
+  if (network) return `network:${network}`;
+  if (NETWORK_LIFECYCLE.has(id)) return "networks";
+  return `write:${id}`;
+}
+
+type OperationScope = {
+  pageId: string;
+  network: string | null;
+  lifecycleNetwork: string | null;
+};
+
+type TrackedOperation = {
+  scope: OperationScope;
+  resourceKey: string;
+  action: NodeUiAction;
+  values: ActionValues;
+  operation: NodeOperationSnapshot;
+};
+
 type RequestedActionMemo = {
   requestId: number;
   actionId: string;
@@ -941,10 +972,9 @@ function AppShell({
   const selectedNetworkState = uiSession.selectedNetwork;
   const searchQuery = uiSession.searchQuery;
   const requestedAction = uiSession.requestedAction;
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [pendingSubmissions, setPendingSubmissions] = useState<ReadonlySet<string>>(() => new Set());
   const [activityNotSaved, setActivityNotSaved] = useState(false);
-  const [activeOperation, setActiveOperation] =
-    useState<{ pageId: string; operation: NodeOperationSnapshot } | null>(null);
+  const [activeOperations, setActiveOperations] = useState<TrackedOperation[]>([]);
   const [recentDiagnostics, setRecentDiagnostics] =
     useState<NodeDiagnosticsSnapshot | null>(null);
   const [localPolicyExpanded, setLocalPolicyExpanded] = useState(false);
@@ -957,11 +987,8 @@ function AppShell({
     requestAnimationFrame(() => navigationTriggerRef.current?.focus());
   }, []);
   const idempotencyKeys = useRef(new Map<string, string>());
-  const lastOperationSubmission = useRef<{
-    action: NodeUiAction;
-    values: ActionValues;
-  } | null>(null);
-  const reauthenticationAttempt = useRef<ReauthenticationAttempt | null>(null);
+  const inFlightResources = useRef(new Set<string>());
+  const reauthenticationAttempts = useRef<ReauthenticationAttempt[]>([]);
   const [reauthenticationOpen, setReauthenticationOpen] = useState(false);
   const [reauthenticationPending, setReauthenticationPending] = useState(false);
   const [reauthenticationFailure, setReauthenticationFailure] = useState("");
@@ -1004,6 +1031,25 @@ function AppShell({
   const selectedNetwork = scopedDetail ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
   const detailContext = useMemo(() => scopedDetail ? networkContext(snapshot, selectedNetwork) : null, [scopedDetail, selectedNetwork, snapshot]);
   const detailNetworkId = detailContext?.id;
+  const detailScopeKey = detailContext?.id ?? detailContext?.name ?? null;
+  function targetNetwork(action: NodeUiAction, values: ActionValues = {}): string | null {
+    const name = typeof values.network_name === "string" ? values.network_name : null;
+    if (typeof values.network_id === "string" && values.network_id) return values.network_id;
+    if (name) {
+      const context = networkContext(snapshot, name);
+      return context.id ?? name;
+    }
+    return NETWORK_LIFECYCLE.has(action.id) || action.fields.some(({ id }) => id === "network_id" || id === "network_name")
+      ? detailScopeKey
+      : null;
+  }
+  const isActionPending = (action: NodeUiAction, values?: ActionValues): boolean =>
+    pendingSubmissions.has(operationResourceKey(action, targetNetwork(action, values)));
+  const pendingActionFor = (actionIds: ReadonlySet<string>): string | null =>
+    activePage?.actions.find((action) => actionIds.has(action.id) && isActionPending(action))?.id ?? null;
+  const visibleOperations = activeOperations.filter(({ scope }) => detailContext
+    ? scope.network === detailScopeKey
+    : scope.pageId === pageId);
   const setNetworkPolicyDraft = useCallback((value: PolicyDraftMemo) => {
     if (detailNetworkId) onUiSessionChange({ networkPolicyDraft: { id: detailNetworkId, value } });
   }, [detailNetworkId, onUiSessionChange]);
@@ -1067,7 +1113,7 @@ function AppShell({
     return () => window.clearInterval(timer);
   }, [liveEvents, measuringOverview, queryClient]);
   const pageState = primaryPageState(pageSignals);
-  const interactionBlocked = interactionBlockReason(pageSignals);
+  const interactionBlocked = interactionBlockReason({ ...pageSignals, error: null, stale: false });
   const syncLabel = stale || nodeReadFailure
     ? "state.stale.title"
     : controlRefreshing
@@ -1147,6 +1193,7 @@ function AppShell({
   async function resolveOperationOutcome(
     submitted: NodeOperationSnapshot,
     onOperation: (operation: NodeOperationSnapshot) => void,
+    signal: AbortSignal,
   ): Promise<ActionSubmission> {
     onOperation(submitted);
     const operation = operationStateIsTerminal(submitted.state)
@@ -1154,6 +1201,7 @@ function AppShell({
       : await waitForOperation(submitted.operation_id, {
           intervalMs: 1000,
           onOperation,
+          signal,
         });
     onOperation(operation);
     if (operation.result) {
@@ -1185,11 +1233,11 @@ function AppShell({
         return operation();
       }
       return new Promise<T>((resolve, reject) => {
-        reauthenticationAttempt.current = {
+        reauthenticationAttempts.current.push({
           retry: operation,
           resolve: (value) => resolve(value as T),
           reject,
-        };
+        });
         setReauthenticationFailure("");
         setReauthenticationOpen(true);
       });
@@ -1218,73 +1266,71 @@ function AppShell({
     };
   }
 
-  function cancelReauthentication(): void {
-    if (reauthenticationPending) return;
-    const attempt = reauthenticationAttempt.current;
-    if (!attempt) return;
-    reauthenticationAttempt.current = null;
+  function finishReauthentication(error?: AuthenticationError): ReauthenticationAttempt[] {
+    const attempts = reauthenticationAttempts.current.splice(0);
     setReauthenticationOpen(false);
     setReauthenticationFailure("");
     setReauthenticationPassword("");
-    attempt.reject(new Error(label(locale, "owner_auth.reauth.cancelled")));
+    if (error) attempts.forEach((attempt) => attempt.reject(error));
+    return attempts;
+  }
+
+  function cancelReauthentication(): void {
+    if (reauthenticationPending) return;
+    const error = new Error(label(locale, "owner_auth.reauth.cancelled"));
+    finishReauthentication().forEach((attempt) => attempt.reject(error));
   }
 
   async function reauthenticateAndRetry(): Promise<void> {
-    const attempt = reauthenticationAttempt.current;
-    if (!attempt || reauthenticationPending) return;
+    if (!reauthenticationAttempts.current.length || reauthenticationPending) return;
     setReauthenticationPending(true);
     setReauthenticationFailure("");
-
-    let session: OwnerSession;
     try {
-      session = await reauthenticateWithPassword(passwordConfigured ? reauthenticationPassword : undefined);
-    } catch (error) {
-      setReauthenticationFailure(label(locale, ownerPasswordErrorKey(error)));
-      setReauthenticationPending(false);
-      if (error instanceof AuthenticationError) {
-        reauthenticationAttempt.current = null;
-        setReauthenticationOpen(false);
-        attempt.reject(error);
-        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+      const session = await reauthenticateWithPassword(passwordConfigured ? reauthenticationPassword : undefined);
+      queryClient.setQueryData(SESSION_QUERY_KEY, session);
+      for (const attempt of finishReauthentication()) {
+        void attempt.retry().then(attempt.resolve, attempt.reject);
       }
-      return;
+    } catch (error) {
+      if (error instanceof AuthenticationError) {
+        finishReauthentication(error);
+        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+      } else {
+        setReauthenticationFailure(label(locale, ownerPasswordErrorKey(error)));
+      }
     } finally {
       setReauthenticationPassword("");
-    }
-    queryClient.setQueryData(SESSION_QUERY_KEY, session);
-
-    let result: unknown;
-    try {
-      result = await attempt.retry();
-    } catch (error) {
-      reauthenticationAttempt.current = null;
-      setReauthenticationOpen(false);
       setReauthenticationPending(false);
-      attempt.reject(error);
-      return;
     }
-
-    if (reauthenticationAttempt.current !== attempt) return;
-    reauthenticationAttempt.current = null;
-    setReauthenticationOpen(false);
-    setReauthenticationPending(false);
-    attempt.resolve(result);
   }
 
   async function submitAction(
     action: NodeUiAction,
     values: ActionValues,
     onOperation: (operation: NodeOperationSnapshot) => void,
+    retryScope?: OperationScope,
   ): Promise<ActionSubmission> {
     const submissionView = navigationRevision.current;
-    if (detailContext && (!detailVisible || !networkActionVisible(action, detailContext))) {
-      throw new Error(label(locale, "network.no_longer_available"));
+    if (!retryScope && detailContext) {
+      if (!detailVisible || !networkActionVisible(action, detailContext)) {
+        throw new Error(label(locale, "network.no_longer_available"));
+      }
+      values = { ...values, ...networkActionTarget(action, detailContext) };
     }
-    values = detailContext ? { ...values, ...networkActionTarget(action, detailContext) } : values;
-    setPendingAction(action.id);
+    const scope = retryScope ?? {
+      pageId,
+      network: targetNetwork(action, values),
+      lifecycleNetwork: detailContext && NETWORK_LIFECYCLE.has(action.id) ? detailContext.name : null,
+    };
+    const resourceKey = operationResourceKey(action, scope.network);
+    if (inFlightResources.current.has(resourceKey)) {
+      throw new Error(label(locale, "common.control_pending"));
+    }
+    inFlightResources.current.add(resourceKey);
+    setPendingSubmissions(new Set(inFlightResources.current));
     const fingerprint = JSON.stringify([
       action.id,
-      detailContext?.id ?? selectedNetwork,
+      scope.network,
       Object.keys(values)
         .sort()
         .map((key) => [key, values[key]]),
@@ -1292,8 +1338,19 @@ function AppShell({
     const idempotencyKey =
       idempotencyKeys.current.get(fingerprint) ?? newIdempotencyKey();
     idempotencyKeys.current.set(fingerprint, idempotencyKey);
+    const operationController = new AbortController();
     const rememberOperation = (operation: NodeOperationSnapshot) => {
-      setActiveOperation({ pageId, operation });
+      setActiveOperations((current) => [
+        ...current.filter((entry) => entry.resourceKey !== resourceKey &&
+          entry.operation.operation_id !== operation.operation_id),
+        {
+          scope,
+          resourceKey,
+          action,
+          values: { ...values },
+          operation,
+        },
+      ]);
       onOperation(operation);
     };
     try {
@@ -1304,23 +1361,17 @@ function AppShell({
         locale,
         idempotencyKey,
       );
-      if (detailContext) {
-        envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, detailContext.name);
+      if (scope.lifecycleNetwork) {
+        envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, scope.lifecycleNetwork);
       }
       const response = await sendWithReauthentication(envelope);
-      if (response.operation) {
-        lastOperationSubmission.current = {
-          action,
-          values: { ...values },
-        };
-      }
       const submission = response.result
         ? {
             outcome: validateCommandOutcome(response.result.outcome),
             operation: response.operation ?? undefined,
           }
         : response.operation
-          ? await resolveOperationOutcome(response.operation, rememberOperation)
+          ? await resolveOperationOutcome(response.operation, rememberOperation, operationController.signal)
           : (() => {
               throw new Error(label(locale, "common.operation_failed_generic"));
             })();
@@ -1380,19 +1431,26 @@ function AppShell({
       }
       return submission;
     } finally {
-      setPendingAction(null);
+      operationController.abort();
+      inFlightResources.current.delete(resourceKey);
+      setPendingSubmissions(new Set(inFlightResources.current));
     }
   }
 
   async function cancelActiveOperation(operationId: string): Promise<void> {
     const operation = await cancelOperation(operationId);
-    setActiveOperation({ pageId, operation });
+    setActiveOperations((current) => current.map((entry) =>
+      entry.operation.operation_id === operationId && !operationStateIsTerminal(entry.operation.state)
+        ? { ...entry, operation } : entry,
+    ));
   }
 
-  async function retryActiveOperation(): Promise<void> {
-    const last = lastOperationSubmission.current;
-    if (!last) throw new Error(label(locale, "common.operation_failed_generic"));
-    await submitAction(last.action, last.values, () => {});
+  async function retryActiveOperation(operationId: string): Promise<void> {
+    const tracked = activeOperations.find(
+      (entry) => entry.operation.operation_id === operationId,
+    );
+    if (!tracked) throw new Error(label(locale, "common.operation_failed_generic"));
+    await submitAction(tracked.action, tracked.values, () => {}, tracked.scope);
   }
 
   async function submitConfigurationAction(
@@ -1417,7 +1475,6 @@ function AppShell({
     setRequestedAction(null);
     if (nextPage !== pageId || (networkName && networkName !== selectedNetwork)) {
       ++navigationRevision.current;
-      setActiveOperation(null);
     }
     setPageId(nextPage);
     setSearchQuery("");
@@ -1675,7 +1732,7 @@ function AppShell({
                   onLogout={!desktopOsOwner && passwordConfigured ? () => logoutMutation.mutate() : undefined}
                   logoutPending={logoutMutation.isPending}
                   logoutFailed={logoutMutation.isError}
-                  pendingAction={pendingAction}
+                  isActionPending={isActionPending}
                   interactionBlocked={interactionBlocked}
                   page={activePage}
                   snapshot={snapshot}
@@ -1699,7 +1756,7 @@ function AppShell({
                       networkTarget={detailContext && detailVisible ? detailContext : null}
                       selectedNetwork={selectedNetwork}
                       locale={locale}
-                      pendingAction={pendingAction}
+                      isActionPending={isActionPending}
                       interactionBlocked={interactionBlocked}
                       requestedAction={requestedAction}
                       operation={null}
@@ -1710,14 +1767,17 @@ function AppShell({
                     />
                   }
                   pageStatus={
-                    activeOperation?.pageId === pageId ? (
+                    visibleOperations.length ? (
                       <div className="page-operation-status">
-                        <OperationStatusCard
-                          operation={activeOperation.operation}
-                          locale={locale}
-                          onCancel={cancelActiveOperation}
-                          onRetry={retryActiveOperation}
-                        />
+                        {visibleOperations                          .map((entry) => (
+                            <OperationStatusCard
+                              key={entry.operation.operation_id}
+                              operation={entry.operation}
+                              locale={locale}
+                              onCancel={cancelActiveOperation}
+                              onRetry={() => retryActiveOperation(entry.operation.operation_id)}
+                            />
+                          ))}
                       </div>
                     ) : null
                   }
@@ -1755,7 +1815,7 @@ function AppShell({
                           snapshot={snapshot}
                           selectedNetwork={selectedNetwork}
                           locale={locale}
-                          pendingAction={pendingAction}
+                          pendingAction={pendingActionFor(CONFIGURATION_ACTION_IDS)}
                           interactionBlocked={interactionBlocked}
                           draft={uiSession.configurationDraft}
                           onDraftChange={handleConfigurationDraftChange}
@@ -1771,7 +1831,7 @@ function AppShell({
                             selectedNetwork={selectedNetwork}
                             networkScopeId={detailContext.id}
                             locale={locale}
-                            pendingAction={pendingAction}
+                            pendingAction={pendingActionFor(POLICY_ACTION_IDS)}
                             interactionBlocked={interactionBlocked}
                             draft={uiSession.networkPolicyDraft?.id === detailContext.id ? uiSession.networkPolicyDraft.value : null}
                             onDraftChange={setNetworkPolicyDraft}
@@ -1786,7 +1846,7 @@ function AppShell({
                           {localPolicyExpanded ? <PolicyWorkflow
                             actions={activePage.actions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
                             snapshot={snapshot} selectedNetwork={selectedNetwork} locale={locale}
-                            pendingAction={pendingAction} interactionBlocked={interactionBlocked}
+                            pendingAction={pendingActionFor(POLICY_ACTION_IDS)} interactionBlocked={interactionBlocked}
                             draft={uiSession.policyDraft} onDraftChange={handlePolicyDraftChange} onSubmit={submitConfigurationAction}
                           /> : null}
                         </details>
@@ -1803,7 +1863,7 @@ function AppShell({
                           snapshot={snapshot}
                           selectedNetwork={selectedNetwork}
                           locale={locale}
-                          pendingAction={pendingAction}
+                          pendingAction={pendingActionFor(TRAFFIC_POLICY_ACTION_IDS)}
                           interactionBlocked={interactionBlocked}
                           draft={uiSession.trafficPolicyDraft}
                           onDraftChange={handleTrafficPolicyDraftChange}

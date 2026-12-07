@@ -177,7 +177,7 @@ type PageContentProps = {
   onLogout?(): void;
   logoutPending?: boolean;
   logoutFailed?: boolean;
-  pendingAction?: string | null;
+  isActionPending?(action: NodeUiAction, values?: ActionValues): boolean;
   interactionBlocked?: PageStateKind | null;
   page: NodeUiPage;
   snapshot: NodeSnapshot;
@@ -612,9 +612,9 @@ function MembershipExitConsent({
   locale,
   manifestActions,
   onSubmitAction,
-  pendingAction,
+  isActionPending,
   interactionBlocked,
-}: Pick<PageContentProps, "snapshot" | "locale" | "manifestActions" | "onSubmitAction" | "pendingAction" | "interactionBlocked"> & {
+}: Pick<PageContentProps, "snapshot" | "locale" | "manifestActions" | "onSubmitAction" | "isActionPending" | "interactionBlocked"> & {
   membership: NonNullable<NodeSnapshot["memberships"]>[number];
 }) {
   const [failure, setFailure] = useState("");
@@ -625,7 +625,8 @@ function MembershipExitConsent({
       !action || !currentHash || !onSubmitAction) return null;
 
   const blocked = executionBlockReason(action, snapshot, membership.network_name);
-  const disabled = Boolean(blocked || pendingAction || interactionBlocked);
+  const pending = isActionPending?.(action, { network_id: membership.network_id });
+  const disabled = Boolean(blocked || pending || interactionBlocked);
   const submit = onSubmitAction;
 
   return (
@@ -651,7 +652,7 @@ function MembershipExitConsent({
             setFailure(label(locale, "common.operation_failed_generic"));
           }
         }}>
-        {label(locale, pendingAction === action.id ? "common.operation_in_progress" : "membership.policy.accept_exit")}
+        {label(locale, pending ? "common.operation_in_progress" : "membership.policy.accept_exit")}
       </button>
     </article>
   );
@@ -3565,7 +3566,7 @@ function Traffic({
   );
 }
 
-function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBlocked, pendingAction, onSubmitAction }: PageContentProps) {
+function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBlocked, isActionPending, onSubmitAction }: PageContentProps) {
   const config = snapshot.configuration?.networks.find((item) => item.network_name === selectedNetwork);
   const action = page.actions.find((entry) => entry.id === "update_routing");
   const networkId = networkContext(snapshot, selectedNetwork).id;
@@ -3582,6 +3583,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
   if (!config || !action || !onSubmitAction) return null;
+  const pending = isActionPending?.(action, { network_name: selectedNetwork });
   const submit = onSubmitAction;
   const mode = modeDraft ?? config.routing_mode;
   const target = targetDraft ?? currentExit?.peer.peer_id ?? options[0]?.peer.peer_id ?? "";
@@ -3592,7 +3594,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
 
   async function apply(event: FormEvent) {
     event.preventDefault();
-    if (!action || !config || !changed || blocked || pendingAction || (mode !== "mesh_only" && !canSelectExit)) return;
+    if (!action || !config || !changed || blocked || pending || (mode !== "mesh_only" && !canSelectExit)) return;
     setFailure("");
     try {
       const result = await submit(action, {
@@ -3616,7 +3618,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
     <form className="internet-exit-form" onSubmit={apply}>
       <div className="preference-row">
         <label htmlFor="internet-exit-mode">{label(locale, "network.exit.title")}</label>
-        <select id="internet-exit-mode" value={mode} disabled={Boolean(blocked || pendingAction)}
+        <select id="internet-exit-mode" value={mode} disabled={Boolean(blocked || pending)}
           onChange={(event) => { setModeDraft(event.target.value as NodeRoutingMode); setFailure(""); }}>
           <option value="mesh_only">{label(locale, "network.exit.local")}</option>
           <option value="global_proxy" disabled={options.length === 0}>{label(locale, "network.exit.global")}</option>
@@ -3626,7 +3628,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
       {options.length > 0 ? (
         <div className="preference-row">
           <label htmlFor="internet-exit-device">{label(locale, "network.exit.provider")}</label>
-          <select id="internet-exit-device" value={target} disabled={Boolean(blocked || pendingAction || mode === "mesh_only")}
+          <select id="internet-exit-device" value={target} disabled={Boolean(blocked || pending || mode === "mesh_only")}
             onChange={(event) => { setTargetDraft(event.target.value); setFailure(""); }}>
             {options.map(({peer, name}) => <option key={peer.peer_id} value={peer.peer_id}>{name}</option>)}
           </select>
@@ -3634,8 +3636,8 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
       ) : <p className="muted-copy">{label(locale, "network.exit.unavailable")}</p>}
       {failure || blocked ? <p className="form-error" role="alert">{failure || blocked}</p> : null}
       <div className="dialog-actions">
-        <button type="submit" className="primary-button" disabled={!changed || Boolean(blocked || pendingAction) || (mode !== "mesh_only" && !canSelectExit)}>
-          {label(locale, pendingAction === action.id ? "common.operation_in_progress" : "network.exit.apply")}
+        <button type="submit" className="primary-button" disabled={!changed || Boolean(blocked || pending) || (mode !== "mesh_only" && !canSelectExit)}>
+          {label(locale, pending ? "common.operation_in_progress" : "network.exit.apply")}
         </button>
       </div>
     </form>
@@ -5751,7 +5753,7 @@ const NETWORK_MANAGEMENT_SHORTCUTS = [
 ] as const;
 
 function NetworkDetails(props: PageContentProps) {
-  const { snapshot, page, locale, selectedNetwork, pendingAction, interactionBlocked, onRequestAction } = props;
+  const { snapshot, page, locale, selectedNetwork, isActionPending, interactionBlocked, onRequestAction } = props;
   const context = networkContext(snapshot, selectedNetwork);
   const { id, network, profile, membership, capabilities } = context;
   const runtime = network?.status ?? (context.config ? "offline" : null);
@@ -5764,7 +5766,7 @@ function NetworkDetails(props: PageContentProps) {
     const blocked = executionBlockReason(action, snapshot, selectedNetwork);
     return (
       <button className={actionId === "leave_network" ? "danger-button" : "secondary-button"}
-        key={actionId} type="button" disabled={Boolean(blocked || pendingAction || interactionBlocked)}
+        key={actionId} type="button" disabled={Boolean(blocked || isActionPending?.(action) || interactionBlocked)}
         title={blockReasonText(blocked, locale) || undefined}
         onClick={() => onRequestAction(actionId, networkActionTarget(action, context))}>
         <Icon size={16} aria-hidden="true" /> {label(locale, action.label_key)}
@@ -5885,7 +5887,7 @@ function NetworkDetailWorkspace(props: PageContentProps) {
           {context.id && props.onSubmitAction && <NetworkGroups key={context.id} networkId={context.id}
             networkName={selectedNetwork} snapshot={scoped} locale={locale}
             actions={page.actions.filter((action) => networkActionVisible(action, context))}
-            blocked={Boolean(props.pendingAction || props.interactionBlocked)} onSubmit={props.onSubmitAction} />}
+            blocked={Boolean(props.interactionBlocked)} onSubmit={props.onSubmitAction} />}
           <section className="surface-card">
             <h2>{label(locale, "network.peer.title")}</h2>
             <Peers {...scopedProps} />

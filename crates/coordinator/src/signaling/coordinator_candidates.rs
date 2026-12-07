@@ -53,8 +53,8 @@ struct StoredCoordinatorCandidates {
     /// in-memory quorum calculation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_election: Option<CoordinatorElectionSession>,
-    /// Last validated recovery cursor for each node. This is progress state,
-    /// not authority: it can never make a node writable or install a term.
+    /// Durable recovery checkpoint for each node. Replay progress may advance
+    /// between checkpoints. Recovery never makes a node writable or installs a term.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     recoveries: BTreeMap<NodeId, CoordinatorRecoveryStatus>,
     /// A bounded emergency lease issued only after the server observed every
@@ -348,7 +348,7 @@ impl CoordinatorCandidateStore {
                         ]),
                     )?;
                 }
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -363,7 +363,7 @@ impl CoordinatorCandidateStore {
                     "coordinator term rejected",
                     BTreeMap::from([("error".into(), error.to_string())]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -405,7 +405,7 @@ impl CoordinatorCandidateStore {
                     "coordinator election proposal accepted",
                     election_audit_details(status.latest_election.as_ref()),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -420,7 +420,7 @@ impl CoordinatorCandidateStore {
                     "coordinator election proposal rejected",
                     BTreeMap::from([("error".into(), error.to_string())]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -478,7 +478,7 @@ impl CoordinatorCandidateStore {
                         election_audit_details(status.latest_election.as_ref()),
                     )?;
                 }
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -496,7 +496,7 @@ impl CoordinatorCandidateStore {
                     "coordinator election vote rejected",
                     BTreeMap::from([("error".into(), error.to_string())]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -562,7 +562,7 @@ impl CoordinatorCandidateStore {
                         details,
                     )?;
                 }
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -580,7 +580,7 @@ impl CoordinatorCandidateStore {
                     "coordinator election timeout rejected",
                     BTreeMap::from([("error".into(), error.to_string())]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -628,7 +628,7 @@ impl CoordinatorCandidateStore {
                     "coordinator term lease renewed",
                     term_audit_details(status.latest_term.as_ref()),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -650,7 +650,7 @@ impl CoordinatorCandidateStore {
                         ),
                     ]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -692,7 +692,7 @@ impl CoordinatorCandidateStore {
                         "bounded emergency runtime Leader issued",
                         emergency_audit_details(response.status.emergency_leader.as_ref()),
                     )?;
-                    self.persist(&file)?;
+                    self.persist(file)?;
                 }
                 Ok(response)
             }
@@ -708,7 +708,7 @@ impl CoordinatorCandidateStore {
                     "emergency runtime Leader issuance rejected",
                     BTreeMap::from([("error".into(), error.to_string())]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -755,7 +755,7 @@ impl CoordinatorCandidateStore {
                     "bounded emergency runtime Leader renewed",
                     emergency_audit_details(response.status.emergency_leader.as_ref()),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(response)
             }
             Err(error) => {
@@ -809,7 +809,7 @@ impl CoordinatorCandidateStore {
                         ]),
                     )?;
                 }
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -861,7 +861,9 @@ impl CoordinatorCandidateStore {
                     ("leader".into(), lease.leader.to_string()),
                 ]),
             )?;
-            self.persist(&file)?;
+            let status = status_from_file(&network, file.networks.get(network_id), now_unix_ms);
+            self.persist(file)?;
+            return status;
         }
         status_from_file(&network, file.networks.get(network_id), now_unix_ms)
     }
@@ -908,7 +910,7 @@ impl CoordinatorCandidateStore {
             lease,
             now_unix_ms,
         )?;
-        self.persist(&file)?;
+        self.persist(file)?;
         Ok(true)
     }
 
@@ -960,7 +962,7 @@ impl CoordinatorCandidateStore {
                     ("write".into(), format!("{write:?}")),
                 ]),
             )?;
-            self.persist(&file)?;
+            self.persist(file)?;
         }
         result
     }
@@ -1044,7 +1046,7 @@ impl CoordinatorCandidateStore {
                         None,
                     ),
                 )?;
-                self.persist_recovery(file)?;
+                self.persist(file)?;
             }
             return Ok(CoordinatorRecoveryResponse {
                 status,
@@ -1112,7 +1114,7 @@ impl CoordinatorCandidateStore {
                     "coordinator recovery validation rejected",
                     recovery_audit_details(actor, &report, None, None),
                 )?;
-                self.persist_recovery(file)?;
+                self.persist(file)?;
                 return Err(error);
             }
         };
@@ -1227,16 +1229,20 @@ impl CoordinatorCandidateStore {
         recovery.authoritative_audit_sequence = recovered_through;
         let stored = file.networks.get(&network_id);
         let status = status_from_file(&network, stored, now_unix_ms)?;
-        if audit_changed
-            || stored.and_then(|stored| stored.recoveries.get(actor)) != Some(&recovery)
-        {
+        let first_rejoined = recovery.stage == CoordinatorRecoveryStage::Rejoined
+            && stored
+                .and_then(|stored| stored.recoveries.get(actor))
+                .is_some_and(|previous| previous.stage != CoordinatorRecoveryStage::Rejoined);
+        // Every reply advances its own bounded cursor. Updating a checkpoint
+        // for each page would rewrite the entire ledger while a node catches up.
+        if audit_changed || first_rejoined {
             Arc::make_mut(&mut file)
                 .networks
                 .entry(network_id)
                 .or_default()
                 .recoveries
                 .insert(actor.clone(), recovery.clone());
-            self.persist_recovery(file)?;
+            self.persist(file)?;
         }
         Ok(CoordinatorRecoveryResponse {
             status,
@@ -1297,7 +1303,7 @@ impl CoordinatorCandidateStore {
                         ("expected_revision".into(), expected_revision.to_string()),
                     ]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -1315,7 +1321,7 @@ impl CoordinatorCandidateStore {
                         ("error".into(), error.to_string()),
                     ]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -1380,7 +1386,7 @@ impl CoordinatorCandidateStore {
                         ),
                     ]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Ok(status)
             }
             Err(error) => {
@@ -1403,7 +1409,7 @@ impl CoordinatorCandidateStore {
                         ("error".into(), error.to_string()),
                     ]),
                 )?;
-                self.persist(&file)?;
+                self.persist(file)?;
                 Err(error)
             }
         }
@@ -1424,10 +1430,10 @@ impl CoordinatorCandidateStore {
         let _governance_gate = lock_governance_gate(&self.path)?;
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let mut file = self.load_unlocked()?;
+        let file = self.load_unlocked()?;
         let network = read_network_record(&self.network_record_path, &network_id)?;
 
-        self.publish_declaration_locked(&mut file, actor, declaration, &network, now_unix_ms)
+        self.publish_declaration_locked(file, actor, declaration, &network, now_unix_ms)
     }
 
     /// Renew only an existing local declaration. Checking the latest willingness
@@ -1447,7 +1453,7 @@ impl CoordinatorCandidateStore {
         let _governance_gate = lock_governance_gate(&self.path)?;
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let mut file = self.load_unlocked()?;
+        let file = self.load_cached_unlocked()?;
         let network = read_network_record(&self.network_record_path, network_id)?;
         let Some(stored) = file.networks.get(network_id) else {
             return Ok(false);
@@ -1490,19 +1496,20 @@ impl CoordinatorCandidateStore {
             expires_at_unix_ms,
             identity,
         )?;
-        self.publish_declaration_locked(&mut file, &actor, declaration, &network, now_unix_ms)?;
+        let file = self.take_ledger_for_write(file)?;
+        self.publish_declaration_locked(file, &actor, declaration, &network, now_unix_ms)?;
         Ok(true)
     }
 
     fn publish_declaration_locked(
         &self,
-        file: &mut CoordinatorCandidateFile,
+        mut file: CoordinatorCandidateFile,
         actor: &NodeId,
         declaration: CoordinatorCandidateDeclaration,
         network: &NetworkRecord,
         now_unix_ms: u64,
     ) -> Result<CoordinatorCandidateStatus> {
-        match self.apply_declaration(file, actor, declaration, network, now_unix_ms) {
+        match self.apply_declaration(&mut file, actor, declaration, network, now_unix_ms) {
             Ok(status) => {
                 append_audit(
                     &mut file.audit_log,
@@ -1618,7 +1625,7 @@ impl CoordinatorCandidateStore {
     ) -> Result<()> {
         let _profile_lock = lock_profile(&self.network_record_path, false)?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        let file = self.load_unlocked()?;
+        let file = self.load_cached_unlocked()?;
         let network = read_network_record(&self.network_record_path, network_id)?;
         let status = status_from_file(&network, file.networks.get(network_id), now_unix_ms)?;
         if status.emergency != fuckipv6_common::domain::CoordinatorEmergencyState::None {
@@ -1755,7 +1762,7 @@ impl CoordinatorCandidateStore {
         }
 
         if !changed.is_empty() {
-            self.persist(&file)?;
+            self.persist(file)?;
         }
         Ok(changed)
     }
@@ -1796,7 +1803,7 @@ impl CoordinatorCandidateStore {
             .map_err(|_| anyhow::anyhow!("coordinator_candidate.error.store_lock_poisoned"))?;
         self.ensure_parent()?;
         let _file_lock = lock_candidate_file(&self.path)?;
-        Ok(self.load_unlocked()?.audit_log.entries().to_vec())
+        Ok(self.load_cached_unlocked()?.audit_log.entries().to_vec())
     }
 
     fn apply_emergency_issue(
@@ -2362,14 +2369,25 @@ impl CoordinatorCandidateStore {
     }
 
     fn load_unlocked(&self) -> Result<CoordinatorCandidateFile> {
-        match File::open(&self.path) {
-            Ok(reader) => self.read_ledger(reader),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(CoordinatorCandidateFile::default())
-            }
-            Err(error) => Err(error)
-                .with_context(|| format!("无法读取协调器候选存储: {}", self.path.display())),
+        self.take_ledger_for_write(self.load_cached_unlocked()?)
+    }
+
+    fn take_ledger_for_write(
+        &self,
+        file: Arc<CoordinatorCandidateFile>,
+    ) -> Result<CoordinatorCandidateFile> {
+        // The process and cross-process guards exclude readers while the owned
+        // copy is being mutated. A failed write leaves the next read to reload
+        // the durable generation.
+        #[cfg(unix)]
+        {
+            let mut cache = self
+                .ledger_cache
+                .lock()
+                .map_err(|_| anyhow::anyhow!("coordinator_candidate.error.store_lock_poisoned"))?;
+            *cache = None;
         }
+        Ok(Arc::unwrap_or_clone(file))
     }
 
     fn read_ledger(&self, mut reader: File) -> Result<CoordinatorCandidateFile> {
@@ -2422,17 +2440,19 @@ impl CoordinatorCandidateStore {
 
     #[cfg(not(unix))]
     fn load_cached_unlocked(&self) -> Result<Arc<CoordinatorCandidateFile>> {
-        Ok(Arc::new(self.load_unlocked()?))
+        match File::open(&self.path) {
+            Ok(reader) => Ok(Arc::new(self.read_ledger(reader)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Arc::default()),
+            Err(error) => Err(error)
+                .with_context(|| format!("无法读取协调器候选存储: {}", self.path.display())),
+        }
     }
 
-    fn persist(&self, file: &CoordinatorCandidateFile) -> Result<()> {
+    fn persist(&self, file: impl Into<Arc<CoordinatorCandidateFile>>) -> Result<()> {
+        let file = file.into();
         file.validate()?;
-        let content = serde_json::to_vec(file).context("无法序列化协调器候选存储")?;
-        persist_bytes_atomic(&self.path, &content)
-    }
-
-    fn persist_recovery(&self, file: Arc<CoordinatorCandidateFile>) -> Result<()> {
-        self.persist(&file)?;
+        let content = serde_json::to_vec(file.as_ref()).context("无法序列化协调器候选存储")?;
+        persist_bytes_atomic(&self.path, &content)?;
         #[cfg(unix)]
         if let (Ok(metadata), Ok(mut cache)) =
             (std::fs::metadata(&self.path), self.ledger_cache.lock())
@@ -6160,6 +6180,77 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn intermediate_replay_pages_only_advance_the_response_cursor() {
+        let fixture = Fixture::new("recovery-replay-checkpoint");
+        let store = fixture.store();
+        let owner = &fixture.network.owner;
+        let leader = NodeId::from_public_key(&fixture.candidate_one.public_key());
+        let network_id = &fixture.network.network_id;
+        store
+            .update_config(owner, 0, fixture.config_two(1), NOW)
+            .unwrap();
+        store
+            .install_term(
+                &leader,
+                fixture.term(2, 20, &fixture.candidate_one, NOW, NOW + 60_000),
+                NOW,
+            )
+            .unwrap();
+        let mut file = store.load_unlocked().unwrap();
+        for _ in 0..(2 * COORDINATOR_RECOVERY_AUDIT_REPLAY_LIMIT) {
+            append_audit(
+                &mut file.audit_log,
+                owner,
+                network_id,
+                "test.recovery.replay",
+                format!("network/{network_id}"),
+                AuditOutcome::Succeeded,
+                NOW,
+                "replay fixture",
+                BTreeMap::new(),
+            )
+            .unwrap();
+        }
+        store.persist(file).unwrap();
+
+        let status = store.status(&leader, network_id, NOW).unwrap();
+        let first = store
+            .recover(
+                &leader,
+                CoordinatorRecoveryReport::from_status(&status, 0),
+                NOW,
+            )
+            .unwrap();
+        let checkpoint = std::fs::read(&store.path).unwrap();
+        #[cfg(unix)]
+        let inode = std::fs::metadata(&store.path).unwrap().ino();
+        let second = fixture
+            .store()
+            .recover(
+                &leader,
+                CoordinatorRecoveryReport::from_status(
+                    &status,
+                    first.recovery.authoritative_audit_sequence,
+                ),
+                NOW,
+            )
+            .unwrap();
+
+        assert_eq!(second.recovery.stage, CoordinatorRecoveryStage::CatchingUp);
+        assert_eq!(
+            second.audit_entries.len(),
+            COORDINATOR_RECOVERY_AUDIT_REPLAY_LIMIT
+        );
+        assert_eq!(
+            second.recovery.authoritative_audit_sequence,
+            (2 * COORDINATOR_RECOVERY_AUDIT_REPLAY_LIMIT) as u64
+        );
+        assert_eq!(std::fs::read(&store.path).unwrap(), checkpoint);
+        #[cfg(unix)]
+        assert_eq!(std::fs::metadata(&store.path).unwrap().ino(), inode);
     }
 
     #[test]

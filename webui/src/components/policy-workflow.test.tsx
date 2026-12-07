@@ -877,14 +877,7 @@ describe("explainable policy workflow", () => {
     expect(reason).toHaveTextContent(
       "translated:settings.policy_access.read_only",
     );
-    expect(reason).toHaveTextContent("translated:blocked.permission_denied");
-    expect(reason).toHaveTextContent(
-      "translated:settings.policy_access.required_permission",
-    );
-    expect(reason).toHaveTextContent(
-      "translated:settings.policy_access.request_path",
-    );
-    expect(reason).toHaveTextContent("translated:settings.policy_access.command");
+    expect(reason).not.toHaveTextContent("apply_policy");
   });
 
   it("blocks apply when the current revision advances after preview", async () => {

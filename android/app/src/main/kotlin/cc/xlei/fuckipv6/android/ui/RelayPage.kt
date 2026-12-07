@@ -315,7 +315,7 @@ private fun RelayGovernanceBody(
         ) {
             Text(
                 modifier = Modifier.semantics { heading() },
-                text = contracts.i18n.translate(locale, "gpui.section.relay_governance"),
+                text = contracts.i18n.translate(locale, "surface.section.relay_governance"),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(

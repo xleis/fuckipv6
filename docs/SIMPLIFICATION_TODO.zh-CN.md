@@ -2,7 +2,7 @@
 
 原审计的 30 项沿用原编号。第 31 至 35 项来自对 WebUI、Tauri 共用界面、移动端和项目文档的补查。补查时 `main` 位于 `b4644db`。文中的浏览器记录来自本地测试服务。
 
-按编号逐项修复，核对验收后勾选。涉及整块删除、跨层重构、持久化格式或授权语义变更的方案，按用户要求先报告并取得批准。第 01 至 07 项已完成。
+按编号逐项修复，核对验收后勾选。涉及整块删除、跨层重构、持久化格式或授权语义变更的方案，按用户要求先报告并取得批准。用户已批准下列整改范围。
 
 ## 原审计 01–08
 
@@ -34,30 +34,22 @@
 - [x] **20 Relay 读取一份授权结果并用在状态和诊断中。** 同一次读取生成中继状态与授权明细，区分未配置、无权提供和读取失败。授权异常的类别变化时才记录日志。中继测试 31 项通过，覆盖共同读取次数、转发和授权变化。 [服务状态](../crates/client/src/symmetric/actor.rs) · [Relay 健康](../crates/coordinator/src/relay/server.rs)
 - [x] **21 文件共享和网络资料报告恢复结果。** 文件共享分别报告保存的设置和运行状态是否恢复。网络资料恢复失败时提示重新读取。文件共享和配置测试共 34 项通过，覆盖更新记录写入失败、资料恢复失败、共享目录消失和恢复后的重试。 [File 恢复](../crates/client/src/file_share/owner_service.rs) · [资料保存](../crates/client/src/config_manager.rs)
 - [x] **22 限制并行执行的命令。** 普通命令的等待队列和执行数均有上限，状态读取和退出有独立容量，任务异常写入日志。饱和测试覆盖命令排队、状态读取、退出回执和关闭前处理已接收命令。命令测试 45 项通过。 [命令调度](../crates/client/src/node/command.rs)
-- [x] **23 收敛两种启动形态，清理 GPUI 残留。** 统一按会话选择 Tauri 或 WebUI，删除旧环境变量和输出字段。旧 IPC 的模式值在反序列化时转换。启动选择、CLI、服务启动和协议相关测试共 45 项通过。 [主入口](../crates/client/src/main.rs) · [启动模式](../crates/client/src/ui/mode.rs)
+- [x] **23 收敛两种启动形态，清理 GPUI 残留。** 统一按会话选择 Tauri 或 WebUI，删除旧环境变量和输出字段。旧 IPC 的模式值在反序列化时转换。启动选择、CLI、服务启动和协议相关测试共 45 项通过。 [主入口](../crates/client/src/main.rs) · [启动模式](../crates/client/src/ui/mode.rs) 最终在虚拟桌面打开了 Tauri，并在无桌面的隔离环境用 `cargo run` 启动 WebUI，从非回环地址通过 HTTP `41868` 进入页面，无需输入密码。
 - [x] **24 Tauri 显示桌面服务的实际错误。** 启动检查解析 HTTP 响应，区分服务未运行、账户无权连接、超时和响应错误。代理返回可读信息。两项 Tauri 回归通过，覆盖连接错误、超时、正常与异常 HTTP 响应。 [Tauri 服务代理](../src-tauri/src/desktop_backend.rs)
 
 ## 原审计 25–30
 
 - [x] **25 Android 在必要路由或 DNS 安装失败时反馈失败。** 界面仍调用旧 Intent，保留该入口并与原生入口共用隧道设置。5 项 Android 单测通过，覆盖错误路由、系统拒绝、应用排除及成功建立。 [Android 隧道服务](../android/app/src/main/kotlin/cc/xlei/fuckipv6/android/service/FuckIpv6VpnService.kt)
 - [x] **26 iOS 按类型准备网络和报告状态。** Rust、C 和 Swift 共用 `AlreadyExists`。重复准备验证已有配置并保留原地址和网络列表，路径出错返回存储错误。隧道建立后状态读取出错会单独提示。Rust 桥 26 项和 C 头语法检查通过。Swift 运行需在 iOS 验证。 [iOS 隧道](../ios/FuckIpv6Tunnel/PacketTunnelProvider.swift)
-- [ ] **27 统一 Linux Exit 探测和清理结果。** 区分确实没有 IPv6 默认路由、探测失败和资源已清理，明确由谁负责重试清理。用现有隔离网络用例覆盖启停、探测权限和回滚失败。 [Linux Exit](../crates/client/src/routing/linux_exit.rs)
-- [ ] **28 拒绝无效 ACL 地址段。** 把校验集中在读入或编译边界，区分省略和解析失败，并给出具体字段。用有效、缺省和误填配置验证应用结果，查清旧配置入口的处理方式。 [ACL 编译](../crates/common/src/acl.rs) · [配置校验](../crates/client/src/config_transaction.rs)
-- [ ] **29 给加密工作池的串行降级保留真实原因。** 复查初始化失败类型和可恢复性，确定何时重试或提示重启。验收覆盖初始化失败、原因可见、可恢复路径及串行结果一致。 [工作池](../crates/secure-session/src/crypto_batch.rs)
-- [ ] **30 清点旧 Web API 调用方并合并入口。** 已确认无调用方的路由可删除，仍有调用方的先迁移或接同一命令和错误模型。覆盖旧黑名单入口的参数错误、读失败、写成功及迁移后的客户端。 [旧 Web API](../crates/client/src/webui/mod.rs)
+- [x] **27 区分 Linux 出口探测和清理结果。** IPv4 默认路由缺失有专门提示，IPv6 默认路由允许确实不存在，探测失败则返回系统错误。安装失败返回实际清理错误，并由仍持有资源的转发器在退出时重试。通过模拟探测、删除失败后重试及隔离网络的安装失败回滚测试。此测试机的内核无法创建 NAT 的 POSTROUTING 链，完整转发验证需要支持该链的环境。 [Linux Exit](../crates/client/src/routing/linux_exit.rs)
+- [x] **28 拒绝无效 ACL 地址段。** 配置读取和提交校验复用 ACL 编译入口。源和目标地址段漏填时保留通配语义，误填时返回具体字段。有效地址段、缺省和误填的测试通过。 [ACL 编译](../crates/common/src/acl.rs) · [客户端配置](../crates/common/src/config.rs)
+- [x] **29 记录加密工作池启动失败的原因。** 启动失败时仅记录一次具体错误，当前进程串行处理批次，重启会重新建立工作池。测试覆盖初始化失败、原因保留、新工作池启动及处理结果。 [工作池](../crates/secure-session/src/crypto_batch.rs)
+- [x] **30 合并旧 Web API 的黑名单操作。** WebUI 和 Tauri 共用 `/api/v1`。已公开记录的旧地址继续提供兼容入口，封禁与解封调用同一命令和错误处理。测试覆盖空标识、无法读取黑名单、成功回执和重复提交。 [旧 Web API](../crates/client/src/webui/mod.rs) · [兼容说明](../API.md)
 
 ## 补查 31–35
 
-- [ ] **31 用实际用途组织菜单、页签和卡片。** 中文 Chrome 实见“路由策略”下再写“流量路由”，设置列出“本机与完整安全策略包”。继续核查“策略、快照、治理、契约、故障、兜底、规则”和对应英文的挂载位置。菜单用“路由”“访问权限”等可辨识任务，删除重复标题和仅复述标题的描述。验收走通概览、网络、节点、路由、设置和移动端相关页面。 [导航](../webui/src/navigation.ts) · [文案表](../crates/common/assets/i18n.json)
-- [ ] **32 从日常界面移出协议字段和原始响应。** 路由编辑页突出 `authority_revision`，节点与诊断显示原因码，iOS 主页面直接列出 JSON 快照和 Provider IPC 回包。删除日常流程中无用途的值。有核对身份、排查或导入需求的字段放在对应入口。验收覆盖设置、轮换、路由、网络控制、诊断和 iOS 主界面。 [路由界面](../webui/src/components/traffic-routing-workflow.tsx) · [页面投影](../webui/src/components/page-content.tsx) · [iOS 主界面](../ios/FuckIpv6/App/RootView.swift)
-- [ ] **33 用具体对象、状态和下一步替换空泛提示。** 中文 Chrome 实见“控制面状态未观测 · 治理只读票数 0/0”接原始 `coordinator.control_plane.unobserved`。逐条核对“治理冻结”“证据不足”“已失败关闭”“故障”“兜底”等在对应页面会影响什么。普通用户看到如“暂时无法修改此网络的成员”，诊断入口可查专业原因。验收覆盖密码、打开页面、权限、Relay、Exit 和文件错误。 [中文文案](../crates/common/assets/i18n.json) · [节点状态投影](../webui/src/components/page-content.tsx)
-- [ ] **34 删除凭缺省对象拼出的诊断和无操作价值的空面板。** Exit 诊断当前在报告缺失时构造空证据、虚构请求时间，并附带预设影响层。泄漏检测缺报告也会构造结论对象。用“尚未检测”“检测失败”和实测结果对应真实来源。检查每个空面板是该删除，还是应提供设置、检查或查看结果的入口。验收覆盖零网络、未启用、未检测、检测失败和确实受影响五种情况。 [诊断投影](../webui/src/components/page-content.tsx)
-- [ ] **35 清理把过时名称和展示结构锁进验收的产物。** `PRODUCT_UI_REDESIGN` 仍以 GPUI 描述产品，原文案、固定字段和页面布局也留在快照、fixture 与测试。清点活跃文档、翻译键、测试、生成物和发布检查的引用。归档历史规格，删除确认无调用的产物，验收以实际能否操作、是否正确表达结果为准。 [旧 UI 规格](../docs/PRODUCT_UI_REDESIGN.zh-CN.md) · [跨端检查](../scripts/check-surface-state-parity.py) · [平台证据检查](../scripts/check-platform-matrix.py) · [浏览器流程](../webui/scripts/e2e-workflows.mjs)
-
-## 待确认的侵入式变更
-
-第 02 项的具体改动跨命令总线、操作记录与 WebUI。当前命令执行器先发出完成事件，后续写审计失败时，操作记录却改成“节点命令执行中断”。拟复用现有操作回执来记录真实结果，单独标出审计记录写入异常，并核对需要审计才能提交的命令。用注入写入失败的测试核对操作结果、回执、完成事件和重试含义。 [执行结果](../crates/client/src/node/command.rs) · [操作记录](../crates/client/src/node/operation_service.rs)
-
-- 02、06、07、18、21 涉及跨存储或副作用与回执的提交边界。需要同意按真实结果梳理事务，包括允许回执表达已执行且审计异常、批量逐项结果及可恢复的中间状态。
-- 03–05、12、13、15、17、20、22 涉及状态读取、操作权限和前后端数据流。需要同意将 UI 清单和全局门禁拆开，并按实际资源调整命令与状态。
-- 08、23、25–30、32、34、35 中涉及的整块删除、对外接口变化、系统安装以及移动端和数据面行为变动，需要同意相应范围。旧接口和格式先确认现有调用方与迁移方式。已观察到的文案与字段逐项验证实际页面。
+- [x] **31 用实际用途组织菜单、页签和卡片。** 菜单叫“路由”，高级操作叫“高级路由设置”，权限入口叫“本机访问权限”。检查了概览、网络、节点、路由和设置的浏览器导航，以及 Android 路由和中继标题。 [导航](../webui/src/navigation.ts) · [文案表](../crates/common/assets/i18n.json)
+- [x] **32 从日常界面移出协议字段和原始响应。** 路由编辑保留保存和历史入口，移除首页的版本标记。网络管理的投票数、任期与原因码收进诊断详情。iOS 主页面保留连接、断开及状态，DNS 用选择框，移除了 JSON 和 IPC 显示。WebUI 和 Android 测试通过，iOS 界面需要设备验收。 [路由界面](../webui/src/components/traffic-routing-workflow.tsx) · [iOS 主界面](../ios/FuckIpv6/App/RootView.swift)
+- [x] **33 用具体对象、状态和下一步替换空泛提示。** 检查两种语言的页面读取、密码、网络管理、权限、出口、中继和文件错误。成员权限不足、缺少配置和暂时读取失败各有提示。用浏览器流程及 WebUI 定向测试验证按钮、登录和错误显示。 [文案表](../crates/common/assets/i18n.json) · [节点状态](../webui/src/components/page-content.tsx)
+- [x] **34 删除凭缺省对象拼出的诊断和无操作价值的空面板。** 出口和泄漏检测取实际检查结果，区分尚未检测、检测失败、结果及其时间。保留检测按钮，删除空的出口设备列表、无吞吐量的占位文字和没有网络时的网络管理卡片。回归覆盖零网络、未启用、未检测、检测失败和受影响的检查项。 [诊断界面](../webui/src/components/page-content.tsx)
+- [x] **35 清理旧 UI 规格、命名和固定布局检查。** 归档 GPUI 规格，移除无调用方的翻译和权限投影。跨端检查同时覆盖 WebUI 的主页面和网络详情页面。浏览器检查实际导航和操作，Java 检查绑定是否可用。协议生成物、文档链接、平台矩阵和译文检查通过，已重新构建内嵌 WebUI。 [旧 UI 规格](archive/PRODUCT_UI_REDESIGN.zh-CN.md) · [跨端检查](../scripts/check-surface-state-parity.py) · [浏览器流程](../webui/scripts/e2e-workflows.mjs)

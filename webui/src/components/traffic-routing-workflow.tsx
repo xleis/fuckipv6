@@ -821,8 +821,7 @@ export function TrafficRoutingWorkflow({
             <ShieldAlert size={22} />
           </div>
           <div className="policy-heading-copy">
-            <span>{label(locale, "traffic.routing.eyebrow")}</span>
-            <h2 id={titleId}>{label(locale, "traffic.routing.title")}</h2>
+              <h2 id={titleId}>{label(locale, "traffic.routing.title")}</h2>
             <p>{label(locale, "traffic.routing.description")}</p>
           </div>
         </header>
@@ -1264,13 +1263,8 @@ export function TrafficRoutingWorkflow({
           <ShieldAlert size={22} />
         </div>
         <div className="policy-heading-copy">
-          <span>{label(locale, "traffic.routing.eyebrow")}</span>
           <h2 id={titleId}>{label(locale, "traffic.routing.title")}</h2>
           <p>{label(locale, "traffic.routing.description")}</p>
-        </div>
-        <div className="traffic-authority-badge" data-authority-revision={activePage.authority_revision}>
-          <span>{label(locale, "traffic.routing.authority_revision")}</span>
-          <strong>{activePage.authority_revision}</strong>
         </div>
       </header>
 
@@ -1768,9 +1762,6 @@ export function TrafficRoutingWorkflow({
       <section className="policy-form-section" aria-labelledby={`${titleId}-transaction`}>
         <div className="policy-section-subheading">
           <h4 id={`${titleId}-transaction`}>{label(locale, "traffic.routing.transaction.title")}</h4>
-          <span className="status-pill neutral">
-            revision {activePage.authority_revision} → {activePage.authority_revision + 1}
-          </span>
         </div>
         <p className="traffic-muted">{label(locale, "traffic.routing.transaction.description")}</p>
         <div className="traffic-action-row">

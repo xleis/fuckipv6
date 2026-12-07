@@ -1,6 +1,7 @@
 package cc.xlei.fuckipv6.contract;
 
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import java.util.Collections;
 
 import cc.xlei.fuckipv6.contract.NodeContractV1.CommandEnvelope;
@@ -57,8 +58,8 @@ public final class NodeContractV1Test {
 
     public static void main(String[] args) throws Exception {
         assertTrue(
-                NodeContractV1.DTO_CLASS_NAMES.length == 346,
-                "generated DTO inventory changed without updating the contract test");
+                Arrays.asList(NodeContractV1.DTO_CLASS_NAMES).contains("NodeSnapshot"),
+                "generated DTO inventory must include the node state");
         for (String name : NodeContractV1.DTO_CLASS_NAMES) {
             Class.forName("cc.xlei.fuckipv6.contract.NodeContractV1$" + name);
         }

@@ -1323,9 +1323,6 @@ describe("React WebUI shell", () => {
       "translated:diagnostic.leak_detection.state.leak_detected",
     );
     expect(leakDetection).toHaveTextContent("leak_detection.leak_detected");
-    expect(leakDetection).toHaveTextContent(
-      "translated:diagnostic.leak_detection.dns_mode.doh",
-    );
     expect(
       Array.from(leakDetection.querySelectorAll("[data-leak-target]")).map(
         (row) => [

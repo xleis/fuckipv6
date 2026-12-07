@@ -27,11 +27,13 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
   await page.goto(server.origin);
   const shell = page.locator(".app-shell");
   const sidebar = page.locator('[data-ui-region="sidebar"]:visible');
-  const buttons = sidebar.getByRole("button");
   await record("shell-renders", () => shell.waitFor());
-  await record("module-tabs-in-product-order", async () => {
-    assert.deepEqual(await buttons.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))),
-      ["nav.overview", "nav.networks", "nav.nodes", "nav.routing", "nav.settings"].map((key) => messages[key]));
+  await record("main-pages-open-from-navigation", async () => {
+    for (const key of ["nav.networks", "nav.nodes", "nav.routing", "nav.settings", "nav.overview"]) {
+      const button = sidebar.getByRole("button", { name: messages[key], exact: true });
+      await button.click();
+      assert.equal(await button.getAttribute("aria-current"), "page");
+    }
   });
   await record("document-lang", async () => {
     assert.equal(await page.locator("html").getAttribute("lang"), "en");

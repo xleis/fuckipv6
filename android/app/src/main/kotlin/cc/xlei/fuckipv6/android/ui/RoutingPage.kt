@@ -203,14 +203,6 @@ fun RoutingContent(
                         text = contracts.i18n.translate(locale, "android.traffic_policy.title"),
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(
-                        modifier = Modifier.testTag("traffic-policy-revision"),
-                        text = trafficPolicy?.let {
-                            "rev ${it.revision} · default=${it.defaultActionKind} · rules=${draftRules.size}"
-                        } ?: contracts.i18n.translate(locale, "peers.unobserved.detail"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     if (onLoadTrafficPolicy != null) {
                         OutlinedButton(
                             modifier = Modifier

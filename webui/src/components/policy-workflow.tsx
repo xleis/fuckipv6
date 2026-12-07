@@ -1511,19 +1511,7 @@ export function PolicyWorkflow({
     available: boolean,
   ): string => {
     if (!available || blocked !== "permission_denied") return "";
-    return [
-      label(locale, "settings.policy_access.read_only"),
-      blockReasonText(blocked, locale),
-      tr(locale, "settings.policy_access.required_permission", {
-        permission: label(locale, "choice.permission.manage_networks"),
-      }),
-      label(locale, "settings.policy_access.request_path"),
-      tr(locale, "settings.policy_access.command", {
-        command: "apply_policy",
-      }),
-    ]
-      .filter(Boolean)
-      .join(label(locale, "common.list_separator"));
+    return label(locale, "settings.policy_access.read_only");
   };
   const runReason = firstReason(
     pendingReason,

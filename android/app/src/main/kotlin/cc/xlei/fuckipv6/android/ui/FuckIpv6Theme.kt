@@ -50,7 +50,7 @@ private val PaperScheme = lightColorScheme(
     scrim = Color(0x661F1C17),
 )
 
-// Android adapter for the dark roles in PRODUCT_UI_REDESIGN.zh-CN.md §39.2.
+// Android adapter for the dark roles in the archived UI design §39.2.
 private val NightScheme = darkColorScheme(
     primary = Color(0xFF5D91FF),
     onPrimary = Color(0xFF081425),

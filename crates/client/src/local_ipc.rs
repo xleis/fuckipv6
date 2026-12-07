@@ -140,6 +140,8 @@ impl fmt::Debug for OwnerRootReference {
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum LocalCommand {
     Snapshot,
+    /// Read the last authoritative state after a subscription notification.
+    CachedSnapshot,
     Execute(NodeCommandRequest),
     Subscribe {
         after_sequence: Option<u64>,

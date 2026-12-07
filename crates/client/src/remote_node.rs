@@ -546,12 +546,20 @@ async fn request_snapshot(
     endpoint: &local_ipc::LocalEndpoint,
     role: IpcRole,
 ) -> Result<crate::node::NodeSnapshot> {
+    request_snapshot_with_command(endpoint, role, LocalCommand::Snapshot).await
+}
+
+async fn request_snapshot_with_command(
+    endpoint: &local_ipc::LocalEndpoint,
+    role: IpcRole,
+    command: LocalCommand,
+) -> Result<crate::node::NodeSnapshot> {
     match local_ipc::request(
         endpoint,
         role,
         &LocalRequest {
             request_id: 1,
-            command: LocalCommand::Snapshot,
+            command,
         },
     )
     .await?
@@ -644,7 +652,9 @@ async fn sync_subscription(
         }
         kind => bail!("节点订阅收到意外帧: {kind:?}"),
     };
+    let mut revision = snapshot.revision;
     state.replace_authoritative(snapshot).await;
+    let mut snapshot_command = LocalCommand::CachedSnapshot;
 
     loop {
         let next = tokio::select! {
@@ -661,10 +671,36 @@ async fn sync_subscription(
             FrameKind::Event => {
                 let event: LocalEvent =
                     serde_json::from_value(value).context("无法解析节点事件")?;
-                if matches!(event.event.kind, NodeEventKind::StateChanged { .. }) {
-                    let snapshot = request_snapshot(endpoint, role.clone()).await?;
-                    state.replace_authoritative(snapshot).await;
+                let NodeEventKind::StateChanged { revision: notified } = event.event.kind else {
+                    continue;
+                };
+                if notified <= revision {
+                    continue;
                 }
+                // A refreshed snapshot can itself publish StateChanged. Read
+                // the already-published revision without triggering refresh.
+                let snapshot = match request_snapshot_with_command(
+                    endpoint,
+                    role.clone(),
+                    snapshot_command.clone(),
+                )
+                .await
+                {
+                    Err(error)
+                        if snapshot_command == LocalCommand::CachedSnapshot
+                            && error.downcast_ref::<LocalError>().is_some_and(|error| {
+                                error.code == IpcErrorCode::MalformedRequest
+                            }) =>
+                    {
+                        // Older running daemons do not recognize the new
+                        // command. Retain the previous behavior for this connection.
+                        snapshot_command = LocalCommand::Snapshot;
+                        request_snapshot(endpoint, role.clone()).await?
+                    }
+                    result => result?,
+                };
+                revision = snapshot.revision;
+                state.replace_authoritative(snapshot).await;
             }
             FrameKind::Error => {
                 let error: LocalError =

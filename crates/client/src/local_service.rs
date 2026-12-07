@@ -22,8 +22,8 @@ use crate::ipc::{
     resume_file_transfer, start_file_transfer, MultiNetworkRegistry,
 };
 use crate::local_ipc::{
-    EndpointRole, FrameKind, IpcErrorCode, LocalConnection, LocalError, LocalEvent, LocalRequest,
-    LocalResponse, LocalServer,
+    EndpointRole, FrameKind, IpcErrorCode, LocalCommand, LocalConnection, LocalError, LocalEvent,
+    LocalRequest, LocalResponse, LocalServer,
 };
 use crate::node::{
     NodeCommandBus, NodeCommandBusError, NodeCommandContext, NodeEventBus, NodeStateStore,
@@ -308,31 +308,34 @@ async fn serve_connection(
         };
 
         match request.command {
-            crate::local_ipc::LocalCommand::Snapshot => {
-                // The local service can outlive any individual adapter. Host
-                // interfaces, runtime networks and persisted projections are
-                // refreshed by GetSnapshot, so a raw cached read would keep
-                // showing a removed TUN after down or a stale membership after
-                // startup. Refresh through the same command bus before taking
-                // the event boundary; failures keep the service available and
-                // return the last authoritative snapshot.
-                let request_id = NEXT_SNAPSHOT_REFRESH_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
-                let cached = state.snapshot().await;
-                let context = NodeCommandContext::local_owner_for_snapshot(
-                    &cached,
-                    "local_ipc:snapshot_refresh",
-                );
-                if let Err(error) = commands
-                    .execute(
-                        context,
-                        crate::node::NodeCommandRequest::new(
-                            request_id,
-                            crate::node::NodeCommand::GetSnapshot,
-                        ),
-                    )
-                    .await
-                {
-                    warn!(%error, "刷新本地 IPC 快照失败，返回上一份权威快照");
+            LocalCommand::Snapshot | LocalCommand::CachedSnapshot => {
+                if request.command == LocalCommand::Snapshot {
+                    // The local service can outlive any individual adapter. Host
+                    // interfaces, runtime networks and persisted projections are
+                    // refreshed by GetSnapshot, so a raw cached read would keep
+                    // showing a removed TUN after down or a stale membership after
+                    // startup. Refresh through the same command bus before taking
+                    // the event boundary; failures keep the service available and
+                    // return the last authoritative snapshot.
+                    let request_id =
+                        NEXT_SNAPSHOT_REFRESH_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+                    let cached = state.snapshot().await;
+                    let context = NodeCommandContext::local_owner_for_snapshot(
+                        &cached,
+                        "local_ipc:snapshot_refresh",
+                    );
+                    if let Err(error) = commands
+                        .execute(
+                            context,
+                            crate::node::NodeCommandRequest::new(
+                                request_id,
+                                crate::node::NodeCommand::GetSnapshot,
+                            ),
+                        )
+                        .await
+                    {
+                        warn!(%error, "刷新本地 IPC 快照失败，返回上一份权威快照");
+                    }
                 }
                 // Capture the boundary before the snapshot. If a state update
                 // races this read, its event remains after the returned
@@ -1309,6 +1312,28 @@ mod tests {
             })
             .await;
         assert_eq!(fixture.state.snapshot().await.networks.len(), 1);
+
+        let boundary = fixture.events.latest_sequence();
+        let cached = request(
+            &fixture.endpoint,
+            IpcRole::WebUi,
+            &LocalRequest {
+                request_id: 1,
+                command: LocalCommand::CachedSnapshot,
+            },
+        )
+        .await?;
+        match cached {
+            LocalResponse::Snapshot {
+                snapshot,
+                event_sequence,
+            } => {
+                assert_eq!(snapshot.networks.len(), 1);
+                assert_eq!(event_sequence, boundary);
+                assert_eq!(fixture.events.latest_sequence(), boundary);
+            }
+            other => panic!("unexpected cached snapshot response: {other:?}"),
+        }
 
         let response = request(
             &fixture.endpoint,

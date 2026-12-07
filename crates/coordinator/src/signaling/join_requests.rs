@@ -8,6 +8,7 @@ use fuckipv6_common::{Identity, JoinRequestBatchReviewItem, JoinRequestReviewRes
 
 use super::coordinator_candidates::{CoordinatorCandidateStore, GovernancePermit};
 use super::member_lifecycle::MemberLifecycleStore;
+use super::{read_optional_file, restore_file_if_current, rollback_error};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -400,7 +401,7 @@ impl JoinRequestStore {
         }
 
         self.with_file_lock(|file| {
-            let old_request_bytes = std::fs::read(&self.path).ok();
+            let old_request_bytes = read_optional_file(&self.path)?;
             let mut candidate = file.clone();
             candidate.expire_and_scrub(now_unix_ms)?;
             let mut results = Vec::with_capacity(reviews.len());
@@ -441,6 +442,8 @@ impl JoinRequestStore {
             }
 
             candidate.validate()?;
+            let written_request_bytes =
+                serde_json::to_vec_pretty(&candidate).context("无法序列化审批请求存储")?;
             self.persist(&candidate)?;
             for (index, (source_key, applicant, action)) in effects.into_iter().enumerate() {
                 #[cfg(test)]
@@ -479,13 +482,13 @@ impl JoinRequestStore {
                     ) => Ok(()),
                 };
                 if let Err(error) = effect {
-                    let restore = restore_request_file(&self.path, old_request_bytes.as_deref());
-                    return match restore {
-                        Ok(()) => Err(error),
-                        Err(restore_error) => Err(anyhow::anyhow!(
-                            "{error:#}; 回滚审批请求失败: {restore_error:#}"
-                        )),
-                    };
+                    let restore = restore_file_if_current(
+                        &self.path,
+                        old_request_bytes.as_deref(),
+                        &written_request_bytes,
+                        restore_request_file,
+                    );
+                    return Err(rollback_error(error, restore, "回滚审批请求失败"));
                 }
             }
             Ok(results)
@@ -799,8 +802,13 @@ fn persist_network_record(path: &std::path::Path, record: &NetworkRecord) -> Res
 fn restore_request_file(path: &std::path::Path, bytes: Option<&[u8]>) -> Result<()> {
     match bytes {
         Some(bytes) => persist_bytes_atomic(path, bytes),
-        None => std::fs::remove_file(path)
-            .with_context(|| format!("无法回滚审批请求存储: {}", path.display())),
+        None => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => {
+                Err(error).with_context(|| format!("无法回滚审批请求存储: {}", path.display()))
+            }
+        },
     }
 }
 

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::coordinator_candidates::{CoordinatorCandidateStore, GovernancePermit};
 use super::member_lifecycle::MemberLifecycleStore;
+use super::{read_optional_file, restore_file_if_current, rollback_error};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -475,9 +476,8 @@ impl InvitationStore {
             owner: network_record.owner.clone(),
             administrators: network_record.administrators.iter().cloned().collect(),
         };
-        let old_file_bytes = std::fs::read(&self.path).ok();
-        let mut redemption = None;
         self.with_file_lock(|file| {
+            let old_file_bytes = read_optional_file(&self.path)?;
             let mut candidate = file.clone();
             let stored = candidate
                 .invitations
@@ -486,93 +486,101 @@ impl InvitationStore {
             if stored.record.network_id != network_id || stored.digest != request.code.digest() {
                 bail!("invitation.error.invalid_code");
             }
-            if let Some(existing) = candidate
+
+            let existing = candidate
                 .redemptions
                 .get(&request.invitation_id)
                 .and_then(|entries| entries.get(actor))
-                .cloned()
-            {
-                redemption = Some(with_retry_flag(existing, true));
-                return Ok(());
-            }
-            if network_record.members.contains(actor) {
-                bail!("invitation.error.already_member");
-            }
-            let stored = candidate
-                .invitations
-                .get_mut(&request.invitation_id)
-                .context("invitation not found")?;
-            if stored.record.revision != request.expected_invitation_revision {
-                bail!("invitation.error.stale_revision");
-            }
-            if !roster.is_manager(&stored.record.created_by) {
-                bail!("invitation.error.creator_authority_revoked");
-            }
-            if !stored.record.state_at(now_unix_ms).is_active() {
-                return Err(anyhow::anyhow!(invitation_state_error(
-                    stored.record.state_at(now_unix_ms)
-                )));
-            }
-            if stored
-                .record
-                .capabilities
-                .iter()
-                .any(|capability| !network_record.capability_declarations.contains(capability))
-            {
-                bail!("invitation.error.capability_policy_changed");
-            }
-            let preview = build_preview(stored, &network_record, &roster, false, now_unix_ms)?;
-            if preview.preview_digest != request.preview_digest
-                || preview.terms_hash != request.terms_hash
-            {
-                bail!("invitation.error.preview_changed");
-            }
+                .cloned();
+            let (value, written_bytes) =
+                if let Some(existing) = existing {
+                    (with_retry_flag(existing, true), None)
+                } else {
+                    if network_record.members.contains(actor) {
+                        bail!("invitation.error.already_member");
+                    }
+                    let stored = candidate
+                        .invitations
+                        .get_mut(&request.invitation_id)
+                        .context("invitation not found")?;
+                    if stored.record.revision != request.expected_invitation_revision {
+                        bail!("invitation.error.stale_revision");
+                    }
+                    if !roster.is_manager(&stored.record.created_by) {
+                        bail!("invitation.error.creator_authority_revoked");
+                    }
+                    if !stored.record.state_at(now_unix_ms).is_active() {
+                        return Err(anyhow::anyhow!(invitation_state_error(
+                            stored.record.state_at(now_unix_ms)
+                        )));
+                    }
+                    if stored.record.capabilities.iter().any(|capability| {
+                        !network_record.capability_declarations.contains(capability)
+                    }) {
+                        bail!("invitation.error.capability_policy_changed");
+                    }
+                    let preview =
+                        build_preview(stored, &network_record, &roster, false, now_unix_ms)?;
+                    if preview.preview_digest != request.preview_digest
+                        || preview.terms_hash != request.terms_hash
+                    {
+                        bail!("invitation.error.preview_changed");
+                    }
 
-            let created_by = stored.record.created_by.clone();
-            let role = stored.record.role;
-            stored.record.consume_one(now_unix_ms)?;
-            let value = InvitationRedemption {
-                invitation_id: stored.record.invitation_id.clone(),
-                network_id: network_id.clone(),
-                node_id: actor.clone(),
-                role,
-                capabilities: stored.record.capabilities.clone(),
-                network_revision: network_record.revision,
-                invitation_revision: stored.record.revision,
-                invited_by: created_by,
-                joined_at_unix_ms: now_unix_ms,
-                already_redeemed: false,
-                grants_permanent_membership: false,
-            };
-            candidate
-                .redemptions
-                .entry(request.invitation_id.clone())
-                .or_default()
-                .insert(actor.clone(), value.clone());
-            candidate.validate()?;
-            self.persist(&candidate)?;
-            redemption = Some(value);
-            Ok(())
-        })?;
+                    let created_by = stored.record.created_by.clone();
+                    let role = stored.record.role;
+                    stored.record.consume_one(now_unix_ms)?;
+                    let value = InvitationRedemption {
+                        invitation_id: stored.record.invitation_id.clone(),
+                        network_id: network_id.clone(),
+                        node_id: actor.clone(),
+                        role,
+                        capabilities: stored.record.capabilities.clone(),
+                        network_revision: network_record.revision,
+                        invitation_revision: stored.record.revision,
+                        invited_by: created_by,
+                        joined_at_unix_ms: now_unix_ms,
+                        already_redeemed: false,
+                        grants_permanent_membership: false,
+                    };
+                    candidate
+                        .redemptions
+                        .entry(request.invitation_id.clone())
+                        .or_default()
+                        .insert(actor.clone(), value.clone());
+                    candidate.validate()?;
+                    let written_bytes =
+                        serde_json::to_vec_pretty(&candidate).context("无法序列化邀请存储")?;
+                    self.persist(&candidate)?;
+                    (value, Some(written_bytes))
+                };
 
-        let value = redemption.context("invitation redemption disappeared after commit")?;
-        if let Err(error) = lifecycle.admit_with_governance(
-            &value.invited_by,
-            &value.network_id,
-            &value.node_id,
-            value.role,
-            &format!(
-                "invitation:{}:{}",
-                value.invitation_id.as_str(),
-                value.node_id.as_str()
-            ),
-            now_unix_ms,
-            permit,
-        ) {
-            restore_invitation_file(&self.path, old_file_bytes.as_deref())?;
-            return Err(error);
-        }
-        Ok(value)
+            if let Err(error) = lifecycle.admit_with_governance(
+                &value.invited_by,
+                &value.network_id,
+                &value.node_id,
+                value.role,
+                &format!(
+                    "invitation:{}:{}",
+                    value.invitation_id.as_str(),
+                    value.node_id.as_str()
+                ),
+                now_unix_ms,
+                permit,
+            ) {
+                if let Some(written_bytes) = written_bytes {
+                    let rollback = restore_file_if_current(
+                        &self.path,
+                        old_file_bytes.as_deref(),
+                        &written_bytes,
+                        restore_invitation_file,
+                    );
+                    return Err(rollback_error(error, rollback, "邀请存储回滚失败"));
+                }
+                return Err(error);
+            }
+            Ok(value)
+        })
     }
 
     /// Return the identity/state required for a server-originated change
@@ -897,7 +905,13 @@ fn persist_network_record(path: &Path, record: &NetworkRecord) -> Result<()> {
 fn restore_invitation_file(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
     match bytes {
         Some(bytes) => persist_bytes_atomic(path, bytes),
-        None => std::fs::remove_file(path).context("无法回滚邀请存储"),
+        None => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => {
+                Err(error).with_context(|| format!("无法回滚邀请存储: {}", path.display()))
+            }
+        },
     }
 }
 

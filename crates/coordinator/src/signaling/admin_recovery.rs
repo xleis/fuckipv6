@@ -16,6 +16,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use super::invitations::InvitationStore;
 use super::join_requests::JoinRequestStore;
 use super::session::SessionManager;
+use super::{read_optional_file, rollback_error};
 
 const ADMIN_RECOVERY_FILE_SCHEMA_VERSION: u16 = 1;
 
@@ -424,7 +425,7 @@ impl AdminRecoveryStore {
         if stored.revoked_at_unix_ms.is_some() {
             bail!("admin_recovery.error.revoked");
         }
-        let previous_network_bytes = std::fs::read(&self.network_record_path).ok();
+        let previous_network_bytes = read_optional_file(&self.network_record_path)?;
         let mut network = self.read_network_unlocked()?;
         if stored.request.proposal.is_expired(now_unix_ms) {
             self.audit_denied(&mut file, &stored, now_unix_ms, "expired")?;
@@ -493,12 +494,18 @@ impl AdminRecoveryStore {
         )?;
         file.validate()?;
         if let Err(error) = persist_network_record(&self.network_record_path, &network) {
-            restore_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            return Err(error);
+            return Err(rollback_error(
+                error,
+                restore_file(&self.network_record_path, previous_network_bytes.as_deref()),
+                "admin recovery rollback failed",
+            ));
         }
         if let Err(error) = self.persist(&file) {
-            restore_file(&self.network_record_path, previous_network_bytes.as_deref())?;
-            return Err(error);
+            return Err(rollback_error(
+                error,
+                restore_file(&self.network_record_path, previous_network_bytes.as_deref()),
+                "admin recovery rollback failed",
+            ));
         }
         Ok(execution)
     }
@@ -988,8 +995,12 @@ fn persist_network_record(path: &Path, record: &NetworkRecord) -> Result<()> {
 fn restore_file(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
     match bytes {
         Some(bytes) => persist_bytes_atomic(path, bytes),
-        None => std::fs::remove_file(path)
-            .with_context(|| format!("cannot remove file during rollback: {}", path.display())),
+        None => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error)
+                .with_context(|| format!("cannot remove file during rollback: {}", path.display())),
+        },
     }
 }
 

@@ -17,7 +17,7 @@
 
 ## 原审计 09–16
 
-- [ ] **09 删除加入和邀请的通用确认复选框。** 普通加入和接受邀请一次提交，应用自动附带对应预览记录。真实的新 Exit 义务有一次写明影响的同意。验收覆盖普通加入、邀请、可选 Exit 和必须贡献 Exit。 [加入与邀请](../webui/src/components/action-panel.tsx)
+- [x] **09 删除加入和邀请的通用确认复选框。** 普通加入和接受邀请一次提交，应用自动附带对应预览记录。真实的新 Exit 义务有一次写明影响的同意。验收覆盖普通加入、邀请、可选 Exit 和必须贡献 Exit。 [加入与邀请](../webui/src/components/action-panel.tsx)
 - [ ] **10 从轮换表单移除可编辑当前指纹。** 使用界面当前所见身份生成并发校验值。验收覆盖直接确认、身份已被另一处轮换、授权和重新认证。 [身份操作](../crates/client/src/node/ui_manifest.rs) · [轮换表单](../webui/src/components/action-panel.tsx)
 - [ ] **11 用面向任务的表单替代裸协议输入。** Coordinator 候选用列表选择，时间用日期或预设，版本随记录自动附带，外部签名材料可从文件导入。浏览器走一遍正常操作，核对生成的命令参数。 [动作清单](../crates/client/src/node/ui_manifest.rs) · [通用表单](../webui/src/components/action-panel.tsx)
 - [ ] **12 按资源处理操作等待和可编辑性。** 分开处理查看、编辑和提交，后台慢操作只影响关联资源。模拟全局事件中断、一个页面的数据读取失败及两个独立操作同时进行。 [全局提交](../webui/src/App.tsx) · [动作禁用](../webui/src/components/action-panel.tsx)

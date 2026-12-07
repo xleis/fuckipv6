@@ -1576,21 +1576,9 @@ describe("action panel operation status", () => {
       name: "translated:join.confirm",
     });
     expect(confirm).toBeDisabled();
-    const terms = within(preview).getByRole("checkbox", {
-      name: "translated:join.terms_checkbox",
-    });
     const exitConsent = within(preview).getByRole("checkbox", {
       name: "translated:join.exit.consent",
     });
-    await user.click(terms);
-    expect(confirm).toBeDisabled();
-    await user.click(
-      within(preview).getByRole("checkbox", {
-        name: "translated:join.terms_checkbox",
-      }),
-    );
-    await user.click(terms);
-    expect(confirm).toBeDisabled();
     await user.click(exitConsent);
     expect(confirm).toBeEnabled();
     expect(preview).toHaveTextContent("translated:join.exit.local_not_enabled");
@@ -1679,13 +1667,9 @@ describe("action panel operation status", () => {
 
     await user.click(actionSubmitButton(previewJoin));
     const preview = await screen.findByTestId("network-join-preview");
-    const checkbox = within(preview).getByRole("checkbox", {
-      name: "translated:join.terms_checkbox",
-    });
     const exitConsent = within(preview).getByRole("checkbox", {
       name: "translated:join.exit.consent",
     });
-    await user.click(checkbox);
     await user.click(exitConsent);
     await user.click(
       within(preview).getByRole("button", {
@@ -1697,7 +1681,6 @@ describe("action panel operation status", () => {
       "translated:join.error.preview_changed",
     );
     expect(screen.getByTestId("network-join-preview")).toBeInTheDocument();
-    expect(checkbox).toBeChecked();
     expect(exitConsent).toBeChecked();
 
     await user.click(
@@ -1710,13 +1693,11 @@ describe("action panel operation status", () => {
     expect(onSubmit.mock.calls[2]?.[1]).toEqual({
       network_id: "network-family",
     });
-    await waitFor(() => expect(checkbox).not.toBeChecked());
     expect(exitConsent).not.toBeChecked();
     expect(
       within(preview).getByRole("button", { name: "translated:join.confirm" }),
     ).toBeDisabled();
 
-    await user.click(checkbox);
     await user.click(exitConsent);
     await user.click(
       within(preview).getByRole("button", { name: "translated:join.confirm" }),
@@ -2199,14 +2180,9 @@ describe("action panel private invitation workflows", () => {
     expect(preview).toHaveTextContent("translated:invitations.terms.exit_not_required");
     expect(document.body).not.toHaveTextContent(invitationCode);
 
-    const checkbox = within(preview).getByRole("checkbox", {
-      name: "translated:invitations.terms_checkbox",
-    });
     const accept = within(preview).getByRole("button", {
       name: "translated:invitations.accept",
     });
-    expect(accept).toBeDisabled();
-    await user.click(checkbox);
     expect(accept).toBeEnabled();
     await user.click(accept);
 
@@ -2327,17 +2303,12 @@ describe("action panel private invitation workflows", () => {
     expect(supportedCard).toHaveTextContent(
       "translated:join.exit.cannot_join_without_local_exit",
     );
-    const terms = within(supportedCard).getByRole("checkbox", {
-      name: "translated:invitations.terms_checkbox",
-    });
     const exitConsent = within(supportedCard).getByRole("checkbox", {
       name: "translated:join.exit.consent",
     });
     const accept = within(supportedCard).getByRole("button", {
       name: "translated:invitations.accept",
     });
-    expect(accept).toBeDisabled();
-    await supported.user.click(terms);
     expect(accept).toBeDisabled();
     await supported.user.click(exitConsent);
     expect(accept).toBeEnabled();
@@ -2387,7 +2358,7 @@ describe("action panel private invitation workflows", () => {
     ).toBeDisabled();
     expect(
       within(unsupported.previewCard).getByRole("checkbox", {
-        name: "translated:invitations.terms_checkbox",
+        name: "translated:join.exit.consent",
       }),
     ).toBeDisabled();
     expect(unsupported.onSubmit).toHaveBeenCalledTimes(1);
@@ -2493,11 +2464,7 @@ describe("action panel private invitation workflows", () => {
         return;
       }
       expect(preview).toHaveTextContent("translated:invitations.cannot_accept");
-      expect(
-        within(preview).getByRole("checkbox", {
-          name: "translated:invitations.terms_checkbox",
-        }),
-      ).toBeDisabled();
+      expect(within(preview).queryByRole("checkbox")).not.toBeInTheDocument();
       expect(
         within(preview).getByRole("button", {
           name: "translated:invitations.accept",

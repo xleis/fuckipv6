@@ -1396,29 +1396,24 @@ function ExitContributionDisclosure({
 function JoinPreviewCard({
   preview,
   locale,
-  checked,
   exitContributionChecked,
   pending,
   blockedReason,
-  onCheckedChange,
   onExitContributionCheckedChange,
   onPreviewAgain,
   onConfirm,
 }: {
   preview: NodeNetworkJoinPreview;
   locale: Locale;
-  checked: boolean;
   exitContributionChecked: boolean;
   pending: boolean;
   blockedReason: string;
-  onCheckedChange(checked: boolean): void;
   onExitContributionCheckedChange(checked: boolean): void;
   onPreviewAgain(): void;
   onConfirm(): void;
 }) {
   const canConfirm =
     preview.can_join &&
-    checked &&
     (!preview.join_requires_exit_consent || exitContributionChecked) &&
     !pending &&
     !blockedReason;
@@ -1549,15 +1544,6 @@ function JoinPreviewCard({
         localEnabled={preview.local_exit_enabled}
         canJoinWithoutLocalExit={preview.can_join_without_local_exit}
       />
-      <label className="check-field join-terms-check">
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={pending || !preview.can_join}
-          onChange={(event) => onCheckedChange(event.target.checked)}
-        />
-        <span>{label(locale, "join.terms_checkbox")}</span>
-      </label>
       {preview.join_requires_exit_consent ? (
         <label className="check-field join-terms-check">
           <input
@@ -1844,7 +1830,6 @@ function InvitationListCard({
 function InvitationPreviewCard({
   preview,
   locale,
-  checked,
   exitContributionChecked,
   localExitAvailable,
   localExitEnabled,
@@ -1852,7 +1837,6 @@ function InvitationPreviewCard({
   blockedReason,
   sourceValues,
   previewLoadedAtUnixMs,
-  onCheckedChange,
   onExitContributionCheckedChange,
   onRetryPreview,
   onBackToEdit,
@@ -1860,7 +1844,6 @@ function InvitationPreviewCard({
 }: {
   preview: InvitationPreview;
   locale: Locale;
-  checked: boolean;
   exitContributionChecked: boolean;
   localExitAvailable: boolean;
   localExitEnabled: boolean;
@@ -1868,7 +1851,6 @@ function InvitationPreviewCard({
   blockedReason: string;
   sourceValues: ActionValues;
   previewLoadedAtUnixMs: number;
-  onCheckedChange(checked: boolean): void;
   onExitContributionCheckedChange(checked: boolean): void;
   onRetryPreview(): void;
   onBackToEdit(): void;
@@ -1911,7 +1893,6 @@ function InvitationPreviewCard({
     (!exitRequired || localExitAvailable);
   const canConfirm =
     previewAcceptable &&
-    checked &&
     (!exitRequired || exitContributionChecked) &&
     !pending &&
     !blockedReason;
@@ -1996,15 +1977,6 @@ function InvitationPreviewCard({
           canJoinWithoutLocalExit={false}
         />
       ) : null}
-      <label className="check-field join-terms-check">
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={pending || !previewAcceptable}
-          onChange={(event) => onCheckedChange(event.target.checked)}
-        />
-        <span>{label(locale, "invitations.terms_checkbox")}</span>
-      </label>
       {exitRequired ? (
         <label className="check-field join-terms-check">
           <input
@@ -3216,7 +3188,6 @@ function ActionCard({
     items: AdminRecoveryStatusView[];
     loadedAtUnixMs: number;
   } | null>(null);
-  const [joinConfirmed, setJoinConfirmed] = useState(false);
   const [joinExitConfirmed, setJoinExitConfirmed] = useState(false);
   const [issuedInvitation, setIssuedInvitation] =
     useState<IssuedInvitation | null>(null);
@@ -3233,7 +3204,6 @@ function ActionCard({
   const [invitationAccepted, setInvitationAccepted] = useState(false);
   const [invitationPreviewLoadedAtUnixMs, setInvitationPreviewLoadedAtUnixMs] =
     useState(0);
-  const [invitationConfirmed, setInvitationConfirmed] = useState(false);
   const [invitationExitConfirmed, setInvitationExitConfirmed] = useState(false);
   const [failure, setFailure] = useState("");
   const editedFields = useRef(new Set<string>());
@@ -3479,14 +3449,12 @@ function ActionCard({
     setNetworkMembers(null);
     setAdminRecoveryStatus(null);
     setAdminRecoveries(null);
-    setJoinConfirmed(false);
     setJoinExitConfirmed(false);
     setIssuedInvitation(null);
     setInvitations(null);
     setInvitationStatus(null);
     setInvitationPreview(null);
     setInvitationPreviewLoadedAtUnixMs(0);
-    setInvitationConfirmed(false);
     setInvitationExitConfirmed(false);
   }, [action, lockedValues, selectedNetwork, snapshot]);
 
@@ -3551,14 +3519,12 @@ function ActionCard({
     if (outcome.status === "invitation_preview") {
       setInvitationPreview(outcome.data);
       setInvitationPreviewLoadedAtUnixMs(Date.now());
-      setInvitationConfirmed(false);
       setInvitationExitConfirmed(false);
       return;
     }
     if (outcome.status === "invitation_redeemed") {
       setInvitationPreview(null);
       setInvitationPreviewLoadedAtUnixMs(0);
-      setInvitationConfirmed(false);
       setInvitationExitConfirmed(false);
     }
   }
@@ -3741,8 +3707,7 @@ function ActionCard({
         }
         if (submission.outcome.status === "network_join_preview") {
           setJoinPreview(submission.outcome.data);
-          setJoinConfirmed(false);
-          setJoinExitConfirmed(false);
+                setJoinExitConfirmed(false);
           setOpen(true);
         } else if (submission.outcome.status === "join_requests") {
           setJoinRequests({
@@ -3773,8 +3738,7 @@ function ActionCard({
             submission.outcome.status === "network_left"
           ) {
             setJoinPreview(null);
-            setJoinConfirmed(false);
-            setJoinExitConfirmed(false);
+                    setJoinExitConfirmed(false);
           }
           setOpen(false);
         }
@@ -3799,8 +3763,7 @@ function ActionCard({
     if (
       !joinPreview ||
       !joinAction ||
-      !joinConfirmed ||
-      (joinPreview.join_requires_exit_consent && !joinExitConfirmed)
+      joinPreview.join_requires_exit_consent && !joinExitConfirmed
     ) {
       return;
     }
@@ -3825,8 +3788,7 @@ function ActionCard({
         setResult(outcomeSummary(submission.outcome, locale));
         if (submission.outcome.status === "network_joined") {
           setJoinPreview(null);
-          setJoinConfirmed(false);
-          setJoinExitConfirmed(false);
+                setJoinExitConfirmed(false);
           setOpen(false);
         }
       } else if (submission.operation) {
@@ -3857,8 +3819,7 @@ function ActionCard({
         setFailure(outcomeSummary(submission.outcome, locale));
       } else if (submission.outcome?.status === "network_join_preview") {
         setJoinPreview(submission.outcome.data);
-        setJoinConfirmed(false);
-        setJoinExitConfirmed(false);
+            setJoinExitConfirmed(false);
         setOpen(true);
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
@@ -3880,8 +3841,7 @@ function ActionCard({
     if (
       !invitationPreview ||
       !redeemInvitationAction ||
-      !invitationConfirmed ||
-      (invitationExitMode === "required_on_join" && !invitationExitConfirmed) ||
+      invitationExitMode === "required_on_join" && !invitationExitConfirmed ||
       invitationRedeemBlockedReason ||
       redeemInvitationPending
     ) {
@@ -3903,8 +3863,7 @@ function ActionCard({
           submission.outcome.data.message_key === "invitation.error.join_config"
         ) {
           setInvitationPreview(null);
-          setInvitationConfirmed(false);
-          setInvitationExitConfirmed(false);
+              setInvitationExitConfirmed(false);
           setInvitationAccepted(true);
         }
       } else if (submission.outcome) {
@@ -3959,7 +3918,6 @@ function ActionCard({
   function returnToInvitationEdit(): void {
     setInvitationPreview(null);
     setInvitationPreviewLoadedAtUnixMs(0);
-    setInvitationConfirmed(false);
     setInvitationExitConfirmed(false);
     setFailure("");
     setResult("");
@@ -4068,11 +4026,9 @@ function ActionCard({
         <JoinPreviewCard
           preview={joinPreview}
           locale={locale}
-          checked={joinConfirmed}
           exitContributionChecked={joinExitConfirmed}
           pending={joinPending}
           blockedReason={joinBlockedReason}
-          onCheckedChange={setJoinConfirmed}
           onExitContributionCheckedChange={setJoinExitConfirmed}
           onPreviewAgain={() => void previewJoinAgain()}
           onConfirm={() => void confirmJoin()}
@@ -4177,7 +4133,6 @@ function ActionCard({
         <InvitationPreviewCard
           preview={invitationPreview}
           locale={locale}
-          checked={invitationConfirmed}
           exitContributionChecked={invitationExitConfirmed}
           localExitAvailable={
             localExitState(
@@ -4197,7 +4152,6 @@ function ActionCard({
           blockedReason={invitationRedeemBlockedReason}
           sourceValues={values}
           previewLoadedAtUnixMs={invitationPreviewLoadedAtUnixMs}
-          onCheckedChange={setInvitationConfirmed}
           onExitContributionCheckedChange={setInvitationExitConfirmed}
           onRetryPreview={() => void retryInvitationPreview()}
           onBackToEdit={returnToInvitationEdit}

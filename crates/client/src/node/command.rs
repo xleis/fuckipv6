@@ -4057,11 +4057,58 @@ fn insert_membership_policy_audit_details(
     }
 }
 
+async fn run_command_queue(
+    handler: Arc<dyn NodeCommandHandler>,
+    events: NodeEventBus,
+    mut receiver: mpsc::Receiver<CommandEnvelope>,
+    mut shutdown: watch::Receiver<bool>,
+    parallelism: usize,
+) {
+    let mut in_flight = tokio::task::JoinSet::new();
+    let mut stopping = *shutdown.borrow_and_update();
+    if stopping {
+        receiver.close();
+    }
+    loop {
+        tokio::select! {
+            _ = shutdown.changed(), if !stopping => {
+                stopping = true;
+                receiver.close();
+            }
+            envelope = receiver.recv(), if in_flight.len() < parallelism => {
+                let Some(envelope) = envelope else { break };
+                let handler = handler.clone();
+                let events = events.clone();
+                in_flight.spawn(async move {
+                    let request_id = envelope.request.request_id;
+                    let result = handler.handle_authorized_cancellable(
+                        envelope.context, envelope.request, envelope.cancel,
+                    ).await;
+                    events.publish(NodeEventKind::CommandCompleted { request_id, success: result.is_success() });
+                    let _ = envelope.response.send(result);
+                });
+            }
+            result = in_flight.join_next(), if !in_flight.is_empty() => {
+                if let Some(Err(error)) = result {
+                    tracing::error!(%error, "节点命令任务异常结束");
+                }
+            }
+        }
+    }
+    while let Some(result) = in_flight.join_next().await {
+        if let Err(error) = result {
+            tracing::error!(%error, "节点命令任务异常结束");
+        }
+    }
+}
+
 /// Asynchronous command bus shared by CLI, IPC, WebUI and Tauri.
 #[derive(Clone)]
 pub struct NodeCommandBus {
     handler: Arc<dyn NodeCommandHandler>,
     sender: mpsc::Sender<CommandEnvelope>,
+    state_reader: mpsc::Sender<CommandEnvelope>,
+    stop_sender: mpsc::Sender<CommandEnvelope>,
     events: NodeEventBus,
     audit: Arc<CommandAuditTrail>,
     activity_state: Option<NodeStateStore>,
@@ -4133,50 +4180,40 @@ impl NodeCommandBus {
     where
         H: NodeCommandHandler,
     {
-        let (sender, mut receiver) = mpsc::channel::<CommandEnvelope>(capacity.max(1));
-        let (shutdown, mut shutdown_rx) = watch::channel(false);
+        let capacity = capacity.max(1);
+        let (sender, receiver) = mpsc::channel(capacity);
+        // State reads only copy existing data. Give them and the shutdown
+        // request room even when every general command slot is busy.
+        let (state_reader, state_requests) = mpsc::channel(4);
+        let (stop_sender, stop_requests) = mpsc::channel(1);
+        let (shutdown, shutdown_rx) = watch::channel(false);
         let bus_events = events.clone();
         let execution_handler = handler.clone();
         let task = tokio::spawn(async move {
-            let mut in_flight = tokio::task::JoinSet::new();
-            let mut stopping = false;
-            loop {
-                tokio::select! {
-                    _ = shutdown_rx.changed(), if !stopping => {
-                        stopping = true;
-                        receiver.close();
-                    }
-                    envelope = receiver.recv() => {
-                        let Some(envelope) = envelope else {
-                            break;
-                        };
-                        let handler = execution_handler.clone();
-                        let events = events.clone();
-                        in_flight.spawn(async move {
-                            let request_id = envelope.request.request_id;
-                            let result = handler
-                                .handle_authorized_cancellable(
-                                    envelope.context,
-                                    envelope.request,
-                                    envelope.cancel,
-                                )
-                                .await;
-                            events.publish(NodeEventKind::CommandCompleted {
-                                request_id,
-                                success: result.is_success(),
-                            });
-                            let _ = envelope.response.send(result);
-                        });
-                    }
-                    Some(_) = in_flight.join_next(), if !in_flight.is_empty() => {}
-                }
-            }
-            while in_flight.join_next().await.is_some() {}
+            tokio::join!(
+                run_command_queue(
+                    execution_handler.clone(),
+                    events.clone(),
+                    receiver,
+                    shutdown_rx.clone(),
+                    capacity.min(8)
+                ),
+                run_command_queue(
+                    execution_handler.clone(),
+                    events.clone(),
+                    state_requests,
+                    shutdown_rx.clone(),
+                    2
+                ),
+                run_command_queue(execution_handler, events, stop_requests, shutdown_rx, 1),
+            );
         });
 
         Self {
             handler,
             sender,
+            state_reader,
+            stop_sender,
             events: bus_events,
             audit: Arc::new(CommandAuditTrail::new(durable_audit)),
             activity_state,
@@ -4260,8 +4297,12 @@ impl NodeCommandBus {
 
         let (response, receiver) = oneshot::channel();
         let audit_request = request.clone();
-        if self
-            .sender
+        let sender = match request.command.kind() {
+            NodeCommandKind::GetSnapshot | NodeCommandKind::GetUiManifest => &self.state_reader,
+            NodeCommandKind::Shutdown => &self.stop_sender,
+            _ => &self.sender,
+        };
+        if sender
             .send(CommandEnvelope {
                 context: context.clone(),
                 request,
@@ -5163,6 +5204,86 @@ mod tests {
                 )
             })
         }
+    }
+
+    #[tokio::test]
+    async fn state_and_shutdown_commands_have_room_when_general_commands_are_full() {
+        use tokio::sync::Semaphore;
+        use tokio::time::{timeout, Duration};
+
+        struct BusyHandler {
+            started: Arc<Semaphore>,
+            release: Arc<Semaphore>,
+        }
+        impl NodeCommandHandler for BusyHandler {
+            fn handle(&self, request: NodeCommandRequest) -> NodeCommandFuture {
+                let started = self.started.clone();
+                let release = self.release.clone();
+                Box::pin(async move {
+                    if request.command.kind() == NodeCommandKind::GetDiagnostics {
+                        started.add_permits(1);
+                        release.acquire().await.unwrap().forget();
+                    }
+                    NodeCommandResult::completed(
+                        request.request_id,
+                        NodeCommandOutcome::Completed {
+                            message: "done".into(),
+                        },
+                    )
+                })
+            }
+        }
+        let handler = Arc::new(BusyHandler {
+            started: Arc::new(Semaphore::new(0)),
+            release: Arc::new(Semaphore::new(0)),
+        });
+        let bus = NodeCommandBus::spawn(handler.clone(), NodeEventBus::default(), 1);
+        let diagnostics = |bus: NodeCommandBus, id| {
+            tokio::spawn(async move {
+                bus.execute_test(NodeCommandRequest::new(id, NodeCommand::GetDiagnostics))
+                    .await
+            })
+        };
+        let first = diagnostics(bus.clone(), 1);
+        let limit = Duration::from_secs(2);
+        timeout(limit, handler.started.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+        let queued = diagnostics(bus.clone(), 2);
+        timeout(limit, async {
+            while bus.sender.capacity() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(handler.started.available_permits(), 0);
+        for (id, command) in [(3, NodeCommand::GetSnapshot), (4, NodeCommand::Shutdown)] {
+            let result = timeout(
+                limit,
+                bus.execute_test(NodeCommandRequest::new(id, command)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(result.is_success());
+        }
+        let shutdown = tokio::spawn({
+            let bus = bus.clone();
+            async move { bus.shutdown().await }
+        });
+        handler.release.add_permits(2);
+        for task in [first, queued] {
+            assert!(timeout(limit, task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .is_success());
+        }
+        timeout(limit, shutdown).await.unwrap().unwrap().unwrap();
     }
 
     struct CountingHandler {

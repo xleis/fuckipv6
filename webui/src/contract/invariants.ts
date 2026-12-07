@@ -50,6 +50,7 @@ import type {
   NodeSnapshot,
   NodeUiAction,
   NodeUiActionBlockReason,
+  NodeUiActionGroup,
   NodeUiField,
   NodeJoinRequestReviewItem,
   NodeMemberLifecycleBatchTarget,
@@ -136,6 +137,17 @@ const PAGE_STATES = [
   "ready",
 ] as const satisfies readonly NodeUiPageState[];
 
+const ACTION_GROUPS = [
+  "create_and_join",
+  "members_and_invitations",
+  "discovery",
+  "runtime",
+  "routing",
+  "security",
+  "configuration",
+  "inspect",
+] as const satisfies readonly NodeUiActionGroup[];
+
 const ACTION_BLOCK_REASONS = [
   "node_not_running",
   "node_not_stopped",
@@ -152,7 +164,7 @@ const ACTION_BLOCK_REASONS = [
   "backend_unavailable",
 ] as const satisfies readonly NodeUiActionBlockReason[];
 
-export const REQUIRED_PAGES = [
+const KNOWN_PAGE_IDS = [
   "overview",
   "networks",
   "peers",
@@ -457,8 +469,26 @@ export function i18n(): I18nRuntime {
   return window.FuckIPV6I18n;
 }
 
+function readableLabelFallback(locale: Locale): string {
+  return locale === "zh-CN" ? "暂不可用" : "Unavailable";
+}
+
 export function label(locale: Locale, key: string): string {
-  return i18n().t(locale, key);
+  const text = i18n().t(locale, key);
+  return text && text !== key ? text : readableLabelFallback(locale);
+}
+
+function validateVocabulary(
+  value: unknown,
+  expected: readonly string[],
+  name: string,
+): void {
+  const values = arrayValue(value, `${name} must be an array`).map((entry) =>
+    stringValue(entry, `${name} contains a non-string value`, true),
+  );
+  unique(values, name);
+  if (values.some((entry) => !expected.includes(entry)) || values.length !== expected.length)
+    fail(`${name} vocabulary mismatch`);
 }
 
 export function validateManifestResponse(
@@ -471,53 +501,30 @@ export function validateManifestResponse(
   const manifest = response.manifest as unknown as NodeUiManifest;
   if (manifest.schema_version !== MANIFEST_SCHEMA_VERSION)
     fail("manifest schema mismatch");
-  if (JSON.stringify(manifest.page_states) !== JSON.stringify(PAGE_STATES))
-    fail("page state vocabulary mismatch");
-  if (
-    JSON.stringify(manifest.action_block_reasons) !==
-    JSON.stringify(ACTION_BLOCK_REASONS)
-  )
-    fail("action block reason vocabulary mismatch");
+  validateVocabulary(manifest.page_states, PAGE_STATES, "page state");
+  validateVocabulary(manifest.action_block_reasons, ACTION_BLOCK_REASONS, "action block reason");
+  validateVocabulary(manifest.action_groups, ACTION_GROUPS, "action group");
   if (!Array.isArray(manifest.pages)) fail("manifest pages must be an array");
-  const pageIds = manifest.pages.map((page) => page.id);
-  unique(pageIds, "page id");
-  if (JSON.stringify(pageIds) !== JSON.stringify(REQUIRED_PAGES))
-    fail("page set/order mismatch");
 
   const seenActions = new Set<string>();
+  const pageIds: string[] = [];
   for (const page of manifest.pages) {
     if (!record(page)) fail(`page ${String(page)} is invalid`);
-    if (!REQUIRED_PAGES.includes(page.id as (typeof REQUIRED_PAGES)[number]))
+    stringValue(page.id, "page id missing", true);
+    pageIds.push(page.id);
+    if (!KNOWN_PAGE_IDS.includes(page.id as (typeof KNOWN_PAGE_IDS)[number]))
       fail(`unknown page ${page.id}`);
     stringValue(page.nav_label_key, "page nav label key missing", true);
     stringValue(page.title_key, "page title key missing", true);
     if (!Array.isArray(page.actions)) fail(`page actions invalid: ${page.id}`);
-    const pageActionIds = page.actions.map((action) => action.id);
+    const pageActionIds = page.actions.map((action) => {
+      if (!record(action)) fail(`action on ${page.id} is invalid`);
+      return stringValue(action.id, `action id missing for ${page.id}`, true);
+    });
     unique(pageActionIds, `action id for ${page.id}`);
     for (const action of page.actions) validateAction(action, seenActions);
   }
-  const expected = Object.keys(EXPECTED_ACTIONS).sort();
-  const actual = [...seenActions].sort();
-  if (JSON.stringify(actual) !== JSON.stringify(expected))
-    fail("action set mismatch");
-
-  const keys = manifest.pages.flatMap((page) => [
-    page.nav_label_key,
-    page.title_key,
-    ...page.actions.flatMap((action) => [
-      action.label_key,
-      ...action.fields.map((field) => field.label_key),
-      ...(action.confirmation
-        ? [action.confirmation.title_key, action.confirmation.consequence_key]
-        : []),
-    ]),
-  ]);
-  for (const locale of i18n().locales) {
-    for (const key of new Set(keys)) {
-      const text = label(locale, key);
-      if (!text || text === key) fail(`missing ${locale} label: ${key}`);
-    }
-  }
+  unique(pageIds, "page id");
   return manifest;
 }
 

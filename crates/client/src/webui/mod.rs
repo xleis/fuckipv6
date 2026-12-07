@@ -4900,7 +4900,7 @@ mod tests {
             .login_from(IpAddr::V4(Ipv4Addr::LOCALHOST), "admin", "secret")
             .expect("login token");
         let mut manifest = node_ui_manifest();
-        manifest.pages.swap(0, 1);
+        manifest.pages[0].id = "unknown_page".to_owned();
         let (adapter, _commands) = node_adapter_fixture(manifest);
         let app = create_app_web_router_with_auth_and_node(
             Arc::new(AppController::new()),

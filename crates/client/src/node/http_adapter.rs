@@ -5196,9 +5196,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manifest_accepts_unavailable_pages_and_actions() {
+        let mut manifest = node_ui_manifest();
+        manifest.pages.reverse();
+        manifest.pages.retain(|page| page.id != "topology");
+        manifest
+            .pages
+            .iter_mut()
+            .find(|page| page.id == "networks")
+            .expect("networks page")
+            .actions
+            .retain(|action| action.id != "create_network");
+        let (adapter, _state, _events) = adapter_fixture(manifest);
+
+        let available = adapter
+            .manifest(crate::node::test_owner_context())
+            .await
+            .expect("remaining manifest entries must stay available");
+        assert!(!available.pages.iter().any(|page| page.id == "topology"));
+        assert!(!available
+            .pages
+            .iter()
+            .find(|page| page.id == "networks")
+            .expect("networks page")
+            .actions
+            .iter()
+            .any(|action| action.id == "create_network"));
+        assert_eq!(
+            available.pages.first().map(|page| page.id.as_str()),
+            Some("settings")
+        );
+    }
+
+    #[tokio::test]
     async fn malformed_manifest_is_rejected_before_rendering() {
         let mut manifest = node_ui_manifest();
-        manifest.pages.swap(0, 1);
+        manifest.pages[0].id = "unknown_page".to_owned();
         let (adapter, _state, _events) = adapter_fixture(manifest);
 
         let error = adapter
@@ -5208,7 +5241,7 @@ mod tests {
         assert!(matches!(
             error,
             NodeHttpAdapterError::InvalidManifest { violations }
-                if violations.iter().any(|violation| violation.starts_with("page_set_or_order_mismatch:"))
+                if violations.iter().any(|violation| violation == "unknown_page_id:unknown_page")
         ));
     }
 

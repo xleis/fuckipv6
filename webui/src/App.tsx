@@ -77,6 +77,7 @@ import { createCoalescedTask } from "./coalesced-task";
 import { isMeasuringNetwork, OVERVIEW_IDLE_REFRESH_MS } from "./overview-telemetry";
 import {
   NAVIGATION_MODULES,
+  availableNavigationModules,
   navigationModuleForPage,
   desktopPages,
 } from "./navigation";
@@ -204,9 +205,12 @@ function nodeReadError(locale: Locale, error: unknown): string {
   return errorMessage(locale);
 }
 
-function moduleForPage(pageId: string): ModuleDefinition {
+function moduleForPage(
+  pageId: string,
+  modules: readonly ModuleDefinition[] = MODULES,
+): ModuleDefinition {
   const contract = navigationModuleForPage(pageId);
-  return MODULES.find((module) => module.id === contract.id) ?? MODULES[0];
+  return modules.find((module) => module.id === contract.id) ?? modules[0] ?? MODULES[0];
 }
 
 function resolveLocale(preference: LanguagePreference | undefined): Locale {
@@ -403,6 +407,7 @@ function LoadingScreen({ locale }: { locale: Locale }): JSX.Element {
 function NavigationPanel({
   locale,
   activeModuleId,
+  modules = MODULES,
   disabled = false,
   drawer = false,
   footer,
@@ -411,6 +416,7 @@ function NavigationPanel({
 }: {
   locale: Locale;
   activeModuleId?: string;
+  modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   drawer?: boolean;
   footer?: JSX.Element;
@@ -450,7 +456,7 @@ function NavigationPanel({
         className="module-list"
         aria-label={label(locale, "common.main_navigation")}
       >
-        {MODULES.map((module) => {
+        {modules.map((module) => {
           const Icon = module.icon;
           const selected = module.id === activeModuleId;
           return (
@@ -478,6 +484,7 @@ function NavigationDrawer({
   open,
   locale,
   activeModuleId,
+  modules = MODULES,
   disabled = false,
   footer,
   onSelect,
@@ -486,6 +493,7 @@ function NavigationDrawer({
   open: boolean;
   locale: Locale;
   activeModuleId?: string;
+  modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   footer?: JSX.Element;
   onSelect(module: ModuleDefinition): void;
@@ -516,6 +524,7 @@ function NavigationDrawer({
       <NavigationPanel
         locale={locale}
         activeModuleId={activeModuleId}
+        modules={modules}
         disabled={disabled}
         drawer
         footer={footer}
@@ -568,11 +577,13 @@ function PageSwitcher({
 function BottomNavigation({
   locale,
   activeModuleId,
+  modules = MODULES,
   disabled = false,
   onSelect,
 }: {
   locale: Locale;
   activeModuleId?: string;
+  modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   onSelect?(module: ModuleDefinition): void;
 }): JSX.Element {
@@ -582,7 +593,7 @@ function BottomNavigation({
       data-ui-region="sidebar"
       aria-label={label(locale, "common.main_navigation")}
     >
-      {MODULES.map((module) => {
+      {modules.map((module) => {
         const Icon = module.icon;
         const selected = module.id === activeModuleId;
         return (
@@ -910,6 +921,21 @@ function AppShell({
   queryClient: QueryClient;
 }): JSX.Element {
   const pages = useMemo(() => desktopPages(manifest), [manifest]);
+  const availableModules = useMemo(() => {
+    const available = new Map(
+      availableNavigationModules(pages).map((module) => [module.id, module]),
+    );
+    return MODULES.flatMap((module) => {
+      const navigation = available.get(module.id);
+      return navigation
+        ? [{
+            ...module,
+            pages: navigation.pageIds,
+            secondaryPageIds: navigation.secondaryPageIds,
+          }]
+        : [];
+    });
+  }, [pages]);
   const initialPage = pages.find((page) => page.id === "overview") ?? pages[0];
   const pageId = uiSession.pageId || (initialPage?.id ?? "overview");
   const selectedNetworkState = uiSession.selectedNetwork;
@@ -973,7 +999,7 @@ function AppShell({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const activePage =
     pages.find((page) => page.id === pageId) ?? initialPage;
-  const activeModule = moduleForPage(activePage?.id ?? "overview");
+  const activeModule = moduleForPage(activePage?.id ?? "overview", availableModules);
   const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
   const selectedNetwork = scopedDetail ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
   const detailContext = useMemo(() => scopedDetail ? networkContext(snapshot, selectedNetwork) : null, [scopedDetail, selectedNetwork, snapshot]);
@@ -1430,9 +1456,10 @@ function AppShell({
   }
 
   function selectModule(module: ModuleDefinition): void {
-    const next = pages.some((page) => page.id === module.defaultPageId)
+    const availablePageIds = new Set(pages.map((page) => page.id));
+    const next = availablePageIds.has(module.defaultPageId)
       ? module.defaultPageId
-      : module.pages.find((id) => pages.some((page) => page.id === id));
+      : [...module.pages, ...module.secondaryPageIds].find((id) => availablePageIds.has(id));
     if (next) navigate(next);
     setNavigationDrawerOpen(false);
   }
@@ -1465,6 +1492,7 @@ function AppShell({
         <BottomNavigation
           locale={locale}
           activeModuleId={activeModule.id}
+          modules={availableModules}
           onSelect={selectModule}
         />
       ) : null}
@@ -1472,6 +1500,7 @@ function AppShell({
         <NavigationPanel
           locale={locale}
           activeModuleId={activeModule.id}
+          modules={availableModules}
           footer={navigationFooter}
           onSelect={selectModule}
         />
@@ -1480,6 +1509,7 @@ function AppShell({
         open={navigationLayout === "compact" && navigationDrawerOpen}
         locale={locale}
         activeModuleId={activeModule.id}
+        modules={availableModules}
         footer={navigationFooter}
         onSelect={selectModule}
         onClose={closeNavigationDrawer}

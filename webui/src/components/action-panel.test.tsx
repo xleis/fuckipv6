@@ -863,7 +863,6 @@ describe("action panel Coordinator governance gate", () => {
     "create_invitation",
     "update_coordinator_candidates",
     "apply_configuration",
-    "rotate_node_identity",
   ].map(manifestAction);
 
   it("does not add governance noise to an empty action panel", () => {

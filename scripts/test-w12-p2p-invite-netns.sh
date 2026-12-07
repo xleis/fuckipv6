@@ -15,11 +15,15 @@
 # Set W7_VERIFY_TUN_REBUILD=1 to also check the owner operation on a live TUN.
 # FIP6_BENCH_RUNS=3 runs a direct-path A/B diagnostic instead of the echo tests.
 # FIP6_BENCH_BIN can select a release binary built from a different revision.
+# FIP6_BENCH_IMPL=wireguard-go runs the same workloads on a WireGuard tunnel.
+# Set WG_GO_BIN to a pinned wireguard-go executable.
 
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${FIP6_BENCH_BIN:-$ROOT/target/release/fuckipv6}"
+BENCH_IMPL="${FIP6_BENCH_IMPL:-fuckipv6}"
+WG_GO_BIN="${WG_GO_BIN:-$(command -v wireguard-go || true)}"
 NETWORK="w12-p2p-invite"
 NSH="w12pinvh"
 NS1="w12pinv1"
@@ -57,6 +61,9 @@ require_tools() {
     local -a tools=(git ip jq mount perl ping python3 ss unshare)
     if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
         tools+=(iperf3 perf taskset)
+        if [ "$BENCH_IMPL" = wireguard-go ]; then
+            tools+=(wg)
+        fi
     else
         tools+=(tcpdump)
     fi
@@ -449,6 +456,51 @@ bootstrap_coordinator_governance() {
     info "bootstrap governance: candidate revision 1 and owner declaration published"
 }
 
+start_wireguard_go_diagnostic() {
+    IP1=fd00::1003
+    IP2=fd00::1004
+    TUN1="w12wg1$$"
+    TUN2="w12wg2$$"
+    local ns interface local_ip local_port peer_ip peer_port peer_addr local_key peer_key
+    (umask 077; wg genkey >"$WORK/wg1.key"; wg genkey >"$WORK/wg2.key")
+    ip netns exec "$NS1" taskset -c 2-3 "$WG_GO_BIN" -f "$TUN1" >"$WORK/wg1.log" 2>&1 &
+    N1PID=$!
+    ip netns exec "$NS2" taskset -c 4-5 "$WG_GO_BIN" -f "$TUN2" >"$WORK/wg2.log" 2>&1 &
+    N2PID=$!
+    local side attempt
+    for side in 1 2; do
+        if [ "$side" -eq 1 ]; then
+            ns=$NS1 interface=$TUN1 local_ip=$IP1 local_port=19668 peer_ip=$IP2 peer_port=19669 peer_addr=10.78.2.2
+            local_key=$WORK/wg1.key peer_key=$WORK/wg2.key
+        else
+            ns=$NS2 interface=$TUN2 local_ip=$IP2 local_port=19669 peer_ip=$IP1 peer_port=19668 peer_addr=10.78.1.2
+            local_key=$WORK/wg2.key peer_key=$WORK/wg1.key
+        fi
+        for attempt in $(seq 1 50); do
+            if ip netns exec "$ns" wg show "$interface" >/dev/null 2>&1; then
+                break
+            fi
+            sleep 0.1
+        done
+        ip netns exec "$ns" wg set "$interface" private-key "$local_key" listen-port "$local_port" \
+            peer "$(wg pubkey <"$peer_key")" endpoint "$peer_addr:$peer_port" allowed-ips "$peer_ip/128"
+        ip -n "$ns" link set dev "$interface" mtu 1280 up
+        ip -n "$ns" -6 addr add "$local_ip/64" dev "$interface" nodad
+    done
+    rm -- "$WORK/wg1.key" "$WORK/wg2.key"
+}
+
+snapshot_dataplane_diagnostic() {
+    local raw=$1
+    if [ "$BENCH_IMPL" = wireguard-go ]; then
+        ip netns exec "$NS1" wg show "$TUN1" transfer >"${raw}1.transfer"
+        ip netns exec "$NS2" wg show "$TUN2" transfer >"${raw}2.transfer"
+    else
+        snapshot_to "$NODE1_SOCK" "${raw}1.json"
+        snapshot_to "$NODE2_SOCK" "${raw}2.json"
+    fi
+}
+
 run_dataplane_diagnostic() {
     local mtu repeat name large_payload
     ip -n "$NS1" -d -j link show "$TUN1" >"$WORK/tun1.json"
@@ -456,8 +508,16 @@ run_dataplane_diagnostic() {
     mtu=$(jq -er '.[0].mtu' "$WORK/tun1.json")
     [ "$mtu" = "$(jq -er '.[0].mtu' "$WORK/tun2.json")" ] || fail "peer MTUs differ"
     large_payload=$((mtu - 48))
-    sha256sum "$BIN" >"$WORK/binary.sha256"
+    if [ "$BENCH_IMPL" = wireguard-go ]; then
+        sha256sum "$WG_GO_BIN" >"$WORK/binary.sha256"
+        "$WG_GO_BIN" --version >"$WORK/implementation.txt"
+    else
+        sha256sum "$BIN" >"$WORK/binary.sha256"
+    fi
+    sha256sum "${BASH_SOURCE[0]}" >"$WORK/runner.sha256"
     uname -r >"$WORK/kernel.txt"
+    iperf3 --version >"$WORK/iperf3-version.txt"
+    perf --version >"$WORK/perf-version.txt"
     cat /proc/loadavg >"$WORK/load.before"
     for cpu in 2 3 4 5 6; do
         cat "/sys/devices/system/cpu/cpu${cpu}/cpufreq/scaling_governor" || true
@@ -480,8 +540,8 @@ run_dataplane_diagnostic() {
                 udp_mtu_controlled) flags=(-u -l "$large_payload" -b 50M);;
                 udp64_controlled) flags=(-u -l 64 -b 5M);;
             esac
-            snapshot_to "$NODE1_SOCK" "$raw.before1.json"
-            snapshot_to "$NODE2_SOCK" "$raw.before2.json"
+            cat /proc/loadavg >"$raw.load.before"
+            snapshot_dataplane_diagnostic "$raw.before"
             local ping_pid
             ip netns exec "$NS1" taskset -c 2-3 ping -6 -n -D -i 0.01 "$IP2" >"$raw.ping" 2>&1 &
             ping_pid=$!
@@ -492,11 +552,16 @@ run_dataplane_diagnostic() {
             kill_pid_checked "$ping_pid" INT
             wait "$ping_pid" || true
             [ "$test_ok" -eq 1 ] || fail "iperf3 failed on $name run $repeat"
-            snapshot_to "$NODE1_SOCK" "$raw.after1.json"
-            snapshot_to "$NODE2_SOCK" "$raw.after2.json"
+            snapshot_dataplane_diagnostic "$raw.after"
+            cat /proc/loadavg >"$raw.load.after"
             local side remote_ip remote_endpoint
             local direct=true
             for side in 1 2; do
+                if [ "$BENCH_IMPL" = wireguard-go ]; then
+                    awk 'NR == FNR { rx=$2; tx=$3; next } { ok = ($2 > rx && $3 > tx) }
+                         END { exit !ok }' "$raw.before$side.transfer" "$raw.after$side.transfer" || direct=false
+                    continue
+                fi
                 if [ "$side" -eq 1 ]; then
                     remote_ip=$IP2
                     remote_endpoint="10.78.2.2:"
@@ -523,7 +588,18 @@ run_dataplane_diagnostic() {
 main() {
     [ "$(id -u)" -eq 0 ] || fail "root is required for network namespaces and TUN devices"
     require_tools
-    [ -x "$BIN" ] || fail "missing release binary: $BIN (run cargo build --release)"
+    if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
+        [[ "$FIP6_BENCH_RUNS" =~ ^[1-9][0-9]*$ ]] || fail "invalid diagnostic repetition count"
+        [[ "${FIP6_BENCH_DURATION:-10}" =~ ^[1-9][0-9]*$ ]] || fail "invalid diagnostic duration"
+    fi
+    case "$BENCH_IMPL" in
+        fuckipv6) [ -x "$BIN" ] || fail "missing release binary: $BIN (run cargo build --release)" ;;
+        wireguard-go)
+            [ -n "${FIP6_BENCH_RUNS:-}" ] || fail "wireguard-go requires FIP6_BENCH_RUNS"
+            [ -x "$WG_GO_BIN" ] || fail "set WG_GO_BIN to the wireguard-go executable"
+            ;;
+        *) fail "unknown diagnostic implementation: $BENCH_IMPL" ;;
+    esac
 
     if ip netns list | grep -Eq "^($NSH|$NS1|$NS2)([[:space:]]|$)"; then
         fail "refusing to replace existing netns $NSH/$NS1/$NS2"
@@ -641,14 +717,18 @@ print(json.dumps(result))
 raise SystemExit(0 if result["ok"] else 1)
 PY
     info "workdir=$WORK"
-    info "binary=$(git -C "$ROOT" rev-parse HEAD) sha256=$(sha256sum "$BIN" | awk '{print $1}')"
-    info "topology: Coordinator netns $NSH 10.78.1.1:$HOST_PORT; node1 netns 10.78.1.2; node2 netns 10.78.2.2"
+    local benchmark_binary=$BIN
+    if [ "$BENCH_IMPL" = wireguard-go ]; then
+        benchmark_binary=$WG_GO_BIN
+    fi
+    info "runner_commit=$(git -C "$ROOT" rev-parse HEAD) binary_sha256=$(sha256sum "$benchmark_binary" | awk '{print $1}')"
+    info "topology: routed underlay in $NSH via 10.78.{1,2}.1; node1 netns 10.78.1.2; node2 netns 10.78.2.2"
 
     ip rule show >"$WORK/host-ip-rule.before"
     ip -6 rule show >"$WORK/host-ip6-rule.before"
     ip route show default >"$WORK/host-default-route.before"
 
-    info "creating routed veth underlay and isolated Coordinator/node namespaces"
+    info "creating routed veth underlay and isolated node namespaces"
     local i ns vh vn
     ip netns add "$NSH"
     ip netns exec "$NSH" ip link set lo up
@@ -669,10 +749,15 @@ PY
         ip netns exec "$ns" ip route add default via "10.78.$i.1"
     done
 
+    if [ "$BENCH_IMPL" = wireguard-go ]; then
+        start_wireguard_go_diagnostic
+        run_dataplane_diagnostic
+        return
+    fi
+
     local node_log=debug
     local -a benchmark_pin_host=() benchmark_pin_node1=() benchmark_pin_node2=()
     if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
-        [[ "$FIP6_BENCH_RUNS" =~ ^[1-9][0-9]*$ ]] || fail "invalid diagnostic repetition count"
         node_log=info
         benchmark_pin_host=(taskset -c 6)
         benchmark_pin_node1=(taskset -c 2-3)

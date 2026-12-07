@@ -70,7 +70,7 @@ function policySnapshot(exitRoleEnabled: boolean): NodeSnapshot {
         privacy_policy_revision: 3,
         member_limit: 16,
         exit_contribution: "required",
-        exit_contribution_scope: "all_members",
+        exit_contribution_scope: "joining_members",
         terms_hash: oldTermsHash,
         current_terms: {
           network_policy_revision: 5,
@@ -100,7 +100,11 @@ function policySnapshot(exitRoleEnabled: boolean): NodeSnapshot {
   };
 }
 
-function renderNetworks(snapshot: NodeSnapshot, onRequestAction = vi.fn()) {
+function renderNetworks(
+  snapshot: NodeSnapshot,
+  onRequestAction = vi.fn(),
+  overrides: Partial<ComponentProps<typeof PageContent>> = {},
+) {
   render(
     <PageContent
       page={networksPage}
@@ -111,6 +115,8 @@ function renderNetworks(snapshot: NodeSnapshot, onRequestAction = vi.fn()) {
       onSelectNetwork={() => {}}
       onNavigate={() => {}}
       onRequestAction={onRequestAction}
+      manifestActions={networksPage.actions}
+      {...overrides}
     />,
   );
   return onRequestAction;
@@ -1140,62 +1146,45 @@ describe("joined-network controls", () => {
   });
 });
 
-describe("membership policy reconfirmation", () => {
-  it("requires separate Exit consent and reports capability separately from enabled state", async () => {
+describe("Exit consent for existing members", () => {
+  it("submits the user's choice directly with the displayed policy metadata", async () => {
     const user = userEvent.setup();
     const now = vi.spyOn(Date, "now").mockReturnValue(1_700_000_200_123);
-    const onRequestAction = renderNetworks(policySnapshot(false));
+    const onSubmitAction = vi.fn(async () => ({}));
+    const onRequestAction = renderNetworks(policySnapshot(false), vi.fn(), { onSubmitAction });
     const card = screen.getByTestId("membership-policy-net_policy_home");
 
-    expect(card).toHaveTextContent(
-      "translated:membership.policy.confirmation_required",
-    );
-    expect(card).toHaveTextContent(
-      "translated:join.exit.disclosure.purpose translated:join.exit.disclosure.bandwidth translated:join.exit.disclosure.traffic translated:join.exit.disclosure.logging translated:join.exit.disclosure.operational_impact translated:join.exit.disclosure.disable",
-    );
-    expect(card).toHaveTextContent("translated:join.exit.local_supported");
-    expect(card).toHaveTextContent("translated:join.exit.local_not_enabled");
-    expect(
-      within(card).getByText("translated:join.network_policy_revision")
-        .nextElementSibling,
-    ).toHaveTextContent("5");
-    expect(
-      within(card).getByText("translated:join.privacy_policy_revision")
-        .nextElementSibling,
-    ).toHaveTextContent("3");
-    expect(card).toHaveTextContent(currentTermsHash);
+    expect(card).toHaveTextContent(translated("membership.policy.exit_required"));
+    expect(card).not.toHaveTextContent(currentTermsHash);
+    expect(card.querySelector("input")).toBeNull();
+    expect(onSubmitAction).not.toHaveBeenCalled();
+    await user.click(within(card).getByRole("button", { name: translated("membership.policy.accept_exit") }));
 
-    const confirmation = within(card).getByRole("button", {
-      name: "translated:membership.policy.confirm",
-    });
-    expect(confirmation).toBeDisabled();
-
-    await user.click(
-      within(card).getByRole("checkbox", {
-        name: "translated:membership.policy.confirm_exit",
-      }),
-    );
-    expect(confirmation).toBeEnabled();
-    await user.click(confirmation);
-
-    expect(onRequestAction).toHaveBeenCalledTimes(1);
-    expect(onRequestAction).toHaveBeenCalledWith(
-      "acknowledge_membership_policy",
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onRequestAction).not.toHaveBeenCalled();
+    expect(onSubmitAction).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "acknowledge_membership_policy" }),
       {
         network_id: "net_policy_home",
         expected_terms_hash: currentTermsHash,
         acknowledged_at_unix_ms: "1700000200123",
         exit_contribution_acknowledged: "true",
       },
+      expect.any(Function),
     );
-    expect(now).toHaveBeenCalled();
+    now.mockRestore();
   });
 
-  it("shows the actual enabled role only when the local Exit role is active", () => {
-    renderNetworks(policySnapshot(true));
-    const card = screen.getByTestId("membership-policy-net_policy_home");
-    expect(card).toHaveTextContent("translated:join.exit.local_supported");
-    expect(card).toHaveTextContent("translated:join.exit.local_enabled");
+  it("omits the consent card when only the revision changed", () => {
+    const snapshot = policySnapshot(false);
+    snapshot.memberships![0].policy_confirmation_required = false;
+    renderNetworks(snapshot, vi.fn(), { onSubmitAction: vi.fn() });
+    expect(screen.queryByTestId("membership-policy-net_policy_home")).not.toBeInTheDocument();
+  });
+
+  it("keeps the command out of generic action menus and search", () => {
+    expect(desktopPages(manifest).flatMap(({ actions }) => actions.map(({ id }) => id)))
+      .not.toContain("acknowledge_membership_policy");
   });
 
   it("opens the member directory with the membership network ID", async () => {

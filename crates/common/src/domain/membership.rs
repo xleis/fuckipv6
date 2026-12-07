@@ -133,11 +133,11 @@ impl ExitContributionMode {
 pub enum ExitContributionScope {
     #[default]
     NotApplicable,
-    /// New members accept the obligation when they join. Existing members are
-    /// notified but retain their previously acknowledged scope.
+    /// New members accept the obligation when they join. Existing members
+    /// retain their previously acknowledged scope.
     JoiningMembers,
-    /// Every member must acknowledge the current obligation. This is used for
-    /// a policy migration that expands contribution to the existing roster.
+    /// Extends the obligation to existing members. Members who have not
+    /// accepted that scope must consent before contributing Exit.
     AllMembers,
 }
 
@@ -1203,9 +1203,8 @@ impl NetworkMembership {
     }
 
     /// Record the latest signed network terms without treating them as an
-    /// acknowledgement. Existing members are notified when the terms differ;
-    /// any change to the disclosed Exit contribution policy or privacy notice
-    /// requires an explicit re-acknowledgement.
+    /// acknowledgement. Only a new Exit obligation for existing members
+    /// requires their confirmation.
     /// Returns whether the locally persisted observation changed.
     pub fn observe_current_terms(
         &mut self,
@@ -1267,31 +1266,16 @@ impl NetworkMembership {
         Ok(())
     }
 
-    /// Whether accepting the latest observed terms is currently required.
-    ///
-    /// Network metadata revisions that do not alter the Exit disclosure remain
-    /// notice-only. Exit obligation, member scope, contribution mode and the
-    /// privacy notice are security-relevant and must be acknowledged again.
+    /// Whether the current Exit obligation extends to existing members who
+    /// have not consented to that scope. Policy revisions alone do not count.
     pub fn policy_confirmation_required(&self) -> bool {
-        let Some(current) = self.current_terms.as_ref() else {
-            return false;
-        };
-        let Some(ack) = self.terms_ack.as_ref() else {
-            return true;
-        };
-        if current
-            .content_hash()
-            .is_ok_and(|hash| hash == ack.terms_hash)
-        {
-            return false;
-        }
-        let Some(acknowledged) = self.terms.as_ref() else {
-            return true;
-        };
-        current.exit_contribution != acknowledged.exit_contribution
-            || current.exit_contribution_scope != acknowledged.exit_contribution_scope
-            || current.exit_contribution_mode != acknowledged.exit_contribution_mode
-            || current.privacy_policy_revision != acknowledged.privacy_policy_revision
+        self.current_terms
+            .as_ref()
+            .is_some_and(|terms| terms.exit_contribution_scope == ExitContributionScope::AllMembers)
+            && !(self.terms_ack.is_some()
+                && self.terms.as_ref().is_some_and(|terms| {
+                    terms.exit_contribution_scope == ExitContributionScope::AllMembers
+                }))
     }
 
     pub fn require_approval(&mut self, now_unix_ms: u64) -> DomainResult<()> {
@@ -1442,7 +1426,7 @@ mod tests {
     }
 
     #[test]
-    fn exit_disclosure_changes_require_confirmation_and_pin_the_hash() {
+    fn expanding_exit_to_existing_members_requires_consent_for_the_displayed_policy() {
         let initial = terms();
         let mut membership = new_membership();
         membership
@@ -1453,23 +1437,29 @@ mod tests {
 
         let mut joining_scope_change = initial.clone();
         joining_scope_change.network_policy_revision = 2;
-        assert!(membership
-            .observe_current_terms(joining_scope_change.clone(), 12)
-            .expect("observe joining-members policy"));
+        assert!(
+            membership
+                .observe_current_terms(joining_scope_change.clone(), 12)
+                .expect("observe joining-members policy")
+        );
         assert!(
             !membership.policy_confirmation_required(),
-            "unrelated policy revisions are notice-only"
+            "unrelated policy revisions do not require confirmation"
         );
-        assert!(!membership
-            .observe_current_terms(joining_scope_change, 13)
-            .expect("unchanged observation"));
+        assert!(
+            !membership
+                .observe_current_terms(joining_scope_change, 13)
+                .expect("unchanged observation")
+        );
 
         let mut all_members = initial;
         all_members.network_policy_revision = 3;
         all_members.exit_contribution_scope = ExitContributionScope::AllMembers;
-        assert!(membership
-            .observe_current_terms(all_members.clone(), 14)
-            .expect("observe all-members policy"));
+        assert!(
+            membership
+                .observe_current_terms(all_members.clone(), 14)
+                .expect("observe all-members policy")
+        );
         assert!(membership.policy_confirmation_required());
 
         let current_hash = all_members.content_hash().expect("current terms hash");
@@ -1506,43 +1496,58 @@ mod tests {
     }
 
     #[test]
-    fn exit_mode_change_requires_confirmation_even_without_all_members_scope() {
-        let initial = terms();
+    fn optional_exit_modes_and_join_only_obligations_do_not_require_reconfirmation() {
+        let mut initial = terms();
+        initial.exit_contribution_scope = ExitContributionScope::AllMembers;
         let mut membership = new_membership();
         membership
             .begin_apply(initial.clone(), ack(&initial), 10)
             .expect("begin applying");
         membership.accept(11).expect("accept");
 
-        let mut autonomous = initial;
-        autonomous.network_policy_revision = 2;
-        autonomous.exit_contribution = ExitContributionObligation::NotRequired;
-        autonomous.exit_contribution_scope = ExitContributionScope::NotApplicable;
-        autonomous.exit_contribution_mode = ExitContributionMode::Autonomous;
-        membership
-            .observe_current_terms(autonomous, 12)
-            .expect("observe autonomous policy");
-
-        assert!(membership.policy_confirmation_required());
+        for (index, mode) in [
+            ExitContributionMode::Disabled,
+            ExitContributionMode::Autonomous,
+            ExitContributionMode::ApprovalRequired,
+            ExitContributionMode::RequiredOnJoin,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut current = terms();
+            current.network_policy_revision = 2 + index as u64;
+            current.exit_contribution_mode = mode;
+            if !mode.requires_join_commitment() {
+                current.exit_contribution = ExitContributionObligation::NotRequired;
+                current.exit_contribution_scope = ExitContributionScope::NotApplicable;
+            }
+            membership
+                .observe_current_terms(current, 12 + index as u64)
+                .expect("observe policy");
+            assert!(!membership.policy_confirmation_required(), "{mode:?}");
+        }
+        assert_eq!(membership.terms.as_ref(), Some(&initial));
     }
 
     #[test]
-    fn privacy_notice_change_requires_confirmation() {
-        let initial = terms();
+    fn existing_exit_consent_survives_revision_changes() {
+        let mut initial = terms();
+        initial.exit_contribution_scope = ExitContributionScope::AllMembers;
         let mut membership = new_membership();
         membership
             .begin_apply(initial.clone(), ack(&initial), 10)
             .expect("begin applying");
         membership.accept(11).expect("accept");
 
-        let mut privacy_change = initial;
-        privacy_change.network_policy_revision = 2;
-        privacy_change.privacy_policy_revision = 2;
+        let mut current = initial.clone();
+        current.network_policy_revision = 2;
+        current.privacy_policy_revision = 2;
         membership
-            .observe_current_terms(privacy_change, 12)
-            .expect("observe privacy policy");
+            .observe_current_terms(current, 12)
+            .expect("observe policy revisions");
 
-        assert!(membership.policy_confirmation_required());
+        assert!(!membership.policy_confirmation_required());
+        assert_eq!(membership.terms.as_ref(), Some(&initial));
     }
 
     #[test]

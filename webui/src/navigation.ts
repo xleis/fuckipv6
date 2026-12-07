@@ -37,7 +37,8 @@ const isCoordinatorAction = (id: string) => COORDINATOR_ACTIONS.has(id) || id.in
 /** Arrange the desktop views without changing the node's command contract. */
 export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
   const actions = (id: string) => manifest.pages.find((page) => page.id === id)?.actions ?? [];
-  const networks = actions("networks");
+  // The Exit consent card submits this command with metadata from the snapshot.
+  const networks = actions("networks").filter(({ id }) => id !== "acknowledge_membership_policy");
   const settings = actions("settings");
   const page = (id: string, pageActions: NodeUiPage["actions"]): NodeUiPage => ({
     id, title_key: `page.${id}`, nav_label_key: `nav.${id}`, actions: pageActions,

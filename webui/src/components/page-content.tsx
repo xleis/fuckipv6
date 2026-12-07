@@ -132,7 +132,6 @@ import {
 import {
   blockReasonText,
   executionBlockReason,
-  i18n,
   label,
   primaryStatus,
   problemText,
@@ -607,191 +606,53 @@ function NetworkContextMenu({
   );
 }
 
-function membershipExitModeLabelKey(
-  mode: NonNullable<
-    NonNullable<NodeSnapshot["memberships"]>[number]["exit_contribution_mode"]
-  >,
-): string {
-  switch (mode) {
-    case "autonomous":
-      return "join.exit.autonomous";
-    case "required_on_join":
-      return "join.exit.required";
-    case "approval_required":
-      return "join.exit.approval_required";
-    case "disabled":
-      return "join.exit.not_required";
-  }
-}
-
-function MembershipPolicyNotice({
+function MembershipExitConsent({
   membership,
   snapshot,
   locale,
-  onRequestAction,
-}: {
+  manifestActions,
+  onSubmitAction,
+  pendingAction,
+  interactionBlocked,
+}: Pick<PageContentProps, "snapshot" | "locale" | "manifestActions" | "onSubmitAction" | "pendingAction" | "interactionBlocked"> & {
   membership: NonNullable<NodeSnapshot["memberships"]>[number];
-  snapshot: NodeSnapshot;
-  locale: Locale;
-  onRequestAction(actionId: string, initialValues?: ActionValues): void;
 }) {
-  const [exitConfirmed, setExitConfirmed] = useState(false);
-  const currentTerms = membership.current_terms;
+  const [failure, setFailure] = useState("");
+  const action = manifestActions?.find(({ id }) => id === "acknowledge_membership_policy");
   const currentHash = membership.current_terms_hash;
-  const currentExitObligation =
-    currentTerms?.exit_contribution ?? membership.exit_contribution;
-  const currentExitScope =
-    currentTerms?.exit_contribution_scope ??
-    membership.exit_contribution_scope ??
-    "not_applicable";
-  const currentExitMode =
-    currentTerms?.exit_contribution_mode ??
-    membership.exit_contribution_mode ??
-    (currentExitObligation === "required" ? "required_on_join" : "disabled");
-  const exitRequired = currentExitMode === "required_on_join";
-  const policyChanged =
-    Boolean(currentHash) && currentHash !== membership.terms_hash;
-  const confirmationRequired = membership.policy_confirmation_required;
-  const localSupported = snapshot.exit_node_capabilities?.supported === true;
-  const localEnabled = snapshot.networks.some(
-    (network) =>
-      network.name === membership.network_name &&
-      network.roles.includes("exit_node"),
-  );
+  if (!membership.policy_confirmation_required ||
+      membership.current_terms?.exit_contribution_scope !== "all_members" ||
+      !action || !currentHash || !onSubmitAction) return null;
+
+  const blocked = executionBlockReason(action, snapshot, membership.network_name);
+  const disabled = Boolean(blocked || pendingAction || interactionBlocked);
+  const submit = onSubmitAction;
 
   return (
-    <article
-      className="membership-policy-card"
-      data-testid={`membership-policy-${membership.network_id}`}
-    >
-      <div className="membership-policy-heading">
-        <div>
-          <strong>{membership.network_name}</strong>
-          <span>{label(locale, "membership.policy.title")}</span>
-        </div>
-        <span
-          className={`status-pill ${confirmationRequired ? "warn" : "good"}`}
-        >
-          {tr(
-            locale,
-            confirmationRequired
-              ? "membership.policy.confirmation_required"
-              : policyChanged
-                ? "membership.policy.notice_only"
-                : "membership.policy.acknowledged",
-            {
-              network: membership.network_name,
-            },
-          )}
-        </span>
-      </div>
-      <dl className="profile-definition-list membership-policy-details">
-        <div>
-          <dt>{label(locale, "join.network_policy_revision")}</dt>
-          <dd>
-            {(currentTerms?.network_policy_revision ??
-              membership.network_policy_revision) == null
-              ? label(locale, "common.none")
-              : i18n().formatInteger(
-                  locale,
-                  currentTerms?.network_policy_revision ??
-                    membership.network_policy_revision ??
-                    0,
-                )}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.privacy_policy_revision")}</dt>
-          <dd>
-            {(currentTerms?.privacy_policy_revision ??
-              membership.privacy_policy_revision) == null
-              ? label(locale, "common.none")
-              : i18n().formatInteger(
-                  locale,
-                  currentTerms?.privacy_policy_revision ??
-                    membership.privacy_policy_revision ??
-                    0,
-                )}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.exit.scope")}</dt>
-          <dd>{label(locale, membershipExitModeLabelKey(currentExitMode))}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.exit_contribution")}</dt>
-          <dd>{label(locale, `join.exit.scope.${currentExitScope}`)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "membership.policy.current")}</dt>
-          <dd>
-            {currentHash ??
-              membership.terms_hash ??
-              label(locale, "common.none")}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "membership.policy.local_exit_state")}</dt>
-          <dd>
-            {label(
-              locale,
-              localSupported
-                ? "join.exit.local_supported"
-                : "join.exit.local_unsupported",
-            )}
-            {" · "}
-            {label(
-              locale,
-              localEnabled
-                ? "join.exit.local_enabled"
-                : "join.exit.local_not_enabled",
-            )}
-          </dd>
-        </div>
-      </dl>
-      {confirmationRequired && currentTerms ? (
-        <div className="membership-policy-confirmation">
-          <div className="inline-notice warning">
-            <ShieldCheck size={15} />
-            <span>
-              {label(locale, "join.exit.disclosure.purpose")}{" "}
-              {label(locale, "join.exit.disclosure.bandwidth")}{" "}
-              {label(locale, "join.exit.disclosure.traffic")}{" "}
-              {label(locale, "join.exit.disclosure.logging")}{" "}
-              {label(locale, "join.exit.disclosure.operational_impact")}{" "}
-              {label(locale, "join.exit.disclosure.disable")}
-            </span>
-          </div>
-          {exitRequired ? (
-            <label className="check-field join-terms-check">
-              <input
-                type="checkbox"
-                checked={exitConfirmed}
-                onChange={(event) => setExitConfirmed(event.target.checked)}
-              />
-              <span>{label(locale, "membership.policy.confirm_exit")}</span>
-            </label>
-          ) : null}
-          <p>{label(locale, "membership.policy.local_exit_separate")}</p>
-          <button
-            className="primary-button"
-            type="button"
-            disabled={!currentHash || (exitRequired && !exitConfirmed)}
-            onClick={() =>
-              onRequestAction("acknowledge_membership_policy", {
-                network_id: membership.network_id,
-                expected_terms_hash: currentHash ?? "",
-                acknowledged_at_unix_ms: String(Date.now()),
-                ...(exitRequired
-                  ? { exit_contribution_acknowledged: "true" }
-                  : {}),
-              })
+    <article className="membership-policy-card" data-testid={`membership-policy-${membership.network_id}`}>
+      <strong>{membership.network_name}</strong>
+      <p>{label(locale, "membership.policy.exit_required")}</p>
+      {failure ? <p className="form-error" role="alert">{failure}</p> : null}
+      <button className="primary-button" type="button" disabled={disabled}
+        title={blockReasonText(blocked, locale) || undefined}
+        onClick={async () => {
+          setFailure("");
+          try {
+            const result = await submit(action, {
+              network_id: membership.network_id,
+              expected_terms_hash: currentHash,
+              acknowledged_at_unix_ms: String(Date.now()),
+              exit_contribution_acknowledged: "true",
+            }, () => {});
+            if (result.outcome?.status === "rejected") {
+              setFailure(problemTextWithRecovery(result.outcome.data, locale));
             }
-          >
-            {label(locale, "membership.policy.confirm")}
-          </button>
-        </div>
-      ) : null}
+          } catch {
+            setFailure(label(locale, "common.operation_failed_generic"));
+          }
+        }}>
+        {label(locale, pendingAction === action.id ? "common.operation_in_progress" : "membership.policy.accept_exit")}
+      </button>
     </article>
   );
 }
@@ -2717,12 +2578,10 @@ function DiscoveryResultCard({
   );
 }
 
-function JoinedNetworks({
-  snapshot, locale, onNavigate, onRequestAction,
-}: PageContentProps) {
-  const policyNotices = (snapshot.memberships ?? []).filter((membership) =>
-    membership.policy_confirmation_required ||
-    (membership.current_terms_hash && membership.current_terms_hash !== membership.terms_hash),
+function JoinedNetworks(props: PageContentProps) {
+  const { snapshot, locale, onNavigate, onRequestAction } = props;
+  const pendingConsents = (snapshot.memberships ?? []).filter((membership) =>
+    membership.policy_confirmation_required && membership.current_terms?.exit_contribution_scope === "all_members",
   );
   const configuredOnly = knownNetworkNames(snapshot).filter((name) => !snapshot.networks.some((entry) => entry.name === name));
 
@@ -2759,31 +2618,9 @@ function JoinedNetworks({
         )}
       </section>
 
-      {policyNotices.length > 0 ? (
-        <section
-          className="surface-card membership-policy-section"
-          data-testid="membership-policy-section"
-        >
-          <div className="card-heading">
-            <div>
-              <h3>{label(locale, "membership.policy.title")}</h3>
-              <p>{label(locale, "membership.policy.local_exit_separate")}</p>
-            </div>
-            <span>{policyNotices.length}</span>
-          </div>
-          <div className="membership-policy-grid">
-            {policyNotices.map((membership) => (
-              <MembershipPolicyNotice
-                key={membership.network_id}
-                membership={membership}
-                snapshot={snapshot}
-                locale={locale}
-                onRequestAction={onRequestAction}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
+      {pendingConsents.map((membership) => (
+        <MembershipExitConsent key={membership.network_id} membership={membership} {...props} />
+      ))}
     </div>
   );
 }
@@ -5913,7 +5750,8 @@ const NETWORK_MANAGEMENT_SHORTCUTS = [
   ["update_network_profile", Pencil], ["publish_network_discovery", Globe2],
 ] as const;
 
-function NetworkDetails({ snapshot, page, locale, selectedNetwork, pendingAction, interactionBlocked, onRequestAction }: PageContentProps) {
+function NetworkDetails(props: PageContentProps) {
+  const { snapshot, page, locale, selectedNetwork, pendingAction, interactionBlocked, onRequestAction } = props;
   const context = networkContext(snapshot, selectedNetwork);
   const { id, network, profile, membership, capabilities } = context;
   const runtime = network?.status ?? (context.config ? "offline" : null);
@@ -5956,12 +5794,7 @@ function NetworkDetails({ snapshot, page, locale, selectedNetwork, pendingAction
           {NETWORK_MANAGEMENT_SHORTCUTS.map(([actionId, Icon]) => shortcut(actionId, Icon))}
         </div>
       </section>
-      {membership ? (
-        <details className="surface-card advanced-disclosure" open={Boolean(membership.policy_confirmation_required || (membership.current_terms_hash && membership.current_terms_hash !== membership.terms_hash))}>
-          <summary>{label(locale, "membership.policy.title")}</summary>
-          <MembershipPolicyNotice membership={membership} snapshot={snapshot} locale={locale} onRequestAction={onRequestAction} />
-        </details>
-      ) : null}
+      {membership ? <MembershipExitConsent key={membership.network_id} membership={membership} {...props} /> : null}
       {target("leave_network") ? (
         <details className="surface-card advanced-disclosure">
           <summary>{label(locale, "network.other_actions")}</summary>

@@ -6539,7 +6539,7 @@ mod tests {
                 .exit_contribution_mode,
             ExitContributionMode::Autonomous
         );
-        assert!(membership.policy_confirmation_required);
+        assert!(!membership.policy_confirmation_required);
 
         let _ = std::fs::remove_dir_all(config_dir);
     }

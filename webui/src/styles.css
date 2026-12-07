@@ -4041,15 +4041,6 @@ button:disabled {
 .exit-contribution-disclosure p {
   margin: 0;
 }
-.membership-policy-section {
-  padding: var(--space-4);
-}
-.membership-policy-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-}
 .membership-policy-card {
   display: grid;
   gap: var(--space-3);
@@ -4058,31 +4049,11 @@ button:disabled {
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
 }
-.membership-policy-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.membership-policy-heading > div {
-  display: grid;
-  gap: 2px;
-}
-.membership-policy-heading > div > span {
-  color: var(--text-faint);
-  font-size: var(--font-size-xs);
-}
-.membership-policy-details {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-}
-.membership-policy-confirmation {
-  display: grid;
-  gap: var(--space-2);
-}
-.membership-policy-confirmation > p {
+.membership-policy-card p {
   margin: 0;
-  color: var(--text-faint);
-  font-size: var(--font-size-xs);
+}
+.membership-policy-card button {
+  justify-self: start;
 }
 .join-request-list {
   display: grid;

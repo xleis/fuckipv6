@@ -84,6 +84,7 @@ impl UdpBatchStats {
     }
 
     /// Records one kernel crossing that accepted `datagrams` packets.
+    #[cfg(test)]
     pub(crate) fn record_send(&self, datagrams: usize) {
         self.record_send_calls(1, datagrams);
     }
@@ -135,6 +136,11 @@ fn update_max(target: &AtomicU64, candidate: usize) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct Ancillary([usize; 8]);
+
 /// Per-receiver metadata reused by Linux `recvmmsg` calls.
 ///
 /// Packet buffers remain owned by the pool; this scratch only retains the
@@ -147,6 +153,41 @@ pub(crate) struct UdpReceiveScratch {
     addresses: Vec<libc::sockaddr_storage>,
     #[cfg(target_os = "linux")]
     messages: Vec<libc::mmsghdr>,
+    #[cfg(target_os = "linux")]
+    controls: Vec<Ancillary>,
+    #[cfg(target_os = "linux")]
+    strides: Vec<usize>,
+    #[cfg(target_os = "linux")]
+    gro: bool,
+}
+
+impl UdpReceiveScratch {
+    pub(crate) fn for_socket(socket: &tokio::net::UdpSocket) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            Self {
+                gro: linux::enable_gro(socket),
+                ..Self::default()
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = socket;
+            Self::default()
+        }
+    }
+
+    pub(crate) fn stride(&self, index: usize, size: usize) -> usize {
+        #[cfg(target_os = "linux")]
+        {
+            self.strides.get(index).copied().unwrap_or(size).max(1)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = index;
+            size.max(1)
+        }
+    }
 }
 
 // SAFETY: the receive loop owns this scratch exclusively. Raw pointers in the
@@ -224,13 +265,55 @@ pub(crate) async fn send_batch(
 #[cfg(target_os = "linux")]
 mod linux {
     use super::super::buffer_pool::InboundPayload;
-    use super::UdpReceiveScratch;
+    use super::{Ancillary, UdpReceiveScratch};
     use std::io::{self, ErrorKind};
     use std::mem::{size_of, zeroed};
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
     use std::os::fd::AsRawFd;
     use tokio::io::Interest;
     use tokio::net::UdpSocket;
+
+    fn offload_enabled() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var_os("FUCKIPV6_DISABLE_UDP_OFFLOAD").is_none())
+    }
+
+    pub(super) fn enable_gro(socket: &UdpSocket) -> bool {
+        let enabled: libc::c_int = 1;
+        // SAFETY: the option reads one live c_int from the supplied pointer.
+        offload_enabled()
+            && unsafe {
+                libc::setsockopt(
+                    socket.as_raw_fd(),
+                    libc::IPPROTO_UDP,
+                    libc::UDP_GRO,
+                    (&enabled as *const libc::c_int).cast(),
+                    size_of::<libc::c_int>() as libc::socklen_t,
+                )
+            } == 0
+    }
+
+    fn gro_stride(message: &libc::msghdr) -> Option<usize> {
+        // SAFETY: recvmsg initialized the aligned control buffer. The cmsghdr
+        // helpers stay inside the kernel-reported length of that buffer.
+        unsafe {
+            let mut header = libc::CMSG_FIRSTHDR(message);
+            while let Some(control) = header.as_ref() {
+                if control.cmsg_level == libc::IPPROTO_UDP
+                    && control.cmsg_type == libc::UDP_GRO
+                    && control.cmsg_len as usize
+                        >= libc::CMSG_LEN(size_of::<libc::c_int>() as _) as usize
+                {
+                    let stride = libc::CMSG_DATA(header)
+                        .cast::<libc::c_int>()
+                        .read_unaligned();
+                    return usize::try_from(stride).ok().filter(|stride| *stride > 0);
+                }
+                header = libc::CMSG_NXTHDR(message, header);
+            }
+        }
+        None
+    }
 
     /// Receive up to `payloads.len()` datagrams with one `recvmmsg` call.
     ///
@@ -265,7 +348,15 @@ mod linux {
             .await
         {
             Ok(datagrams) => Ok(datagrams),
+            Err(error) if should_fallback_to_single_recv(&error) && scratch.gro => {
+                socket
+                    .async_io(Interest::READABLE, || {
+                        receive_messages(fd, &mut payloads[..1], scratch, true)
+                    })
+                    .await
+            }
             Err(error) if should_fallback_to_single_recv(&error) => {
+                scratch.strides.clear();
                 let payload = payloads
                     .first_mut()
                     .expect("non-empty payloads checked before batch receive");
@@ -301,7 +392,26 @@ mod linux {
         }
         socket
             .async_io(Interest::WRITABLE, || {
-                sendmmsg(socket.as_raw_fd(), endpoint, packets)
+                let fd = socket.as_raw_fd();
+                let offload = offload_enabled();
+                match sendmmsg(fd, endpoint, packets, offload) {
+                    Err(error)
+                        if offload
+                            && matches!(
+                                error.raw_os_error(),
+                                Some(
+                                    libc::EINVAL
+                                        | libc::EIO
+                                        | libc::EMSGSIZE
+                                        | libc::ENOPROTOOPT
+                                        | libc::EOPNOTSUPP
+                                )
+                            ) =>
+                    {
+                        sendmmsg(fd, endpoint, packets, false)
+                    }
+                    result => result,
+                }
             })
             .await
     }
@@ -311,9 +421,22 @@ mod linux {
         payloads: &mut [InboundPayload],
         scratch: &mut UdpReceiveScratch,
     ) -> io::Result<Vec<(usize, SocketAddr)>> {
+        receive_messages(fd, payloads, scratch, false)
+    }
+
+    fn receive_messages(
+        fd: std::os::fd::RawFd,
+        payloads: &mut [InboundPayload],
+        scratch: &mut UdpReceiveScratch,
+        single: bool,
+    ) -> io::Result<Vec<(usize, SocketAddr)>> {
         let count = payloads.len();
         scratch.iovecs.clear();
         scratch.addresses.clear();
+        scratch.strides.clear();
+        if scratch.gro {
+            scratch.controls.resize(count, Ancillary::default());
+        }
         scratch
             .iovecs
             .reserve(count.saturating_sub(scratch.iovecs.capacity()));
@@ -340,8 +463,14 @@ mod linux {
             message.msg_hdr.msg_namelen = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
             message.msg_hdr.msg_iov = iovec;
             message.msg_hdr.msg_iovlen = 1;
-            message.msg_hdr.msg_control = std::ptr::null_mut();
-            message.msg_hdr.msg_controllen = 0;
+            if scratch.gro {
+                message.msg_hdr.msg_control =
+                    (&mut scratch.controls[index] as *mut Ancillary).cast();
+                message.msg_hdr.msg_controllen = size_of::<Ancillary>() as _;
+            } else {
+                message.msg_hdr.msg_control = std::ptr::null_mut();
+                message.msg_hdr.msg_controllen = 0;
+            }
             message.msg_hdr.msg_flags = 0;
             message.msg_len = 0;
         }
@@ -351,13 +480,24 @@ mod linux {
         // most the supplied iovec length and address capacity.
         let received = loop {
             let received = unsafe {
-                libc::recvmmsg(
-                    fd,
-                    scratch.messages.as_mut_ptr(),
-                    scratch.messages.len() as libc::c_uint,
-                    0,
-                    std::ptr::null_mut(),
-                )
+                if single {
+                    let message = &mut scratch.messages[0];
+                    let bytes = libc::recvmsg(fd, &mut message.msg_hdr, 0);
+                    if bytes < 0 {
+                        -1
+                    } else {
+                        message.msg_len = bytes as libc::c_uint;
+                        1
+                    }
+                } else {
+                    libc::recvmmsg(
+                        fd,
+                        scratch.messages.as_mut_ptr(),
+                        scratch.messages.len() as libc::c_uint,
+                        0,
+                        std::ptr::null_mut(),
+                    )
+                }
             };
             if received >= 0 {
                 break received;
@@ -379,6 +519,17 @@ mod linux {
                 // remaining suffix; the caller recycles all supplied buffers.
                 break;
             };
+            if message.msg_hdr.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
+                break;
+            }
+            let stride = if scratch.gro {
+                gro_stride(&message.msg_hdr)
+            } else {
+                None
+            };
+            scratch
+                .strides
+                .push(stride.unwrap_or(message.msg_len as usize));
             datagrams.push((message.msg_len as usize, address));
         }
         Ok(datagrams)
@@ -388,6 +539,7 @@ mod linux {
         fd: std::os::fd::RawFd,
         endpoint: SocketAddr,
         packets: &[&[u8]],
+        offload: bool,
     ) -> io::Result<usize> {
         debug_assert!(packets.len() <= super::MAX_UDP_BATCH_SIZE);
         let target = socket2::SockAddr::from(endpoint);
@@ -397,32 +549,64 @@ mod linux {
                 iov_len: 0,
             });
         let mut messages: [libc::mmsghdr; super::MAX_UDP_BATCH_SIZE] = unsafe { zeroed() };
-        for (index, packet) in packets.iter().enumerate() {
-            iovecs[index] = libc::iovec {
+        for (iovec, packet) in iovecs.iter_mut().zip(packets) {
+            *iovec = libc::iovec {
                 iov_base: packet.as_ptr().cast_mut().cast(),
                 iov_len: packet.len(),
             };
-            let message = &mut messages[index];
-            message.msg_hdr.msg_name = target.as_ptr().cast_mut().cast();
-            message.msg_hdr.msg_namelen = target.len();
-            message.msg_hdr.msg_iov = &mut iovecs[index];
-            message.msg_hdr.msg_iovlen = 1;
-            message.msg_hdr.msg_control = std::ptr::null_mut();
-            message.msg_hdr.msg_controllen = 0;
-            message.msg_hdr.msg_flags = 0;
-            message.msg_len = 0;
+        }
+        let mut controls = [Ancillary::default(); super::MAX_UDP_BATCH_SIZE];
+        let mut ends = [0; super::MAX_UDP_BATCH_SIZE];
+        let mut start = 0;
+        let mut count = 0;
+        while start < packets.len() {
+            let stride = packets[start].len();
+            let mut end = start + 1;
+            if offload && (1..=1472).contains(&stride) {
+                let max_segs = 64.min(65_507 / stride);
+                while end < packets.len() && end - start < max_segs && packets[end].len() == stride
+                {
+                    end += 1;
+                }
+            }
+            let message = &mut messages[count].msg_hdr;
+            message.msg_name = target.as_ptr().cast_mut().cast();
+            message.msg_namelen = target.len();
+            message.msg_iov = &mut iovecs[start];
+            message.msg_iovlen = (end - start) as _;
+            if end - start > 1 {
+                message.msg_control = (&mut controls[count] as *mut Ancillary).cast();
+                // SAFETY: Ancillary has at least native-word alignment and
+                // enough room for a single cmsghdr and u16 segment size.
+                unsafe {
+                    message.msg_controllen = libc::CMSG_SPACE(size_of::<u16>() as _) as _;
+                    let header = libc::CMSG_FIRSTHDR(message);
+                    (*header).cmsg_level = libc::IPPROTO_UDP;
+                    (*header).cmsg_type = libc::UDP_SEGMENT;
+                    (*header).cmsg_len = libc::CMSG_LEN(size_of::<u16>() as _) as _;
+                    libc::CMSG_DATA(header)
+                        .cast::<u16>()
+                        .write_unaligned(stride as u16);
+                }
+            }
+            ends[count] = end;
+            start = end;
+            count += 1;
         }
 
         retry_interrupted(|| {
             // SAFETY: all message descriptors and packet buffers are live for
             // the syscall and each iovec advertises only its initialized bytes.
-            let sent = unsafe {
-                libc::sendmmsg(fd, messages.as_mut_ptr(), packets.len() as libc::c_uint, 0)
-            };
+            let sent =
+                unsafe { libc::sendmmsg(fd, messages.as_mut_ptr(), count as libc::c_uint, 0) };
             if sent < 0 {
                 Err(io::Error::last_os_error())
             } else {
-                Ok(sent as usize)
+                Ok(if sent == 0 {
+                    0
+                } else {
+                    ends[sent as usize - 1]
+                })
             }
         })
     }
@@ -479,6 +663,38 @@ mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     use crate::p2p::buffer_pool::UdpBufferPool;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn gso_and_gro_preserve_datagram_boundaries() -> anyhow::Result<()> {
+        let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let sender = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let mut scratch = UdpReceiveScratch::for_socket(&receiver);
+        let first = [1; 512];
+        let second = [2; 512];
+        let third = [3; 128];
+        assert_eq!(
+            send_batch(&sender, receiver.local_addr()?, &[&first, &second, &third]).await?,
+            3
+        );
+        let pool = UdpBufferPool::new(3);
+        let mut buffers: Vec<_> = (0..3).map(|_| pool.acquire()).collect();
+        let mut collected = Vec::new();
+        while collected.len() < 3 {
+            let received = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                receive_batch(&receiver, &mut buffers, &mut scratch),
+            )
+            .await??;
+            for (index, (len, addr)) in received.into_iter().enumerate() {
+                assert_eq!(addr, sender.local_addr()?);
+                let stride = scratch.stride(index, len);
+                collected.extend(buffers[index][..len].chunks(stride).map(<[u8]>::to_vec));
+            }
+        }
+        assert_eq!(collected, [first.to_vec(), second.to_vec(), third.to_vec()]);
+        Ok(())
+    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]

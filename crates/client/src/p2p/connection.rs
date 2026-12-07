@@ -88,6 +88,13 @@ pub(crate) enum InboundPacket {
 }
 
 impl InboundPacket {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::AuthenticatedPlaintext { payload, .. } => payload.len(),
+            Self::SealedCiphertext { payload, .. } => payload.len(),
+        }
+    }
+
     /// Backing-allocation bytes retained while queued, used for byte admission.
     ///
     /// Authenticated UDP payloads may expose a short plaintext while retaining
@@ -126,6 +133,21 @@ pub(crate) enum InPlaceSendOutcome {
         encoded_len: usize,
         error: anyhow::Error,
     },
+}
+
+/// One ordered UDP handoff with an immutable epoch/endpoint snapshot. The
+/// lifecycle permit crosses the queue with the sealed datagrams.
+pub(crate) struct PreparedUdpBatch {
+    destination: SocketAddr,
+    health: Arc<PeerHealth>,
+    stats_peer_ip: IpAddr,
+    _permission: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
+impl PreparedUdpBatch {
+    pub(crate) fn peer_ip(&self) -> IpAddr {
+        self.stats_peer_ip
+    }
 }
 
 #[cfg(test)]
@@ -660,7 +682,8 @@ impl P2pEngine {
         let overlay = Arc::new(super::overlay::P2pOverlay::new(
             fuckipv6_common::NodeId::default(),
         ));
-        let udp_buffer_pool = UdpBufferPool::new(DEFAULT_UDP_BUFFER_POOL_CAPACITY);
+        let udp_buffer_pool =
+            UdpBufferPool::with_buffer_size(DEFAULT_UDP_BUFFER_POOL_CAPACITY, 2048);
         let udp_batch_stats = Arc::new(UdpBatchStats::default());
         let (incoming_tx, incoming_rx, _) = inbound_queue::channel(inbound_queue_capacity);
 
@@ -1213,6 +1236,7 @@ impl P2pEngine {
             })
     }
 
+    #[cfg(test)]
     async fn tcp_link(&self, client_id: &str) -> Option<Arc<TcpLink>> {
         self.tcp_link_for_channel(client_id, TcpChannel::Data).await
     }
@@ -1941,10 +1965,150 @@ impl P2pEngine {
         }
     }
 
-    /// Seal a contiguous batch for one peer and hand the sealed prefix to a
-    /// single Linux `sendmmsg` call. Every buffer is sealed before the syscall,
-    /// so accepted packets keep nonce order. If the kernel accepts only a
-    /// prefix, only the unsent sealed suffix is returned for fallback.
+    /// Resolve the transport and seal a homogeneous UDP batch. The caller
+    /// keeps UDP handoffs in preparation order. TCP and QUIC are ordered by
+    /// the same caller and selected before any UDP counters are reserved.
+    pub(crate) async fn prepare_udp_batch(
+        &self,
+        dst_ip: IpAddr,
+        packets: &mut [(&mut [u8], usize)],
+    ) -> Result<Option<PreparedUdpBatch>> {
+        let client_id = self
+            .ip_index
+            .read()
+            .await
+            .get(&dst_ip)
+            .cloned()
+            .with_context(|| format!("No connection to peer {dst_ip}"))?;
+        let (secure, health, tcp_required, data_link, probe_link, stats_peer_ip) = {
+            let connections = self.connections.read().await;
+            let connection = connections
+                .get(client_id.as_ref())
+                .with_context(|| format!("No connection to peer {dst_ip}"))?;
+            // An IP-index lookup could have raced with a removal or address
+            // change. Never send a stale IP route to a replacement peer.
+            anyhow::ensure!(
+                match dst_ip {
+                    IpAddr::V6(ip) => connection.peer_info.virtual_ip == ip,
+                    IpAddr::V4(ip) => connection.peer_info.virtual_ips.ipv4 == Some(ip),
+                },
+                "Peer no longer owns {dst_ip}"
+            );
+            (
+                connection.secure.clone(),
+                connection.health.clone(),
+                connection.udp_probe.requires_tcp_fallback(),
+                connection.tcp_link.is_some(),
+                connection.tcp_probe_link.is_some(),
+                IpAddr::V6(connection.peer_info.virtual_ip),
+            )
+        };
+        if tcp_required {
+            let probe_batch = probe_link
+                && packets.iter().all(|(buffer, len)| {
+                    buffer
+                        .get(DATA_HEADER_LEN..DATA_HEADER_LEN.saturating_add(*len))
+                        .is_some_and(is_latency_sensitive_packet)
+                });
+            if data_link || probe_batch || self.ensure_tcp_link(client_id.as_ref()).await.is_ok() {
+                return Ok(None);
+            }
+        }
+        if let IpAddr::V6(dst_v6) = dst_ip {
+            if let Some(mesh) = self.quic_mesh.read().await.as_ref() {
+                if mesh.has_peer(&dst_v6).await {
+                    return Ok(None);
+                }
+            }
+        }
+
+        let permission = secure.acquire_owned_session_permission().await?;
+        let (mut slots, lengths): (Vec<_>, Vec<_>) = packets
+            .iter_mut()
+            .map(|(buffer, len)| (&mut **buffer, *len))
+            .unzip();
+        let destination = secure
+            .seal_batch_in_place(&mut slots, &lengths)
+            .await
+            .context("对等节点尚无已确认的 Secure Session v2，拒绝发送数据")?;
+        #[cfg(test)]
+        self.direct_seal_count
+            .fetch_add(packets.len() as u64, Ordering::Relaxed);
+        Ok(Some(PreparedUdpBatch {
+            destination,
+            health,
+            stats_peer_ip,
+            _permission: permission,
+        }))
+    }
+
+    /// Hand off the sealed prefix once and return only the remaining ciphertext
+    /// for fallback. The owned lifecycle permit stays live until this returns.
+    pub(crate) async fn handoff_udp_batch(
+        &self,
+        batch: PreparedUdpBatch,
+        packets: &[&[u8]],
+    ) -> Vec<Result<InPlaceSendOutcome>> {
+        #[cfg(test)]
+        if let Some(gate) = self.send_race_gate.read().await.clone() {
+            gate.sealed.wait().await;
+            gate.release.wait().await;
+        }
+        let send = async {
+            #[cfg(test)]
+            {
+                if self.fail_direct_transport.load(Ordering::Relaxed) {
+                    anyhow::bail!("injected direct transport failure");
+                }
+                let injected = self.send_batch_short_return.load(Ordering::Relaxed);
+                if injected != usize::MAX {
+                    return Ok(injected.min(packets.len()));
+                }
+            }
+            let socket = self.socket()?;
+            Ok::<_, anyhow::Error>(
+                udp_batch::send_batch(
+                    &socket,
+                    dual_stack_send_endpoint(batch.destination),
+                    packets,
+                )
+                .await?,
+            )
+        }
+        .await;
+        let sent = send.as_ref().copied().unwrap_or(0);
+        udp_batch::record_send_result(&self.udp_batch_stats, sent);
+        if sent > 0 {
+            batch
+                .health
+                .record_payload(packets[..sent].iter().map(|packet| packet.len()).sum());
+        }
+        let outcomes = packets
+            .iter()
+            .enumerate()
+            .map(|(index, packet)| {
+                if index < sent {
+                    Ok(InPlaceSendOutcome::Sent)
+                } else {
+                    self.udp_batch_stats.record_fallback_packet();
+                    Ok(InPlaceSendOutcome::SealedForFallback {
+                        encoded_len: packet.len(),
+                        error: match &send {
+                            Ok(_) => anyhow::anyhow!(
+                                "UDP batch accepted only {sent} of {} datagrams",
+                                packets.len()
+                            ),
+                            Err(error) => anyhow::anyhow!("UDP batch failed: {error}"),
+                        },
+                    })
+                }
+            })
+            .collect();
+        drop(batch);
+        outcomes
+    }
+
+    #[cfg(test)]
     pub(crate) async fn send_batch_to_or_fallback_in_place(
         &self,
         dst_ip: IpAddr,
@@ -1953,262 +2117,21 @@ impl P2pEngine {
         if packets.is_empty() {
             return Ok(Vec::new());
         }
-
-        let client_id = {
-            let idx = self.ip_index.read().await;
-            idx.get(&dst_ip).cloned()
-        };
-        let tcp_preferred = if let Some(client_id) = client_id.as_ref() {
-            let (tcp_fallback_required, data_link, probe_link) = {
-                let connections = self.connections.read().await;
-                connections
-                    .get(client_id.as_ref())
-                    .map(|connection| {
-                        (
-                            connection.udp_probe.requires_tcp_fallback(),
-                            connection.tcp_link.is_some(),
-                            connection.tcp_probe_link.is_some(),
-                        )
-                    })
-                    .unwrap_or((false, false, false))
-            };
-            // An authenticated probe link is sufficient for an ICMP batch.
-            // In its absence keep the existing one-dial-per-batch fallback.
-            let probe_batch = probe_link && packets.iter().all(|(buffer, len)| {
-                buffer
-                    .get(DATA_HEADER_LEN..DATA_HEADER_LEN.saturating_add(*len))
-                    .is_some_and(is_latency_sensitive_packet)
-            });
-            if tcp_fallback_required && !data_link && !probe_batch {
-                let _ = self.ensure_tcp_link(client_id.as_ref()).await;
-            }
-            tcp_fallback_required && (probe_batch || self.tcp_link(client_id.as_ref()).await.is_some())
-        } else {
-            false
-        };
-        if tcp_preferred {
-            let mut outcomes = Vec::with_capacity(packets.len());
-            for (buffer, plaintext_len) in packets {
-                outcomes.push(
-                    self.send_to_or_fallback_in_place(dst_ip, dst_ip, buffer, plaintext_len)
-                        .await,
-                );
-            }
-            return Ok(outcomes);
-        }
-
-        // Preserve the existing QUIC-mesh preference. It cannot be represented
-        // by sendmmsg, so use the per-packet path when that transport is active.
-        if let IpAddr::V6(dst_v6) = dst_ip {
-            if let Some(mesh) = self.quic_mesh.read().await.as_ref() {
-                if mesh.has_peer(&dst_v6).await {
-                    let mut outcomes = Vec::with_capacity(packets.len());
-                    for (buffer, plaintext_len) in packets {
-                        outcomes.push(
-                            self.send_to_or_fallback_in_place(
-                                dst_ip,
-                                dst_ip,
-                                buffer,
-                                plaintext_len,
-                            )
-                            .await,
-                        );
-                    }
-                    return Ok(outcomes);
-                }
-            }
-        }
-
-        let client_id = {
-            let idx = self.ip_index.read().await;
-            idx.get(&dst_ip).cloned()
-        }
-        .ok_or_else(|| anyhow::anyhow!("No connection to peer {dst_ip}"))?;
-
-        let (secure, health) = {
-            let connections = self.connections.read().await;
-            connections
-                .get(client_id.as_ref())
-                .map(|connection| (connection.secure.clone(), connection.health.clone()))
-        }
-        .ok_or_else(|| anyhow::anyhow!("No connection to peer {dst_ip}"))?;
-
-        // One admission covers the seal loop and the batched transport handoff.
-        // Revocation cannot return while these nonces are still being sent.
-        let session = secure.acquire_session_permission().await?;
-
-        let mut outcomes: Vec<Option<Result<InPlaceSendOutcome>>> =
-            packets.iter().map(|_| None).collect();
-        let mut sealed: Vec<Option<(usize, std::net::SocketAddr)>> =
-            packets.iter().map(|_| None).collect();
-        let plaintext_lens: Vec<usize> = packets.iter().map(|(_, len)| *len).collect();
-        let mut slots: Vec<&mut [u8]> = Vec::with_capacity(packets.len());
-        for (buffer, _) in packets.iter_mut() {
-            slots.push(&mut **buffer);
-        }
-
-        match secure
-            .seal_batch_in_place(&mut slots, &plaintext_lens)
-            .await
-        {
-            Ok(destination) => {
-                drop(slots);
-                for (index, plaintext_len) in plaintext_lens.iter().copied().enumerate() {
-                    let encoded_len = plaintext_len + DATA_HEADER_LEN + AEAD_TAG_LEN;
-                    sealed[index] = Some((encoded_len, destination));
-                    #[cfg(test)]
-                    self.direct_seal_count.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            Err(error) => {
-                let error = anyhow::Error::new(error)
-                    .context("对等节点尚无已确认的 Secure Session v2，拒绝发送数据");
-                for outcome in &mut outcomes {
-                    *outcome = Some(Err(anyhow::anyhow!("{error:#}")));
-                }
-            }
-        }
-
-        #[cfg(test)]
-        if self.fail_direct_transport.load(Ordering::Relaxed) {
-            for (index, item) in sealed.iter().enumerate() {
-                if let Some((encoded_len, _)) = item {
-                    self.udp_batch_stats.record_fallback_packet();
-                    outcomes[index] = Some(Ok(InPlaceSendOutcome::SealedForFallback {
-                        encoded_len: *encoded_len,
-                        error: anyhow::anyhow!("injected direct transport failure"),
-                    }));
-                }
-            }
-            return Ok(outcomes
-                .into_iter()
-                .map(|outcome| {
-                    outcome.unwrap_or_else(|| {
-                        Err(anyhow::anyhow!(
-                            "UDP batch stopped after an earlier seal failure"
-                        ))
-                    })
-                })
-                .collect());
-        }
-
-        #[cfg(test)]
-        if let Some(gate) = self.send_race_gate.read().await.clone() {
-            gate.sealed.wait().await;
-            gate.release.wait().await;
-        }
-
-        // Only a contiguous prefix targeting the same endpoint can be sent with
-        // one destination per sendmmsg. Any sealed suffix remains usable only
-        // as the exact same ciphertext on a fallback transport.
-        let mut prefix_len = 0usize;
-        if let Some((_, first_destination)) = sealed.first().and_then(Option::as_ref) {
-            for item in &sealed {
-                match item {
-                    Some((_, destination)) if destination == first_destination => {
-                        prefix_len += 1;
-                    }
-                    _ => break,
-                }
-            }
-        }
-
-        let socket = self.socket()?;
-        if prefix_len > 0 {
-            let destination = sealed[0]
-                .as_ref()
-                .expect("prefix implies a sealed first packet")
-                .1;
-            let send_refs: Vec<&[u8]> = packets[..prefix_len]
+        if let Some(prepared) = self.prepare_udp_batch(dst_ip, &mut packets).await? {
+            let send_refs: Vec<&[u8]> = packets
                 .iter()
-                .zip(&sealed[..prefix_len])
-                .map(|((buffer, _), sealed)| {
-                    let encoded_len = sealed.as_ref().expect("prefix packets are sealed").0;
-                    &buffer[..encoded_len]
-                })
+                .map(|(buffer, len)| &buffer[..(*len + DATA_HEADER_LEN + AEAD_TAG_LEN)])
                 .collect();
-
-            let send_result = {
-                #[cfg(test)]
-                {
-                    let injected = self.send_batch_short_return.load(Ordering::Relaxed);
-                    if injected == usize::MAX {
-                        udp_batch::send_batch(
-                            &socket,
-                            dual_stack_send_endpoint(destination),
-                            &send_refs,
-                        )
-                        .await
-                    } else {
-                        Ok(injected.min(send_refs.len()))
-                    }
-                }
-                #[cfg(not(test))]
-                {
-                    udp_batch::send_batch(
-                        &socket,
-                        dual_stack_send_endpoint(destination),
-                        &send_refs,
-                    )
-                    .await
-                }
-            };
-            match send_result {
-                Ok(sent) => {
-                    udp_batch::record_send_result(&self.udp_batch_stats, sent);
-                    for (index, item) in sealed.iter().enumerate().take(prefix_len) {
-                        let encoded_len = item.as_ref().expect("prefix packets are sealed").0;
-                        if index < sent {
-                            outcomes[index] = Some(Ok(InPlaceSendOutcome::Sent));
-                            health.record_payload(encoded_len);
-                        } else {
-                            self.udp_batch_stats.record_fallback_packet();
-                            outcomes[index] = Some(Ok(InPlaceSendOutcome::SealedForFallback {
-                                encoded_len,
-                                error: anyhow::anyhow!(
-                                    "sendmmsg accepted only {sent} of {prefix_len} datagrams"
-                                ),
-                            }));
-                        }
-                    }
-                }
-                Err(error) => {
-                    self.udp_batch_stats.record_send(0);
-                    for (index, item) in sealed.iter().enumerate().take(prefix_len) {
-                        let encoded_len = item.as_ref().expect("prefix packets are sealed").0;
-                        self.udp_batch_stats.record_fallback_packet();
-                        outcomes[index] = Some(Ok(InPlaceSendOutcome::SealedForFallback {
-                            encoded_len,
-                            error: anyhow::anyhow!("sendmmsg failed: {error}"),
-                        }));
-                    }
-                }
-            }
+            return Ok(self.handoff_udp_batch(prepared, &send_refs).await);
         }
-
-        for (index, item) in sealed.iter().enumerate().skip(prefix_len) {
-            if let Some((encoded_len, _)) = item {
-                self.udp_batch_stats.record_fallback_packet();
-                outcomes[index] = Some(Ok(InPlaceSendOutcome::SealedForFallback {
-                    encoded_len: *encoded_len,
-                    error: anyhow::anyhow!(
-                        "endpoint changed within UDP batch; preserving nonce order requires fallback"
-                    ),
-                }));
-            }
+        let mut outcomes = Vec::with_capacity(packets.len());
+        for (buffer, len) in packets {
+            outcomes.push(
+                self.send_to_or_fallback_in_place(dst_ip, dst_ip, buffer, len)
+                    .await,
+            );
         }
-
-        drop(session);
-        Ok(outcomes
-            .into_iter()
-            .map(|outcome| {
-                outcome.unwrap_or_else(|| {
-                    Err(anyhow::anyhow!(
-                        "UDP batch stopped after an earlier seal failure"
-                    ))
-                })
-            })
-            .collect())
+        Ok(outcomes)
     }
 
     /// 发送数据包到对等节点 (支持 IPv4 / IPv6)
@@ -2298,25 +2221,22 @@ impl P2pEngine {
             .map(|client_id| client_id.to_string())
     }
 
-    /// Whether `ip` is a registered mesh destination. This preserves the
-    /// outbound route semantics: the primary IPv6 must match `virtual_ip`, while
-    /// IPv4 matches the dual-stack `virtual_ips.ipv4` field.
-    pub(crate) async fn contains_peer_ip(&self, ip: IpAddr) -> bool {
-        let client_id = {
-            let idx = self.ip_index.read().await;
-            idx.get(&ip).cloned()
-        };
-        let Some(client_id) = client_id else {
-            return false;
-        };
+    /// Resolve the canonical worker key for both addresses of one peer.
+    /// Revalidate ownership since the IP index and connection table can change.
+    pub(crate) async fn mesh_peer_key_by_ip(&self, ip: IpAddr) -> Option<Ipv6Addr> {
+        let client_id = self.ip_index.read().await.get(&ip).cloned()?;
         let connections = self.connections.read().await;
-        let Some(connection) = connections.get(client_id.as_ref()) else {
-            return false;
+        let peer = &connections.get(client_id.as_ref())?.peer_info;
+        let matches = match ip {
+            IpAddr::V6(ipv6) => peer.virtual_ip == ipv6,
+            IpAddr::V4(ipv4) => peer.virtual_ips.ipv4 == Some(ipv4),
         };
-        match ip {
-            IpAddr::V6(ipv6) => connection.peer_info.virtual_ip == ipv6,
-            IpAddr::V4(ipv4) => connection.peer_info.virtual_ips.ipv4 == Some(ipv4),
-        }
+        matches.then_some(peer.virtual_ip)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn contains_peer_ip(&self, ip: IpAddr) -> bool {
+        self.mesh_peer_key_by_ip(ip).await.is_some()
     }
 
     /// Resolve only the identity fields needed for inbound source validation.
@@ -3142,9 +3062,13 @@ fn spawn_udp_receiver(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut receive_scratch = udp_batch::UdpReceiveScratch::default();
+        let mut receive_scratch = udp_batch::UdpReceiveScratch::for_socket(&socket);
+        // Large buffers are scratch owned solely by this receiver, never by
+        // queued packets. Reuse them across syscalls without pool traffic.
+        let mut payloads: Vec<_> = (0..udp_batch_size)
+            .map(|_| InboundPayload::from_vec(vec![0; super::buffer_pool::UDP_RECEIVE_BUFFER_SIZE]))
+            .collect();
         loop {
-            let mut payloads: Vec<_> = (0..udp_batch_size).map(|_| buffer_pool.acquire()).collect();
             let receive_result = tokio::select! {
                 biased;
                 changed = shutdown.changed() => {
@@ -3157,23 +3081,48 @@ fn spawn_udp_receiver(
             };
             match receive_result {
                 Ok(received) if !received.is_empty() => {
-                    udp_batch_stats.record_recv(received.len());
-                    let mut datagrams = Vec::with_capacity(received.len());
-                    for ((size, addr), mut buffer) in received.into_iter().zip(payloads) {
-                        buffer.truncate(size);
-                        datagrams.push((addr, buffer));
+                    let mut datagrams = Vec::with_capacity(udp_batch_size);
+                    let mut count = 0;
+                    for (index, (size, addr)) in received.into_iter().enumerate() {
+                        let stride = receive_scratch.stride(index, size);
+                        let bytes = &payloads[index][..size];
+                        // An empty datagram still takes one receive slot.
+                        for segment in bytes
+                            .chunks(stride)
+                            .chain(bytes.is_empty().then_some(bytes))
+                        {
+                            datagrams.push((addr, buffer_pool.copy_from(segment)));
+                            count += 1;
+                            if datagrams.len() == udp_batch_size {
+                                dispatch_udp_batch(
+                                    &socket,
+                                    &connections,
+                                    &ip_index,
+                                    &receiver_index,
+                                    &local_ip,
+                                    &overlay,
+                                    &incoming_tx,
+                                    std::mem::take(&mut datagrams),
+                                )
+                                .await;
+                                datagrams = Vec::with_capacity(udp_batch_size);
+                            }
+                        }
                     }
-                    dispatch_udp_batch(
-                        &socket,
-                        &connections,
-                        &ip_index,
-                        &receiver_index,
-                        &local_ip,
-                        &overlay,
-                        &incoming_tx,
-                        datagrams,
-                    )
-                    .await;
+                    udp_batch_stats.record_recv(count);
+                    if !datagrams.is_empty() {
+                        dispatch_udp_batch(
+                            &socket,
+                            &connections,
+                            &ip_index,
+                            &receiver_index,
+                            &local_ip,
+                            &overlay,
+                            &incoming_tx,
+                            datagrams,
+                        )
+                        .await;
+                    }
                 }
                 Ok(_) => {
                     // A zero-message result is not expected from the Linux
@@ -3360,6 +3309,7 @@ async fn dispatch_udp_batch(
             continue;
         }
 
+        let mut accepted = Vec::with_capacity(results.len());
         for (offset, result) in results.into_iter().enumerate() {
             let (_, mut payload) = datagrams[index + offset]
                 .take()
@@ -3370,15 +3320,11 @@ async fn dispatch_udp_batch(
                         continue;
                     }
                     payload.truncate(plaintext_len);
-                    let payload_len = payload.len();
-                    if incoming_tx.try_send(InboundPacket::AuthenticatedPlaintext {
+                    accepted.push(InboundPacket::AuthenticatedPlaintext {
                         src_ip: route.src_ip,
                         peer: route.peer.clone(),
                         payload,
-                    }) {
-                        // A full queue is not successful inbound traffic.
-                        route.health.record_payload(payload_len);
-                    }
+                    });
                 }
                 Err(error) => {
                     tracing::debug!(
@@ -3387,6 +3333,10 @@ async fn dispatch_udp_batch(
                     );
                 }
             }
+        }
+        let delivered_bytes = incoming_tx.try_send_batch(accepted);
+        if delivered_bytes > 0 {
+            route.health.record_payload(delivered_bytes);
         }
         index = end;
     }
@@ -4384,10 +4334,8 @@ mod tests {
             let _blocked_dial = engine_a.tcp_connect_lock.lock().await;
             let result = tokio::time::timeout(
                 Duration::from_secs(1),
-                engine_a.send_batch_to_or_fallback_in_place(
-                    IpAddr::V6(ip_b),
-                    vec![(&mut ping, 28)],
-                ),
+                engine_a
+                    .send_batch_to_or_fallback_in_place(IpAddr::V6(ip_b), vec![(&mut ping, 28)]),
             )
             .await
             .context("ICMP batch waited for an unnecessary business dial")??;
@@ -4485,7 +4433,13 @@ mod tests {
         // reuse it rather than blocking behind a dial for a probe stream.
         {
             let _blocked_dial = engine_b.tcp_connect_lock.lock().await;
-            engine_b.connections.write().await.get_mut("a").unwrap().tcp_probe_link = None;
+            engine_b
+                .connections
+                .write()
+                .await
+                .get_mut("a")
+                .unwrap()
+                .tcp_probe_link = None;
             tokio::time::timeout(
                 Duration::from_secs(1),
                 engine_b.send_to(ip_a, ip_b, &icmp_payload),

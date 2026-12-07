@@ -13,11 +13,13 @@
 # Run as root:
 #   scripts/test-w12-p2p-invite-netns.sh
 # Set W7_VERIFY_TUN_REBUILD=1 to also check the owner operation on a live TUN.
+# FIP6_BENCH_RUNS=3 runs a direct-path A/B diagnostic instead of the echo tests.
+# FIP6_BENCH_BIN can select a release binary built from a different revision.
 
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="$ROOT/target/release/fuckipv6"
+BIN="${FIP6_BENCH_BIN:-$ROOT/target/release/fuckipv6}"
 NETWORK="w12-p2p-invite"
 NSH="w12pinvh"
 NS1="w12pinv1"
@@ -52,7 +54,13 @@ fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 
 require_tools() {
     local tool
-    for tool in cargo git ip jq mount perl ping python3 ss tcpdump unshare; do
+    local -a tools=(git ip jq mount perl ping python3 ss unshare)
+    if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
+        tools+=(iperf3 perf taskset)
+    else
+        tools+=(tcpdump)
+    fi
+    for tool in "${tools[@]}"; do
         command -v "$tool" >/dev/null 2>&1 || fail "missing required tool: $tool"
     done
 }
@@ -143,7 +151,7 @@ socket_path, command_json, mode = sys.argv[1:4]
 command = json.loads(command_json)
 request_id = 1
 # Kept in sync with crates/client/src/local_ipc.rs PROTOCOL_VERSION.
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 FRAME_HEADER = struct.Struct(">4sHBBI")
 
 
@@ -441,6 +449,77 @@ bootstrap_coordinator_governance() {
     info "bootstrap governance: candidate revision 1 and owner declaration published"
 }
 
+run_dataplane_diagnostic() {
+    local mtu repeat name large_payload
+    ip -n "$NS1" -d -j link show "$TUN1" >"$WORK/tun1.json"
+    ip -n "$NS2" -d -j link show "$TUN2" >"$WORK/tun2.json"
+    mtu=$(jq -er '.[0].mtu' "$WORK/tun1.json")
+    [ "$mtu" = "$(jq -er '.[0].mtu' "$WORK/tun2.json")" ] || fail "peer MTUs differ"
+    large_payload=$((mtu - 48))
+    sha256sum "$BIN" >"$WORK/binary.sha256"
+    uname -r >"$WORK/kernel.txt"
+    cat /proc/loadavg >"$WORK/load.before"
+    for cpu in 2 3 4 5 6; do
+        cat "/sys/devices/system/cpu/cpu${cpu}/cpufreq/scaling_governor" || true
+    done >"$WORK/governors.txt"
+    ip netns exec "$NS2" taskset -c 4-5 iperf3 -s -6 -B "$IP2" -p "$TCP_ECHO_PORT" \
+        >"$WORK/iperf3-server.log" 2>&1 &
+    TCP_ECHO2_PID=$!
+    wait_for_echo_port "$NS2" "$IP2" "$TCP_ECHO_PORT" iperf3
+    ip netns exec "$NS1" ping -6 -n -c 6 -i 0.2 -W 2 "$IP2" >"$WORK/warmup.ping"
+
+    for repeat in $(seq 1 "$FIP6_BENCH_RUNS"); do
+        for name in tcp1 tcp8 udp_mtu udp64 udp_mtu_controlled udp64_controlled; do
+            local -a flags
+            local raw="$WORK/$name-$repeat"
+            case "$name" in
+                tcp1) flags=(-P 1);;
+                tcp8) flags=(-P 8);;
+                udp_mtu) flags=(-u -l "$large_payload" -b 0);;
+                udp64) flags=(-u -l 64 -b 0);;
+                udp_mtu_controlled) flags=(-u -l "$large_payload" -b 50M);;
+                udp64_controlled) flags=(-u -l 64 -b 5M);;
+            esac
+            snapshot_to "$NODE1_SOCK" "$raw.before1.json"
+            snapshot_to "$NODE2_SOCK" "$raw.before2.json"
+            local ping_pid
+            ip netns exec "$NS1" taskset -c 2-3 ping -6 -n -D -i 0.01 "$IP2" >"$raw.ping" 2>&1 &
+            ping_pid=$!
+            local test_ok=1
+            perf stat -a -C 2-5 -x, -e cycles,instructions,task-clock -o "$raw.perf" -- \
+                ip netns exec "$NS1" taskset -c 2-3 iperf3 -6 -c "$IP2" -p "$TCP_ECHO_PORT" \
+                    -t "${FIP6_BENCH_DURATION:-10}" -O 1 -J "${flags[@]}" >"$raw.json" || test_ok=0
+            kill_pid_checked "$ping_pid" INT
+            wait "$ping_pid" || true
+            [ "$test_ok" -eq 1 ] || fail "iperf3 failed on $name run $repeat"
+            snapshot_to "$NODE1_SOCK" "$raw.after1.json"
+            snapshot_to "$NODE2_SOCK" "$raw.after2.json"
+            local side remote_ip remote_endpoint
+            local direct=true
+            for side in 1 2; do
+                if [ "$side" -eq 1 ]; then
+                    remote_ip=$IP2
+                    remote_endpoint="10.78.2.2:"
+                else
+                    remote_ip=$IP1
+                    remote_endpoint="10.78.1.2:"
+                fi
+                jq -es --arg peer "$remote_ip" --arg endpoint "$remote_endpoint" '
+                    def target: .data.peers[] | select(.virtual_ipv6 == $peer);
+                    (.[0] | target) as $before | (.[1] | target) as $after |
+                    $after.p2p_active and $after.last_tx_path == "direct"
+                    and any($after.endpoints[]; startswith($endpoint))
+                    and $after.traffic.p2p_tx_packets > $before.traffic.p2p_tx_packets
+                    and $after.traffic.p2p_rx_packets > $before.traffic.p2p_rx_packets' \
+                    "$raw.before$side.json" "$raw.after$side.json" >/dev/null || direct=false
+            done
+            printf '{"direct_at_end":%s}\n' "$direct" >"$raw.path.json"
+            info "completed $name run $repeat (direct at end: $direct)"
+        done
+    done
+    cat /proc/loadavg >"$WORK/load.after"
+}
+
 main() {
     [ "$(id -u)" -eq 0 ] || fail "root is required for network namespaces and TUN devices"
     require_tools
@@ -590,6 +669,15 @@ PY
         ip netns exec "$ns" ip route add default via "10.78.$i.1"
     done
 
+    local node_log=debug
+    local -a benchmark_pin_host=() benchmark_pin_node1=() benchmark_pin_node2=()
+    if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
+        [[ "$FIP6_BENCH_RUNS" =~ ^[1-9][0-9]*$ ]] || fail "invalid diagnostic repetition count"
+        node_log=info
+        benchmark_pin_host=(taskset -c 6)
+        benchmark_pin_node1=(taskset -c 2-3)
+        benchmark_pin_node2=(taskset -c 4-5)
+    fi
     local common_clean_env=(env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u XDG_CURRENT_DESKTOP -u DESKTOP_SESSION)
     local host_env=("${common_clean_env[@]}" HOME="$WORK/host/home" XDG_CONFIG_HOME="$WORK/host/xdg"
         FUCKIPV6_RUNTIME_DIR="$WORK/host/run" FUCKIPV6_CONFIG_DIR="$WORK/host/config")
@@ -621,7 +709,7 @@ SH
     chmod +x "$headless_exec"
 
     info "starting Coordinator in isolated netns with its owner membership active"
-    "$headless_exec" "$headless_state" ip netns exec "$NSH" "${host_env[@]}" RUST_LOG=debug "$BIN" host \
+    "$headless_exec" "$headless_state" ip netns exec "$NSH" "${benchmark_pin_host[@]}" "${host_env[@]}" RUST_LOG="$node_log" "$BIN" host \
         --name "$NETWORK" --port "$HOST_PORT" --relay-port "$RELAY_PORT" \
         --external-host 10.78.1.1 --headless --webui-port "$WEBUI_HOST" \
         >"$WORK/host/host.log" 2>&1 &
@@ -657,10 +745,10 @@ SH
     bootstrap_coordinator_governance "$HOST_SOCK" "$NETWORK" "$HOST_NODE_ID"
 
     info "starting two empty nodes in separate netns"
-    "$headless_exec" "$headless_state" ip netns exec "$NS1" "${node1_env[@]}" RUST_LOG=debug "$BIN" --headless --webui-port "$WEBUI1" \
+    "$headless_exec" "$headless_state" ip netns exec "$NS1" "${benchmark_pin_node1[@]}" "${node1_env[@]}" RUST_LOG="$node_log" "$BIN" --headless --webui-port "$WEBUI1" \
         >"$WORK/node1/node.log" 2>&1 &
     N1PID=$!
-    "$headless_exec" "$headless_state" ip netns exec "$NS2" "${node2_env[@]}" RUST_LOG=debug "$BIN" --headless --webui-port "$WEBUI2" \
+    "$headless_exec" "$headless_state" ip netns exec "$NS2" "${benchmark_pin_node2[@]}" "${node2_env[@]}" RUST_LOG="$node_log" "$BIN" --headless --webui-port "$WEBUI2" \
         >"$WORK/node2/node.log" 2>&1 &
     N2PID=$!
     NODE1_SOCK="$WORK/node1/run/node.sock"
@@ -680,7 +768,7 @@ SH
 
     info "negative integration check: fk:// location ticket must not authorize InviteOnly membership"
     set +e
-    timeout --kill-after=5s 60s "$headless_exec" "$headless_state" ip netns exec "$NS1" "${rejected_env[@]}" RUST_LOG=debug "$BIN" join "$TICKET" \
+    timeout --kill-after=5s 60s "$headless_exec" "$headless_state" ip netns exec "$NS1" "${rejected_env[@]}" RUST_LOG="$node_log" "$BIN" join "$TICKET" \
         --name "$NETWORK" --start --headless --webui-port 18983 \
         >"$WORK/rejected/join.log" 2>&1
     REJECT_RC=$?
@@ -793,6 +881,11 @@ SH
     }
     assert_target_peer "$WORK/node1-before-ping.json" "$IP2" "10.78.2.2:" node1
     assert_target_peer "$WORK/node2-before-ping.json" "$IP1" "10.78.1.2:" node2
+
+    if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
+        run_dataplane_diagnostic
+        return
+    fi
 
     info "starting TCP and UDP echo services on both virtual interfaces"
     ip netns exec "$NS1" python3 "$WORK/tcp_echo_server.py" 6 "$IP1" "$TCP_ECHO_PORT" >"$WORK/tcp-echo1.log" 2>&1 &

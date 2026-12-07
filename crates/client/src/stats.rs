@@ -249,54 +249,65 @@ impl StatsCollector {
         }
     }
 
-    /// 记录TUN接收数据包
-    pub async fn record_tun_rx(&self, bytes: usize) {
-        self.global.tun_rx_packets.fetch_add(1, Ordering::Relaxed);
+    pub(crate) fn record_tun_rx_batch(&self, packets: u64, bytes: usize) {
+        self.global
+            .tun_rx_packets
+            .fetch_add(packets, Ordering::Relaxed);
         self.global
             .tun_rx_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
-    /// 记录TUN发送数据包
-    pub async fn record_tun_tx(&self, bytes: usize) {
-        self.global.tun_tx_packets.fetch_add(1, Ordering::Relaxed);
+    pub(crate) fn record_tun_tx_batch(&self, packets: u64, bytes: usize) {
+        self.global
+            .tun_tx_packets
+            .fetch_add(packets, Ordering::Relaxed);
         self.global
             .tun_tx_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
-    /// 记录P2P接收数据包
     pub async fn record_p2p_rx(&self, peer_ip: impl Into<IpAddr>, bytes: usize) {
-        self.global.p2p_rx_packets.fetch_add(1, Ordering::Relaxed);
+        self.record_p2p_rx_batch(peer_ip.into(), 1, bytes).await;
+    }
+
+    pub(crate) async fn record_p2p_rx_batch(&self, peer_ip: IpAddr, packets: u64, bytes: usize) {
+        self.global
+            .p2p_rx_packets
+            .fetch_add(packets, Ordering::Relaxed);
         self.global
             .p2p_rx_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
-
-        let peer = self.peer_counters(peer_ip.into()).await;
-        peer.rx_packets.fetch_add(1, Ordering::Relaxed);
+        let peer = self.peer_counters(peer_ip).await;
+        peer.rx_packets.fetch_add(packets, Ordering::Relaxed);
         peer.rx_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
         self.record_peer_activity(&peer);
     }
 
-    /// 记录P2P发送数据包
     pub async fn record_p2p_tx(&self, peer_ip: impl Into<IpAddr>, bytes: usize) {
-        self.record_tx(peer_ip.into(), bytes, PeerTrafficPath::Direct)
+        self.record_p2p_tx_batch(peer_ip.into(), 1, bytes).await;
+    }
+
+    pub(crate) async fn record_p2p_tx_batch(&self, peer_ip: IpAddr, packets: u64, bytes: usize) {
+        self.record_tx(peer_ip, packets, bytes, PeerTrafficPath::Direct)
             .await;
     }
 
     pub async fn record_relay_tx(&self, peer_ip: impl Into<IpAddr>, bytes: usize) {
-        self.record_tx(peer_ip.into(), bytes, PeerTrafficPath::Relay)
+        self.record_tx(peer_ip.into(), 1, bytes, PeerTrafficPath::Relay)
             .await;
     }
 
-    async fn record_tx(&self, peer_ip: IpAddr, bytes: usize, path: PeerTrafficPath) {
-        self.global.p2p_tx_packets.fetch_add(1, Ordering::Relaxed);
+    async fn record_tx(&self, peer_ip: IpAddr, packets: u64, bytes: usize, path: PeerTrafficPath) {
+        self.global
+            .p2p_tx_packets
+            .fetch_add(packets, Ordering::Relaxed);
         self.global
             .p2p_tx_bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
 
         let peer = self.peer_counters(peer_ip).await;
-        peer.tx_packets.fetch_add(1, Ordering::Relaxed);
+        peer.tx_packets.fetch_add(packets, Ordering::Relaxed);
         peer.tx_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
         if let Some(start) = self.global.start_time {
             let elapsed = start.elapsed().as_micros() as u64;

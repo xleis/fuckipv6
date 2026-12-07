@@ -180,6 +180,19 @@ impl RekeySession {
         self.session.seal_in_place(packet, plaintext_len, now)
     }
 
+    pub(crate) fn reserve_in_place_batch<'a>(
+        &mut self,
+        packets: &[&mut [u8]],
+        plaintext_lens: &'a [usize],
+        now: Instant,
+    ) -> Result<(crate::ReservedSendBatch<'a>, u64), SessionError> {
+        if self.poisoned {
+            return Err(SessionError::InvalidEpochState);
+        }
+        self.session
+            .reserve_in_place_batch(packets, plaintext_lens, now)
+    }
+
     /// Encrypt a batch whose plaintexts already occupy their packet buffers.
     pub fn seal_batch_in_place(
         &mut self,

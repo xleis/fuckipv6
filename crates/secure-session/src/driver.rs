@@ -223,6 +223,23 @@ impl SessionDriver {
         Ok(packet_len)
     }
 
+    /// Charge the epoch and reserve a one-use nonce range so the caller can
+    /// release its state lock before handing this job to the crypto workers.
+    pub fn reserve_in_place_batch<'a>(
+        &mut self,
+        packets: &[&mut [u8]],
+        plaintext_lens: &'a [usize],
+        now: Instant,
+    ) -> Result<crate::ReservedSendBatch<'a>, DriverError> {
+        let session = self.session.as_mut().ok_or(DriverError::Closed)?;
+        let (reserved, bytes) = session
+            .reserve_in_place_batch(packets, plaintext_lens, now)
+            .map_err(DriverError::Data)?;
+        self.stats.packets_sent += packets.len() as u64;
+        self.stats.plaintext_bytes_sent += bytes;
+        Ok(reserved)
+    }
+
     /// Encrypt a batch whose plaintexts already occupy their packet buffers.
     pub fn seal_batch_in_place(
         &mut self,

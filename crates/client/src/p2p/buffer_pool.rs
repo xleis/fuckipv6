@@ -62,6 +62,7 @@ struct PoolCounters {
 #[derive(Debug)]
 pub(crate) struct UdpBufferPool {
     capacity: usize,
+    buffer_size: usize,
     /// Sharded free lists prevent one batch acquisition/recycle pass from
     /// serializing every UDP datagram on a single pool mutex. The per-shard
     /// capacities sum to `capacity`, so the total retained free memory remains
@@ -73,7 +74,12 @@ pub(crate) struct UdpBufferPool {
 }
 
 impl UdpBufferPool {
+    #[cfg(test)]
     pub(crate) fn new(capacity: usize) -> Arc<Self> {
+        Self::with_buffer_size(capacity, UDP_RECEIVE_BUFFER_SIZE)
+    }
+
+    pub(crate) fn with_buffer_size(capacity: usize, buffer_size: usize) -> Arc<Self> {
         let shard_count = capacity.clamp(1, BUFFER_POOL_SHARDS);
         let base = capacity / shard_count;
         let remainder = capacity % shard_count;
@@ -86,6 +92,7 @@ impl UdpBufferPool {
             .collect::<Vec<_>>();
         Arc::new(Self {
             capacity,
+            buffer_size,
             free: free.into_boxed_slice(),
             shard_capacities: shard_capacities.into_boxed_slice(),
             next_shard: AtomicUsize::new(0),
@@ -110,20 +117,30 @@ impl UdpBufferPool {
             }
             None => {
                 self.counters.allocations.fetch_add(1, Ordering::Relaxed);
-                (start, vec![0u8; UDP_RECEIVE_BUFFER_SIZE])
+                (start, vec![0u8; self.buffer_size])
             }
         };
-        debug_assert_eq!(buffer.len(), UDP_RECEIVE_BUFFER_SIZE);
+        debug_assert_eq!(buffer.len(), self.buffer_size);
         InboundPayload {
             storage: InboundStorage::Vec(buffer),
-            valid_len: UDP_RECEIVE_BUFFER_SIZE,
+            valid_len: self.buffer_size,
             pool: Some(self.clone()),
             pool_shard: Some(shard),
         }
     }
 
+    pub(crate) fn copy_from(self: &Arc<Self>, packet: &[u8]) -> InboundPayload {
+        if packet.len() > self.buffer_size {
+            return InboundPayload::from_vec(packet.to_vec());
+        }
+        let mut buffer = self.acquire();
+        buffer.as_mut_slice()[..packet.len()].copy_from_slice(packet);
+        buffer.truncate(packet.len());
+        buffer
+    }
+
     fn recycle(&self, shard: usize, buffer: Vec<u8>) {
-        debug_assert_eq!(buffer.len(), UDP_RECEIVE_BUFFER_SIZE);
+        debug_assert_eq!(buffer.len(), self.buffer_size);
         let mut free = self.free[shard]
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());

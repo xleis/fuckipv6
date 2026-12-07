@@ -53,7 +53,7 @@ use crate::node::{
 use crate::owner_security::audit::OwnerSecurityAudit;
 use crate::p2p::buffer_pool::InboundPayload;
 use crate::p2p::connection::{
-    InPlaceSendOutcome, InboundPacket, P2pEngine, PeerRouteInfo, SendToOutcome,
+    InPlaceSendOutcome, InboundPacket, P2pEngine, PeerRouteInfo, PreparedUdpBatch, SendToOutcome,
 };
 use crate::p2p::punching;
 use crate::p2p::quic;
@@ -98,8 +98,8 @@ use crate::tun::TunDevice;
 use fuckipv6_common::domain::TrafficFailurePolicy;
 use fuckipv6_secure_session::{AEAD_TAG_LEN, DATA_HEADER_LEN};
 
-const TUN_PACKET_BUFFER_SIZE: usize = 65536;
-const TUN_BUFFER_ALLOCATION_SIZE: usize = TUN_PACKET_BUFFER_SIZE + DATA_HEADER_LEN + AEAD_TAG_LEN;
+#[cfg(test)]
+const TUN_BUFFER_ALLOCATION_SIZE: usize = 1420 + DATA_HEADER_LEN + AEAD_TAG_LEN;
 const TUN_BUFFER_POOL_SIZE: usize = 64;
 const DATA_PLANE_BATCH_SIZE: usize = 32;
 const QUIC_RELAY_SEND_TIMEOUT: Duration = Duration::from_secs(2);
@@ -137,8 +137,7 @@ const LOCAL_EXIT_DRAIN_RETRY_TIMEOUT: Duration = Duration::from_secs(1);
 ///
 /// The allocation includes fixed Secure Session v2 header and authentication-tag
 /// space around the TUN payload for the entire pooled lifetime. Returning a
-/// packet to the pool resets only `len`, so small packets never clear or
-/// zero-fill 64 KiB in the hot path.
+/// packet to the pool resets only `len`, without clearing the MTU-sized allocation.
 #[derive(Debug)]
 pub(crate) struct TunPacket {
     buffer: Vec<u8>,
@@ -147,7 +146,7 @@ pub(crate) struct TunPacket {
 
 impl TunPacket {
     fn empty(buffer: Vec<u8>) -> Self {
-        debug_assert_eq!(buffer.len(), TUN_BUFFER_ALLOCATION_SIZE);
+        debug_assert!(buffer.len() >= DATA_HEADER_LEN + AEAD_TAG_LEN);
         Self { buffer, len: 0 }
     }
 
@@ -169,7 +168,7 @@ impl TunPacket {
 ///
 /// `Bytes` may outlive the outbound worker when a fallback transport queued the
 /// frame. Dropping the final handle returns the original allocation to the TUN
-/// pool instead of freeing and reallocating a 64 KiB buffer.
+/// pool instead of freeing and reallocating the buffer.
 struct TunPacketBytesOwner {
     packet: Option<TunPacket>,
     encoded_len: usize,
@@ -3626,9 +3625,7 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
             // 从TUN设备读取数据包
             packets = runtime.tun_io.packet_rx().recv(), if packet_reader_open => {
                 match packets {
-                    Some(packets) => for packet in packets {
-                        handle_tun_reader_packet(runtime, packet).await;
-                    },
+                    Some(packets) => handle_tun_reader_batch(runtime, packets).await,
                     None if runtime.embedded_network.is_some() => anyhow::bail!("External packet reader stopped"),
                     None => packet_reader_open = false,
                 }
@@ -5640,45 +5637,84 @@ async fn apply_linux_routing_mode(
         .await
 }
 
-async fn handle_tun_reader_packet(runtime: &mut ClientRuntime, packet: TunPacket) {
-    let payload = packet.payload();
-    if runtime.acl.is_enabled()
-        && runtime.acl.check_outbound(payload) == fuckipv6_common::AclAction::Deny
-    {
-        tracing::debug!("ACL 规则丢弃出站 TUN 数据包 ({} 字节)", payload.len());
-        recycle_tun_buffer(runtime, packet);
-        return;
-    }
-    runtime.stats.record_tun_rx(payload.len()).await;
-
-    let selected_exit = runtime.exit_for_packet(unix_time_ms()).await;
-
-    let Some((src_ip, dst_ip)) = route_tun_packet_with_policy(
-        &runtime.p2p,
-        &runtime.assigned_ips,
-        &runtime.route_engine,
-        selected_exit.as_ref(),
-        runtime.active_traffic_policy.as_ref(),
-        runtime.network_id.as_ref(),
-        Some(&mut runtime.traffic_policy_observer),
-        payload,
-    )
-    .await
-    else {
-        recycle_tun_buffer(runtime, packet);
-        return;
-    };
-    let outbound = OutboundPacket::pooled(src_ip, dst_ip, packet, runtime.tun_io.buffer_tx());
-
-    match runtime.outbound.submit(outbound) {
-        OutboundSubmitOutcome::Queued => {}
-        OutboundSubmitOutcome::QueueFull => {
-            runtime.stats.record_p2p_send_error().await;
-            tracing::warn!("节点发送队列已满，丢弃 TUN 数据包");
+async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPacket>) {
+    let mesh_only = runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly;
+    let acl_enabled = runtime.acl.is_enabled();
+    let mut routes = HashMap::new();
+    let mut received = 0;
+    let mut bytes = 0;
+    let mut outbound = Vec::with_capacity(packets.len());
+    for packet in packets {
+        let payload = packet.payload();
+        if acl_enabled && runtime.acl.check_outbound(payload) == fuckipv6_common::AclAction::Deny {
+            tracing::debug!(bytes = payload.len(), "ACL 规则丢弃出站 TUN 数据包");
+            recycle_tun_buffer(runtime, packet);
+            continue;
         }
-        OutboundSubmitOutcome::WorkerUnavailable => {
-            runtime.stats.record_p2p_send_error().await;
-            tracing::warn!("节点发送 worker 不可用，丢弃 TUN 数据包");
+        received += 1;
+        bytes += payload.len();
+        let selected_exit = if mesh_only {
+            None
+        } else {
+            runtime.exit_for_packet(unix_time_ms()).await
+        };
+        let route = if let Some(dst_ip) = tun_packet_destination(payload) {
+            let peer_key = if mesh_only {
+                match routes.entry(dst_ip) {
+                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        *entry.insert(runtime.p2p.mesh_peer_key_by_ip(dst_ip).await)
+                    }
+                }
+            } else {
+                runtime.p2p.mesh_peer_key_by_ip(dst_ip).await
+            };
+            if let Some(peer_key) = peer_key.filter(|_| should_forward_tun_destination(dst_ip)) {
+                Some((
+                    get_packet_src_ip(payload, &runtime.assigned_ips),
+                    dst_ip,
+                    IpAddr::V6(peer_key),
+                ))
+            } else {
+                route_tun_packet_after_lookup(
+                    &runtime.p2p,
+                    &runtime.assigned_ips,
+                    &runtime.route_engine,
+                    selected_exit.as_ref(),
+                    runtime.active_traffic_policy.as_ref(),
+                    runtime.network_id.as_ref(),
+                    Some(&mut runtime.traffic_policy_observer),
+                    payload,
+                    dst_ip,
+                    peer_key.is_some(),
+                )
+                .await
+                .map(|(source, destination)| (source, destination, destination))
+            }
+        } else {
+            None
+        };
+        if let Some((src_ip, dst_ip, worker_key)) = route {
+            let mut packet =
+                OutboundPacket::pooled(src_ip, dst_ip, packet, runtime.tun_io.buffer_tx());
+            packet.worker_key = worker_key;
+            outbound.push(packet);
+        } else {
+            recycle_tun_buffer(runtime, packet);
+        }
+    }
+    runtime.stats.record_tun_rx_batch(received, bytes);
+    for outcome in runtime.outbound.submit_batch(outbound) {
+        match outcome {
+            OutboundSubmitOutcome::Queued => {}
+            OutboundSubmitOutcome::QueueFull => {
+                runtime.stats.record_p2p_send_error().await;
+                tracing::debug!("节点发送队列已满，丢弃 TUN 数据包");
+            }
+            OutboundSubmitOutcome::WorkerUnavailable => {
+                runtime.stats.record_p2p_send_error().await;
+                tracing::warn!("节点发送 worker 不可用，丢弃 TUN 数据包");
+            }
         }
     }
 }
@@ -6747,7 +6783,30 @@ async fn handle_inbound_packet_batch(
     source: &str,
 ) {
     let mut payloads = Vec::with_capacity(packets.len());
+    let mesh_only = runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly;
+    let acl_enabled = runtime.acl.is_enabled();
+    let mut peers = HashMap::<IpAddr, (u64, usize)>::new();
     for packet in packets {
+        if let InboundPacket::AuthenticatedPlaintext { peer, payload, .. } = &packet {
+            if mesh_only
+                && !acl_enabled
+                && tun_packet_source(payload).is_some_and(|src| peer.matches_ip(src))
+                && tun_packet_destination(payload).is_some_and(|dst| {
+                    is_mesh_inbound_destination(&runtime.route_engine, &runtime.assigned_ips, dst)
+                })
+                && !is_file_network_frame(payload)
+                && !is_exit_readiness_frame(payload)
+            {
+                let aggregate = peers.entry(IpAddr::V6(peer.virtual_ip)).or_default();
+                aggregate.0 += 1;
+                aggregate.1 += payload.len();
+                let InboundPacket::AuthenticatedPlaintext { payload, .. } = packet else {
+                    unreachable!()
+                };
+                payloads.push(payload);
+                continue;
+            }
+        }
         match admit_inbound_packet(runtime, packet).await {
             Some(InboundAdmission::Payload(payload)) => payloads.push(payload),
             Some(InboundAdmission::ExitReadiness {
@@ -6767,6 +6826,9 @@ async fn handle_inbound_packet_batch(
             }
             None => {}
         }
+    }
+    for (peer, (count, bytes)) in peers {
+        runtime.stats.record_p2p_rx_batch(peer, count, bytes).await;
     }
     let mut dropped = 0usize;
     for payload in payloads {
@@ -7173,15 +7235,21 @@ async fn write_payloads_to_tun(
 
     let packet_refs: Vec<&[u8]> = payloads.iter().map(InboundPayload::as_slice).collect();
     let results = tun.write_batch(&packet_refs).await;
+    let mut written = 0;
+    let mut bytes = 0;
     for (payload, result) in payloads.iter().zip(results) {
         match result {
-            Ok(()) => stats.record_tun_tx(payload.len()).await,
+            Ok(()) => {
+                written += 1;
+                bytes += payload.len();
+            }
             Err(error) => {
                 stats.record_tun_write_error().await;
                 tracing::error!("TUN 批量写入数据失败 (来源: {}): {:?}", source, error);
             }
         }
     }
+    stats.record_tun_tx_batch(written, bytes);
 }
 
 fn abort_task(task: &Option<JoinHandle<()>>) {
@@ -7378,7 +7446,12 @@ fn spawn_tun_reader_pool(
     let (tun_packet_tx, tun_packet_rx) = mpsc::unbounded_channel::<Vec<TunPacket>>();
     let (tun_buffer_tx, tun_buffer_rx) = mpsc::unbounded_channel::<TunPacket>();
     for _ in 0..TUN_BUFFER_POOL_SIZE {
-        let _ = tun_buffer_tx.send(TunPacket::empty(vec![0u8; TUN_BUFFER_ALLOCATION_SIZE]));
+        let _ = tun_buffer_tx.send(TunPacket::empty(vec![
+            0u8;
+            usize::from(tun.mtu())
+                + DATA_HEADER_LEN
+                + AEAD_TAG_LEN
+        ]));
     }
     let reader_task = spawn_tun_reader(
         tun.clone_box(),
@@ -7452,7 +7525,8 @@ fn spawn_tun_reader(
             let mut buffer_slices: Vec<&mut [u8]> = packets
                 .iter_mut()
                 .map(|packet| {
-                    &mut packet.buffer[DATA_HEADER_LEN..DATA_HEADER_LEN + TUN_PACKET_BUFFER_SIZE]
+                    let end = packet.buffer.len() - AEAD_TAG_LEN;
+                    &mut packet.buffer[DATA_HEADER_LEN..end]
                 })
                 .collect();
             let lengths = tun.read_batch(&mut buffer_slices).await;
@@ -7469,7 +7543,9 @@ fn spawn_tun_reader(
                 Ok(lengths) => {
                     for (index, packet) in packets.iter_mut().enumerate() {
                         if let Some(size) = lengths.get(index).copied() {
-                            debug_assert!(size <= TUN_PACKET_BUFFER_SIZE);
+                            debug_assert!(
+                                size + DATA_HEADER_LEN + AEAD_TAG_LEN <= packet.buffer.len()
+                            );
                             packet.len = size;
                         }
                     }
@@ -7556,6 +7632,7 @@ async fn route_tun_packet(
     .await
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn route_tun_packet_with_policy(
     p2p: &P2pEngine,
@@ -7571,6 +7648,34 @@ async fn route_tun_packet_with_policy(
 
     let is_peer_ip = p2p.contains_peer_ip(dst_ip).await;
 
+    route_tun_packet_after_lookup(
+        p2p,
+        assigned_ips,
+        route_engine,
+        selected_exit,
+        active_traffic_policy,
+        network_id,
+        observer,
+        packet,
+        dst_ip,
+        is_peer_ip,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn route_tun_packet_after_lookup(
+    p2p: &P2pEngine,
+    assigned_ips: &VirtualIps,
+    route_engine: &SmartRouteEngine,
+    selected_exit: Option<&NodeId>,
+    active_traffic_policy: Option<&TrafficPolicy>,
+    network_id: Option<&NetworkId>,
+    observer: Option<&mut crate::traffic_policy_runtime::TrafficPolicyObservationCollector>,
+    packet: &[u8],
+    dst_ip: IpAddr,
+    is_peer_ip: bool,
+) -> Option<(IpAddr, IpAddr)> {
     // 智能分流与出口网关决策
     let target_dst = if is_peer_ip {
         dst_ip
@@ -7811,6 +7916,7 @@ fn get_packet_src_ip(packet: &[u8], assigned_ips: &VirtualIps) -> IpAddr {
 struct OutboundPacket {
     src_ip: IpAddr,
     dst_ip: IpAddr,
+    worker_key: IpAddr,
     payload: OutboundPacketPayload,
 }
 
@@ -7821,6 +7927,7 @@ impl OutboundPacket {
         Self {
             src_ip,
             dst_ip,
+            worker_key: dst_ip,
             payload: OutboundPacketPayload::Owned(buffer),
         }
     }
@@ -7834,6 +7941,7 @@ impl OutboundPacket {
         Self {
             src_ip,
             dst_ip,
+            worker_key: dst_ip,
             payload: OutboundPacketPayload::Pooled(PooledOutboundPacket {
                 packet: Some(packet),
                 recycle_tx: Some(recycle_tx),
@@ -7876,6 +7984,20 @@ impl OutboundPacket {
                 .as_mut()
                 .expect("pooled outbound packet is present until drop")
                 .buffer_mut(),
+        }
+    }
+
+    fn sealed_bytes(&self) -> &[u8] {
+        let len = self.plaintext_len() + DATA_HEADER_LEN + AEAD_TAG_LEN;
+        match &self.payload {
+            OutboundPacketPayload::Owned(buffer) => &buffer[..len],
+            OutboundPacketPayload::Pooled(packet) => {
+                &packet
+                    .packet
+                    .as_ref()
+                    .expect("pooled outbound packet is present")
+                    .buffer[..len]
+            }
         }
     }
 
@@ -7940,6 +8062,22 @@ trait OutboundTransport: Send + Sync {
         Box::pin(async move {
             for packet in packets {
                 self.send(packet).await;
+            }
+        })
+    }
+
+    fn run_queue(
+        self: Arc<Self>,
+        mut receiver: mpsc::Receiver<OutboundPacket>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send>>
+    where
+        Self: 'static,
+    {
+        Box::pin(async move {
+            while let Some(packets) =
+                read_outbound_batch(&mut receiver, self.max_batch_size()).await
+            {
+                self.send_batch(packets).await;
             }
         })
     }
@@ -8562,11 +8700,33 @@ impl OutboundDispatcher {
     }
 
     fn submit(&self, packet: OutboundPacket) -> OutboundSubmitOutcome {
-        let dst_ip = packet.dst_ip;
         let mut workers = self
             .workers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.submit_locked(&mut workers, packet)
+    }
+
+    fn submit_batch(&self, packets: Vec<OutboundPacket>) -> Vec<OutboundSubmitOutcome> {
+        if packets.is_empty() {
+            return Vec::new();
+        }
+        let mut workers = self
+            .workers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        packets
+            .into_iter()
+            .map(|packet| self.submit_locked(&mut workers, packet))
+            .collect()
+    }
+
+    fn submit_locked(
+        &self,
+        workers: &mut HashMap<IpAddr, OutboundWorker>,
+        packet: OutboundPacket,
+    ) -> OutboundSubmitOutcome {
+        let dst_ip = packet.worker_key;
         // Serialize this check with close_workers() taking the registry.
         // Otherwise submit could observe the old flag and install a worker
         // after shutdown has captured the registry.
@@ -8576,14 +8736,14 @@ impl OutboundDispatcher {
         let sender = workers
             .get(&dst_ip)
             .and_then(|worker| worker.sender.clone())
-            .unwrap_or_else(|| self.spawn_worker(&mut workers, dst_ip));
+            .unwrap_or_else(|| self.spawn_worker(workers, dst_ip));
 
         match sender.try_send(packet) {
             Ok(()) => OutboundSubmitOutcome::Queued,
             Err(mpsc::error::TrySendError::Full(_)) => OutboundSubmitOutcome::QueueFull,
             Err(mpsc::error::TrySendError::Closed(packet)) => {
                 workers.remove(&dst_ip);
-                let replacement = self.spawn_worker(&mut workers, dst_ip);
+                let replacement = self.spawn_worker(workers, dst_ip);
                 match replacement.try_send(packet) {
                     Ok(()) => OutboundSubmitOutcome::Queued,
                     Err(mpsc::error::TrySendError::Full(_)) => OutboundSubmitOutcome::QueueFull,
@@ -8603,7 +8763,7 @@ impl OutboundDispatcher {
     ) -> mpsc::Sender<OutboundPacket> {
         let (sender, receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
         let transport = self.transport.clone();
-        let task = tokio::spawn(run_outbound_worker(dst_ip, receiver, transport));
+        let task = tokio::spawn(transport.run_queue(receiver));
         workers.insert(
             dst_ip,
             OutboundWorker {
@@ -8738,24 +8898,21 @@ impl OutboundDispatcher {
     }
 }
 
-async fn run_outbound_worker(
-    _dst_ip: IpAddr,
-    mut receiver: mpsc::Receiver<OutboundPacket>,
-    transport: Arc<dyn OutboundTransport>,
-) {
-    let max_batch_size = transport.max_batch_size().max(1);
-    while let Some(packet) = receiver.recv().await {
-        let mut packets = Vec::with_capacity(max_batch_size);
-        packets.push(packet);
-        while packets.len() < max_batch_size {
-            match receiver.try_recv() {
-                Ok(packet) => packets.push(packet),
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => break,
-            }
-        }
-        transport.send_batch(packets).await;
-    }
+async fn read_outbound_batch(
+    receiver: &mut mpsc::Receiver<OutboundPacket>,
+    max_batch_size: usize,
+) -> Option<Vec<OutboundPacket>> {
+    let mut packets = Vec::with_capacity(max_batch_size);
+    let received = receiver
+        .recv_many(&mut packets, max_batch_size.max(1))
+        .await;
+    (received > 0).then_some(packets)
+}
+
+struct OutboundBatch {
+    packets: Vec<OutboundPacket>,
+    prepared: Result<Option<PreparedUdpBatch>>,
+    slow_path_done: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 struct P2pOutboundTransport {
@@ -8786,38 +8943,121 @@ impl P2pOutboundTransport {
         self.send_packets(vec![packet]).await;
     }
 
-    async fn send_packets(&self, mut packets: Vec<OutboundPacket>) {
-        if packets.is_empty() {
-            return;
+    async fn send_packets(&self, packets: Vec<OutboundPacket>) {
+        if !packets.is_empty() {
+            let batch = self.prepare_packets(packets).await;
+            self.finish_batch(batch).await;
         }
+    }
+
+    async fn prepare_packets(&self, mut packets: Vec<OutboundPacket>) -> OutboundBatch {
         let destination = packets[0].dst_ip;
         debug_assert!(packets.iter().all(|packet| packet.dst_ip == destination));
-        let stats_peer_ip = self
-            .p2p
-            .peer_route_by_ip(destination)
-            .await
-            .map(|peer| IpAddr::V6(peer.virtual_ip))
-            .unwrap_or(destination);
-        let plaintext_lens: Vec<usize> =
-            packets.iter().map(OutboundPacket::plaintext_len).collect();
-        let mut batch = Vec::with_capacity(packets.len());
-        for packet in packets.iter_mut() {
-            let plaintext_len = packet.plaintext_len();
-            batch.push((packet.buffer_mut(), plaintext_len));
+        let mut slots: Vec<_> = packets
+            .iter_mut()
+            .map(|packet| {
+                let len = packet.plaintext_len();
+                (packet.buffer_mut(), len)
+            })
+            .collect();
+        let prepared = self.p2p.prepare_udp_batch(destination, &mut slots).await;
+        OutboundBatch {
+            packets,
+            prepared,
+            slow_path_done: None,
         }
-        let results = self
-            .p2p
-            .send_batch_to_or_fallback_in_place(destination, batch)
-            .await;
+    }
 
-        let results = match results {
-            Ok(results) => results,
+    async fn run_pipelined(self: Arc<Self>, mut receiver: mpsc::Receiver<OutboundPacket>) {
+        let (prepared_tx, mut prepared_rx) = mpsc::channel(1);
+        // This JoinSet aborts preparation when the worker is cancelled.
+        // One queued batch can seal while the previous UDP handoff runs.
+        let mut stages = tokio::task::JoinSet::new();
+        let preparer = self.clone();
+        stages.spawn(async move {
+            let max_batch = preparer.max_batch_size();
+            let mut remaining = Vec::new();
+            while let Ok(slot) = prepared_tx.reserve().await {
+                if remaining.is_empty() {
+                    let Some(packets) = read_outbound_batch(&mut receiver, max_batch).await else {
+                        break;
+                    };
+                    remaining = packets;
+                }
+                // The two IP aliases share an ordered queue. Preserve the
+                // original destination for transport choice and fallback.
+                let destination = remaining[0].dst_ip;
+                let same_destination = remaining
+                    .iter()
+                    .take_while(|packet| packet.dst_ip == destination)
+                    .count();
+                let rest = if same_destination < remaining.len() {
+                    remaining.split_off(same_destination)
+                } else {
+                    Vec::new()
+                };
+                let mut batch = preparer
+                    .prepare_packets(std::mem::replace(&mut remaining, rest))
+                    .await;
+                if matches!(batch.prepared, Ok(None)) {
+                    // TCP/QUIC reserve their counters at handoff. Do not let
+                    // the next UDP batch reserve ahead of that slow path.
+                    let (done, wait) = tokio::sync::oneshot::channel();
+                    batch.slow_path_done = Some(done);
+                    slot.send(batch);
+                    if wait.await.is_err() {
+                        break;
+                    }
+                } else {
+                    slot.send(batch);
+                }
+            }
+        });
+        while let Some(batch) = prepared_rx.recv().await {
+            self.finish_batch(batch).await;
+        }
+        if let Some(Err(error)) = stages.join_next().await {
+            tracing::warn!(%error, "出站批次准备任务异常退出");
+        }
+    }
+
+    async fn finish_batch(&self, batch: OutboundBatch) {
+        let OutboundBatch {
+            mut packets,
+            prepared,
+            slow_path_done,
+        } = batch;
+        let destination = packets[0].dst_ip;
+        let (stats_peer_ip, results) = match prepared {
+            Ok(Some(prepared)) => {
+                let peer = prepared.peer_ip();
+                let refs: Vec<_> = packets.iter().map(OutboundPacket::sealed_bytes).collect();
+                (peer, self.p2p.handoff_udp_batch(prepared, &refs).await)
+            }
+            Ok(None) => {
+                let peer = self
+                    .p2p
+                    .peer_route_by_ip(destination)
+                    .await
+                    .map_or(destination, |peer| IpAddr::V6(peer.virtual_ip));
+                let mut results = Vec::with_capacity(packets.len());
+                for packet in &mut packets {
+                    let len = packet.plaintext_len();
+                    results.push(
+                        self.p2p
+                            .send_to_or_fallback_in_place(
+                                destination,
+                                packet.src_ip,
+                                packet.buffer_mut(),
+                                len,
+                            )
+                            .await,
+                    );
+                }
+                (peer, results)
+            }
             Err(error) => {
-                tracing::debug!(
-                    "Failed to start UDP batch for {} ({} packets): {error:#}",
-                    destination,
-                    packets.len()
-                );
+                tracing::debug!(%destination, %error, packets = packets.len(), "Failed to prepare P2P batch");
                 for _ in packets {
                     self.stats.record_p2p_send_error().await;
                 }
@@ -8826,14 +9066,22 @@ impl P2pOutboundTransport {
         };
         debug_assert_eq!(results.len(), packets.len());
 
-        for ((packet, plaintext_len), outcome) in
-            packets.into_iter().zip(plaintext_lens).zip(results)
-        {
+        let mut sent = 0;
+        let mut sent_bytes = 0;
+        for (packet, outcome) in packets.into_iter().zip(results) {
             match outcome {
                 Ok(InPlaceSendOutcome::Sent) => {
-                    self.stats.record_p2p_tx(stats_peer_ip, plaintext_len).await;
+                    sent += 1;
+                    sent_bytes += packet.plaintext_len();
                 }
                 Ok(InPlaceSendOutcome::SealedForFallback { encoded_len, error }) => {
+                    if sent > 0 {
+                        self.stats
+                            .record_p2p_tx_batch(stats_peer_ip, sent, sent_bytes)
+                            .await;
+                        sent = 0;
+                        sent_bytes = 0;
+                    }
                     self.stats.record_p2p_send_error().await;
                     tracing::debug!(
                         "Failed to send packet to {} over P2P, using sealed fallback packet: {:?}",
@@ -8847,6 +9095,14 @@ impl P2pOutboundTransport {
                     tracing::debug!("Failed to seal packet for {}: {:?}", packet.dst_ip, error);
                 }
             }
+        }
+        if sent > 0 {
+            self.stats
+                .record_p2p_tx_batch(stats_peer_ip, sent, sent_bytes)
+                .await;
+        }
+        if let Some(done) = slow_path_done {
+            let _ = done.send(());
         }
     }
 
@@ -8886,6 +9142,13 @@ impl OutboundTransport for P2pOutboundTransport {
         packets: Vec<OutboundPacket>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(self.send_packets(packets))
+    }
+
+    fn run_queue(
+        self: Arc<Self>,
+        receiver: mpsc::Receiver<OutboundPacket>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(self.run_pipelined(receiver))
     }
 
     fn max_batch_size(&self) -> usize {
@@ -12081,6 +12344,66 @@ mod tests {
             assert_eq!(src_ip, IpAddr::V6(ip_a));
             assert_eq!(payload.as_slice(), expected);
         }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn same_peer_pipeline_hands_off_successive_batches_in_order() -> Result<()> {
+        let dst_v4 = "10.8.0.2".parse()?;
+        let (sender, receiver, src, dst) = connected_test_engines_with_ips(
+            VirtualIps::from_ipv6("fd00::1".parse()?),
+            VirtualIps::new(Some(dst_v4), Some("fd00::2".parse()?)),
+        )
+        .await?;
+        let (relay_tx, _relay_rx) = mpsc::unbounded_channel();
+        let (signaling_tx, _signaling_rx) = mpsc::unbounded_channel();
+        let transport = Arc::new(P2pOutboundTransport::with_fallback(
+            sender.clone(),
+            Arc::new(MatrixFallbackTransport {
+                relay_mode: RelayMode::Success,
+                relay_tx,
+                signaling_tx,
+            }),
+        ));
+        let batch_size = transport.max_batch_size();
+        let count = (batch_size * 2 + 1) as u8;
+        let dispatcher = OutboundDispatcher::for_test(transport);
+        let mut packets = Vec::with_capacity(count.into());
+        for marker in 0..count {
+            let destination = if usize::from(marker) < batch_size - 1 {
+                IpAddr::V6(dst)
+            } else {
+                IpAddr::V4(dst_v4)
+            };
+            let mut packet = OutboundPacket::owned(IpAddr::V6(src), destination, vec![marker; 512]);
+            packet.worker_key = IpAddr::V6(
+                sender
+                    .mesh_peer_key_by_ip(destination)
+                    .await
+                    .expect("registered alias"),
+            );
+            packets.push(packet);
+        }
+        assert!(dispatcher
+            .submit_batch(packets)
+            .into_iter()
+            .all(|result| result == OutboundSubmitOutcome::Queued));
+        assert_eq!(dispatcher.workers.lock().unwrap().len(), 1);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            for marker in 0..count {
+                let packet = receiver.recv().await.expect("direct packet");
+                let InboundPacket::AuthenticatedPlaintext { payload, .. } = packet else {
+                    panic!("expected opened UDP packet")
+                };
+                assert_eq!(payload.as_slice(), [marker; 512]);
+            }
+        })
+        .await?;
+        assert_eq!(sender.udp_batch_metrics().fallback_packets, 0);
+        assert_eq!(
+            dispatcher.close_workers(Duration::from_secs(1)).await,
+            CleanupStatus::Removed
+        );
         Ok(())
     }
 

@@ -140,37 +140,51 @@ impl InboundQueueStats {
         self.depth_bytes.fetch_sub(bytes, Ordering::AcqRel);
     }
 
-    fn reserve_depth(&self) {
-        self.depth.fetch_add(1, Ordering::AcqRel);
+    fn try_reserve_depth(&self, count: u64) -> bool {
+        let capacity = self.capacity.load(Ordering::Relaxed) as u64;
+        let mut current = self.depth.load(Ordering::Acquire);
+        loop {
+            let next = current + count;
+            if next > capacity {
+                return false;
+            }
+            match self.depth.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    self.max_depth.fetch_max(next, Ordering::Relaxed);
+                    return true;
+                }
+                Err(observed) => current = observed,
+            }
+        }
     }
 
-    fn cancel_depth(&self) {
-        self.depth.fetch_sub(1, Ordering::AcqRel);
-    }
-
-    fn record_enqueued(&self, bytes: u64) {
-        self.enqueued.fetch_add(1, Ordering::Relaxed);
+    fn record_enqueued(&self, count: u64, bytes: u64) {
+        self.enqueued.fetch_add(count, Ordering::Relaxed);
         self.enqueued_bytes.fetch_add(bytes, Ordering::Relaxed);
-        self.max_depth
-            .fetch_max(self.depth.load(Ordering::Acquire), Ordering::AcqRel);
     }
 
-    fn record_dequeued(&self, bytes: u64) {
-        self.dequeued.fetch_add(1, Ordering::Relaxed);
+    fn record_dequeued(&self, count: u64, bytes: u64) {
+        self.dequeued.fetch_add(count, Ordering::Relaxed);
         self.dequeued_bytes.fetch_add(bytes, Ordering::Relaxed);
-        self.depth.fetch_sub(1, Ordering::AcqRel);
+        self.depth.fetch_sub(count, Ordering::AcqRel);
         self.release_bytes(bytes);
     }
+}
 
-    fn record_closed(&self) {
-        self.rejected_closed.fetch_add(1, Ordering::Relaxed);
-    }
+enum QueueEntry {
+    Packet(InboundPacket),
+    Batch(Vec<InboundPacket>),
 }
 
 /// Cloneable producer. Cloning it does not create another consumer.
 #[derive(Clone)]
 pub(crate) struct InboundQueueSender {
-    tx: mpsc::Sender<InboundPacket>,
+    tx: mpsc::Sender<QueueEntry>,
     stats: Arc<InboundQueueStats>,
 }
 
@@ -178,30 +192,80 @@ impl InboundQueueSender {
     /// Drop-newest admission for ordinary data.
     pub(crate) fn try_send(&self, packet: InboundPacket) -> bool {
         let bytes = packet.retained_len() as u64;
-        if !self.stats.try_reserve_bytes(bytes) {
-            self.stats.dropped_byte_full.fetch_add(1, Ordering::Relaxed);
-            return false;
+        match self.enqueue(QueueEntry::Packet(packet), 1, bytes) {
+            Ok(()) => true,
+            Err((_, reason)) => {
+                match reason {
+                    Rejected::Bytes => &self.stats.dropped_byte_full,
+                    Rejected::Full => &self.stats.dropped_full,
+                    Rejected::Closed => &self.stats.rejected_closed,
+                }
+                .fetch_add(1, Ordering::Relaxed);
+                false
+            }
         }
-        // Reserve depth before publishing the packet. A receiver may dequeue it
-        // immediately after `try_send` succeeds, so updating depth afterwards
-        // would create a transient underflow window.
-        self.stats.reserve_depth();
-        match self.tx.try_send(packet) {
+    }
+
+    /// Queue one authenticated burst and return the accepted plaintext bytes.
+    /// Under pressure, fall back to packet admission so available capacity can
+    /// still be used and the existing per-packet drop policy is preserved.
+    pub(crate) fn try_send_batch(&self, mut packets: Vec<InboundPacket>) -> usize {
+        let count = packets.len();
+        if count == 0 {
+            return 0;
+        }
+        if count == 1 {
+            let packet = packets.pop().unwrap();
+            let bytes = packet.len();
+            return if self.try_send(packet) { bytes } else { 0 };
+        }
+        let bytes = packets.iter().map(InboundPacket::len).sum();
+        let retained_bytes = packets
+            .iter()
+            .map(|packet| packet.retained_len() as u64)
+            .sum();
+        match self.enqueue(QueueEntry::Batch(packets), count as u64, retained_bytes) {
+            Ok(()) => bytes,
+            Err((QueueEntry::Batch(packets), _)) => packets
+                .into_iter()
+                .map(|packet| {
+                    let bytes = packet.len();
+                    if self.try_send(packet) {
+                        bytes
+                    } else {
+                        0
+                    }
+                })
+                .sum(),
+            Err((QueueEntry::Packet(_), _)) => unreachable!(),
+        }
+    }
+
+    fn enqueue(
+        &self,
+        entry: QueueEntry,
+        count: u64,
+        bytes: u64,
+    ) -> Result<(), (QueueEntry, Rejected)> {
+        if !self.stats.try_reserve_bytes(bytes) {
+            return Err((entry, Rejected::Bytes));
+        }
+        if !self.stats.try_reserve_depth(count) {
+            self.stats.release_bytes(bytes);
+            return Err((entry, Rejected::Full));
+        }
+        match self.tx.try_send(entry) {
             Ok(()) => {
-                self.stats.record_enqueued(bytes);
-                true
+                self.stats.record_enqueued(count, bytes);
+                Ok(())
             }
-            Err(mpsc::error::TrySendError::Full(_dropped)) => {
-                self.stats.cancel_depth();
+            Err(error) => {
+                self.stats.depth.fetch_sub(count, Ordering::AcqRel);
                 self.stats.release_bytes(bytes);
-                self.stats.dropped_full.fetch_add(1, Ordering::Relaxed);
-                false
-            }
-            Err(mpsc::error::TrySendError::Closed(_dropped)) => {
-                self.stats.cancel_depth();
-                self.stats.release_bytes(bytes);
-                self.stats.record_closed();
-                false
+                Err(match error {
+                    mpsc::error::TrySendError::Full(entry) => (entry, Rejected::Full),
+                    mpsc::error::TrySendError::Closed(entry) => (entry, Rejected::Closed),
+                })
             }
         }
     }
@@ -218,51 +282,79 @@ impl InboundQueueSender {
     }
 }
 
+enum Rejected {
+    Bytes,
+    Full,
+    Closed,
+}
+
 /// Single-consumer receive endpoint.
 pub(crate) struct InboundQueueReceiver {
-    rx: mpsc::Receiver<InboundPacket>,
+    rx: mpsc::Receiver<QueueEntry>,
+    pending: std::vec::IntoIter<InboundPacket>,
     stats: Arc<InboundQueueStats>,
 }
 
 impl InboundQueueReceiver {
+    fn append(&mut self, entry: QueueEntry, packets: &mut Vec<InboundPacket>, max: usize) {
+        match entry {
+            QueueEntry::Packet(packet) => packets.push(packet),
+            QueueEntry::Batch(batch) => {
+                self.pending = batch.into_iter();
+                packets.extend(self.pending.by_ref().take(max - packets.len()));
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) async fn recv(&mut self) -> Option<InboundPacket> {
-        let packet = match self.rx.try_recv() {
-            Ok(packet) => Some(packet),
+        let packet = if let Some(packet) = self.pending.next() {
+            packet
+        } else {
+            match self.next_entry().await? {
+                QueueEntry::Packet(packet) => packet,
+                QueueEntry::Batch(batch) => {
+                    self.pending = batch.into_iter();
+                    self.pending.next().expect("non-empty batch")
+                }
+            }
+        };
+        self.stats.record_dequeued(1, packet.retained_len() as u64);
+        Some(packet)
+    }
+
+    async fn next_entry(&mut self) -> Option<QueueEntry> {
+        match self.rx.try_recv() {
+            Ok(entry) => Some(entry),
             Err(mpsc::error::TryRecvError::Empty) => {
                 self.stats.consumer_waits.fetch_add(1, Ordering::Relaxed);
                 self.rx.recv().await
             }
             Err(mpsc::error::TryRecvError::Disconnected) => None,
-        };
-        if let Some(packet) = packet.as_ref() {
-            self.stats.record_dequeued(packet.retained_len() as u64);
         }
-        packet
     }
 
-    /// Wait for one packet, then drain at most `max - 1` already-queued packets.
-    ///
-    /// Waiting only on the first packet keeps this cancellation-safe for the
-    /// central `select!`: a cancelled receive cannot consume a packet and then
-    /// abandon the rest of the batch.
+    /// Wait only for the first item. The entire drain is cancellation safe
+    /// and an undelivered batch suffix continues to count against the budget.
     pub(crate) async fn recv_batch(&mut self, max: usize) -> Option<Vec<InboundPacket>> {
         if max == 0 {
             return None;
         }
-
-        let first = self.recv().await?;
         let mut packets = Vec::with_capacity(max);
-        packets.push(first);
-        while packets.len() < max {
-            match self.rx.try_recv() {
-                Ok(packet) => {
-                    self.stats.record_dequeued(packet.retained_len() as u64);
-                    packets.push(packet);
-                }
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => break,
-            }
+        packets.extend(self.pending.by_ref().take(max));
+        if packets.is_empty() {
+            let entry = self.next_entry().await?;
+            self.append(entry, &mut packets, max);
         }
+        while packets.len() < max {
+            let Ok(entry) = self.rx.try_recv() else { break };
+            self.append(entry, &mut packets, max);
+        }
+        let bytes = packets
+            .iter()
+            .map(|packet| packet.retained_len() as u64)
+            .sum();
+        self.stats.record_dequeued(packets.len() as u64, bytes);
         Some(packets)
     }
 }
@@ -295,6 +387,7 @@ fn channel_with_limits(
         },
         InboundQueueReceiver {
             rx,
+            pending: Vec::new().into_iter(),
             stats: stats.clone(),
         },
         stats,
@@ -842,6 +935,38 @@ mod tests {
             panic!("expected authenticated plaintext");
         };
         assert_eq!(payload.as_slice(), &[99]);
+    }
+
+    #[tokio::test]
+    async fn remaining_batch_keeps_packet_and_byte_reservations() {
+        let (tx, mut rx, stats) = channel_with_limits(3, 6);
+        assert_eq!(
+            tx.try_send_batch(vec![
+                packet_with_len(1, 2),
+                packet_with_len(2, 2),
+                packet_with_len(3, 2)
+            ]),
+            6
+        );
+        assert_eq!(rx.recv_batch(1).await.unwrap().len(), 1);
+        assert_eq!(stats.metrics().depth, 2);
+        assert_eq!(stats.metrics().depth_bytes, 4);
+        assert_eq!(
+            tx.try_send_batch(vec![packet_with_len(4, 2), packet_with_len(5, 2)]),
+            2
+        );
+        let rest = rx.recv_batch(3).await.unwrap();
+        let actual: Vec<_> = rest
+            .into_iter()
+            .map(|entry| match entry {
+                InboundPacket::AuthenticatedPlaintext { payload, .. } => payload[0],
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(actual, [2, 3, 4]);
+        assert_eq!(stats.metrics().depth, 0);
+        assert_eq!(stats.metrics().depth_bytes, 0);
+        assert_eq!(stats.metrics().dropped_byte_full, 1);
     }
 
     #[tokio::test]

@@ -28,9 +28,6 @@ webpki-roots = "1"
 rcgen = "0.13"
 x509-parser = "0.16"
 
-# TUN设备
-tun = "0.6"
-
 # 网络工具
 socket2 = "0.6"
 ipnet = "2.9"

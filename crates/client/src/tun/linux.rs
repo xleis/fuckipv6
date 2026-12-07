@@ -1,11 +1,13 @@
+use super::offload::{self, ReadFrame, VNET_LEN};
 use anyhow::{Context, Result};
 use fuckipv6_common::VirtualIps;
 
 use crate::network_setup::{self, NetworkSetupError, NetworkSetupStage};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,7 +20,10 @@ const TUN_ADDRESS_DELETE_TIMEOUT: Duration = Duration::from_millis(250);
 const TUN_DELETE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct LinuxTun {
-    reader: Arc<AsyncFd<tun::platform::posix::Reader>>,
+    reader: Arc<AsyncFd<File>>,
+    offload: Option<Arc<tokio::sync::Mutex<ReadFrame>>>,
+    mtu: usize,
+    write_scratch: Vec<u8>,
     writer: Arc<AsyncFd<File>>,
     // This is deliberately the final field. On the last handle, the reader and
     // writer descriptors close before `LinkLifetime::drop` starts link removal.
@@ -89,6 +94,9 @@ impl Clone for LinuxTun {
     fn clone(&self) -> Self {
         Self {
             reader: self.reader.clone(),
+            offload: self.offload.clone(),
+            mtu: self.mtu,
+            write_scratch: Vec::new(),
             writer: self.writer.clone(),
             lifetime: Arc::clone(&self.lifetime),
         }
@@ -144,11 +152,7 @@ impl LinuxTun {
                 configure_ipv6_route(name, ipv6, ipv6_prefix).await?;
             }
 
-            let device = open_tun_device(name).await?;
-            let (reader, split_writer) = device.split();
-            drop(split_writer);
-
-            set_nonblocking(reader.as_raw_fd()).context("设置 TUN 为非阻塞模式失败")?;
+            let (reader, vnet) = open_tun_device(name).await?;
             let writer_fd = duplicate_fd(reader.as_raw_fd()).context("复制 TUN 文件描述符失败")?;
             // SAFETY: duplicate_fd returned a new owned descriptor, and File
             // assumes responsibility for closing it exactly once.
@@ -163,11 +167,11 @@ impl LinuxTun {
             let writer =
                 unsafe { AsyncFd::register(writer_file) }.context("注册 TUN 写事件失败")?;
 
-            Ok::<_, anyhow::Error>((reader, writer))
+            Ok::<_, anyhow::Error>((reader, writer, vnet))
         }
         .await;
 
-        let (reader, writer) = cleanup_after_failed_setup(setup_result, || async {
+        let (reader, writer, vnet) = cleanup_after_failed_setup(setup_result, || async {
             if let Err(error) = delete_link(name).await {
                 tracing::error!(%error, "删除初始化失败的 TUN 设备时出错: {}", name);
             }
@@ -179,6 +183,9 @@ impl LinuxTun {
 
         Ok(Self {
             reader: Arc::new(reader),
+            offload: vnet.then(|| Arc::new(tokio::sync::Mutex::new(ReadFrame::default()))),
+            mtu: mtu.into(),
+            write_scratch: Vec::new(),
             writer: Arc::new(writer),
             lifetime: Arc::new(LinkLifetime::new(name.to_string(), virtual_ips.clone())),
         })
@@ -199,6 +206,10 @@ impl LinuxTun {
     }
 
     pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+        if let Some(offload) = &self.offload {
+            let mut frame = offload.lock().await;
+            return Ok(self.read_offload(&mut frame, buf, true).await?.unwrap_or(0));
+        }
         self.reader
             .async_io(Interest::READABLE, |reader| {
                 read_fd(reader.as_raw_fd(), buf)
@@ -207,11 +218,31 @@ impl LinuxTun {
             .context("Failed to read from TUN device")
     }
 
-    /// Await one readable edge, then drain additional queued L3 packets while
-    /// the nonblocking descriptor remains ready. Linux TUN has no
-    /// multi-message read syscall, so this reduces wakeups/task handoffs but
-    /// deliberately does not claim to reduce one `read(2)` per packet.
+    /// Drain whole packets, including pending segments from a previous read.
     pub async fn read_batch(&mut self, buffers: &mut [&mut [u8]]) -> Result<Vec<usize>> {
+        if let Some(offload) = &self.offload {
+            let mut frame = offload.lock().await;
+            let mut lengths = Vec::with_capacity(buffers.len());
+            for buffer in buffers {
+                match self
+                    .read_offload(&mut frame, buffer, lengths.is_empty())
+                    .await
+                {
+                    Ok(Some(0)) if lengths.is_empty() => {
+                        lengths.push(0);
+                        break;
+                    }
+                    Ok(Some(len)) if len > 0 => lengths.push(len),
+                    Ok(_) => break,
+                    Err(error) if lengths.is_empty() => return Err(error.into()),
+                    Err(error) => {
+                        tracing::warn!(%error, "Failed to drain TUN offload batch");
+                        break;
+                    }
+                }
+            }
+            return Ok(lengths);
+        }
         let Some(first) = buffers.first_mut() else {
             return Ok(Vec::new());
         };
@@ -231,6 +262,38 @@ impl LinuxTun {
         Ok(lengths)
     }
 
+    async fn read_offload(
+        &self,
+        frame: &mut ReadFrame,
+        output: &mut [u8],
+        wait: bool,
+    ) -> io::Result<Option<usize>> {
+        loop {
+            if let Some(len) = frame.take(output)? {
+                return Ok(Some(len));
+            }
+            let read = |fd: &File| read_fd(fd.as_raw_fd(), frame.buffer());
+            let bytes = if wait {
+                self.reader.async_io(Interest::READABLE, read).await
+            } else {
+                self.reader.try_io(Interest::READABLE, read)
+            };
+            match bytes {
+                Ok(0) => return Ok(Some(0)),
+                Ok(bytes) => {
+                    if let Err(error) = frame.prepare(bytes, self.mtu) {
+                        tracing::debug!(%error, "Discarding unsupported TUN frame");
+                        tokio::task::consume_budget().await;
+                    }
+                }
+                Err(error) if !wait && error.kind() == io::ErrorKind::WouldBlock => {
+                    return Ok(None)
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     fn try_read(&mut self, buf: &mut [u8]) -> Result<Option<usize>> {
         match self.reader.try_io(Interest::READABLE, |reader| {
             read_fd(reader.as_raw_fd(), buf)
@@ -242,75 +305,77 @@ impl LinuxTun {
     }
 
     pub async fn write(&mut self, packet: &[u8]) -> Result<()> {
+        self.write_frame(packet, false).await
+    }
+
+    async fn write_frame(&self, packet: &[u8], aggregated: bool) -> Result<()> {
+        let vnet = self.offload.is_some() && !aggregated;
+        let expected = packet.len() + if vnet { VNET_LEN } else { 0 };
         let written = self
             .writer
             .async_io(Interest::WRITABLE, |writer| {
-                write_fd(writer.as_raw_fd(), packet)
+                if vnet {
+                    write_with_vnet(writer.as_raw_fd(), packet)
+                } else {
+                    write_fd(writer.as_raw_fd(), packet)
+                }
             })
             .await
             .context("Failed to write to TUN device")?;
-        if written != packet.len() {
-            anyhow::bail!(
-                "TUN short write: wrote {} of {} bytes",
-                written,
-                packet.len()
-            );
-        }
+        anyhow::ensure!(
+            written == expected,
+            "TUN short write: {written} of {expected} bytes"
+        );
         Ok(())
     }
 
-    /// Preserve L3 packet boundaries while reusing a writable readiness edge.
-    ///
-    /// A TUN character-device write maps to exactly one packet, so packets are
-    /// never concatenated into one syscall. Linux maintains a single writable
-    /// readiness registration for the batch; each successful `write(2)` can be
-    /// attempted immediately, and `WouldBlock` re-arms readiness for the current
-    /// packet. One packet's error does not prevent later packets from writing.
+    /// Aggregate adjacent TCP segments while keeping one result per packet.
     pub async fn write_batch(&mut self, packets: &[&[u8]]) -> Vec<Result<()>> {
         let mut results = Vec::with_capacity(packets.len());
-        let mut ready = false;
-
-        for packet in packets {
-            loop {
-                if !ready {
-                    match self.writer.writable().await {
-                        Ok(guard) => {
-                            drop(guard);
-                            ready = true;
+        let mut frame = std::mem::take(&mut self.write_scratch);
+        let mut remaining = packets;
+        while let Some((packet, tail)) = remaining.split_first() {
+            if self.offload.is_some() && !tail.is_empty() {
+                let count = offload::coalesce(remaining, &mut frame);
+                if count > 1 {
+                    match self.write_frame(&frame, true).await {
+                        Ok(()) => {
+                            results.extend((0..count).map(|_| Ok(())));
+                            remaining = &remaining[count..];
+                            continue;
+                        }
+                        // A rejected aggregate has not reached the interface.
+                        Err(error)
+                            if error.downcast_ref::<io::Error>().is_some_and(|e| {
+                                matches!(
+                                    e.raw_os_error(),
+                                    Some(libc::EINVAL | libc::EIO | libc::EMSGSIZE)
+                                )
+                            }) =>
+                        {
+                            tracing::debug!(%error, "TUN rejected aggregate; writing individual packets");
+                            for packet in &remaining[..count] {
+                                results.push(self.write_frame(packet, false).await);
+                            }
+                            remaining = &remaining[count..];
+                            continue;
                         }
                         Err(error) => {
-                            results.push(Err(error).context("Failed to await TUN writable"));
-                            break;
+                            results.push(Err(error));
+                            results.extend(
+                                (1..count)
+                                    .map(|_| Err(anyhow::anyhow!("TUN aggregate write failed"))),
+                            );
+                            remaining = &remaining[count..];
+                            continue;
                         }
-                    }
-                }
-
-                match self.writer.try_io(Interest::WRITABLE, |writer| {
-                    write_fd(writer.as_raw_fd(), packet)
-                }) {
-                    Ok(written) if written == packet.len() => {
-                        results.push(Ok(()));
-                        break;
-                    }
-                    Ok(written) => {
-                        results.push(Err(anyhow::anyhow!(
-                            "TUN short write: wrote {} of {} bytes",
-                            written,
-                            packet.len()
-                        )));
-                        break;
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        ready = false;
-                    }
-                    Err(error) => {
-                        results.push(Err(error).context("Failed to write to TUN device"));
-                        break;
                     }
                 }
             }
+            results.push(self.write_frame(packet, false).await);
+            remaining = tail;
         }
-
+        self.write_scratch = frame;
         results
     }
 
@@ -453,18 +518,19 @@ fn write_fd(fd: std::os::fd::RawFd, buf: &[u8]) -> io::Result<usize> {
     }
 }
 
-fn set_nonblocking(fd: std::os::fd::RawFd) -> std::io::Result<()> {
-    // SAFETY: fcntl only reads and updates flags for the live TUN descriptor.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(std::io::Error::last_os_error());
+fn write_with_vnet(fd: std::os::fd::RawFd, payload: &[u8]) -> io::Result<usize> {
+    let header = [0u8; VNET_LEN];
+    let vectors = [&header[..], payload].map(|bytes| libc::iovec {
+        iov_base: bytes.as_ptr().cast_mut().cast(),
+        iov_len: bytes.len(),
+    });
+    // SAFETY: both slices are live for the synchronous writev.
+    let written = unsafe { libc::writev(fd, vectors.as_ptr(), 2) };
+    if written < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(written as usize)
     }
-    // SAFETY: fd remains live for the duration of this call; O_NONBLOCK does not
-    // alter ownership or close-on-exec state.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 fn duplicate_fd(fd: std::os::fd::RawFd) -> std::io::Result<std::os::fd::RawFd> {
@@ -786,22 +852,63 @@ async fn configure_ipv4_route(name: &str, ip: Ipv4Addr, prefix_len: u8) -> Resul
     }
 }
 
-async fn open_tun_device(name: &str) -> Result<tun::platform::Device> {
-    let name_owned = name.to_string();
+async fn open_tun_device(name: &str) -> Result<(File, bool)> {
+    let name = name.to_owned();
     tokio::task::spawn_blocking(move || {
-        let mut config = tun::Configuration::default();
-        config.name(&name_owned);
-
-        #[cfg(target_os = "linux")]
-        config.platform(|config| {
-            config.packet_information(false);
-        });
-
-        tun::create(&config)
+        if std::env::var_os("FUCKIPV6_DISABLE_TUN_OFFLOAD").is_none() {
+            match attach_tun(&name, true) {
+                Ok(file) => return Ok((file, true)),
+                Err(error) => tracing::debug!(%error, "TUN offload unavailable"),
+            }
+        }
+        attach_tun(&name, false).map(|file| (file, false))
     })
     .await
     .context("TUN open blocking task failed to join")?
     .context("打开 TUN 设备失败")
+}
+
+fn attach_tun(name: &str, vnet: bool) -> io::Result<File> {
+    if name.len() >= libc::IFNAMSIZ || name.as_bytes().contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid TUN name",
+        ));
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open("/dev/net/tun")?;
+    // SAFETY: ifreq is a C structure of integers, arrays and a union. The
+    // kernel reads only the initialized name and flags for TUNSETIFF.
+    let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
+    for (out, byte) in request.ifr_name.iter_mut().zip(name.bytes()) {
+        *out = byte as libc::c_char;
+    }
+    let flags = libc::IFF_TUN | libc::IFF_NO_PI | if vnet { libc::IFF_VNET_HDR } else { 0 };
+    request.ifr_ifru.ifru_flags = flags as libc::c_short;
+    let fd = file.as_raw_fd();
+    // SAFETY: fd is live and request is a writable ifreq.
+    if unsafe { libc::ioctl(fd, libc::TUNSETIFF, &mut request) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if vnet {
+        let size = VNET_LEN as libc::c_int;
+        let features = (libc::TUN_F_CSUM | libc::TUN_F_TSO4 | libc::TUN_F_TSO6) as libc::c_ulong;
+        // SAFETY: size is a live c_int. The offload flags are passed by value.
+        if unsafe { libc::ioctl(fd, libc::TUNSETVNETHDRSZ, &size) } < 0
+            || unsafe { libc::ioctl(fd, libc::TUNSETOFFLOAD, features) } < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    } else {
+        // A failed negotiation may have attached to the persistent interface.
+        // Clear its offload features before switching back to raw packets.
+        // SAFETY: TUNSETOFFLOAD takes an integer by value.
+        let _ = unsafe { libc::ioctl(fd, libc::TUNSETOFFLOAD, 0 as libc::c_ulong) };
+    }
+    Ok(file)
 }
 
 fn command_time_remaining(deadline: Instant) -> Duration {

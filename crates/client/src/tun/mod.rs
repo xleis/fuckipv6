@@ -2,6 +2,8 @@ mod capabilities;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod offload;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -166,10 +168,8 @@ impl TunDevice {
 
     /// Write independent L3 packets while preserving TUN packet boundaries.
     ///
-    /// Linux reuses one writable readiness edge for the whole batch but still
-    /// issues one `write(2)` per packet. Other platforms retain per-packet
-    /// behavior. A failure in one packet does not stop later packets in the
-    /// batch.
+    /// Linux can coalesce compatible TCP segments through the virtio header.
+    /// Other packets retain per-packet writes and per-packet outcomes.
     pub async fn write_batch(&mut self, packets: &[&[u8]]) -> Vec<Result<()>> {
         #[cfg(target_os = "linux")]
         {

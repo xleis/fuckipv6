@@ -25,7 +25,6 @@ ed25519-dalek = { workspace = true }
 thiserror = { workspace = true }
 
 tokio = { workspace = true }
-tun = { workspace = true }
 socket2 = { workspace = true }
 quinn = { workspace = true }
 ipnet = { workspace = true }

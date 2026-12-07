@@ -214,7 +214,8 @@ pub fn crypto_batch_metrics() -> CryptoBatchMetrics {
     }
 }
 
-pub(crate) fn parallel_threshold_reached(packet_count: usize, plaintext_bytes: usize) -> bool {
+/// Whether a batch is large enough to dispatch to the crypto worker pool.
+pub fn parallel_threshold_reached(packet_count: usize, plaintext_bytes: usize) -> bool {
     packet_count >= 4 && plaintext_bytes >= 4096
 }
 

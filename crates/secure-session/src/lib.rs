@@ -28,7 +28,9 @@ pub mod rekey_session;
 pub mod transcript;
 pub mod wire;
 
-pub use crypto_batch::{configure_crypto_workers, crypto_batch_metrics, CryptoBatchMetrics};
+pub use crypto_batch::{
+    configure_crypto_workers, crypto_batch_metrics, parallel_threshold_reached, CryptoBatchMetrics,
+};
 use data_cipher::AeadCipher;
 pub use data_cipher::DataCipherSuite;
 use std::time::{Duration, Instant};
@@ -249,7 +251,7 @@ impl DataHeader {
 /// key material when this value is dropped.
 pub struct SendCipher {
     suite: DataCipherSuite,
-    cipher: AeadCipher,
+    cipher: std::sync::Arc<AeadCipher>,
     session_id: [u8; SESSION_ID_LEN],
     direction: Direction,
     epoch: u16,
@@ -297,7 +299,7 @@ impl SendCipher {
         epoch: u16,
         peer_receiver_index: u32,
     ) -> Self {
-        let cipher = AeadCipher::new(suite, &key);
+        let cipher = std::sync::Arc::new(AeadCipher::new(suite, &key));
         key.zeroize();
 
         Self {
@@ -462,6 +464,26 @@ impl SendCipher {
         Ok(plaintexts.len())
     }
 
+    fn reserve_in_place_batch<'a>(
+        &mut self,
+        packets: &[&mut [u8]],
+        plaintext_lens: &'a [usize],
+    ) -> Result<ReservedSendBatch<'a>, SessionError> {
+        let next = validate_in_place_batch(packets, plaintext_lens, self.next_send_counter)?;
+        let start_counter = std::mem::replace(&mut self.next_send_counter, next);
+        Ok(ReservedSendBatch {
+            cipher: self.cipher.clone(),
+            context: BatchSealContext {
+                session_id: self.session_id,
+                direction: self.direction,
+                peer_receiver_index: self.peer_receiver_index,
+                epoch: self.epoch,
+                start_counter,
+            },
+            plaintext_lens,
+        })
+    }
+
     /// Seal packets whose plaintext already occupies each buffer at
     /// `DATA_HEADER_LEN..DATA_HEADER_LEN + plaintext_len`.
     ///
@@ -523,6 +545,23 @@ struct BatchSealContext {
     peer_receiver_index: u32,
     epoch: u16,
     start_counter: u64,
+}
+
+/// A one-use, validated nonce range and its send key. A dropped or failed job
+/// consumes its range. Retrying with a fresh reservation is safe, reusing the
+/// same range is impossible through this API.
+pub struct ReservedSendBatch<'a> {
+    cipher: std::sync::Arc<AeadCipher>,
+    context: BatchSealContext,
+    plaintext_lens: &'a [usize],
+}
+
+impl ReservedSendBatch<'_> {
+    pub fn seal(self, packets: &mut [&mut [u8]]) -> Result<usize, SessionError> {
+        validate_in_place_batch(packets, self.plaintext_lens, self.context.start_counter)?;
+        seal_prepared_slots(&self.cipher, self.context, packets, self.plaintext_lens)?;
+        Ok(packets.len())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1212,6 +1251,24 @@ impl EpochSession {
             .checked_add(plaintext_bytes)
             .ok_or(SessionError::RekeyRequired)?;
         Ok(sealed)
+    }
+
+    pub(crate) fn reserve_in_place_batch<'a>(
+        &mut self,
+        packets: &[&mut [u8]],
+        plaintext_lens: &'a [usize],
+        now: Instant,
+    ) -> Result<(ReservedSendBatch<'a>, u64), SessionError> {
+        let plaintext_bytes = plaintext_lens
+            .iter()
+            .try_fold(0u64, |total, len| total.checked_add(*len as u64))
+            .ok_or(SessionError::RekeyRequired)?;
+        self.ensure_active_epoch_bytes(plaintext_bytes, now)?;
+        let reserved = self
+            .active_send
+            .reserve_in_place_batch(packets, plaintext_lens)?;
+        self.sent_bytes += plaintext_bytes;
+        Ok((reserved, plaintext_bytes))
     }
 
     /// Encrypt a batch whose plaintexts already occupy their packet buffers.
@@ -2512,6 +2569,27 @@ mod tests {
             receiver.open_batch_in_place(&mut exhausted, &[MIN_DATA_PACKET_LEN], stride),
             Err(SessionError::CounterExhausted)
         );
+    }
+
+    #[test]
+    fn cancelled_reservation_never_reuses_its_nonce_range() {
+        let mut sender = SendCipher::new(
+            TEST_KEY,
+            TEST_SESSION_ID,
+            Direction::InitiatorToResponder,
+            17,
+            0x0102_0304,
+        );
+        let mut first = [0; MIN_DATA_PACKET_LEN];
+        let mut second = [0; MIN_DATA_PACKET_LEN];
+        let mut packets: [&mut [u8]; 2] = [&mut first, &mut second];
+        let cancelled = sender.reserve_in_place_batch(&packets, &[0, 0]).unwrap();
+        let next = sender.reserve_in_place_batch(&packets, &[0, 0]).unwrap();
+        drop(cancelled);
+        next.seal(&mut packets).unwrap();
+        assert_eq!(DataHeader::decode(&first).unwrap().counter, 2);
+        assert_eq!(DataHeader::decode(&second).unwrap().counter, 3);
+        assert_eq!(sender.next_send_counter(), 4);
     }
 
     #[test]

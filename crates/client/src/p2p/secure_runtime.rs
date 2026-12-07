@@ -33,6 +33,7 @@ use fuckipv6_secure_session::{
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::AtomicBool;
 #[cfg(any(test, feature = "secure-lock-metrics"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -397,7 +398,8 @@ pub(crate) struct SecurePeerState {
     trusted_endpoints: Vec<SocketAddr>,
     initiator: bool,
     local_receiver_index: u32,
-    lifecycle_gate: RwLock<()>,
+    lifecycle_gate: Arc<RwLock<()>>,
+    revoked: AtomicBool,
     state: Mutex<SecureState>,
     #[cfg(any(test, feature = "secure-lock-metrics"))]
     state_lock_counters: SecureLockCounters,
@@ -504,7 +506,8 @@ impl SecurePeerState {
             trusted_endpoints: registered_endpoints.clone(),
             initiator,
             local_receiver_index: install_config.local_receiver_index,
-            lifecycle_gate: RwLock::new(()),
+            lifecycle_gate: Arc::new(RwLock::new(())),
+            revoked: AtomicBool::new(false),
             #[cfg(any(test, feature = "secure-lock-metrics"))]
             state_lock_counters: SecureLockCounters::default(),
             state: Mutex::new(SecureState {
@@ -603,11 +606,17 @@ impl SecurePeerState {
         &self,
     ) -> Result<tokio::sync::RwLockReadGuard<'_, ()>, SecureRuntimeError> {
         let permission = self.lifecycle_gate.read().await;
-        if self
-            .lock_state(SecureLockOperation::Lifecycle)
-            .await
-            .revoked
-        {
+        if self.revoked.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(SecureRuntimeError::Revoked);
+        }
+        Ok(permission)
+    }
+
+    pub(crate) async fn acquire_owned_session_permission(
+        &self,
+    ) -> Result<tokio::sync::OwnedRwLockReadGuard<()>, SecureRuntimeError> {
+        let permission = self.lifecycle_gate.clone().read_owned().await;
+        if self.revoked.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(SecureRuntimeError::Revoked);
         }
         Ok(permission)
@@ -628,6 +637,8 @@ impl SecurePeerState {
             return false;
         }
         state.revoked = true;
+        self.revoked
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         state.driver = None;
         state.active_generation_confirmed = false;
         state.active_since = None;
@@ -1209,16 +1220,9 @@ impl SecurePeerState {
         Ok((destination, encoded_len))
     }
 
-    /// Seal one same-peer batch while holding the session state lock once.
-    ///
-    /// The driver reserves the complete counter range before writing any
-    /// ciphertext. All packets therefore share one destination snapshot and
-    /// retain nonce order even when AEAD work runs on the crypto workers. The
-    /// outbound owner already holds the lifecycle admission for this call.
-    #[allow(
-        dead_code,
-        reason = "wired into the batched dataplane in the next commit"
-    )]
+    /// Reserve same-peer counters under the state lock, then release it before
+    /// running AEAD. The outbound owner holds lifecycle permission through the
+    /// ordered transport handoff.
     pub(crate) async fn seal_batch_in_place(
         &self,
         packets: &mut [&mut [u8]],
@@ -1259,9 +1263,11 @@ impl SecurePeerState {
             .driver
             .as_mut()
             .ok_or(SecureRuntimeError::NotEstablished)?;
-        run_cpu_bound_batch(|| {
-            driver.seal_batch_in_place(packets, plaintext_lens, Instant::now())
-        })?;
+        let reserved = driver.reserve_in_place_batch(packets, plaintext_lens, Instant::now())?;
+        drop(state);
+        let bytes = plaintext_lens.iter().sum();
+        run_cpu_bound_batch(packets.len(), bytes, || reserved.seal(packets))
+            .map_err(DriverError::Data)?;
         Ok(destination)
     }
 
@@ -1396,12 +1402,19 @@ impl SecurePeerState {
         }
 
         let now = Instant::now();
+        let bytes = packets
+            .iter()
+            .map(|packet| packet.len().saturating_sub(DATA_HEADER_LEN + AEAD_TAG_LEN))
+            .sum();
+        let count = packets.len();
         let active_results = {
             let driver = state
                 .driver
                 .as_mut()
                 .expect("driver presence checked above");
-            run_cpu_bound_batch(|| driver.open_independent_batch_per_packet_in_place(packets, now))
+            run_cpu_bound_batch(count, bytes, || {
+                driver.open_independent_batch_per_packet_in_place(packets, now)
+            })
         }?;
         let active_generation_confirmed = active_results.iter().any(Result::is_ok);
         let mut results = active_results
@@ -1509,7 +1522,10 @@ impl SecurePeerState {
 /// current-thread runtime cannot use `block_in_place`; it executes the batch
 /// directly and should keep batches small or move the caller to a blocking
 /// thread. No async mutex is held across an `await` in either branch.
-fn run_cpu_bound_batch<T>(job: impl FnOnce() -> T) -> T {
+fn run_cpu_bound_batch<T>(count: usize, bytes: usize, job: impl FnOnce() -> T) -> T {
+    if !fuckipv6_secure_session::parallel_threshold_reached(count, bytes) {
+        return job();
+    }
     match tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor()) {
         Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(job),
         _ => job(),

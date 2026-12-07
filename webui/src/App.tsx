@@ -44,6 +44,7 @@ import type {
 } from "../../contracts/typescript/node-contract-v1";
 import {
   AuthenticationError,
+  ContractError,
   cancelOperation,
   HttpError,
   ReauthenticationRequiredError,
@@ -197,6 +198,8 @@ type TrackedOperation = {
   action: NodeUiAction;
   values: ActionValues;
   operation: NodeOperationSnapshot;
+  fingerprint: string;
+  followUpNeeded: boolean;
 };
 
 type RequestedActionMemo = {
@@ -985,7 +988,8 @@ function AppShell({
     setNavigationDrawerOpen(false);
     requestAnimationFrame(() => navigationTriggerRef.current?.focus());
   }, []);
-  const idempotencyKeys = useRef(new Map<string, string>());
+  const unconfirmedSubmissions = useRef(new Map<string, { fingerprint: string; key: string }>());
+  const operationWaits = useRef(new Map<string, { controller: AbortController; cancelled?: NodeOperationSnapshot }>());
   const inFlightResources = useRef(new Set<string>());
   const reauthenticationAttempts = useRef<ReauthenticationAttempt[]>([]);
   const [reauthenticationOpen, setReauthenticationOpen] = useState(false);
@@ -1189,19 +1193,40 @@ function AppShell({
     }
   }
 
+  useEffect(() => {
+    const waits = operationWaits.current;
+    const attempts = reauthenticationAttempts.current;
+    const submissions = unconfirmedSubmissions.current;
+    return () => {
+      for (const { controller } of waits.values()) controller.abort();
+      waits.clear();
+      for (const attempt of attempts.splice(0)) attempt.reject(new AuthenticationError());
+      submissions.clear();
+    };
+  }, []);
+
   async function resolveOperationOutcome(
     submitted: NodeOperationSnapshot,
     onOperation: (operation: NodeOperationSnapshot) => void,
-    signal: AbortSignal,
   ): Promise<ActionSubmission> {
     onOperation(submitted);
-    const operation = operationStateIsTerminal(submitted.state)
-      ? submitted
-      : await waitForOperation(submitted.operation_id, {
+    let operation = submitted;
+    if (!operationStateIsTerminal(submitted.state)) {
+      const wait: { controller: AbortController; cancelled?: NodeOperationSnapshot } = { controller: new AbortController() };
+      operationWaits.current.set(submitted.operation_id, wait);
+      try {
+        operation = await waitForOperation(submitted.operation_id, {
           intervalMs: 1000,
           onOperation,
-          signal,
+          signal: wait.controller.signal,
         });
+      } catch (error) {
+        if (!wait.cancelled) throw error;
+        operation = wait.cancelled;
+      } finally {
+        operationWaits.current.delete(submitted.operation_id);
+      }
+    }
     onOperation(operation);
     if (operation.result) {
       return {
@@ -1334,11 +1359,12 @@ function AppShell({
         .sort()
         .map((key) => [key, values[key]]),
     ]);
-    const idempotencyKey =
-      idempotencyKeys.current.get(fingerprint) ?? newIdempotencyKey();
-    idempotencyKeys.current.set(fingerprint, idempotencyKey);
-    const operationController = new AbortController();
+    const previousOperation = activeOperations.find((entry) => entry.resourceKey === resourceKey && entry.followUpNeeded);
+    const unconfirmed = unconfirmedSubmissions.current.get(resourceKey);
+    const idempotencyKey = unconfirmed?.fingerprint === fingerprint ? unconfirmed.key : newIdempotencyKey();
+    let operationId: string | undefined;
     const rememberOperation = (operation: NodeOperationSnapshot) => {
+      operationId = operation.operation_id;
       setActiveOperations((current) => [
         ...current.filter((entry) => entry.resourceKey !== resourceKey &&
           entry.operation.operation_id !== operation.operation_id),
@@ -1347,37 +1373,51 @@ function AppShell({
           resourceKey,
           action,
           values: { ...values },
+          fingerprint,
           operation,
+          followUpNeeded: false,
         },
       ]);
       onOperation(operation);
     };
     try {
-      const envelope = commandEnvelope(
-        nextRequestId(),
-        action,
-        values,
-        locale,
-        idempotencyKey,
-      );
-      if (scope.lifecycleNetwork) {
-        envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, scope.lifecycleNetwork);
-      }
-      const response = await sendWithReauthentication(envelope);
-      const submission = response.result
-        ? {
+      let submission: ActionSubmission;
+      let directResult: NodeApiCommandResponse["result"];
+      if (previousOperation) {
+        if (previousOperation.fingerprint !== fingerprint) throw new Error(label(locale, "operation.check_again"));
+        submission = await resolveOperationOutcome(previousOperation.operation, rememberOperation);
+      } else {
+        const envelope = commandEnvelope(nextRequestId(), action, values, locale, idempotencyKey);
+        if (scope.lifecycleNetwork) {
+          envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, scope.lifecycleNetwork);
+        }
+        let response: NodeApiCommandResponse;
+        try {
+          response = await sendWithReauthentication(envelope);
+        } catch (error) {
+          if (error instanceof TypeError || error instanceof NodeReadTimeoutError || error instanceof ContractError ||
+            (error instanceof HttpError && error.status >= 500)) {
+            unconfirmedSubmissions.current.set(resourceKey, { fingerprint, key: idempotencyKey });
+          }
+          throw error;
+        }
+        unconfirmedSubmissions.current.delete(resourceKey);
+        directResult = response.result;
+        if (response.result) {
+          submission = {
             outcome: validateCommandOutcome(response.result.outcome),
             operation: response.operation ?? undefined,
-          }
-        : response.operation
-          ? await resolveOperationOutcome(response.operation, rememberOperation, operationController.signal)
-          : (() => {
-              throw new Error(label(locale, "common.operation_failed_generic"));
-            })();
+          };
+        } else if (response.operation) {
+          submission = await resolveOperationOutcome(response.operation, rememberOperation);
+        } else {
+          throw new Error(label(locale, "common.operation_failed_generic"));
+        }
+      }
       if (submission.operation) {
         rememberOperation(submission.operation);
       }
-      const receipt = response.result ?? submission.operation?.result;
+      const receipt = directResult ?? submission.operation?.result;
       if (receipt?.warning === "activity_not_saved") setActivityNotSaved(true);
       if (submission.outcome?.status === "diagnostics") {
         setRecentDiagnostics(submission.outcome.data);
@@ -1418,16 +1458,16 @@ function AppShell({
         setRequestedAction(null);
         setPageId(NETWORK_DETAIL);
       }
-      if (
-        submission.outcome?.status !== "rejected" &&
-        submission.outcome?.status !== "member_lifecycle_batch" &&
-        (!submission.operation || submission.operation.state === "succeeded")
-      ) {
-        idempotencyKeys.current.delete(fingerprint);
-      }
       return submission;
+    } catch (error) {
+      if (operationId) {
+        setActiveOperations((current) => current.map((entry) =>
+          entry.operation.operation_id === operationId && !operationStateIsTerminal(entry.operation.state)
+            ? { ...entry, followUpNeeded: true } : entry,
+        ));
+      }
+      throw error;
     } finally {
-      operationController.abort();
       inFlightResources.current.delete(resourceKey);
       setPendingSubmissions(new Set(inFlightResources.current));
     }
@@ -1435,9 +1475,15 @@ function AppShell({
 
   async function cancelActiveOperation(operationId: string): Promise<void> {
     const operation = await cancelOperation(operationId);
+    const terminal = operationStateIsTerminal(operation.state);
+    const wait = operationWaits.current.get(operationId);
+    if (terminal && wait) {
+      wait.cancelled = operation;
+      wait.controller.abort();
+    }
     setActiveOperations((current) => current.map((entry) =>
       entry.operation.operation_id === operationId && !operationStateIsTerminal(entry.operation.state)
-        ? { ...entry, operation } : entry,
+        ? { ...entry, operation, followUpNeeded: !terminal && entry.followUpNeeded } : entry,
     ));
   }
 
@@ -1770,6 +1816,7 @@ function AppShell({
                               key={entry.operation.operation_id}
                               operation={entry.operation}
                               locale={locale}
+                              followUpNeeded={entry.followUpNeeded}
                               onCancel={cancelActiveOperation}
                               onRetry={() => retryActiveOperation(entry.operation.operation_id)}
                             />

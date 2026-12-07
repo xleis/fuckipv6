@@ -18,6 +18,7 @@ import type {
   ActivityEntry,
   ConfigurationDocument,
   ConfigurationHistoryEntry,
+  JoinRequest,
   NodeApiCommandResponse,
   NodeCommandOutcome,
   NodeDiagnosticsSnapshot,
@@ -35,6 +36,7 @@ import {
   AuthenticationError,
   cancelOperation,
   HttpError,
+  NodeReadTimeoutError,
   ReauthenticationRequiredError,
   loadManifest,
   loadOperation,
@@ -1463,6 +1465,103 @@ describe("React WebUI shell", () => {
     await act(async () => { finish({ ...pending, state: "cancelled" }); });
   });
 
+  it("reuses an unconfirmed submission key only until an authoritative reply arrives", async () => {
+    authenticate({ ...snapshot, lifecycle: { ...snapshot.lifecycle, phase: "running" } });
+    const diagnostic = diagnosticsFixture();
+    vi.mocked(sendCommand).mockRejectedValueOnce(new TypeError("response lost"));
+    vi.mocked(sendCommand).mockImplementation(async ({ request }) => ({
+      schema_version: 1,
+      request_id: request.request_id,
+      server_time: "2026-12-08T00:00:00Z",
+      result: { request_id: request.request_id, outcome: { status: "diagnostics", data: diagnostic } as ProjectedNodeCommandOutcome },
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    await selectModulePage(user, "nodes", "node_runtime");
+    await clickPageAction(user, "get_node_diagnostics");
+    expect(await within(screen.getByTestId("page-command-surface")).findByRole("alert")).toBeInTheDocument();
+    await clickPageAction(user, "get_node_diagnostics");
+    await screen.findByTestId("runtime-diagnostics");
+    await clickPageAction(user, "get_node_diagnostics");
+    const [first, second, third] = vi.mocked(sendCommand).mock.calls.map(([payload]) => payload.idempotency_key);
+    expect(second).toBe(first);
+    expect(third).toBeTruthy();
+    expect(third).not.toBe(first);
+  });
+
+  it("checks the accepted operation again without dispatching another command", async () => {
+    authenticate({ ...snapshot, lifecycle: { ...snapshot.lifecycle, phase: "running" } });
+    const running = operationFixture({ operation_id: "op-follow-up", state: "running" });
+    vi.mocked(sendCommand).mockImplementation(async ({ request }) => ({
+      schema_version: 1, request_id: request.request_id,
+      server_time: "2026-12-08T00:00:00Z", operation: running,
+    }));
+    vi.mocked(waitForOperation).mockRejectedValueOnce(new NodeReadTimeoutError())
+      .mockResolvedValueOnce({ ...running, state: "cancelled" });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    await selectModulePage(user, "nodes", "node_runtime");
+    await clickPageAction(user, "get_node_diagnostics");
+    const check = await screen.findByRole("button", { name: "translated:operation.check_again" });
+    await user.click(check);
+    expect(await screen.findByTestId("operation-status")).toHaveTextContent("translated:operation.state.cancelled");
+    expect(waitForOperation).toHaveBeenCalledTimes(2);
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses distinct keys for consecutive batches of join-request approvals", async () => {
+    const network_id = `net_${"A".repeat(43)}`;
+    const requests: JoinRequest[] = ["B", "C", "D", "E"].map((id) => ({
+      schema_version: 1, request_id: `join_${id.repeat(43)}`, network_id,
+      applicant: { node_id: `node_${id.repeat(43)}`, display_name: `Device ${id}`, public_key_fingerprint: id },
+      reason: "", reason_visibility: "owners_and_administrators", state: "pending", revision: 1,
+      terms: { network_policy_revision: 1, privacy_policy_revision: 1, exit_contribution: "not_required" },
+      grant_preview: { role: "member", capabilities: [], exit_contribution: "not_required", file_access: false, grants_data_plane_access: true },
+      created_at_unix_ms: Date.now() - 1000, updated_at_unix_ms: Date.now() - 1000,
+      expires_at_unix_ms: Date.now() + 60_000, reason_retention_until_unix_ms: Date.now() + 60_000,
+    }));
+    authenticate({ ...populatedSnapshot, embedded_services: [], memberships: [{
+      network_name: "home", network_id, node_id: "node-owner", state: "active", role: "owner",
+      local_policy_revision: 1, created_at_unix_ms: 1, updated_at_unix_ms: 1,
+    }] });
+    vi.mocked(sendCommand).mockImplementation(async ({ request }) => {
+      const command = request.command;
+      let outcome: NodeCommandOutcome;
+      if (command.command === "list_join_requests") {
+        outcome = { status: "join_requests", data: { network_id, requests } };
+      } else if (command.command === "batch_review_join_requests") {
+        outcome = { status: "join_requests_reviewed", data: { network_id, reviews: command.payload.reviews.map(({ request_id }) => ({
+          request_id, revision: 2, state: "approved",
+        })) } };
+      } else throw new Error(`Unexpected command ${command.command}`);
+      return { schema_version: 1, request_id: request.request_id, server_time: "2026-12-08T00:00:00Z",
+        result: { request_id: request.request_id, outcome: outcome as ProjectedNodeCommandOutcome } };
+    });
+    const user = userEvent.setup();
+    renderApp();
+    const joined = await showJoinedNetworks();
+    await user.click(within(joined).getByText("home"));
+    await clickPageAction(user, "list_join_requests");
+    const list = await screen.findByTestId("join-request-list");
+    const approve = async () => {
+      const rows = within(list).getAllByRole("checkbox").filter((box) => box !== within(list).getByRole("checkbox", { name: "translated:join_requests.select_all" }));
+      await user.click(rows[0]);
+      await user.click(rows[1]);
+      await user.click(within(list).getByRole("button", { name: "translated:join_requests.batch.approve" }));
+      const dialog = await screen.findByTestId("join-request-review-dialog");
+      await user.click(within(dialog).getByRole("button", { name: "translated:join_requests.confirm_review" }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    };
+    await approve();
+    await approve();
+    const batches = vi.mocked(sendCommand).mock.calls.map(([payload]) => payload)
+      .filter(({ request }) => request.command.command === "batch_review_join_requests");
+    expect(batches).toHaveLength(2);
+    expect(batches[0].idempotency_key).not.toBe(batches[1].idempotency_key);
+  });
+
   it("keeps cancellation non-terminal until the authoritative operation lookup finishes", async () => {
     authenticate({
       ...snapshot,
@@ -2518,7 +2617,7 @@ describe("React WebUI shell", () => {
     },
   );
 
-  it("reuses the operation idempotency key after a terminal failure", async () => {
+  it("uses a fresh operation key to retry a terminal failure", async () => {
     authenticate({
       ...snapshot,
       lifecycle: { ...snapshot.lifecycle, phase: "running" },
@@ -2594,7 +2693,7 @@ describe("React WebUI shell", () => {
     const first = vi.mocked(sendCommand).mock.calls[0][0];
     const second = vi.mocked(sendCommand).mock.calls[1][0];
     expect(second.request.command).toEqual(first.request.command);
-    expect(second.idempotency_key).toBe(first.idempotency_key);
+    expect(second.idempotency_key).not.toBe(first.idempotency_key);
   });
 
   it("reauthenticates a stale WebUI session and retries the original command", async () => {

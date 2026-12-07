@@ -70,20 +70,29 @@ export type JsonResult<T> = {
 
 const NODE_READ_TIMEOUT_MS = 10_000;
 
-export async function withNodeReadDeadline<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+async function withDeadline<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<T> {
+  signal?.throwIfAborted();
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new NodeReadTimeoutError());
-      controller.abort();
-    }, NODE_READ_TIMEOUT_MS);
+  const abort = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(() => controller.abort(new NodeReadTimeoutError()), timeoutMs);
+  const cancelled = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
   });
   try {
-    return await Promise.race([deadline, read(controller.signal)]);
+    return await Promise.race([cancelled, read(controller.signal)]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
+}
+
+export function withNodeReadDeadline<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  return withDeadline(read, NODE_READ_TIMEOUT_MS);
 }
 
 let requestSequence = Date.now() * 1000;
@@ -360,10 +369,9 @@ export async function loadSnapshot(previous?: NodeSnapshot): Promise<NodeSnapsho
 }
 
 export async function sendCommand(envelope: NodeCommandHttpRequest): Promise<NodeApiCommandResponse> {
-  const { response, payload } = await requestJson<NodeApiCommandResponse>("/api/v1/commands", {
-    method: "POST",
-    body: JSON.stringify(envelope),
-  });
+  const { response, payload } = await withNodeReadDeadline((signal) =>
+    requestJson<NodeApiCommandResponse>("/api/v1/commands", { method: "POST", body: JSON.stringify(envelope), signal }),
+  );
   // The adapter returns command rejections as 4xx with a validated outcome.
   if (!response.ok && !payload?.result) {
     throw new HttpError(response.status, payload as NodeApiErrorResponse | null);
@@ -394,28 +402,25 @@ export async function loadOperation(
 export async function cancelOperation(
   operationId: string,
 ): Promise<NodeOperationSnapshot> {
-  const payload = await apiRequest<NodeApiOperationResponse>(
+  const payload = await withNodeReadDeadline((signal) => apiRequest<NodeApiOperationResponse>(
     `/api/v1/operations/${encodeURIComponent(operationId)}/cancel?schema_version=${NODE_CONTRACT_SCHEMA_VERSION}`,
-    { method: "POST" },
-  );
+    { method: "POST", signal },
+  ));
   return validateOperationResponse(payload, operationId);
 }
 
-function abortableDelay(milliseconds: number, signal?: AbortSignal): Promise<void> {
+function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error("operation wait aborted"));
-      return;
-    }
-    const timer = window.setTimeout(resolve, milliseconds);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        window.clearTimeout(timer);
-        reject(new Error("operation wait aborted"));
-      },
-      { once: true },
-    );
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, milliseconds);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -428,15 +433,13 @@ export async function waitForOperation(
     onOperation?: (operation: NodeOperationSnapshot) => void;
   } = {},
 ): Promise<NodeOperationSnapshot> {
-  const intervalMs = options.intervalMs ?? 400;
-  const timeoutMs = options.timeoutMs ?? 120_000;
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const operation = await loadOperation(operationId, options.signal);
-    options.onOperation?.(operation);
-    if (operationStateIsTerminal(operation.state)) return operation;
-    if (Date.now() >= deadline)
-      throw new Error(`operation ${operationId} did not reach a terminal state in time`);
-    await abortableDelay(intervalMs, options.signal);
-  }
+  return withDeadline(async (signal) => {
+    while (true) {
+      const operation = await loadOperation(operationId, signal);
+      signal.throwIfAborted();
+      options.onOperation?.(operation);
+      if (operationStateIsTerminal(operation.state)) return operation;
+      await abortableDelay(options.intervalMs ?? 400, signal);
+    }
+  }, options.timeoutMs ?? 120_000, options.signal);
 }

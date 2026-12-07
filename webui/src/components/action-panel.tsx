@@ -2130,11 +2130,13 @@ export function OperationStatusCard({
   locale,
   onCancel,
   onRetry,
+  followUpNeeded = false,
 }: {
   operation: NodeOperationSnapshot;
   locale: Locale;
   onCancel(operationId: string): Promise<void>;
   onRetry?: () => Promise<void>;
+  followUpNeeded?: boolean;
 }) {
   const [cancelPending, setCancelPending] = useState(false);
   const [cancelFailure, setCancelFailure] = useState("");
@@ -2170,9 +2172,8 @@ export function OperationStatusCard({
   const showCancel =
     operation.cancellable && !operationStateIsTerminal(operation.state);
   const showRetry =
-    operationStateIsTerminal(operation.state) &&
-    operation.error?.retryable === true &&
-    Boolean(onRetry);
+    Boolean(onRetry) && (followUpNeeded ||
+      (operationStateIsTerminal(operation.state) && operation.error?.retryable === true));
 
   return (
     <section className="operation-status" data-testid="operation-status">
@@ -2191,7 +2192,7 @@ export function OperationStatusCard({
             >
               {retryPending
                 ? label(locale, "operation.retrying")
-                : label(locale, "operation.retry")}
+                : label(locale, followUpNeeded ? "operation.check_again" : "operation.retry")}
             </button>
           ) : null}
           {showCancel ? (
@@ -2208,6 +2209,7 @@ export function OperationStatusCard({
           ) : null}
         </div>
       </div>
+      {followUpNeeded && <p className="operation-error" role="status">{label(locale, "operation.progress_unavailable")}</p>}
       {operation.error ? (
         <div className="operation-error" role="alert">
           <p>{label(locale, "common.operation_failed_generic")}</p>

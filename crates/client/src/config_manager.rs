@@ -138,6 +138,8 @@ pub enum NetworkProfileError {
     NotFound(String),
     #[error("网络资料持久化失败: {0}")]
     Storage(String),
+    #[error("网络资料写入失败且无法恢复上一版: {write}; {restore}")]
+    RestoreFailed { write: String, restore: String },
 }
 
 fn is_false(value: &bool) -> bool {
@@ -778,9 +780,12 @@ impl ConfigManager {
                 std::io::ErrorKind::NotFound => NetworkProfileError::NotFound(network_name.into()),
                 _ => NetworkProfileError::Storage(format!("无法读取当前网络资料: {error}")),
             })?;
-            let record = self
-                .load_network_record(network_name)
-                .map_err(map_network_profile_load_error)?;
+            let record: NetworkRecord = serde_json::from_slice(&old_bytes).map_err(|error| {
+                NetworkProfileError::Storage(format!("无法解析当前网络资料: {error}"))
+            })?;
+            record
+                .validate()
+                .map_err(|error| NetworkProfileError::Invalid(error.to_string()))?;
             let now_unix_ms = unix_time_ms().max(1);
             let mut preview = preview_network_profile(
                 network_name,
@@ -864,15 +869,18 @@ impl ConfigManager {
             }
 
             if needs_write {
-                let mut governance = if governance_path.exists() {
-                    let bytes = std::fs::read(&governance_path).map_err(|error| {
-                        NetworkProfileError::Storage(format!("无法读取治理日志: {error}"))
-                    })?;
-                    serde_json::from_slice::<AuditLog>(&bytes).map_err(|error| {
-                        NetworkProfileError::Storage(format!("无法解析治理日志: {error}"))
-                    })?
-                } else {
-                    AuditLog::default()
+                let mut governance = match std::fs::read(&governance_path) {
+                    Ok(bytes) => serde_json::from_slice::<AuditLog>(&bytes).map_err(|error| {
+                        NetworkProfileError::Storage(format!("无法解析资料更新记录: {error}"))
+                    })?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        AuditLog::default()
+                    }
+                    Err(error) => {
+                        return Err(NetworkProfileError::Storage(format!(
+                            "无法读取资料更新记录: {error}"
+                        )))
+                    }
                 };
                 let actor_id = DomainNodeId::parse(actor)
                     .map_err(|error| NetworkProfileError::Invalid(error.to_string()))?;
@@ -1619,15 +1627,37 @@ fn write_network_profile_record_and_audit(
     governance_path: &Path,
     governance: &AuditLog,
 ) -> std::result::Result<(), NetworkProfileError> {
-    write_json_atomic(record_path, record)
-        .map_err(|error| NetworkProfileError::Storage(format!("无法保存网络资料: {error:#}")))?;
+    if let Err(error) = write_json_atomic(record_path, record) {
+        let message = format!("无法保存网络资料: {error:#}");
+        // Directory sync can fail after replacement. Check the bytes before
+        // reporting that the previous profile is still in place.
+        return Err(restore_profile_after_error(
+            record_path,
+            old_record_bytes,
+            message,
+        ));
+    }
     if let Err(error) = write_json_atomic(governance_path, governance) {
-        let _ = write_bytes_atomic(record_path, old_record_bytes);
-        return Err(NetworkProfileError::Storage(format!(
-            "治理审计保存失败，网络资料已回滚: {error:#}"
-        )));
+        return Err(restore_profile_after_error(
+            record_path,
+            old_record_bytes,
+            format!("无法保存资料更新记录: {error:#}"),
+        ));
     }
     Ok(())
+}
+
+fn restore_profile_after_error(path: &Path, previous: &[u8], write: String) -> NetworkProfileError {
+    if std::fs::read(path).is_ok_and(|current| current == previous) {
+        return NetworkProfileError::Storage(write);
+    }
+    match write_bytes_atomic(path, previous) {
+        Ok(()) => NetworkProfileError::Storage(format!("{write}。已恢复上一版资料")),
+        Err(error) => NetworkProfileError::RestoreFailed {
+            write,
+            restore: format!("{error:#}"),
+        },
+    }
 }
 
 fn map_network_profile_load_error(error: NetworkCreationError) -> NetworkProfileError {
@@ -2098,12 +2128,34 @@ mod tests {
         )
         .expect_err("audit directory should reject atomic file replacement");
         assert!(
-            matches!(error, NetworkProfileError::Storage(message) if message.contains("已回滚"))
+            matches!(error, NetworkProfileError::Storage(message) if message.contains("已恢复上一版资料"))
         );
         assert_eq!(std::fs::read(&record_path)?, old_bytes);
         assert!(governance_path.is_dir());
 
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn profile_reports_failure_when_previous_bytes_cannot_be_restored() -> anyhow::Result<()> {
+        let dir = temp_config_dir("profile-restore-fail");
+        let occupied = dir.join("record.json");
+        std::fs::create_dir_all(&occupied)?;
+        let error =
+            restore_profile_after_error(&occupied, b"previous record", "audit write failed".into());
+        assert!(
+            matches!(error, NetworkProfileError::RestoreFailed { write, restore }
+            if write == "audit write failed" && !restore.is_empty())
+        );
+        std::fs::remove_dir(&occupied)?;
+        write_bytes_atomic(&occupied, b"new record")?;
+        assert!(matches!(
+            restore_profile_after_error(&occupied, b"previous record", "audit write failed".into()),
+            NetworkProfileError::Storage(_)
+        ));
+        assert_eq!(std::fs::read(&occupied)?, b"previous record");
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 

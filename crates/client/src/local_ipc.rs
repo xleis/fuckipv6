@@ -337,6 +337,9 @@ impl LocalError {
             RootUnavailable
             | PersistenceUnavailable
             | AuditUnavailable
+            | ConfigurationRestoreFailed
+            | SharingRestoreFailed
+            | ConfigurationAndSharingRestoreFailed
             | RuntimeUnavailable
             | Unavailable => IpcErrorCode::BackendUnavailable,
         };
@@ -350,7 +353,15 @@ impl LocalError {
         );
         Self {
             code,
-            message: "File 共享配置未完成".into(),
+            message: match error {
+                ConfigurationRestoreFailed => "无法恢复上一次保存的共享设置",
+                SharingRestoreFailed => "无法恢复之前正在使用的文件共享",
+                ConfigurationAndSharingRestoreFailed => {
+                    "无法恢复上一次保存的设置和之前正在使用的文件共享"
+                }
+                _ => "文件共享配置未完成",
+            }
+            .into(),
             retryable,
             operation_error: None,
             problem: None,

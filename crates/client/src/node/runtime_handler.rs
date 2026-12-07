@@ -1873,6 +1873,17 @@ fn network_profile_rejection(request_id: u64, error: NetworkProfileError) -> Nod
                 .with_message_key("error.network_profile_not_found")
                 .for_network(network_name),
         ),
+        NetworkProfileError::RestoreFailed { write, restore } => {
+            tracing::error!(%write, %restore, "无法恢复上一版网络资料");
+            NodeCommandResult::rejected(
+                request_id,
+                NodeProblem::new(
+                    NodeProblemCode::Internal,
+                    "无法恢复上一版网络资料。请重新读取后再编辑。",
+                )
+                .with_message_key("error.network_profile_restore_failed"),
+            )
+        }
         NetworkProfileError::Storage(message) => NodeCommandResult::rejected(
             request_id,
             NodeProblem::new(NodeProblemCode::Internal, message)

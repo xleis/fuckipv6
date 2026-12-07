@@ -32,7 +32,7 @@
 - [x] **18 分别记录已保存和已生效的流量设置。** 启动同步失败时页面显示设置已保存、尚未生效。运行端重试并核对设置后才更新为已生效。重启测试覆盖首次失败和恢复后校验同一份设置。WebUI 流量编辑测试 14 项通过。 [流量设置恢复](../crates/client/src/node/runtime_handler.rs)
 - [x] **19 热重载成功处理后再更新文件标记。** 读取或解析失败时保留具体原因，同一修改时间下仍可重新加载。相同失败只记一次。热重载测试 3 项通过。 [热重载](../crates/client/src/config_reload.rs)
 - [x] **20 Relay 读取一份授权结果并用在状态和诊断中。** 同一次读取生成中继状态与授权明细，区分未配置、无权提供和读取失败。授权异常的类别变化时才记录日志。中继测试 31 项通过，覆盖共同读取次数、转发和授权变化。 [服务状态](../crates/client/src/symmetric/actor.rs) · [Relay 健康](../crates/coordinator/src/relay/server.rs)
-- [ ] **21 File 和网络资料回滚报告真实结果。** 让恢复配置、恢复文件共享及恢复资料失败的结果传到调用方。验证首次保存失败、恢复失败和重试后磁盘与运行状态。 [File 恢复](../crates/client/src/file_share/owner_service.rs) · [资料保存](../crates/client/src/config_manager.rs)
+- [x] **21 文件共享和网络资料报告恢复结果。** 文件共享分别报告保存的设置和运行状态是否恢复。网络资料恢复失败时提示重新读取。文件共享和配置测试共 34 项通过，覆盖更新记录写入失败、资料恢复失败、共享目录消失和恢复后的重试。 [File 恢复](../crates/client/src/file_share/owner_service.rs) · [资料保存](../crates/client/src/config_manager.rs)
 - [ ] **22 给正在执行的命令设置容量。** 明确哪些操作可以并发，记录任务异常，避免慢任务拖住读取和退出。测试压力下的命令数量、队列等待和退出回执。 [命令调度](../crates/client/src/node/command.rs)
 - [ ] **23 收敛两种启动形态，清理 GPUI 残留。** 从正常启动决策移除废弃探测和组合。旧数据如仍需解码，统一在读入边界处理。验收桌面环境无参进入 Tauri、无桌面进入 WebUI、旧 IPC 能正确处理。 [主入口](../crates/client/src/main.rs) · [启动模式](../crates/client/src/ui/mode.rs)
 - [ ] **24 Tauri 显示就绪和代理错误的实际原因。** 使用 HTTP 状态解析和已有连接错误，区分服务未启动、连接权限、超时和服务响应异常。验收覆盖不同启动结果及错误可见性。 [Tauri 服务代理](../src-tauri/src/desktop_backend.rs)

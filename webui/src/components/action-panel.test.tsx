@@ -228,8 +228,6 @@ const joinRequestReviewActions = [
   batchReviewJoinRequests,
 ];
 const currentFingerprint = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const nextFingerprint = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
-const editedFingerprint = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
 const memberDirectory: NetworkMemberDirectory = {
   network_id: "net_stable_home",
   generated_at_unix_ms: 1_700_000_100_000,
@@ -859,7 +857,6 @@ describe("action panel interaction gate", () => {
 
 describe("action panel Coordinator governance gate", () => {
   const governanceWriteActions = [
-    "change_member_lifecycle",
     "create_invitation",
     "update_coordinator_candidates",
     "apply_configuration",
@@ -3440,85 +3437,6 @@ describe("action panel member governance", () => {
     expect(onSubmit.mock.calls[0][1]).toEqual({
       network_id: "net_stable_home",
       target_node_id: governedNodeId,
-    });
-  });
-
-  it("keeps the lifecycle card open after a confirmed change", async () => {
-    const user = userEvent.setup();
-    const onSubmit = vi.fn(
-      async (
-        submitted: NodeUiAction,
-        values: ActionValues,
-      ): Promise<ActionSubmission> => {
-        void submitted;
-        void values;
-        return {
-          outcome: {
-            status: "member_lifecycle_changed",
-            data: {
-              ...lifecycleChange,
-              action: "suspend",
-              status: "suspended",
-            },
-          },
-        };
-      },
-    );
-    render(
-      <ActionPanel
-        actions={[changeMemberLifecycle]}
-        actionGroups={actionGroups}
-        snapshot={memberSnapshot}
-        selectedNetwork="home"
-        locale="en"
-        pendingAction={null}
-        interactionBlocked={null}
-        requestedAction={null}
-        operation={null}
-        onRequestedActionOpened={() => {}}
-        onCancel={vi.fn(async () => {})}
-        onSubmit={onSubmit}
-      />,
-    );
-
-    await openAction(user, manifestAction("change_member_lifecycle"));
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.network_id"),
-      "net_stable_home",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.target_node_id"),
-      governedNodeId,
-    );
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.member_lifecycle_action"),
-      "suspend",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("translated:field.membership_role"),
-      "member",
-    );
-    await user.type(
-      screen.getByLabelText("translated:field.expected_revision"),
-      "3",
-    );
-    await user.click(actionSubmitButton(changeMemberLifecycle));
-    const dialog = await screen.findByTestId("action-confirmation");
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: confirmationButtonName,
-      }),
-    );
-
-    expect(
-      await screen.findByText("translated:outcome.member_lifecycle_changed"),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("action-card-change_member_lifecycle")).toBeInTheDocument();
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][1]).toMatchObject({
-      action: "suspend",
-      expected_revision: "3",
-      role: "member",
     });
   });
 });

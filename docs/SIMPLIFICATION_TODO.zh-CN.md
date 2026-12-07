@@ -19,7 +19,7 @@
 
 - [x] **09 删除加入和邀请的通用确认复选框。** 普通加入和接受邀请一次提交，应用自动附带对应预览记录。真实的新 Exit 义务有一次写明影响的同意。验收覆盖普通加入、邀请、可选 Exit 和必须贡献 Exit。 [加入与邀请](../webui/src/components/action-panel.tsx)
 - [x] **10 从轮换表单移除可编辑当前指纹。** 使用界面当前所见身份生成并发校验值，服务端身份变化时仍按原有冲突逻辑拒绝旧请求。验收覆盖无输入框直接确认、指纹格式校验、授权和重新认证；WebUI 172 项定向测试、类型检查及 Rust 清单和轮换测试通过。 [身份操作](../crates/client/src/node/ui_manifest.rs) · [轮换表单](../webui/src/components/action-panel.tsx)
-- [ ] **11 用面向任务的表单替代裸协议输入。** Coordinator 候选用列表选择，时间用日期或预设，版本随记录自动附带，外部签名材料可从文件导入。浏览器走一遍正常操作，核对生成的命令参数。 [动作清单](../crates/client/src/node/ui_manifest.rs) · [通用表单](../webui/src/components/action-panel.tsx)
+- [x] **11 用面向任务的表单替代裸协议输入。** Coordinator 候选改为选择网络节点并排序，生效和到期时间使用本地日期时间控件，管理员恢复请求从签名文件导入，成员生命周期版本随目录记录提交。移除通用动作菜单里缺少成员版本的入口。修复 Coordinator 结果状态漏入 WebUI 运行时白名单的问题。Chromium 实测了候选编辑和签名文件命令参数，Contract 51 项、ActionPanel 49 项、成员目录 10 项、类型检查、lint 和构建通过。 [动作清单](../crates/client/src/node/ui_manifest.rs) · [通用表单](../webui/src/components/action-panel.tsx)
 - [ ] **12 按资源处理操作等待和可编辑性。** 分开处理查看、编辑和提交，后台慢操作只影响关联资源。模拟全局事件中断、一个页面的数据读取失败及两个独立操作同时进行。 [全局提交](../webui/src/App.tsx) · [动作禁用](../webui/src/components/action-panel.tsx)
 - [ ] **13 收敛配置、访问权限和路由的重复保存流程。** 普通连接设置一次提交并收到字段反馈，高影响修改只呈现有意义的变更预览。验收检查普通保存请求数、路由实际影响、失败后的草稿，以及版本冲突时的行为。 [连接配置](../webui/src/components/configuration-workflow.tsx) · [访问权限](../webui/src/components/policy-workflow.tsx) · [路由](../webui/src/components/traffic-routing-workflow.tsx)
 - [ ] **14 邀请到期时及时更新按钮。** 用当前时间判断已有预览，并以服务端结果为准。时钟测试覆盖过期前后、无限期和重新预览。 [邀请预览](../webui/src/components/action-panel.tsx)

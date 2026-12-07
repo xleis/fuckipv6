@@ -38,6 +38,7 @@ import {
 } from "react";
 import { CAPABILITY_KIND_VALUES } from "../../../contracts/typescript/node-contract-v1";
 import type {
+  CoordinatorCandidate,
   ExitContributionMode,
   ExitContributionObligation,
   InvitationPreview,
@@ -356,6 +357,92 @@ function selectOptions(
   ];
 }
 
+function CoordinatorCandidatesField({ options, value, locale, onChange }: {
+  options: FormOption[];
+  value: string;
+  locale: Locale;
+  onChange(value: string): void;
+}) {
+  const id = useId();
+  const candidates = (JSON.parse(value || "[]") as CoordinatorCandidate[])
+    .sort((left, right) => left.priority - right.priority);
+  const remaining = options.filter(({ value: nodeId }) =>
+    !candidates.some(({ node_id }) => node_id === nodeId),
+  );
+  function save(order: CoordinatorCandidate[]): void {
+    onChange(JSON.stringify(order.map(({ node_id }, priority) => ({ node_id, priority }))));
+  }
+  function move(index: number, offset: number): void {
+    const order = [...candidates];
+    [order[index], order[index + offset]] = [order[index + offset], order[index]];
+    save(order);
+  }
+  return (
+    <fieldset className="form-field">
+      <legend>{label(locale, "field.coordinator_candidates_json")}</legend>
+      {candidates.length > 0 ? (
+        <ol>
+          {candidates.map(({ node_id }, index) => {
+            const name = options.find(({ value }) => value === node_id)?.text ?? node_id;
+            return (
+              <li key={node_id}>
+                {name}{" "}
+                <button type="button" disabled={index === 0}
+                  aria-label={tr(locale, "coordinator.form.move_up", { name })}
+                  onClick={() => move(index, -1)}>↑</button>{" "}
+                <button type="button" disabled={index === candidates.length - 1}
+                  aria-label={tr(locale, "coordinator.form.move_down", { name })}
+                  onClick={() => move(index, 1)}>↓</button>{" "}
+                <button type="button" aria-label={tr(locale, "coordinator.form.remove", { name })}
+                  onClick={() => save(candidates.filter((entry) => entry.node_id !== node_id))}>×</button>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      <label htmlFor={id}>{label(locale, "coordinator.form.add")}</label>
+      <ValueSelect id={id} value="" disabled={remaining.length === 0 || candidates.length >= 32}
+        options={[{ value: "", text: label(locale, "form.choose") }, ...remaining]}
+        onChange={(node_id) => {
+          if (node_id) save([...candidates, { node_id, priority: candidates.length }]);
+        }} />
+    </fieldset>
+  );
+}
+
+function RecoveryRequestFile({ fieldLabel, locale, onChange }: {
+  fieldLabel: string;
+  locale: Locale;
+  onChange(value: string): void;
+}) {
+  const id = useId();
+  const [failure, setFailure] = useState("");
+  const currentFile = useRef<File | undefined>(undefined);
+  return (
+    <label className="form-field" htmlFor={id}>
+      <span id={`${id}-label`}>{fieldLabel}</span>
+      <input id={id} type="file" accept=".json,application/json"
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-help`}
+        onChange={async (event) => {
+          const file = event.currentTarget.files?.[0];
+          currentFile.current = file;
+          setFailure("");
+          onChange("");
+          if (!file) return;
+          try {
+            const contents = await file.text();
+            if (currentFile.current === file) onChange(contents);
+          } catch {
+            if (currentFile.current === file) setFailure(label(locale, "admin_recovery.file_read_failed"));
+          }
+        }} />
+      <small className="field-help" id={`${id}-help`}>{label(locale, "admin_recovery.request_json_help")}</small>
+      {failure ? <small role="alert">{failure}</small> : null}
+    </label>
+  );
+}
+
 function FieldControl({
   field,
   locale,
@@ -441,26 +528,7 @@ function FieldControl({
     );
   }
   if (field.input === "admin_recovery_request_json") {
-    return (
-      <label className="form-field" htmlFor={id}>
-        <span>{fieldLabel}</span>
-        <textarea
-          id={id}
-          value={String(value)}
-          required={field.required}
-          rows={12}
-          spellCheck={false}
-          placeholder={label(
-            locale,
-            "placeholder.admin_recovery_request_json",
-          )}
-          onChange={(event) => onChange(event.target.value)}
-        />
-        <small className="field-help">
-          {label(locale, "admin_recovery.request_json_help")}
-        </small>
-      </label>
-    );
+    return <RecoveryRequestFile fieldLabel={fieldLabel} locale={locale} onChange={onChange} />;
   }
   if (field.input === "admin_recovery_reason") {
     const reason = String(value);
@@ -3226,7 +3294,8 @@ function ActionCard({
     locale,
   );
   const governanceBlocked = Boolean(actionGovernanceBlockedReason);
-  const blocked = Boolean(pageBlocked || executionBlocked || governanceBlocked);
+  const candidatesUnavailable = action.id === "update_coordinator_candidates" && !values.expected_revision;
+  const blocked = Boolean(pageBlocked || executionBlocked || governanceBlocked || candidatesUnavailable);
   const confirmBlockedReason = pending
     ? label(locale, "common.control_pending")
     : pageBlocked
@@ -3235,7 +3304,9 @@ function ActionCard({
         ? blockReasonText(executionBlocked, locale)
         : governanceBlocked
           ? actionGovernanceBlockedReason
-          : "";
+          : candidatesUnavailable
+            ? label(locale, "coordinator.form.unavailable")
+            : "";
   const joinBlockedReason = !joinAction
     ? label(locale, "join.action_unavailable")
     : executionBlockReason(joinAction, snapshot, selectedNetwork)
@@ -3293,7 +3364,8 @@ function ActionCard({
   const editingProfile = action.id === "preview_network_profile" || action.id === "update_network_profile";
   const visibleFields = action.fields.filter((field) =>
     !Object.hasOwn(lockedValues ?? {}, field.id) &&
-    (!editingProfile || !["expected_revision", "exit_selection_policy_json"].includes(field.id)) &&
+    (!(editingProfile || action.id === "update_coordinator_candidates") || field.id !== "expected_revision") &&
+    (!editingProfile || field.id !== "exit_selection_policy_json") &&
     (!linkOnlyJoin || field.id === "target") &&
     (action.id !== "preview_invitation" || !["network_id", "coordinator_url", "code"].includes(field.id)) &&
     (!["create_network", "preview_network_profile", "update_network_profile"].includes(action.id) || field.id !== "exit_contribution"),
@@ -3302,12 +3374,42 @@ function ActionCard({
     if (action.id === "create_network")
       return !["name", "purpose", "join_mode", "auto_connect"].includes(id);
     return (action.id === "create_invitation" && ["max_uses", "expires_in_ms"].includes(id)) ||
-      ["exit_selection_policy_json", "candidates_json", "expected_revision", "effective_from_unix_ms", "expires_at_unix_ms"].includes(id);
+      ["exit_selection_policy_json", "expected_revision", "effective_from_unix_ms"].includes(id);
   }
   const basicFields = visibleFields.filter((field) => !isAdvancedField(field));
   const advancedFields = visibleFields.filter(isAdvancedField);
 
   function renderField(field: NodeUiField): JSX.Element {
+    if (action.id === "update_coordinator_candidates") {
+      const networkName = String(values.network_name || selectedNetwork);
+      if (field.id === "candidates_json") {
+        const { id } = networkContext(snapshot, networkName);
+        const members = (snapshot.topology?.nodes ?? []).filter((node) =>
+          node.networks.some((network) => network.network_id === id),
+        );
+        return <CoordinatorCandidatesField key={field.id} locale={locale}
+          value={String(values[field.id] ?? "[]")}
+          options={members.map(({ node_id, display_name }) => ({ value: node_id, text: display_name || node_id }))}
+          onChange={(value) => setValues((current) => ({ ...current, [field.id]: value }))} />;
+      }
+      if (field.id === "effective_from_unix_ms" || field.id === "expires_at_unix_ms") {
+        const timestamp = Number(values[field.id]);
+        const date = timestamp > 0 && Number.isFinite(timestamp) ? new Date(timestamp) : null;
+        const localTime = date && Number.isFinite(date.getTime())
+          ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+          : "";
+        return (
+          <label className="form-field" key={field.id}>
+            <span>{label(locale, field.label_key)}</span>
+            <input type="datetime-local" value={localTime} required={field.required}
+              onChange={(event) => {
+                const input = event.currentTarget.value;
+                setValues((current) => ({ ...current, [field.id]: input ? String(Date.parse(input)) : "" }));
+              }} />
+          </label>
+        );
+      }
+    }
     let options: FormOption[] | undefined;
     if (action.id === "create_invitation") {
       if (field.id === "network_id") {
@@ -3409,7 +3511,7 @@ function ActionCard({
         value={values[field.id] ?? ""}
         onChange={(value) => {
           editedFields.current.add(field.id);
-          if (editingProfile && field.id === "network_name") {
+          if (field.id === "network_name" && (editingProfile || action.id === "update_coordinator_candidates")) {
             setValues({ ...initialActionValues(action, snapshot, String(value)), network_name: value });
             setProfileOutcome(null);
             setResult("");
@@ -4166,16 +4268,10 @@ function ActionCard({
             details = details.parentElement?.closest("details") ?? null;
           }
         }}>
-          {pageBlocked || executionBlocked || governanceBlocked ? (
+          {blocked ? (
             <div className="inline-notice warning">
               <ShieldAlert size={15} />
-              <span>
-                {pageBlocked
-                  ? label(locale, pageBlocked.titleKey)
-                  : executionBlocked
-                    ? blockReasonText(executionBlocked, locale)
-                    : actionGovernanceBlockedReason}
-              </span>
+              <span>{confirmBlockedReason}</span>
             </div>
           ) : null}
           <div className="action-form-fields">
@@ -4300,13 +4396,15 @@ export function ActionPanel(props: ActionPanelProps) {
   const hasIntegratedJoinReview = actions.some(
     (action) => action.id === "list_join_requests",
   );
-  const renderedActions = hasIntegratedJoinReview
-    ? actions.filter(
-        (action) =>
-          action.id !== "review_join_request" &&
-          action.id !== "batch_review_join_requests",
-      )
-    : actions;
+  const renderedActions = actions.filter((action) => {
+    if (action.id === "change_member_lifecycle") {
+      // The directory supplies the selected member and the revision of that record.
+      return false;
+    }
+    return !hasIntegratedJoinReview || (
+      action.id !== "review_join_request" && action.id !== "batch_review_join_requests"
+    );
+  });
   const hasGovernanceBlockedAction = renderedActions.some((action) =>
     actionRequiresCoordinatorGovernance(action) &&
     !executionBlockReason(action, props.snapshot, props.selectedNetwork),

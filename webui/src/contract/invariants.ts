@@ -324,6 +324,7 @@ const OUTCOME_STATUSES = new Set([
   "traffic_policy_history",
   "traffic_policy_rolled_back",
   "traffic_policy_test",
+  "coordinator_candidates",
   "admin_recovery_status",
   "admin_recoveries",
   "identity_rotated",
@@ -1205,29 +1206,20 @@ export function defaultFieldValue(
   if (field.input === "admin_recovery_request_json") return "";
   if (field.input === "admin_recovery_request_id") return "";
   if (field.input === "admin_recovery_reason") return "";
-  if (field.id === "candidates_json") {
+  if (action.id === "update_coordinator_candidates") {
     const status = snapshot.embedded_services?.find(
       (service) => service.network_name === network,
     )?.coordinator_candidates;
-    return JSON.stringify(status?.config?.candidates ?? []);
-  }
-  if (field.id === "expected_revision") {
-    const status = snapshot.embedded_services?.find(
-      (service) => service.network_name === network,
-    )?.coordinator_candidates;
-    if (status?.config) return String(status.config.revision);
-  }
-  if (field.id === "effective_from_unix_ms") {
-    const status = snapshot.embedded_services?.find(
-      (service) => service.network_name === network,
-    )?.coordinator_candidates;
-    return status?.config ? String(status.config.effective_from_unix_ms) : "";
-  }
-  if (field.id === "expires_at_unix_ms") {
-    const status = snapshot.embedded_services?.find(
-      (service) => service.network_name === network,
-    )?.coordinator_candidates;
-    return status?.config ? String(status.config.expires_at_unix_ms) : "";
+    if (field.id === "candidates_json") return JSON.stringify(status?.config?.candidates ?? []);
+    if (field.id === "expected_revision") {
+      return status?.config ? String(status.config.revision) : status?.config_state === "missing" ? "0" : "";
+    }
+    if (field.id === "effective_from_unix_ms") {
+      return status?.config ? String(status.config.effective_from_unix_ms) : "";
+    }
+    if (field.id === "expires_at_unix_ms") {
+      return status?.config ? String(status.config.expires_at_unix_ms) : "";
+    }
   }
   if (field.id === "willingness") return "willing";
   if (field.id === "cpu_cores") return "1";

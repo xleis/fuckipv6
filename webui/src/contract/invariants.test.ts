@@ -209,6 +209,22 @@ beforeEach(() => {
 });
 
 describe("node UI contract invariants", () => {
+  it("accepts the Coordinator candidates command result", () => {
+    const outcome = {
+      status: "coordinator_candidates",
+      data: {
+        candidates: [],
+        config: null,
+        config_state: "missing",
+        emergency: "none",
+        generated_at_unix_ms: 1_700_000_000_000,
+        network_id: `net_${"C".repeat(43)}`,
+      },
+    };
+
+    expect(validateCommandOutcome(outcome)).toEqual(outcome);
+  });
+
   it("prefers stable problem copy and appends its recovery hint", () => {
     const problem: NodeProblem = {
       code: "permission_denied",

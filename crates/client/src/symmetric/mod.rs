@@ -528,6 +528,15 @@ impl EmbeddedCoordinator {
             .map(RelayServer::governance_snapshot)
     }
 
+    pub fn relay_traffic_connections(
+        &self,
+    ) -> Vec<fuckipv6_coordinator::relay::server::RelayTrafficConnection> {
+        self.relay_server
+            .as_ref()
+            .map(RelayServer::traffic_connections)
+            .unwrap_or_default()
+    }
+
     /// Start the local Relay independently of signaling and other node
     /// capabilities. Re-enabling after a stop restores the last bound port.
     pub async fn enable_relay(&mut self) -> Result<SocketAddr, RelayLifecycleError> {

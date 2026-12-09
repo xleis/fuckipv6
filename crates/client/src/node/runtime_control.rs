@@ -457,12 +457,12 @@ async fn execute_member_lifecycle_batch(
                 {
                     Ok(preview) => preview,
                     Err(JoinRequestControlError::DispatchExpired) => {
-                        return skipped("topology.batch.skip.deadline")
+                        return skipped("topology.batch.skip.deadline");
                     }
                     Err(error) => {
                         return Failed(Box::new(runtime_control_problem(&map_join_request_error(
                             error,
-                        ))))
+                        ))));
                     }
                 };
                 if !preview.can_remove {
@@ -4755,59 +4755,60 @@ impl NetworkRuntimeActor {
                         "加载 Coordinator 候选声明签名身份失败: {error:#}"
                     ))
                 });
-                let result =
-                    match identity {
-                        Ok(identity) => {
-                            match signaling
-                                .coordinator_candidate_status(network_id.clone())
-                                .await
-                                .map_err(map_coordinator_candidate_error)
-                            {
-                                Ok(status) => match status.config {
-                                    None => Err(coordinator_candidate_unavailable(
-                                        "Coordinator 候选配置尚未生效，无法发布声明",
-                                    )),
-                                    Some(config) => {
-                                        let observed_at_unix_ms = unix_time_ms();
-                                        let expires_at_unix_ms = observed_at_unix_ms
-                                            .checked_add(command.validity_ms)
-                                            .ok_or_else(|| {
-                                                coordinator_candidate_invalid(
-                                                    "Coordinator 候选声明有效期溢出".to_owned(),
-                                                )
-                                            });
-                                        match expires_at_unix_ms {
-                                    Ok(expires_at_unix_ms) => {
-                                        match CoordinatorCandidateDeclaration::signed(
-                                            network_id,
-                                            config.revision,
-                                            command.public_reachability,
-                                            command.resources,
-                                            command.willingness,
-                                            observed_at_unix_ms,
-                                            expires_at_unix_ms,
-                                            &identity,
-                                        ) {
-                                            Ok(declaration) => signaling
-                                                .publish_coordinator_candidate_declaration(
-                                                    declaration,
-                                                )
-                                                .await
-                                                .map_err(map_coordinator_candidate_error),
-                                            Err(error) => Err(coordinator_candidate_invalid(
-                                                format!("构造 Coordinator 候选声明失败: {error}"),
-                                            )),
+                let result = match identity {
+                    Ok(identity) => {
+                        match signaling
+                            .coordinator_candidate_status(network_id.clone())
+                            .await
+                            .map_err(map_coordinator_candidate_error)
+                        {
+                            Ok(status) => match status.config {
+                                None => Err(coordinator_candidate_unavailable(
+                                    "Coordinator 候选配置尚未生效，无法发布声明",
+                                )),
+                                Some(config) => {
+                                    let observed_at_unix_ms = unix_time_ms();
+                                    let expires_at_unix_ms = observed_at_unix_ms
+                                        .checked_add(command.validity_ms)
+                                        .ok_or_else(|| {
+                                            coordinator_candidate_invalid(
+                                                "Coordinator 候选声明有效期溢出".to_owned(),
+                                            )
+                                        });
+                                    match expires_at_unix_ms {
+                                        Ok(expires_at_unix_ms) => {
+                                            match CoordinatorCandidateDeclaration::signed(
+                                                network_id,
+                                                config.revision,
+                                                command.public_reachability,
+                                                command.resources,
+                                                command.willingness,
+                                                observed_at_unix_ms,
+                                                expires_at_unix_ms,
+                                                &identity,
+                                            ) {
+                                                Ok(declaration) => signaling
+                                                    .publish_coordinator_candidate_declaration(
+                                                        declaration,
+                                                    )
+                                                    .await
+                                                    .map_err(map_coordinator_candidate_error),
+                                                Err(error) => {
+                                                    Err(coordinator_candidate_invalid(format!(
+                                                        "构造 Coordinator 候选声明失败: {error}"
+                                                    )))
+                                                }
+                                            }
                                         }
+                                        Err(error) => Err(error),
                                     }
-                                    Err(error) => Err(error),
                                 }
-                                    }
-                                },
-                                Err(error) => Err(error),
-                            }
+                            },
+                            Err(error) => Err(error),
                         }
-                        Err(error) => Err(error),
-                    };
+                    }
+                    Err(error) => Err(error),
+                };
                 self.close_ephemeral_coordinator_candidate_signaling(&signaling, ephemeral)
                     .await;
                 result

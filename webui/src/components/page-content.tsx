@@ -63,7 +63,6 @@ import {
 } from "react";
 import type {
   ActivityEntry,
-  ActivitySeverity,
   EffectiveAccessReason,
   EffectivePolicyLayer,
   ExitHealthEvidence,
@@ -737,49 +736,6 @@ function activityTitle(entry: ActivityEntry, locale: Locale): string {
   );
 }
 
-function recentOverviewActivity(
-  snapshot: NodeSnapshot,
-  locale: Locale,
-): Array<{
-  id: string;
-  title: string;
-  detail: string;
-  occurredAt: number;
-  severity: ActivitySeverity;
-}> {
-  return orderedActivityEntries(snapshot.recent_activity)
-    .filter((entry) => activitySeverity(entry) !== "info" || OVERVIEW_ACTIVITY_ACTIONS.has(entry.action) || entry.action === "node.command")
-    .slice(0, 5)
-    .map((entry) => {
-      const resource = sanitizeActivityDetail(entry.resource);
-      const outcome = label(locale, `activity.outcome.${entry.outcome}`);
-      return {
-        id: entry.audit_id,
-        title: (!OVERVIEW_ACTIVITY_ACTIONS.has(entry.action) && entry.details.command && activityCommandLabel(locale, entry.details.command)) || activityTitle(entry, locale),
-        detail: resource ? tr(locale, "overview.activity.detail", { outcome, resource }) : outcome,
-        occurredAt: entry.occurred_at_unix_ms,
-        severity: activitySeverity(entry),
-      };
-    });
-}
-
-/** Internal command identifiers never reach the screen: the user sees the
- *  action name, not `node_command:start_node`. */
-/** Server detail strings sometimes embed the raw command id; drop it so the
- *  row reads as an outcome, not as a wire identifier. */
-function sanitizeActivityDetail(detail: string): string {
-  return detail
-    .replace(/\s*·?\s*node_command:[a-z0-9_]+/g, "")
-    .replace(/node_command:[a-z0-9_]+\s*·?\s*/g, "")
-    .trim();
-}
-
-function activityCommandLabel(locale: Locale, command: string): string {
-  const key = `action.${command.replace(/^node_command:/, "").replace(/_/g, ".")}`;
-  const text = label(locale, key);
-  return text === key ? "" : text;
-}
-
 const OVERVIEW_SHORTCUTS = [
   ["create_network", "action.create_network", Plus],
   ["network_discovery", "shortcut.discover_networks", Search],
@@ -904,12 +860,74 @@ function TrafficSessionDetails({ snapshot, locale }: Pick<PageContentProps, "sna
   );
 }
 
+function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snapshot" | "locale">) {
+  const connections = [
+    ...(snapshot.connections ?? []).map((connection) => ({ ...connection, relay: false as const })),
+    ...(snapshot.relay_connections ?? []).map((connection) => ({ ...connection, relay: true as const })),
+  ];
+  const peak = Math.max(1, ...connections.map((connection) => connection.bytes));
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const formatBytes = (bytes: number) => {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const scale = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(bytes || 1) / 3)));
+    return `${number.format(bytes / 1000 ** scale)} ${units[scale]}`;
+  };
+  const protocol = (value: number) => ({ 1: "ICMP", 6: "TCP", 17: "UDP", 58: "ICMPv6" }[value] ?? String(value));
+  const endpointIp = (endpoint: string) => endpoint.startsWith("[")
+    ? endpoint.slice(1, endpoint.indexOf("]"))
+    : endpoint.slice(0, endpoint.lastIndexOf(":"));
+  const addressKind = (ip: string) => {
+    if (ip.includes(":")) {
+      const lower = ip.toLowerCase();
+      if (lower.startsWith("fc") || lower.startsWith("fd") || /^fe[89ab]/.test(lower)) return "lan";
+      return lower === "::1" || lower.startsWith("2001:2:") || lower === "::" ? "other" : "public";
+    }
+    const octets = ip.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return "other";
+    const [a, b] = octets;
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return "lan";
+    if (a === 0 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19))) return "other";
+    return "public";
+  };
+  const addresses = (peer: NodePeerSnapshot | undefined, kind: "lan" | "public") => {
+    const ips = peer?.endpoints?.map(endpointIp).filter((ip) => addressKind(ip) === kind) ?? [];
+    return [...new Set(ips)].join(", ") || "—";
+  };
+  const localIps = snapshot.interfaces?.filter((iface) => iface.kind === "physical" && iface.status === "up")
+    .flatMap((iface) => iface.addresses?.map((address) => address.address) ?? [])
+    .filter((ip) => addressKind(ip) === "lan") ?? [];
+  return (
+    <section className="overview-activity overview-connections" data-testid="overview-connections">
+      <div className="overview-section-heading"><h3>{label(locale, "overview.connections.title")}</h3></div>
+      <div className="connection-summary">
+        <span>{label(locale, "overview.connections.local")} · {localIps.join(", ") || "—"}</span>
+        <span>{label(locale, "overview.connections.scope")}</span>
+      </div>
+      {connections.length ? <div className="connection-table-wrap"><table className="connection-table">
+        <thead><tr>{["source", "destination", "protocol", "latency", "bytes", "lan_candidates", "public_candidates"].map((key) => <th key={key}>{label(locale, `overview.connections.${key}`)}</th>)}</tr></thead>
+        <tbody>{connections.map((connection) => {
+          const peer = snapshot.peers.find((candidate) => candidate.network_name === connection.network_name &&
+            [candidate.virtual_ipv4, candidate.virtual_ipv6].some((ip) => ip && (ip === connection.source_ip || ip === connection.destination_ip)));
+          return <tr key={`${connection.relay ? "relay" : "tun"}-${connection.network_name}-${connection.source_ip}-${connection.destination_ip}-${connection.relay ? "" : connection.protocol}`}>
+            <td>{connection.source_ip}<small>{connection.network_name}{connection.relay ? ` · ${label(locale, "overview.connections.relay")}` : ""}</small></td>
+            <td>{connection.destination_ip}</td>
+            <td>{connection.relay ? "—" : protocol(connection.protocol)}</td>
+            <td>{connection.relay || peer?.rtt_us == null ? "—" : `${number.format(peer.rtt_us / 1000)} ms`}</td>
+            <td><span>{formatBytes(connection.bytes)}</span><div className="connection-bar" aria-hidden="true"><i style={{ width: `${100 * connection.bytes / peak}%` }} /></div></td>
+            <td>{connection.relay ? "—" : addresses(peer, "lan")}</td>
+            <td>{connection.relay ? "—" : addresses(peer, "public")}</td>
+          </tr>;
+        })}</tbody>
+      </table></div> : <p className="connection-empty">{label(locale, "overview.connections.empty")}</p>}
+    </section>
+  );
+}
+
 function Overview({
   snapshot,
   locale,
   overviewSampledAt = null,
   overviewUnavailable = false,
-  canViewActivity = false,
   onNavigate,
   onRequestAction,
 }: Pick<
@@ -918,12 +936,10 @@ function Overview({
 >) {
   const status = primaryStatus(snapshot, locale);
   const issues = overviewIssues(snapshot, locale);
-  const activity = recentOverviewActivity(snapshot, locale);
   const nodeName = snapshot.identity?.display_name?.trim() || label(locale, "overview.node_name_fallback");
   const paths = observedPaths(snapshot.peers);
   const hasNetworks = snapshot.networks.length > 0;
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
-  const activityTime = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const shortcutButtons = (
     <div className="overview-shortcuts" data-testid="overview-shortcuts">
       {OVERVIEW_SHORTCUTS.map(([id, key, Icon]) => (
@@ -1022,27 +1038,7 @@ function Overview({
         )}
       </section>
 
-      {canViewActivity || activity.length ? (
-        <section className="overview-activity" data-testid="overview-activity">
-          <div className="overview-section-heading">
-            <h3>{label(locale, "overview.activity_title")}</h3>
-            {canViewActivity ? (
-              <button type="button" className="overview-more" onClick={() => onNavigate("activity")}>
-                {label(locale, "overview.activity.view_all")}<ChevronRight size={15} aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-          {activity.length ? activity.map((entry) => (
-            <div className={`overview-list-row overview-activity-row severity-${entry.severity}`} key={entry.id} data-activity-action={entry.title} data-audit-id={entry.id}>
-              <strong className="overview-list-label"><CircleDot size={16} aria-hidden="true" /><span>{entry.title}</span></strong>
-              <small>{entry.detail}</small>
-              <time dateTime={new Date(entry.occurredAt).toISOString()} title={formatTimestamp(locale, entry.occurredAt)}>{activityTime.format(entry.occurredAt)}</time>
-            </div>
-          )) : (
-            <p className="overview-list-row overview-activity-empty">{label(locale, "overview.activity.empty")}</p>
-          )}
-        </section>
-      ) : null}
+      <OverviewConnections snapshot={snapshot} locale={locale} />
     </div>
   );
 }

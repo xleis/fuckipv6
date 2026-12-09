@@ -11675,6 +11675,47 @@
       ],
       "type": "object"
     },
+    "NodeTrafficConnection": {
+      "description": "Traffic observed at the network interface, grouped by address pair and protocol.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "destination_ip": {
+          "format": "ip",
+          "type": "string"
+        },
+        "last_seen_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "network_name": {
+          "type": "string"
+        },
+        "protocol": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source_ip": {
+          "format": "ip",
+          "type": "string"
+        }
+      },
+      "required": [
+        "network_name",
+        "source_ip",
+        "destination_ip",
+        "protocol",
+        "bytes",
+        "last_seen_unix_ms"
+      ],
+      "type": "object"
+    },
     "NodeTrafficSnapshot": {
       "properties": {
         "error_count": {
@@ -15449,6 +15490,12 @@
               "type": "null"
             }
           ]
+        },
+        "connections": {
+          "items": {
+            "$ref": "#/$defs/NodeTrafficConnection"
+          },
+          "type": "array"
         },
         "control_health": {
           "$ref": "#/$defs/NodeControlHealth"

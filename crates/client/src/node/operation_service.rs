@@ -1146,7 +1146,7 @@ fn load_registry(path: &Path) -> Result<OperationRegistry> {
         }
         Err(error) => {
             return Err(error)
-                .with_context(|| format!("无法读取 operation 状态: {}", path.display()))
+                .with_context(|| format!("无法读取 operation 状态: {}", path.display()));
         }
     };
     let registry: OperationRegistry = serde_json::from_slice(&bytes)

@@ -39,8 +39,8 @@ use super::state::{
     NodeEmbeddedServiceStatus, NodeExitSelectionSnapshot, NodeInterfaceAddress, NodeInterfaceKind,
     NodeInterfaceOwnership, NodeInterfaceStatus, NodeLogEntry, NodeNetworkMembershipSnapshot,
     NodeNetworkRole, NodeNetworkSnapshot, NodeNetworkStatus, NodePeerSnapshot,
-    NodePermissionSnapshot, NodeProblem, NodeRoutingSummarySnapshot, NodeSnapshot,
-    NodeSourceReadFailure, NodeTrafficSnapshot,
+    NodePermissionSnapshot, NodeProblem, NodeRelayTrafficConnection, NodeRoutingSummarySnapshot,
+    NodeSnapshot, NodeSourceReadFailure, NodeTrafficConnection, NodeTrafficSnapshot,
 };
 use super::{NodeLifecycleSnapshot, NodeLogLevel, NodeRoutingMode, NodeUiManifest};
 use crate::config_transaction::{
@@ -122,6 +122,10 @@ pub struct ProjectedNodeSnapshot {
     pub networks: Vec<ProjectedNodeNetworkSnapshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<ProjectedNodePeerSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<NodeTrafficConnection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relay_connections: Vec<NodeRelayTrafficConnection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_activity: Vec<ProjectedActivityEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1365,6 +1369,16 @@ pub fn project_node_snapshot(
         discovery_index: snapshot.discovery_index.clone(),
         networks,
         peers,
+        connections: if owner {
+            snapshot.connections.clone()
+        } else {
+            Vec::new()
+        },
+        relay_connections: if owner {
+            snapshot.relay_connections.clone()
+        } else {
+            Vec::new()
+        },
         recent_activity,
         logs: if owner {
             snapshot.logs.clone()
@@ -1808,6 +1822,8 @@ mod tests {
             discovery_index: NodeDiscoveryIndexSnapshot::default(),
             networks: vec![local_network("home", NodeNetworkStatus::Online)],
             peers: vec![peer("home")],
+            connections: Vec::new(),
+            relay_connections: Vec::new(),
             recent_activity: vec![activity()],
             logs: vec![NodeLogEntry {
                 unix_ms: 1_500,
@@ -1868,6 +1884,30 @@ mod tests {
     #[test]
     fn non_owner_serialization_omits_hidden_fields_and_control_plane_data() {
         let mut snapshot = full_snapshot();
+        snapshot.connections.push(NodeTrafficConnection {
+            network_name: "home".to_owned(),
+            traffic: crate::stats::TrafficConnection {
+                source_ip: "10.0.0.1".parse().unwrap(),
+                destination_ip: "10.0.0.2".parse().unwrap(),
+                protocol: 6,
+                bytes: 50,
+                last_seen_unix_ms: 1_500,
+            },
+        });
+        snapshot.relay_connections.push(NodeRelayTrafficConnection {
+            network_name: "home".to_owned(),
+            source_ip: "fd00::1".parse().unwrap(),
+            destination_ip: "fd00::2".parse().unwrap(),
+            bytes: 75,
+            last_seen_unix_ms: 1_500,
+        });
+        let owner = NodeCommandContext::local_owner_for_snapshot(&snapshot, "owner-test");
+        let owner_projection = project_node_snapshot(&snapshot, &owner, 1_500).unwrap();
+        assert_eq!(owner_projection.connections, snapshot.connections);
+        assert_eq!(
+            owner_projection.relay_connections,
+            snapshot.relay_connections
+        );
         snapshot
             .traffic_session
             .set_connecting(1_500, "traffic.session.connecting")
@@ -1912,6 +1952,8 @@ mod tests {
             "tun_capabilities",
             "memberships",
             "logs",
+            "connections",
+            "relay_connections",
         ] {
             assert!(json.get(key).is_none(), "hidden key leaked: {key}");
         }

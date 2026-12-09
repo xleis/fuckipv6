@@ -101,7 +101,7 @@ pub use state::{
     NodePrimaryStatus, NodeProblem, NodeProblemCode, NodeProblemDetails, NodeRoutingDefaultAction,
     NodeRoutingMode, NodeRoutingSummarySnapshot, NodeRoutingSummaryStatus,
     NodeRoutingTargetSnapshot, NodeSignedNetworkProfileSnapshot, NodeSnapshot, NodeStateStore,
-    NodeTrafficSnapshot, NodeValidationIssue,
+    NodeTrafficConnection, NodeTrafficSnapshot, NodeValidationIssue,
 };
 pub use ui_manifest::{
     audit_for_command, node_ui_manifest, NodeUiAction, NodeUiActionBlockReason, NodeUiActionGroup,

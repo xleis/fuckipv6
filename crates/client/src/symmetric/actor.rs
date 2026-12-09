@@ -120,6 +120,7 @@ pub struct EmbeddedServiceSnapshot {
     pub relay_health: Option<RelayHealthSnapshot>,
     pub relay_authorization: Option<RelayAuthorizationAuditSnapshot>,
     pub relay_governance: Option<RelayGovernanceAuditSnapshot>,
+    pub relay_traffic: Vec<fuckipv6_coordinator::relay::server::RelayTrafficConnection>,
     pub coordinator_candidates: Option<CoordinatorCandidateStatus>,
 }
 
@@ -137,6 +138,7 @@ impl From<&EmbeddedCoordinator> for EmbeddedServiceSnapshot {
             relay_health: None,
             relay_authorization: None,
             relay_governance: None,
+            relay_traffic: Vec::new(),
             coordinator_candidates: None,
         }
     }
@@ -967,6 +969,7 @@ async fn embedded_service_snapshot(coordinator: &EmbeddedCoordinator) -> Embedde
     (snapshot.relay_health, snapshot.relay_authorization) =
         coordinator.relay_health_and_authorization().await;
     snapshot.relay_governance = coordinator.relay_governance_snapshot();
+    snapshot.relay_traffic = coordinator.relay_traffic_connections();
     snapshot.coordinator_candidates = match coordinator
         .coordinator_candidate_status(coordinator.relay_provider_node_id.clone())
         .await

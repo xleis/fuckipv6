@@ -5936,6 +5936,20 @@ async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedSe
         };
     state
         .update_if_changed(|snapshot| {
+            snapshot.relay_connections = runtime_services
+                .iter()
+                .flat_map(|service| {
+                    service.relay_traffic.iter().map(|traffic| {
+                        super::state::NodeRelayTrafficConnection {
+                            network_name: service.network_name.clone(),
+                            source_ip: traffic.source_ip,
+                            destination_ip: traffic.destination_ip,
+                            bytes: traffic.bytes,
+                            last_seen_unix_ms: traffic.last_seen_unix_ms,
+                        }
+                    })
+                })
+                .collect();
             // Commands own lifecycle transitions. Drop only unchanged running entries
             // that the service manager no longer reports.
             snapshot.embedded_services.retain(|service| {

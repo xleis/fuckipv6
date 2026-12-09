@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
 pub trait ToIpAddr {
@@ -198,6 +198,55 @@ impl PeerCounters {
 pub struct StatsCollector {
     global: Arc<GlobalCounters>,
     peers: Arc<RwLock<HashMap<IpAddr, Arc<PeerCounters>>>>,
+    flows: Arc<Mutex<HashMap<(IpAddr, IpAddr, u8), TrafficConnection>>>,
+}
+
+/// Traffic observed at the network interface, grouped by address pair and protocol.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct TrafficConnection {
+    pub source_ip: IpAddr,
+    pub destination_ip: IpAddr,
+    pub protocol: u8,
+    pub bytes: u64,
+    pub last_seen_unix_ms: u64,
+}
+
+pub(crate) fn packet_addresses(packet: &[u8]) -> Option<(IpAddr, IpAddr, u8)> {
+    match packet.first()? >> 4 {
+        4 if packet.len() >= 20
+            && usize::from(packet[0] & 15) * 4 >= 20
+            && usize::from(packet[0] & 15) * 4 <= packet.len() =>
+        {
+            Some((
+                Ipv4Addr::from(<[u8; 4]>::try_from(&packet[12..16]).ok()?).into(),
+                Ipv4Addr::from(<[u8; 4]>::try_from(&packet[16..20]).ok()?).into(),
+                packet[9],
+            ))
+        }
+        6 if packet.len() >= 40 => {
+            let source = Ipv6Addr::from(<[u8; 16]>::try_from(&packet[8..24]).ok()?);
+            let destination = Ipv6Addr::from(<[u8; 16]>::try_from(&packet[24..40]).ok()?);
+            let mut protocol = packet[6];
+            let mut offset = 40;
+            while matches!(protocol, 0 | 43 | 44 | 51 | 60) {
+                let header = packet.get(offset..offset + 2)?;
+                let length = match protocol {
+                    44 => 8,
+                    51 => (usize::from(header[1]) + 2) * 4,
+                    _ => (usize::from(header[1]) + 1) * 8,
+                };
+                protocol = header[0];
+                offset += length;
+                if offset > packet.len() {
+                    return None;
+                }
+            }
+            Some((source.into(), destination.into(), protocol))
+        }
+        _ => None,
+    }
 }
 
 /// 全局统计信息
@@ -260,7 +309,71 @@ impl StatsCollector {
         Self {
             global: Arc::new(GlobalCounters::new()),
             peers: Arc::new(RwLock::new(HashMap::new())),
+            flows: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub(crate) fn record_connections<'a>(&self, packets: impl IntoIterator<Item = &'a [u8]>) {
+        let observations: Vec<_> = packets
+            .into_iter()
+            .filter_map(|packet| {
+                packet_addresses(packet).map(|addresses| (addresses, packet.len() as u64))
+            })
+            .collect();
+        self.record_connection_observations(observations);
+    }
+
+    pub(crate) fn record_connection_observations(
+        &self,
+        observations: impl IntoIterator<Item = ((IpAddr, IpAddr, u8), u64)>,
+    ) {
+        let observations: Vec<_> = observations.into_iter().collect();
+        if observations.is_empty() {
+            return;
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let mut flows = self.flows.lock().unwrap_or_else(|error| error.into_inner());
+        for ((source, destination, protocol), bytes) in observations {
+            let (first, second) = if source <= destination {
+                (source, destination)
+            } else {
+                (destination, source)
+            };
+            let key = (first, second, protocol);
+            if !flows.contains_key(&key) && flows.len() >= 1024 {
+                if let Some(oldest) = flows
+                    .iter()
+                    .min_by_key(|(_, flow)| flow.last_seen_unix_ms)
+                    .map(|(key, _)| *key)
+                {
+                    flows.remove(&oldest);
+                }
+            }
+            let flow = flows.entry(key).or_insert(TrafficConnection {
+                source_ip: source,
+                destination_ip: destination,
+                protocol,
+                bytes: 0,
+                last_seen_unix_ms: now,
+            });
+            flow.bytes = flow.bytes.saturating_add(bytes);
+            flow.last_seen_unix_ms = now;
+        }
+    }
+
+    pub(crate) fn connections(&self) -> Vec<TrafficConnection> {
+        let mut connections: Vec<_> = self
+            .flows
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        connections.sort_by_key(|connection| std::cmp::Reverse(connection.last_seen_unix_ms));
+        connections
     }
 
     pub(crate) fn record_tun_rx_batch(&self, packets: u64, bytes: usize) {
@@ -450,6 +563,32 @@ impl Default for StatsCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connections_count_both_directions_and_parse_ipv6_extensions() {
+        let stats = StatsCollector::new();
+        let mut ipv4 = [0u8; 20];
+        ipv4[0] = 0x45;
+        ipv4[9] = 6;
+        ipv4[12..16].copy_from_slice(&[10, 0, 0, 1]);
+        ipv4[16..20].copy_from_slice(&[10, 0, 0, 2]);
+        let mut reply = ipv4;
+        reply[12..16].copy_from_slice(&[10, 0, 0, 2]);
+        reply[16..20].copy_from_slice(&[10, 0, 0, 1]);
+        stats.record_connections([ipv4.as_slice(), reply.as_slice()]);
+        let flows = stats.connections();
+        assert_eq!(flows.len(), 1);
+        assert_eq!(flows[0].bytes, 40);
+        assert_eq!(flows[0].protocol, 6);
+        assert_eq!(flows[0].source_ip.to_string(), "10.0.0.1");
+
+        let mut ipv6 = [0u8; 48];
+        ipv6[0] = 0x60;
+        ipv6[6] = 0;
+        ipv6[40] = 17;
+        assert_eq!(packet_addresses(&ipv6).unwrap().2, 17);
+        assert!(packet_addresses(&ipv6[..41]).is_none());
+    }
 
     #[tokio::test]
     async fn overview_path_requires_an_outbound_handoff_and_expires() {

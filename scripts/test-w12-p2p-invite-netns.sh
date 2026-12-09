@@ -549,6 +549,11 @@ snapshot_dataplane_counters() {
             ns=$NS2 tun=$TUN2 underlay=$VN2
         fi
         ip netns exec "$ns" cat /proc/net/snmp /proc/net/snmp6 >"$raw$side.snmp"
+        # Per-CPU backlog drops identify ingress loss after a successful TUN
+        # write but before IPv6/UDP socket delivery. softnet_stat columns are
+        # hexadecimal: processed, dropped, time_squeeze, cpu_collision,
+        # received_rps, and flow_limit_count.
+        ip netns exec "$ns" cat /proc/net/softnet_stat >"$raw$side.softnet_stat"
         ip -n "$ns" -s -j link show >"$raw$side.links.json"
         ip netns exec "$ns" tc -s -j qdisc show dev "$tun" >"$raw$side.tun-qdisc.json"
         ip netns exec "$ns" tc -s -j qdisc show dev "$underlay" >"$raw$side.underlay-qdisc.json"

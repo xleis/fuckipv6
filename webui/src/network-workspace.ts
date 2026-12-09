@@ -112,6 +112,8 @@ export function scopedNetworkSnapshot(snapshot: NodeSnapshot, context: NetworkCo
     network_profiles: context.profile ? [context.profile] : [],
     configuration: snapshot.configuration && { ...snapshot.configuration, networks: snapshot.configuration.networks.filter(byName) },
     peers: snapshot.peers.filter(byName),
+    connections: snapshot.connections?.filter(byName),
+    relay_connections: snapshot.relay_connections?.filter(byName),
     embedded_services: snapshot.embedded_services?.filter(byName),
     exit_selections: snapshot.exit_selections?.filter(byId),
     routing_summaries: snapshot.routing_summaries?.filter(byName),

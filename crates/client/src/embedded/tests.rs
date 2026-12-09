@@ -140,14 +140,14 @@ impl EmbeddedPlatform for TestPlatform {
                     return Err(NodeProblem::new(
                         NodeProblemCode::Unavailable,
                         "Injected platform initialization failure",
-                    ))
+                    ));
                 }
                 3 => {
                     return Err(NodeProblem::new(
                         NodeProblemCode::PermissionDenied,
                         "Injected permission denial",
                     )
-                    .with_message_key("embedded.test.permission_denied"))
+                    .with_message_key("embedded.test.permission_denied"));
                 }
                 _ => {}
             }

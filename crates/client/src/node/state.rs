@@ -146,6 +146,10 @@ pub struct NodeSnapshot {
     pub discovery_index: NodeDiscoveryIndexSnapshot,
     pub networks: Vec<NodeNetworkSnapshot>,
     pub peers: Vec<NodePeerSnapshot>,
+    #[serde(default)]
+    pub connections: Vec<NodeTrafficConnection>,
+    #[serde(default)]
+    pub relay_connections: Vec<NodeRelayTrafficConnection>,
     /// Up to 256 recent user-meaningful command outcomes. Entries are already
     /// redacted by the domain audit projection and ordered newest first, so
     /// every UI adapter consumes the same short-term activity feed.
@@ -159,6 +163,22 @@ pub struct NodeSnapshot {
     /// Adapters never project membership themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topology: Option<TopologySnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeTrafficConnection {
+    pub network_name: String,
+    #[serde(flatten)]
+    pub traffic: crate::stats::TrafficConnection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeRelayTrafficConnection {
+    pub network_name: String,
+    pub source_ip: std::net::Ipv6Addr,
+    pub destination_ip: std::net::Ipv6Addr,
+    pub bytes: u64,
+    pub last_seen_unix_ms: u64,
 }
 
 impl NodeSnapshot {

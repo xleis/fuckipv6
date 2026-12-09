@@ -172,6 +172,8 @@ pub struct NetworkSessionSnapshot {
     pub peers: Vec<PeerSnapshot>,
     pub global: GlobalStatsSnapshot,
     pub dataplane: DataplaneMetricsSnapshot,
+    #[serde(default)]
+    pub connections: Vec<crate::stats::TrafficConnection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1336,6 +1338,7 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
             uptime_secs: snap.uptime_secs,
             peers: peers.clone(),
             global: snap.global,
+            connections: s.stats.connections(),
             dataplane: snap
                 .dataplane
                 .expect("network status always includes dataplane metrics"),

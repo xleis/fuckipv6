@@ -494,6 +494,18 @@ pub(crate) async fn refresh_runtime_state(
             // An empty runtime means all peers are gone, including those from
             // networks that stopped since the previous refresh.
             snapshot.peers = runtime.peers.iter().map(node_peer_snapshot).collect();
+            snapshot.connections = runtime
+                .networks
+                .iter()
+                .flat_map(|network| {
+                    network.connections.iter().cloned().map(|traffic| {
+                        crate::node::NodeTrafficConnection {
+                            network_name: network.network_name.clone(),
+                            traffic,
+                        }
+                    })
+                })
+                .collect();
             snapshot.logs = logs;
         })
         .await;
@@ -802,6 +814,7 @@ mod tests {
             uptime_secs: 30,
             peers: Vec::new(),
             global: sample_global_stats(),
+            connections: Vec::new(),
             dataplane: ipc::DataplaneMetricsSnapshot::default(),
         };
 

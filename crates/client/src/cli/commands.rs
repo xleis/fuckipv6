@@ -101,7 +101,7 @@ use fuckipv6_secure_session::{AEAD_TAG_LEN, DATA_HEADER_LEN};
 #[cfg(test)]
 const TUN_BUFFER_ALLOCATION_SIZE: usize = 1420 + DATA_HEADER_LEN + AEAD_TAG_LEN;
 const TUN_BUFFER_POOL_SIZE: usize = 64;
-const DATA_PLANE_BATCH_SIZE: usize = 32;
+const DATA_PLANE_BATCH_SIZE: usize = 64;
 const QUIC_RELAY_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const RELAY_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 const OUTBOUND_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -5780,9 +5780,27 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
         }
     }
     runtime.stats.record_tun_rx_batch(received, bytes);
-    for outcome in runtime.outbound.submit_batch(outbound) {
+    let observations: Vec<_> = outbound
+        .iter()
+        .map(|packet| {
+            let payload = packet.payload();
+            crate::stats::packet_addresses(payload)
+                .map(|addresses| (addresses, payload.len() as u64))
+        })
+        .collect();
+    let mut queued = Vec::new();
+    for (outcome, observation) in runtime
+        .outbound
+        .submit_batch(outbound)
+        .into_iter()
+        .zip(observations)
+    {
         match outcome {
-            OutboundSubmitOutcome::Queued => {}
+            OutboundSubmitOutcome::Queued => {
+                if let Some(observation) = observation {
+                    queued.push(observation);
+                }
+            }
             OutboundSubmitOutcome::QueueFull => {
                 runtime.stats.record_outbound_queue_full();
                 runtime.stats.record_p2p_send_error().await;
@@ -5794,6 +5812,7 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
             }
         }
     }
+    runtime.stats.record_connection_observations(queued);
 }
 
 fn recycle_tun_buffer(runtime: &ClientRuntime, packet: TunPacket) {
@@ -7306,6 +7325,12 @@ async fn write_payloads_to_tun(
         *slot = payload.as_slice();
     }
     let results = tun.write_batch(packet_refs).await;
+    stats.record_connections(
+        payloads
+            .iter()
+            .zip(&results)
+            .filter_map(|(payload, result)| result.as_ref().ok().map(|_| payload.as_slice())),
+    );
     let mut written = 0;
     let mut bytes = 0;
     let mut first_error = None;
@@ -8120,7 +8145,6 @@ impl OutboundPacket {
         }
     }
 
-    #[cfg(test)]
     fn payload(&self) -> &[u8] {
         match &self.payload {
             OutboundPacketPayload::Owned(buffer) => {

@@ -2813,6 +2813,7 @@ export type NodeSnapshot = {
   "access_control"?: NodeAccessControlSnapshot;
   "capabilities"?: NodeCapabilityRegistrySnapshot;
   "configuration"?: NodeConfigurationSnapshot;
+  "connections"?: Array<NodeTrafficConnection>;
   "control_health"?: NodeControlHealth;
   "discovery_index"?: NodeDiscoveryIndexSnapshot;
   "embedded_services"?: Array<NodeEmbeddedServiceSnapshot>;
@@ -2867,6 +2868,15 @@ export type NodeTestTrafficPolicyCommand = {
   "candidate": TrafficPolicy;
   "current": TrafficPolicy;
   "input": TrafficPolicyTestInput;
+};
+
+export type NodeTrafficConnection = {
+  "bytes": number;
+  "destination_ip": string;
+  "last_seen_unix_ms": number;
+  "network_name": string;
+  "protocol": number;
+  "source_ip": string;
 };
 
 export type NodeTrafficSnapshot = {
@@ -3572,6 +3582,7 @@ export type ProjectedNodeSnapshot = {
   "access_control"?: NodeAccessControlSnapshot;
   "capabilities"?: NodeCapabilityRegistrySnapshot;
   "configuration"?: NodeConfigurationSnapshot | null;
+  "connections"?: Array<NodeTrafficConnection>;
   "control_health": NodeControlHealth;
   "discovery_index"?: NodeDiscoveryIndexSnapshot;
   "embedded_services"?: Array<ProjectedNodeEmbeddedServiceSnapshot>;

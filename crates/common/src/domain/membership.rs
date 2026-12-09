@@ -1437,29 +1437,23 @@ mod tests {
 
         let mut joining_scope_change = initial.clone();
         joining_scope_change.network_policy_revision = 2;
-        assert!(
-            membership
-                .observe_current_terms(joining_scope_change.clone(), 12)
-                .expect("observe joining-members policy")
-        );
+        assert!(membership
+            .observe_current_terms(joining_scope_change.clone(), 12)
+            .expect("observe joining-members policy"));
         assert!(
             !membership.policy_confirmation_required(),
             "unrelated policy revisions do not require confirmation"
         );
-        assert!(
-            !membership
-                .observe_current_terms(joining_scope_change, 13)
-                .expect("unchanged observation")
-        );
+        assert!(!membership
+            .observe_current_terms(joining_scope_change, 13)
+            .expect("unchanged observation"));
 
         let mut all_members = initial;
         all_members.network_policy_revision = 3;
         all_members.exit_contribution_scope = ExitContributionScope::AllMembers;
-        assert!(
-            membership
-                .observe_current_terms(all_members.clone(), 14)
-                .expect("observe all-members policy")
-        );
+        assert!(membership
+            .observe_current_terms(all_members.clone(), 14)
+            .expect("observe all-members policy"));
         assert!(membership.policy_confirmation_required());
 
         let current_hash = all_members.content_hash().expect("current terms hash");

@@ -2691,6 +2691,14 @@ export type NodeRedeemInvitationCommand = {
   "request": InvitationRedeemRequest;
 };
 
+export type NodeRelayTrafficConnection = {
+  "bytes": number;
+  "destination_ip": string;
+  "last_seen_unix_ms": number;
+  "network_name": string;
+  "source_ip": string;
+};
+
 export type NodeResidualCleanupResult = {
   "cleaned_networks": Array<string>;
   "failed_networks": Array<NodeCleanupFailureSnapshot>;
@@ -2833,6 +2841,7 @@ export type NodeSnapshot = {
   "peers": Array<NodePeerSnapshot>;
   "permissions"?: NodePermissionSnapshot;
   "recent_activity"?: Array<ActivityEntry>;
+  "relay_connections"?: Array<NodeRelayTrafficConnection>;
   "revision": number;
   "routing_summaries"?: Array<NodeRoutingSummarySnapshot>;
   "source_read_failures"?: Array<NodeSourceReadFailure>;
@@ -3601,6 +3610,7 @@ export type ProjectedNodeSnapshot = {
   "peers"?: Array<ProjectedNodePeerSnapshot>;
   "permissions"?: NodePermissionSnapshot;
   "recent_activity"?: Array<ProjectedActivityEntry>;
+  "relay_connections"?: Array<NodeRelayTrafficConnection>;
   "revision": number;
   "routing_summaries"?: Array<NodeRoutingSummarySnapshot>;
   "source_read_failures"?: Array<NodeSourceReadFailure>;

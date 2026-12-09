@@ -11081,6 +11081,39 @@
       ],
       "type": "object"
     },
+    "NodeRelayTrafficConnection": {
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "destination_ip": {
+          "format": "ipv6",
+          "type": "string"
+        },
+        "last_seen_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "network_name": {
+          "type": "string"
+        },
+        "source_ip": {
+          "format": "ipv6",
+          "type": "string"
+        }
+      },
+      "required": [
+        "network_name",
+        "source_ip",
+        "destination_ip",
+        "bytes",
+        "last_seen_unix_ms"
+      ],
+      "type": "object"
+    },
     "NodeResidualCleanupResult": {
       "description": "Partial-success aware result for explicit residual cleanup.",
       "properties": {
@@ -15622,6 +15655,12 @@
         "recent_activity": {
           "items": {
             "$ref": "#/$defs/ProjectedActivityEntry"
+          },
+          "type": "array"
+        },
+        "relay_connections": {
+          "items": {
+            "$ref": "#/$defs/NodeRelayTrafficConnection"
           },
           "type": "array"
         },

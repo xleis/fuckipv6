@@ -163,6 +163,7 @@ const LANGUAGE_QUERY_KEY = ["language-preference"] as const;
 const MANIFEST_QUERY_KEY = ["node-manifest", 1] as const;
 const SNAPSHOT_QUERY_KEY = ["node-snapshot", 1] as const;
 const EVENT_FALLBACK_REFRESH_MS = 5_000;
+const INITIAL_READ_RETRY_DELAY_MS = 250;
 
 const NETWORK_LIFECYCLE = new Set(["start_networks", "stop_networks", "restart_networks"]);
 
@@ -236,6 +237,13 @@ function errorMessage(locale: Locale): string {
 
 function isControlMaintenance(error: unknown): boolean {
   return error instanceof HttpError && error.status === 503;
+}
+
+function retryInitialNodeRead(attempt: number, error: unknown): boolean {
+  return attempt < 2 && (
+    error instanceof TypeError ||
+    (error instanceof HttpError && (error.status === 502 || error.status === 503))
+  );
 }
 
 function nodeReadError(locale: Locale, error: unknown): string {
@@ -358,7 +366,9 @@ function useNodeEvents(
           const snapshot = normalizeSnapshot(validateSnapshot(message.snapshot));
           wantedRevision = snapshot.revision;
           interrupted = false;
-          void queryClient.cancelQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { revert: false });
+          // Restore the query before publishing the live state so the
+          // cancelled HTTP read cannot replace it with an error.
+          void queryClient.cancelQueries({ queryKey: SNAPSHOT_QUERY_KEY });
           queryClient.setQueryData(SNAPSHOT_QUERY_KEY, snapshot);
           markLive();
           break;
@@ -2033,15 +2043,19 @@ export function App(): JSX.Element {
     enabled: authenticated,
     refetchInterval: ({ state }) => state.error && !(state.error instanceof AuthenticationError)
       ? EVENT_FALLBACK_REFRESH_MS : false,
-    retry: false,
+    retry: (attempt, error) =>
+      queryClient.getQueryData(MANIFEST_QUERY_KEY) === undefined && retryInitialNodeRead(attempt, error),
+    retryDelay: INITIAL_READ_RETRY_DELAY_MS,
   });
   const snapshotQuery = useQuery({
     queryKey: SNAPSHOT_QUERY_KEY,
-    queryFn: () =>
-      loadSnapshot(queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY)),
+    queryFn: ({ signal }) =>
+      loadSnapshot(queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY), signal),
     enabled: authenticated,
     refetchInterval: fallbackRefreshInterval,
-    retry: false,
+    retry: (attempt, error) =>
+      queryClient.getQueryData(SNAPSHOT_QUERY_KEY) === undefined && retryInitialNodeRead(attempt, error),
+    retryDelay: INITIAL_READ_RETRY_DELAY_MS,
     placeholderData: (previous) => previous,
   });
   const lastActionContext = useRef<string | null>(null);
@@ -2162,8 +2176,6 @@ export function App(): JSX.Element {
       />
     );
   }
-  if (manifestQuery.isPending || snapshotQuery.isPending)
-    return <AuthenticatedLoadingShell locale={locale} />;
   if (!manifestQuery.data || !snapshotQuery.data) {
     return <AuthenticatedLoadingShell locale={locale} />;
   }

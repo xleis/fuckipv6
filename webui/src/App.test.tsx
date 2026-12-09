@@ -800,6 +800,59 @@ afterEach(() => {
 });
 
 describe("React WebUI shell", () => {
+  it("uses the first live state when it arrives before the startup HTTP read", async () => {
+    authenticate();
+    let resolveRead!: (state: NodeSnapshot) => void;
+    vi.mocked(loadSnapshot).mockReturnValueOnce(new Promise((resolve) => {
+      resolveRead = resolve;
+    }));
+    const { queryClient } = renderApp();
+
+    await screen.findByRole("heading", { name: "translated:state.initial_loading.title" });
+    expect(loadSnapshot).toHaveBeenCalledOnce();
+    const signal = vi.mocked(loadSnapshot).mock.calls[0]?.[1];
+    const socket = SilentWebSocket.instances.at(-1)!;
+
+    act(() => socket.emit("message", new MessageEvent("message", {
+      data: JSON.stringify({ schema_version: 1, type: "snapshot", snapshot: populatedSnapshot }),
+    })));
+    await screen.findByTestId("overview-connections");
+    expect(signal?.aborted).toBe(true);
+
+    await act(async () => resolveRead(snapshot));
+    expect(queryClient.getQueryState(["node-snapshot", 1])).toMatchObject({
+      data: expect.objectContaining({ networks: populatedSnapshot.networks }),
+      error: null,
+      fetchStatus: "idle",
+    });
+    expect(screen.queryByText("translated:common.operation_failed_generic")).not.toBeInTheDocument();
+  });
+
+  it("keeps the startup animation visible while retrying an unavailable node", async () => {
+    authenticate();
+    vi.mocked(loadSnapshot).mockRejectedValueOnce(new HttpError(503, null));
+    renderApp();
+
+    const loading = await screen.findByRole("heading", { name: "translated:state.initial_loading.title" });
+    expect(loading.closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
+    expect(loading.parentElement?.parentElement?.querySelector(".spin")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "translated:state.error.title" })).not.toBeInTheDocument();
+
+    await screen.findByRole("heading", { name: "translated:page.overview" });
+    expect(loadSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers manual retry after the startup reads keep failing", async () => {
+    authenticate();
+    vi.mocked(loadSnapshot).mockRejectedValue(new HttpError(503, null));
+    renderApp();
+
+    expect(await screen.findByRole("heading", { name: "translated:state.error.title" }))
+      .toBeInTheDocument();
+    expect(loadSnapshot).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("button", { name: "translated:common.retry" })).toBeInTheDocument();
+  });
+
   it("offers a retry when node status times out during startup", async () => {
     authenticate();
     vi.mocked(loadSnapshot).mockRejectedValueOnce(new HttpError(504, null));

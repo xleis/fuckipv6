@@ -362,10 +362,14 @@ function loadSnapshotInWorker(signal: AbortSignal, previous?: NodeSnapshot): Pro
   });
 }
 
-export async function loadSnapshot(previous?: NodeSnapshot): Promise<NodeSnapshot> {
-  return withNodeReadDeadline(signal => readWithOwnerSession(() => typeof Worker === "undefined"
-    ? loadSnapshotInline(signal)
-    : loadSnapshotInWorker(signal, previous)));
+export async function loadSnapshot(previous?: NodeSnapshot, signal?: AbortSignal): Promise<NodeSnapshot> {
+  return withDeadline((readSignal) => readWithOwnerSession(() => {
+    // The first read can start immediately while the event stream connects.
+    if (previous === undefined || typeof Worker === "undefined") {
+      return loadSnapshotInline(readSignal);
+    }
+    return loadSnapshotInWorker(readSignal, previous);
+  }), NODE_READ_TIMEOUT_MS, signal);
 }
 
 export async function sendCommand(envelope: NodeCommandHttpRequest): Promise<NodeApiCommandResponse> {

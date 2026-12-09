@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NodeCommandHttpRequest } from "../../../contracts/typescript/node-contract-v1";
+import type { NodeCommandHttpRequest, NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
 import {
   AuthenticationError,
   NodeReadTimeoutError,
@@ -32,6 +32,22 @@ describe("node read deadlines", () => {
     expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   });
 
+  it("starts the first snapshot request inline and cancels it when live state arrives", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise(() => {}));
+    const worker = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("Worker", worker);
+    const controller = new AbortController();
+
+    const read = loadSnapshot(undefined, controller.signal);
+    const failure = expect(read).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(worker).not.toHaveBeenCalled();
+    controller.abort();
+    await failure;
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  });
+
   it("terminates a stalled snapshot worker and allows a retry with a fresh worker", async () => {
     vi.useFakeTimers();
     const workers: StalledWorker[] = [];
@@ -46,7 +62,7 @@ describe("node read deadlines", () => {
     vi.stubGlobal("Worker", StalledWorker);
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const failure = expect(loadSnapshot()).rejects.toBeInstanceOf(NodeReadTimeoutError);
+      const failure = expect(loadSnapshot({} as NodeSnapshot)).rejects.toBeInstanceOf(NodeReadTimeoutError);
       await vi.advanceTimersByTimeAsync(10_000);
       await failure;
       expect(workers[attempt]?.postMessage).toHaveBeenCalledOnce();

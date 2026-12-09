@@ -860,6 +860,20 @@ function TrafficSessionDetails({ snapshot, locale }: Pick<PageContentProps, "sna
   );
 }
 
+function addressKind(ip: string) {
+  if (ip.includes(":")) {
+    const lower = ip.toLowerCase();
+    if (lower.startsWith("fc") || lower.startsWith("fd") || /^fe[89ab]/.test(lower)) return "lan";
+    return /^[23][0-9a-f]{0,3}:/.test(lower) ? "public" : "other";
+  }
+  const octets = ip.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return "other";
+  const [a, b] = octets;
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return "lan";
+  if (a === 0 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19))) return "other";
+  return "public";
+}
+
 function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snapshot" | "locale">) {
   const connections = [
     ...(snapshot.connections ?? []).map((connection) => ({ ...connection, relay: false as const })),
@@ -876,43 +890,45 @@ function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snaps
   const endpointIp = (endpoint: string) => endpoint.startsWith("[")
     ? endpoint.slice(1, endpoint.indexOf("]"))
     : endpoint.slice(0, endpoint.lastIndexOf(":"));
-  const addressKind = (ip: string) => {
-    if (ip.includes(":")) {
-      const lower = ip.toLowerCase();
-      if (lower.startsWith("fc") || lower.startsWith("fd") || /^fe[89ab]/.test(lower)) return "lan";
-      return /^[23][0-9a-f]{0,3}:/.test(lower) ? "public" : "other";
-    }
-    const octets = ip.split(".").map(Number);
-    if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return "other";
-    const [a, b] = octets;
-    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return "lan";
-    if (a === 0 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19))) return "other";
-    return "public";
-  };
   const addresses = (peer: NodePeerSnapshot | undefined, kind: "lan" | "public") => {
     const ips = peer?.endpoints?.map(endpointIp).filter((ip) => addressKind(ip) === kind) ?? [];
     return [...new Set(ips)].join(", ") || "—";
   };
-  const interfaceIps = snapshot.interfaces?.filter((iface) => iface.kind === "physical" && iface.status === "up")
-    .flatMap((iface) => iface.addresses?.map((address) => address.address) ?? []) ?? [];
-  const localIps = [...new Set(interfaceIps.filter((ip) => addressKind(ip) === "lan"))];
-  const publicIps = [...new Set(interfaceIps.filter((ip) => addressKind(ip) === "public"))];
+  const networksByName = new Map(snapshot.networks.map((network) => [network.name, network]));
+  const peerKey = (networkName: string, ip: string) => `${networkName}\0${ip}`;
+  const peersByAddress = new Map<string, NodePeerSnapshot>();
+  for (const peer of snapshot.peers) {
+    peersByAddress.set(peerKey(peer.network_name, peer.virtual_ipv6), peer);
+    if (peer.virtual_ipv4) peersByAddress.set(peerKey(peer.network_name, peer.virtual_ipv4), peer);
+  }
+  const pairedAddress = (networkName: string, ip: string, peer: NodePeerSnapshot | undefined) => {
+    const local = networksByName.get(networkName);
+    if (ip.includes(":")) {
+      const ipv4 = local?.assigned_ipv6 === ip ? local.assigned_ipv4 : peer?.virtual_ipv4;
+      return ipv4 ? <small>IPv4 · {ipv4}</small> : null;
+    }
+    const ipv6 = local?.assigned_ipv4 === ip ? local.assigned_ipv6 : peer?.virtual_ipv6;
+    return ipv6 && ipv6 !== "::" ? <small>IPv6 · {ipv6}</small> : null;
+  };
   return (
     <section className="overview-activity overview-connections" data-testid="overview-connections">
       <div className="overview-section-heading"><h3>{label(locale, "overview.connections.title")}</h3></div>
-      <div className="connection-summary">
-        <span>{label(locale, "overview.connections.local")} · {localIps.join(", ") || "—"}</span>
-        <span>{label(locale, "overview.connections.public")} · {publicIps.join(", ") || "—"}</span>
-        <span>{label(locale, "overview.connections.scope")}</span>
-      </div>
       {connections.length ? <div className="connection-table-wrap"><table className="connection-table">
         <thead><tr>{["source", "destination", "protocol", "latency", "bytes", "lan_candidates", "public_candidates"].map((key) => <th key={key}>{label(locale, `overview.connections.${key}`)}</th>)}</tr></thead>
         <tbody>{connections.map((connection) => {
-          const peer = snapshot.peers.find((candidate) => candidate.network_name === connection.network_name &&
-            [candidate.virtual_ipv4, candidate.virtual_ipv6].some((ip) => ip && (ip === connection.source_ip || ip === connection.destination_ip)));
+          const sourcePeer = peersByAddress.get(peerKey(connection.network_name, connection.source_ip));
+          const destinationPeer = peersByAddress.get(peerKey(connection.network_name, connection.destination_ip));
+          const peer = sourcePeer ?? destinationPeer;
           return <tr key={`${connection.relay ? "relay" : "tun"}-${connection.network_name}-${connection.source_ip}-${connection.destination_ip}-${connection.relay ? "" : connection.protocol}`}>
-            <td>{connection.source_ip}<small>{connection.network_name}{connection.relay ? ` · ${label(locale, "overview.connections.relay")}` : ""}</small></td>
-            <td>{connection.destination_ip}</td>
+            <td>
+              {connection.source_ip}
+              {pairedAddress(connection.network_name, connection.source_ip, sourcePeer)}
+              <small>{connection.network_name}{connection.relay ? ` · ${label(locale, "overview.connections.relay")}` : ""}</small>
+            </td>
+            <td>
+              {connection.destination_ip}
+              {pairedAddress(connection.network_name, connection.destination_ip, destinationPeer)}
+            </td>
             <td>{connection.relay ? "—" : protocol(connection.protocol)}</td>
             <td>{connection.relay || peer?.rtt_us == null ? "—" : `${number.format(peer.rtt_us / 1000)} ms`}</td>
             <td><span>{formatBytes(connection.bytes)}</span><div className="connection-bar" aria-hidden="true"><i style={{ width: `${100 * connection.bytes / peak}%` }} /></div></td>
@@ -939,6 +955,11 @@ function Overview({
   const status = primaryStatus(snapshot, locale);
   const issues = overviewIssues(snapshot, locale);
   const nodeName = snapshot.identity?.display_name?.trim() || label(locale, "overview.node_name_fallback");
+  const interfaceIps = [...new Set(snapshot.interfaces
+    ?.filter((iface) => iface.kind === "physical" && iface.status === "up")
+    .flatMap((iface) => iface.addresses.map(({ address }) => address)))];
+  const localIps = interfaceIps.filter((address) => addressKind(address) === "lan");
+  const publicIps = interfaceIps.filter((address) => addressKind(address) === "public");
   const paths = observedPaths(snapshot.peers);
   const hasNetworks = snapshot.networks.length > 0;
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
@@ -957,13 +978,14 @@ function Overview({
   return (
     <div className="page-stack overview-stack">
       <header className="overview-header">
-        <div>
-          <h1 id="page-title">{label(locale, "page.overview")}</h1>
-          <p>{nodeName}{status.id !== "running" && issues.length === 0 ? ` · ${status.detail}` : null}</p>
-        </div>
-        <button className="secondary-button overview-primary-action" type="button" onClick={() => onNavigate("node_runtime")}>
-          <SettingsIcon size={16} aria-hidden="true" />{label(locale, "overview.manage_runtime")}
-        </button>
+        <h1 id="page-title">{label(locale, "page.overview")}</h1>
+        <p>{nodeName}{status.id !== "running" && issues.length === 0 ? ` · ${status.detail}` : null}</p>
+        {localIps.length > 0 ? (
+          <p className="overview-node-addresses">{label(locale, "overview.local_ips")} · {localIps.join(", ")}</p>
+        ) : null}
+        {publicIps.length > 0 ? (
+          <p className="overview-node-addresses">{label(locale, "overview.public_ips")} · {publicIps.join(", ")}</p>
+        ) : null}
       </header>
 
       {issues.length > 0 ? (

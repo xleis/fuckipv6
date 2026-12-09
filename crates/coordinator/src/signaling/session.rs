@@ -1518,7 +1518,7 @@ impl Ipv4SubnetAllocator {
         if host_bits <= 1 {
             return 0;
         }
-        (1u32 << host_bits).saturating_sub(2)
+        ((1u64 << host_bits) - 2) as u32
     }
 
     fn network_mask(&self) -> u32 {
@@ -1624,33 +1624,20 @@ impl Ipv6SubnetAllocator {
         }
     }
 
-    fn offset_to_ip(&self, offset: u32) -> Ipv6Addr {
-        let segments = self.base.segments();
-        let mut new_segments = segments;
-        let base_low = ((segments[6] as u32) << 16) | (segments[7] as u32);
-        let new_low = base_low.wrapping_add(offset);
-        new_segments[6] = (new_low >> 16) as u16;
-        new_segments[7] = (new_low & 0xFFFF) as u16;
+    fn network_mask(&self) -> u128 {
+        if self.prefix_len == 0 {
+            0
+        } else {
+            u128::MAX << (128 - self.prefix_len)
+        }
+    }
 
-        Ipv6Addr::new(
-            new_segments[0],
-            new_segments[1],
-            new_segments[2],
-            new_segments[3],
-            new_segments[4],
-            new_segments[5],
-            new_segments[6],
-            new_segments[7],
-        )
+    fn offset_to_ip(&self, offset: u32) -> Ipv6Addr {
+        Ipv6Addr::from((u128::from(self.base) & self.network_mask()) | u128::from(offset))
     }
 
     fn reserve(&mut self, ip: Ipv6Addr) -> bool {
-        let prefix_len = self.prefix_len as u32;
-        let mask = if prefix_len == 0 {
-            0
-        } else {
-            u128::MAX << (128 - prefix_len)
-        };
+        let mask = self.network_mask();
         let net_base = u128::from(self.base) & mask;
         let offset = u128::from(ip) & !mask;
         if u128::from(ip) & mask != net_base
@@ -1787,50 +1774,74 @@ impl IpAllocator {
         self.allocate_preferred(None)
     }
 
-    /// Allocate the requested addresses when they are valid and free. If a
-    /// request cannot be honored, fall back to a fresh address so the client
-    /// can detect the assignment change and fail closed instead of silently
-    /// forwarding traffic from a stale TUN address.
+    /// Restore available lease addresses, then allocate any missing families.
     pub fn allocate_preferred(&mut self, requested: Option<&VirtualIps>) -> Result<VirtualIps> {
-        let ipv4 = match (&mut self.v4_allocator, requested.and_then(|ips| ips.ipv4)) {
-            (Some(allocator), Some(ip)) => {
-                if allocator.reserve(ip) {
-                    Some(ip)
-                } else {
-                    Some(allocator.allocate()?)
-                }
-            }
-            (Some(allocator), None) => Some(allocator.allocate()?),
-            (None, _) => None,
-        };
+        let mut ipv4 = self.v4_allocator.as_mut().and_then(|allocator| {
+            requested
+                .and_then(|ips| ips.ipv4)
+                .filter(|ip| allocator.reserve(*ip))
+        });
+        let mut ipv6 = self.v6_allocator.as_mut().and_then(|allocator| {
+            requested
+                .and_then(|ips| ips.ipv6)
+                .filter(|ip| allocator.reserve(*ip))
+        });
 
-        let ipv6 = match (&mut self.v6_allocator, requested.and_then(|ips| ips.ipv6)) {
-            (Some(allocator), Some(ip)) => {
-                if allocator.reserve(ip) {
-                    Some(ip)
-                } else {
-                    match allocator.allocate() {
-                        Ok(ip) => Some(ip),
-                        Err(error) => {
-                            if let (Some(allocator), Some(ipv4)) = (&mut self.v4_allocator, ipv4) {
-                                allocator.release(ipv4);
-                            }
-                            return Err(error);
+        // Prefer the same host number on both families without moving an existing lease.
+        if let (Some(v4), Some(v6)) = (&mut self.v4_allocator, &mut self.v6_allocator) {
+            match (ipv4, ipv6) {
+                (Some(ip), None) => {
+                    let offset = u32::from(ip) & !v4.network_mask();
+                    if offset <= v6.max_offsets() {
+                        let candidate = v6.offset_to_ip(offset);
+                        ipv6 = v6.reserve(candidate).then_some(candidate);
+                    }
+                }
+                (None, Some(ip)) => {
+                    let offset = u128::from(ip) & !v6.network_mask();
+                    if offset <= u128::from(v4.max_hosts()) {
+                        let candidate = v4.offset_to_ip(offset as u32);
+                        ipv4 = v4.reserve(candidate).then_some(candidate);
+                    }
+                }
+                (None, None) => {
+                    let last = v4.max_hosts().min(v6.max_offsets());
+                    let start = v4.next_offset.min(last);
+                    for offset in (start..=last).chain(1..start) {
+                        let (candidate_v4, candidate_v6) =
+                            (v4.offset_to_ip(offset), v6.offset_to_ip(offset));
+                        if !v4.allocated.contains_key(&candidate_v4)
+                            && !v6.allocated.contains_key(&candidate_v6)
+                        {
+                            v4.reserve(candidate_v4);
+                            v6.reserve(candidate_v6);
+                            v4.next_offset = if offset == last { 1 } else { offset + 1 };
+                            return Ok(VirtualIps::dual_stack(candidate_v4, candidate_v6));
                         }
                     }
                 }
+                (Some(_), Some(_)) => {}
             }
-            (Some(allocator), None) => match allocator.allocate() {
-                Ok(ip) => Some(ip),
+        }
+
+        if let (Some(allocator), None) = (&mut self.v4_allocator, ipv4) {
+            match allocator.allocate() {
+                Ok(ip) => ipv4 = Some(ip),
                 Err(error) => {
-                    if let (Some(allocator), Some(ipv4)) = (&mut self.v4_allocator, ipv4) {
-                        allocator.release(ipv4);
-                    }
+                    self.release(&VirtualIps::new(ipv4, ipv6));
                     return Err(error);
                 }
-            },
-            (None, _) => None,
-        };
+            }
+        }
+        if let (Some(allocator), None) = (&mut self.v6_allocator, ipv6) {
+            match allocator.allocate() {
+                Ok(ip) => ipv6 = Some(ip),
+                Err(error) => {
+                    self.release(&VirtualIps::new(ipv4, ipv6));
+                    return Err(error);
+                }
+            }
+        }
 
         if ipv4.is_none() && ipv6.is_none() {
             anyhow::bail!("未启用任何 IP 分配模式");
@@ -2109,6 +2120,33 @@ mod tests {
         let fallback = allocator.allocate_preferred(Some(&outside_pool))?;
         assert_ne!(fallback.ipv4, outside_pool.ipv4);
         assert_ne!(fallback.ipv6, outside_pool.ipv6);
+        Ok(())
+    }
+
+    #[test]
+    fn dual_stack_matches_host_numbers_without_replacing_existing_addresses() -> Result<()> {
+        let mut allocator = IpAllocator::new("fd00::1000/120")?;
+        let ipv4_only = VirtualIps::new(Some("10.8.0.7".parse()?), None);
+        let ipv6_only = VirtualIps::new(None, Some("fd00::1008".parse()?));
+        assert_eq!(
+            allocator.allocate_preferred(Some(&ipv4_only))?,
+            VirtualIps::dual_stack("10.8.0.7".parse()?, "fd00::1007".parse()?)
+        );
+        assert_eq!(
+            allocator.allocate_preferred(Some(&ipv6_only))?,
+            VirtualIps::dual_stack("10.8.0.8".parse()?, "fd00::1008".parse()?)
+        );
+        let existing = VirtualIps::dual_stack("10.8.0.23".parse()?, "fd00::1009".parse()?);
+        assert_eq!(allocator.allocate_preferred(Some(&existing))?, existing);
+
+        let blocked_match = VirtualIps::new(Some("10.8.0.9".parse()?), None);
+        let allocated = allocator.allocate_preferred(Some(&blocked_match))?;
+        assert_eq!(allocated.ipv4, blocked_match.ipv4);
+        assert_eq!(allocated.ipv6, Some("fd00::1001".parse()?));
+        assert_eq!(
+            allocator.allocate()?,
+            VirtualIps::dual_stack("10.8.0.2".parse()?, "fd00::1002".parse()?)
+        );
         Ok(())
     }
 

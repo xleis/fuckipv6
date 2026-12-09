@@ -2542,11 +2542,7 @@ describe("React WebUI shell", () => {
       renderApp();
 
       await screen.findByRole("heading", { name: "translated:page.overview" });
-      await user.click(
-        screen.getByRole("button", {
-          name: "translated:overview.manage_runtime",
-        }),
-      );
+      await selectModulePage(user, "nodes", "node_runtime");
 
       expect(
         await screen.findByRole("heading", {
@@ -2633,11 +2629,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await user.click(
-      screen.getByRole("button", {
-        name: "translated:overview.manage_runtime",
-      }),
-    );
+    await selectModulePage(user, "nodes", "node_runtime");
     const primaryAction = await waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         ".page-command-primary",
@@ -2706,11 +2698,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await user.click(
-      screen.getByRole("button", {
-        name: "translated:overview.manage_runtime",
-      }),
-    );
+    await selectModulePage(user, "nodes", "node_runtime");
     const primaryAction = await waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         ".page-command-primary",
@@ -2854,11 +2842,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await user.click(
-      screen.getByRole("button", {
-        name: "translated:overview.manage_runtime",
-      }),
-    );
+    await selectModulePage(user, "nodes", "node_runtime");
     const primaryAction = await waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         ".page-command-primary",
@@ -2909,11 +2893,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    const navigation = screen.getByRole("button", {
-      name: "translated:overview.manage_runtime",
-    });
-    expect(navigation).toHaveClass("overview-primary-action");
-    await user.click(navigation);
+    await selectModulePage(user, "nodes", "node_runtime");
 
     await screen.findByRole("heading", {
       name: "translated:page.node_runtime",
@@ -2932,11 +2912,7 @@ describe("React WebUI shell", () => {
     renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await user.click(
-      screen.getByRole("button", {
-        name: "translated:overview.manage_runtime",
-      }),
-    );
+    await selectModulePage(user, "nodes", "node_runtime");
 
     await screen.findByRole("heading", {
       name: "translated:page.node_runtime",
@@ -3071,7 +3047,7 @@ describe("React WebUI shell", () => {
     await user.click(within(session).getByRole("button", { name: /translated:overview.exit.current/ }));
     await screen.findByRole("heading", { name: "translated:page.routing", level: 1 });
     await user.click(screen.getByRole("button", { name: "translated:nav.overview" }));
-    await user.click(screen.getByRole("button", { name: "translated:overview.manage_runtime" }));
+    await selectModulePage(user, "nodes", "node_runtime");
     const details = await screen.findByTestId("runtime-traffic-session");
     expect(details).toHaveTextContent("translated:traffic.session.validation.none");
     expect(details).toHaveTextContent("translated:traffic.session.event.failure_detected");
@@ -3103,14 +3079,29 @@ describe("React WebUI shell", () => {
 
   it("shows observed virtual interface and relay traffic", async () => {
     authenticate({
-      ...snapshot,
-      connections: [{ network_name: "home", source_ip: "10.66.0.1", destination_ip: "10.66.0.3", protocol: 6, bytes: 1500, last_seen_unix_ms: 1000 }],
+      ...populatedSnapshot,
+      interfaces: [{
+        index: 1, name: "eth0", kind: "physical", ownership: "system", status: "up", mtu: 1500,
+        addresses: [{ address: "10.0.0.243", prefix_len: 24 }, { address: "fd11::2", prefix_len: 64 }],
+        default_ipv4: true, default_ipv6: true,
+      }],
+      connections: [{ network_name: "home", source_ip: "10.66.0.2", destination_ip: "10.66.0.3", protocol: 6, bytes: 1500, last_seen_unix_ms: 1000 }],
       relay_connections: [{ network_name: "home", source_ip: "fd00::3", destination_ip: "fd00::4", bytes: 2000, last_seen_unix_ms: 1000 }],
     });
     renderApp();
     const connections = await screen.findByTestId("overview-connections");
-    expect(connections).toHaveTextContent("10.66.0.1");
-    expect(connections).toHaveTextContent("10.66.0.3");
+    const header = screen.getByRole("heading", { name: "translated:page.overview" }).closest("header")!;
+    expect(header).toHaveTextContent("translated:overview.local_ips · 10.0.0.243, fd11::2");
+    expect(within(header).queryByRole("button")).not.toBeInTheDocument();
+    expect(connections).not.toHaveTextContent("translated:overview.connections.scope");
+    expect(connections).not.toHaveTextContent("10.0.0.243");
+    const [, direct, relay] = within(connections).getAllByRole("row");
+    const [source, destination] = within(direct).getAllByRole("cell");
+    expect(source).toHaveTextContent("10.66.0.2");
+    expect(source).toHaveTextContent("IPv6 · fd00::2");
+    expect(destination).toHaveTextContent("10.66.0.3");
+    expect(destination).toHaveTextContent("IPv6 · fd00::3");
+    expect(relay).toHaveTextContent("IPv4 · 10.66.0.4");
     expect(connections).toHaveTextContent("TCP");
     expect(connections).toHaveTextContent("1.5 KB");
     expect(connections).toHaveTextContent("fd00::3");

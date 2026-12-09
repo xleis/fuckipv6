@@ -10832,29 +10832,12 @@ th {
   container-type: inline-size;
 }
 .overview-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
   min-width: 0;
   padding: 3px var(--overview-padding) 8px;
 }
 .overview-header h1 { margin: 0; font-size: clamp(24px, 3vw, 32px); line-height: 1.15; letter-spacing: -.035em; }
 .overview-header p { margin: 5px 0 0; color: var(--text-secondary); overflow-wrap: anywhere; }
-.overview-stack .overview-primary-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex: 0 0 auto;
-  min-height: 36px;
-  padding: 6px 11px;
-  border: 1px solid var(--border) !important;
-  background: transparent;
-  color: var(--text);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.overview-stack .overview-primary-action:hover { border-color: var(--border-strong) !important; }
+.overview-node-addresses { font-size: 12px; }
 .overview-dashboard {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(265px, 1fr);
@@ -11137,7 +11120,6 @@ th {
 }
 @container (max-width: 360px) {
   :is(.overview-header, .overview-dashboard, .overview-networks, .overview-activity, .overview-issues) { --overview-padding: 12px; }
-  .overview-stack .overview-primary-action { padding-inline: 7px; }
   .overview-shortcuts { column-gap: 10px; }
   .overview-graph-time span:nth-child(even) { display: none; }
 }
@@ -11266,7 +11248,6 @@ th {
   gap: var(--space-2);
 }
 
-.overview-connections .connection-summary { display: flex; gap: 8px 24px; flex-wrap: wrap; padding: 0 var(--overview-padding) 12px; color: var(--text-secondary); font-size: 12px; }
 .connection-table-wrap { overflow-x: auto; }
 .connection-table { width: 100%; min-width: 960px; border-collapse: collapse; text-align: left; font-size: 12px; }
 .connection-table th, .connection-table td { padding: 9px 12px; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }

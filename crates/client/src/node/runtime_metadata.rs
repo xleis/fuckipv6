@@ -188,6 +188,7 @@ mod tests {
             },
             acl: Default::default(),
             routing: RoutingConfig {
+                mesh_dns: Default::default(),
                 mode: RoutingMode::GlobalProxy,
                 exit_node: Some("fd00::2".into()),
                 direct_cidrs: vec!["10.0.0.0/8".into()],

@@ -12,6 +12,8 @@ pub mod linux_recovery_events;
 pub mod linux_route;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_route_probe;
+#[cfg(target_os = "linux")]
+pub(crate) mod mesh_dns;
 
 mod exit_contribution;
 pub mod exit_node;

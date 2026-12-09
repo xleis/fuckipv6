@@ -94,6 +94,7 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
       ...(available("files") ? [scoped("network_files", "nav.files")] : []),
     ] : []),
     ...(available("settings") ? [
+      ...(available("routing") ? [page("mesh_dns", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id)))] : []),
       page("configuration", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))),
     ] : []),
   ];

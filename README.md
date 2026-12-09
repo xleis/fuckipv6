@@ -424,3 +424,11 @@ MIT License - 详见 [LICENSE](LICENSE) 文件
 
 **当前版本**: v0.3.0（Phase 6 功能阶段）
 **最后更新**: 2026-12-06
+
+### 内网域名与 HTTPS
+
+Linux 节点的 **路由 → 内网 DNS** 按虚拟网络保存设置。以 `home` 为例，在提供 DNS 的节点添加 `mail.xlei.cc → 10.73.93.1`，保存后重启该网络。成员在同一页填写解析节点 `10.73.93.1` 和分流域名 `mail.xlei.cc`，保存并重启网络。成员的系统分流依赖 systemd-resolved，应用须使用系统解析器。Windows、macOS 和移动设备也可使用服务器上的记录，需在自己的分流 DNS 中配置对应域名。全局 DoH 桥接模式和使用独立 DoH 的浏览器可能绕过系统分流。
+
+服务器仅在该网络的 TUN 地址和接口接收 UDP/TCP 53 请求，响应明确配置的 A/AAAA 记录。用 `dig @10.73.93.1 mail.xlei.cc A` 验证服务器，再用 `getent ahostsv4 mail.xlei.cc` 验证成员的实际解析，最后访问 `https://mail.xlei.cc/`。清空配置并重启网络可关闭功能。
+
+已有 443 服务可直接复用证书。需要按域名转发多个 HTTPS 服务时，在服务节点选择空闲的监听端口，然后将每个域名映射到 `127.0.0.1` 上的 HTTPS 端口。例如在虚拟端口 8443 接收 `mail.xlei.cc`，转到本机 443，从成员访问 `https://mail.xlei.cc:8443/`。转发保留 TLS 握手，证书签发、续期和 HTTP 路径路由可由上游 Caddy 管理。

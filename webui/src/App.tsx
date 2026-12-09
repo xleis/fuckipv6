@@ -1852,6 +1852,7 @@ function AppShell({
                       ) ? (
                         <ConfigurationWorkflow
                           connectionForm
+                          meshDnsForm={activePage.id === "mesh_dns"}
                           actions={activePage.actions.filter((action) =>
                             CONFIGURATION_ACTION_IDS.has(action.id),
                           )}

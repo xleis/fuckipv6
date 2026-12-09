@@ -49,9 +49,11 @@ export type ConfigurationDraftMemo = {
 
 export { CONFIGURATION_ACTION_IDS } from "../settings";
 
+import { MeshDnsSettings } from "./mesh-dns-settings";
 import { ConnectionSettings } from "./connection-settings";
 
 type ConfigurationWorkflowProps = {
+  meshDnsForm?: boolean;
   connectionForm?: boolean;
   actions: NodeUiAction[];
   snapshot: NodeSnapshot;
@@ -174,6 +176,7 @@ function AuditDetails({
 }
 
 export function ConfigurationWorkflow({
+  meshDnsForm = false,
   connectionForm = false,
   actions,
   snapshot,
@@ -701,7 +704,9 @@ export function ConfigurationWorkflow({
       ) : null}
 
       {connectionForm && connectionNetworks && !showAdvanced ? (
-        <ConnectionSettings
+        meshDnsForm ? <MeshDnsSettings networks={connectionNetworks} selectedNetwork={selectedNetwork} locale={locale}
+          disabled={pending || Boolean(firstReason(pageReason, blockReasonText(applyBlocked, locale)))} dirty={dirty}
+          onChange={(networks) => replaceEditor(JSON.stringify(networks, null, 2))} onSave={saveConnection} /> : <ConnectionSettings
           networks={connectionNetworks}
           dirty={dirty}
           onChange={(networks) => replaceEditor(JSON.stringify(networks, null, 2))}

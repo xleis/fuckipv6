@@ -76,6 +76,7 @@ impl ClientConfig {
         validate_ws_url(&self.coordinator_url, "coordinator_url")?;
         validate_network_config(&self.network)?;
         validate_routing_config(&self.routing)?;
+        self.routing.mesh_dns.validate()?;
         validate_tun_config(&self.tun)?;
         validate_p2p_config(&self.p2p)?;
         validate_log_config(&self.log)?;

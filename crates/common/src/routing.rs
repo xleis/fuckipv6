@@ -29,9 +29,110 @@ pub enum RoutingMode {
     GlobalProxy,
 }
 
+/// Exact host records served on this network, and optional systemd-resolved
+/// route-only domains for a member consuming another node's records.
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct MeshDns {
+    pub records: Vec<MeshDnsRecord>,
+    pub tls_routes: Vec<MeshTlsRoute>,
+    pub tls_port: Option<u16>,
+    pub resolver: Option<IpAddr>,
+    pub domains: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshDnsRecord {
+    pub name: String,
+    pub address: IpAddr,
+}
+
+/// Pass through TLS to a local HTTPS service chosen by ClientHello SNI.
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshTlsRoute {
+    pub name: String,
+    pub local_port: u16,
+}
+
+impl MeshDns {
+    pub fn disabled(&self) -> bool {
+        self.records.is_empty()
+            && self.resolver.is_none()
+            && self.domains.is_empty()
+            && self.tls_routes.is_empty()
+            && self.tls_port.is_none()
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        ensure!(
+            self.disabled() || cfg!(target_os = "linux"),
+            "mesh DNS requires Linux"
+        );
+        ensure!(
+            self.records.len() <= 128 && self.domains.len() <= 32,
+            "too many mesh DNS entries"
+        );
+        ensure!(
+            self.resolver.is_some() != self.domains.is_empty(),
+            "configure both a resolver and split DNS domains"
+        );
+        ensure!(
+            self.tls_routes.len() <= 32 && self.tls_port.is_some() != self.tls_routes.is_empty(),
+            "set a TLS listen port and at least one TLS route together"
+        );
+        if let Some(port) = self.tls_port {
+            ensure!(port != 0 && port != 53, "invalid TLS listen port");
+        }
+        let mut hosts = std::collections::HashSet::new();
+        for route in &self.tls_routes {
+            ensure!(
+                route.local_port != 0 && hosts.insert(route.name.to_ascii_lowercase()),
+                "invalid or duplicate TLS route"
+            );
+        }
+        for name in self
+            .domains
+            .iter()
+            .chain(self.records.iter().map(|r| &r.name))
+            .chain(self.tls_routes.iter().map(|r| &r.name))
+        {
+            ensure!(
+                name.contains('.')
+                    && name.len() <= 253
+                    && name.parse::<IpAddr>().is_err()
+                    && name.split('.').all(|part| !part.is_empty()
+                        && part.len() <= 63
+                        && !part.starts_with('-')
+                        && !part.ends_with('-')
+                        && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')),
+                "invalid mesh DNS hostname: {name}"
+            );
+        }
+        for address in self.records.iter().map(|r| r.address).chain(self.resolver) {
+            ensure!(
+                !address.is_unspecified() && !address.is_multicast() && !address.is_loopback(),
+                "expected a unicast network address"
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        for record in &self.records {
+            ensure!(
+                seen.insert((record.name.to_ascii_lowercase(), record.address.is_ipv4())),
+                "only one address per family and name is supported"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// 智能分流与出口网关客户端配置
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize, Default)]
 pub struct RoutingConfig {
+    #[serde(default, skip_serializing_if = "MeshDns::disabled")]
+    pub mesh_dns: MeshDns,
     /// 路由分流模式 (MeshOnly, BypassMainland, GlobalProxy)
     #[serde(default)]
     pub mode: RoutingMode,

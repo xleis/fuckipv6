@@ -3622,6 +3622,13 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
     runtime: &mut ClientRuntime,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Option<DisconnectReply>> {
+    #[cfg(target_os = "linux")]
+    let _mesh_dns = crate::routing::mesh_dns::start(
+        &runtime.config.routing.mesh_dns,
+        runtime.tun_name(),
+        &runtime.assigned_ips,
+    )
+    .await?;
     let mut node_state_updates = runtime.node_state_updates.clone();
     let mut exit_contribution_directory_updates =
         runtime.exit_contribution_directory_updates.take();

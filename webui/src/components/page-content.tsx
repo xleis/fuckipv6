@@ -5882,6 +5882,7 @@ export function PageContent(props: PageContentProps) {
     case "network_discovery":
       content = <NetworkDiscovery {...props} />;
       break;
+    case "mesh_dns":
     case "configuration":
       content = <></>;
       break;

@@ -46,7 +46,7 @@ const COORDINATOR_ACTIONS = new Set([
 const isCoordinatorAction = (id: string) => COORDINATOR_ACTIONS.has(id) || id.includes("admin_recover");
 
 /** Arrange the desktop views without changing the node's command contract. */
-export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
+export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiPage[] {
   const actions = (id: string) => manifest.pages.find((page) => page.id === id)?.actions ?? [];
   // The Exit consent card submits this command with metadata from the snapshot.
   const networks = actions("networks").filter(({ id }) => id !== "acknowledge_membership_policy");
@@ -69,6 +69,8 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
           return adjust(original, "network.tab.members", [
             ...networks.filter((action) => MEMBER_ACTIONS.has(action.id)), ...actions("peers"),
           ]);
+        case "exit_node":
+          return {...original, actions: [...original.actions,...actions("routing").filter(a => a.id === "update_routing")]};
         case "node_runtime":
           return { ...original, actions: [...original.actions, ...settings.filter((action) => action.id === "shutdown_node")] };
         case "settings":
@@ -77,6 +79,7 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
           return original;
       }
     }),
+    ...(message ? [page("message", [])] : []),
     ...(available("networks") ? [
       scoped("network_discovery", "network.tab.discover", networks.filter((action) => NETWORK_DISCOVERY_ACTIONS.has(action.id))),
       scoped("network_details", "network.tab.overview", [
@@ -94,7 +97,7 @@ export function desktopPages(manifest: NodeUiManifest): NodeUiPage[] {
       ...(available("files") ? [scoped("network_files", "nav.files")] : []),
     ] : []),
     ...(available("settings") ? [
-      ...(available("routing") ? [page("mesh_dns", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id)))] : []),
+      ...(available("routing") ? [page("mesh_dns", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id) || ["get_network_allocation", "update_network_allocation"].includes(action.id)))] : []),
       page("configuration", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))),
     ] : []),
   ];

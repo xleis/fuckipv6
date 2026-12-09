@@ -143,6 +143,7 @@ type ModuleDefinition = {
 const MODULE_ICONS: Record<string, typeof Globe2> = {
   overview: Globe2,
   nodes: ServerCog,
+  features: Wifi,
   networks: NetworkIcon,
   routing: Route,
   settings: SettingsIcon,
@@ -450,6 +451,8 @@ function LoadingScreen({ locale }: { locale: Locale }): JSX.Element {
 function NavigationPanel({
   locale,
   activeModuleId,
+  activePageId,
+  onPage,
   modules = MODULES,
   disabled = false,
   drawer = false,
@@ -459,6 +462,8 @@ function NavigationPanel({
 }: {
   locale: Locale;
   activeModuleId?: string;
+  activePageId?: string;
+  onPage?(id: string): void;
   modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   drawer?: boolean;
@@ -503,8 +508,8 @@ function NavigationPanel({
           const Icon = module.icon;
           const selected = module.id === activeModuleId;
           return (
+            <div className="module-group" key={module.id}>
             <button
-              key={module.id}
               type="button"
               className={selected ? "module-button selected" : "module-button"}
               aria-label={label(locale, module.labelKey)}
@@ -515,6 +520,13 @@ function NavigationPanel({
               <Icon size={19} />
               <span>{label(locale, module.labelKey)}</span>
             </button>
+            {onPage && ["features", "routing"].includes(module.id) && <div className="module-children">
+              {module.pages.map(id => <button key={id} type="button" disabled={disabled}
+                aria-current={activePageId === id ? "page" : undefined} onClick={() => onPage(id)}>
+                {label(locale, `nav.${id}`)}
+              </button>)}
+            </div>}
+            </div>
           );
         })}
       </nav>
@@ -527,6 +539,8 @@ function NavigationDrawer({
   open,
   locale,
   activeModuleId,
+  activePageId,
+  onPage,
   modules = MODULES,
   disabled = false,
   footer,
@@ -536,6 +550,8 @@ function NavigationDrawer({
   open: boolean;
   locale: Locale;
   activeModuleId?: string;
+  activePageId?: string;
+  onPage?(id: string): void;
   modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   footer?: JSX.Element;
@@ -567,6 +583,8 @@ function NavigationDrawer({
       <NavigationPanel
         locale={locale}
         activeModuleId={activeModuleId}
+        activePageId={activePageId}
+        onPage={onPage}
         modules={modules}
         disabled={disabled}
         drawer
@@ -963,7 +981,12 @@ function AppShell({
   onUiSessionChange(patch: Partial<UiSessionMemo>): void;
   queryClient: QueryClient;
 }): JSX.Element {
-  const pages = useMemo(() => desktopPages(manifest), [manifest]);
+  const messageSupport = useQuery({ queryKey: ["message-support"], staleTime: Infinity,
+    queryFn: async () => { const response = await fetch("/api/v1/message/support"); return response.ok && await response.json() === true; }, retry: false });
+  const pages = useMemo(() => desktopPages(manifest, messageSupport.data).filter(page => {
+    const kind = ({ files: "file", exit_node: "exit", relay: "relay" } as Record<string,string>)[page.id];
+    return !kind || !snapshot.capabilities?.capabilities.some(c => c.kind === kind && c.state === "unsupported");
+  }), [manifest, messageSupport.data, snapshot.capabilities]);
   const availableModules = useMemo(() => {
     const available = new Map(
       availableNavigationModules(pages).map((module) => [module.id, module]),
@@ -1610,6 +1633,8 @@ function AppShell({
           locale={locale}
           activeModuleId={activeModule.id}
           modules={availableModules}
+          activePageId={activePage?.id}
+          onPage={navigate}
           footer={navigationFooter}
           onSelect={selectModule}
         />
@@ -1619,6 +1644,8 @@ function AppShell({
         locale={locale}
         activeModuleId={activeModule.id}
         modules={availableModules}
+        activePageId={activePage?.id}
+        onPage={(id) => { navigate(id); closeNavigationDrawer(); }}
         footer={navigationFooter}
         onSelect={selectModule}
         onClose={closeNavigationDrawer}

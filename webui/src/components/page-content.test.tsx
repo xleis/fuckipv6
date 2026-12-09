@@ -1170,7 +1170,7 @@ describe("joined-network controls", () => {
   });
 
   it("switches to an authorized online Exit without changing the local Exit role", async () => {
-    const page = desktopPages(manifest).find((item) => item.id === "routing")!;
+    const page = desktopPages(manifest).find((item) => item.id === "exit_node")!;
     const snapshot = policySnapshot(true);
     const config = snapshot.configuration!.networks.find((item) => item.network_name === "home")!;
     snapshot.configuration = { ...snapshot.configuration!, networks: [ { ...config, routing_mode: "mesh_only", exit_node: null, exit_node_enabled: true } ] };

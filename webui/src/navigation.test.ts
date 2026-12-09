@@ -4,13 +4,13 @@ import type { NodeUiManifest } from "../../contracts/typescript/node-contract-v1
 import { NAVIGATION_MODULES, availableNavigationModules, navigationModuleForPage, desktopPages } from "./navigation";
 
 const manifest = manifestFixture as NodeUiManifest;
-const pages = desktopPages(manifest);
+const pages = desktopPages(manifest, true);
 const actions = (id: string) => pages.find((page) => page.id === id)!.actions.map((action) => action.id);
 
 describe("desktop navigation", () => {
   it("keeps discovery at its icon entry point, with details nested under Networks", () => {
     expect(NAVIGATION_MODULES.map((module) => module.id)).toEqual([
-      "overview", "networks", "nodes", "routing", "settings",
+      "overview", "networks", "nodes", "routing", "features", "settings",
     ]);
     expect(navigationModuleForPage("identity").id).toBe("nodes");
     expect(navigationModuleForPage("routing").id).toBe("routing");

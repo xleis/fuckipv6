@@ -1,3 +1,4 @@
+import { MessagePage } from "./message-page";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
@@ -5904,7 +5905,16 @@ export function PageContent(props: PageContentProps) {
     case "network_discovery":
       content = <NetworkDiscovery {...props} />;
       break;
+    case "message":
+      content = <MessagePage snapshot={snapshot} locale={locale} />;
+      break;
     case "mesh_dns":
+      content = <section className="surface-card"><h2>{locale === "zh-CN" ? "虚拟地址分配" : "Virtual address allocation"}</h2>
+        {snapshot.networks.map(n => <p key={n.name}><strong>{n.name}</strong> · {[n.assigned_ipv4,n.assigned_ipv6].filter(Boolean).join(" / ") || "—"}</p>)}
+        {page.actions.filter(a => ["get_network_allocation","update_network_allocation"].includes(a.id)).map(a =>
+          <button key={a.id} type="button" onClick={() => props.onRequestAction?.(a.id,{network_name:selectedNetwork})}>{label(locale,a.label_key)}</button>)}
+      </section>;
+      break;
     case "configuration":
       content = <></>;
       break;
@@ -5921,17 +5931,23 @@ export function PageContent(props: PageContentProps) {
       content = <ActivityPage {...props} />;
       break;
     case "routing":
-      content = <Routing {...props} />;
+      content = <section className="surface-card"><h2>{label(locale, "nav.routing")}</h2>
+        {snapshot.configuration?.networks.map(n => <article key={n.network_name}><strong>{n.network_name}</strong> · {n.routing_mode}
+          <p>{[...n.direct_cidrs,...n.proxy_cidrs].join(", ")}</p></article>)}
+        <button type="button" onClick={() => props.onNavigate("mesh_dns")}>{label(locale,"nav.mesh_dns")}</button>
+        <button type="button" onClick={() => props.onNavigate("exit_node")}>{label(locale,"nav.exit_node")}</button>
+      </section>;
       break;
     case "exit_node":
-      content = (
+      content = (<>
+        <Routing {...props} />
         <CapabilityPage
           snapshot={snapshot}
           locale={locale}
           kind="exit"
           recentDiagnostics={props.recentDiagnostics}
           onRequestAction={props.onRequestAction}
-        />
+        /></>
       );
       break;
     case "relay":

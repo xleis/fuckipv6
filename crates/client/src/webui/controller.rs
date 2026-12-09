@@ -550,7 +550,7 @@ impl AppController {
         projected
     }
 
-    async fn node_snapshot(&self) -> Result<NodeSnapshot> {
+    pub(super) async fn node_snapshot(&self) -> Result<NodeSnapshot> {
         Ok(self.node.state.snapshot().await)
     }
 

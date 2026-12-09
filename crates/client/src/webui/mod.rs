@@ -1,6 +1,8 @@
 mod automatic_tls;
 pub mod controller;
 mod file_api;
+#[cfg(target_os = "linux")]
+mod message;
 mod node_surface;
 mod public_claim;
 pub mod security;
@@ -190,8 +192,10 @@ fn create_app_web_router_with_mutation_limiter(
         // 兼容接口
         .route("/api/coordinator/ban", post(handle_coordinator_ban))
         .route("/api/coordinator/unban", post(handle_coordinator_unban))
-        .with_state(controller)
-        .layer(Extension(FileWebState::default()));
+        .route("/api/v1/message/support", get(|| async { Json(cfg!(target_os = "linux")) }));
+    #[cfg(target_os = "linux")]
+    let protected = protected.route("/api/v1/message/session", get(message::open));
+    let protected = protected.with_state(controller).layer(Extension(FileWebState::default()));
     let node_state = node_adapter.as_ref().map(NodeHttpAdapter::state_store);
     let protected = match node_adapter {
         Some(adapter) => protected.merge(adapter.router()),
@@ -844,7 +848,7 @@ async fn apply_security_headers(
     headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     headers.insert(
         "permissions-policy",
-        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+        HeaderValue::from_static("camera=(), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"),
     );
     headers.insert(
         "cross-origin-opener-policy",
@@ -2954,7 +2958,7 @@ mod tests {
         assert_eq!(response_header(response, "referrer-policy"), "no-referrer");
         assert_eq!(
             response_header(response, "permissions-policy"),
-            "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+            "camera=(), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"
         );
         assert_eq!(
             response_header(response, "cross-origin-opener-policy"),

@@ -74,21 +74,12 @@ pub struct RelayServer {
     certificate: QuicCertificate,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RelayTrafficConnection {
-    pub source_ip: Ipv6Addr,
-    pub destination_ip: Ipv6Addr,
-    pub bytes: u64,
-    pub last_seen_unix_ms: u64,
-}
-
 #[derive(Debug)]
 struct RelayState {
     clients: RwLock<HashMap<Ipv6Addr, RelayClient>>,
     rate: RwLock<RelayRateState>,
     members: RwLock<HashMap<NodeId, Arc<MemberUsage>>>,
     metrics: RelayMetrics,
-    traffic: StdMutex<HashMap<(Ipv6Addr, Ipv6Addr), RelayTrafficConnection>>,
     registration_gate: Mutex<()>,
     drain: Arc<RwLock<()>>,
     quota_window: Mutex<QuotaWindow>,
@@ -110,7 +101,6 @@ impl Default for RelayState {
             rate: RwLock::new(RelayRateState::default()),
             members: RwLock::new(HashMap::new()),
             metrics: RelayMetrics::default(),
-            traffic: StdMutex::new(HashMap::new()),
             registration_gate: Mutex::new(()),
             drain: Arc::new(RwLock::new(())),
             quota_window: Mutex::new(QuotaWindow::default()),
@@ -440,48 +430,6 @@ impl RelayServer {
     /// Relay instance. Queue eviction is explicit through `dropped_events`.
     pub fn governance_snapshot(&self) -> RelayGovernanceAuditSnapshot {
         self.state.governance.snapshot()
-    }
-
-    pub fn traffic_connections(&self) -> Vec<RelayTrafficConnection> {
-        let traffic = self
-            .state
-            .traffic
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let mut connections: Vec<_> = traffic.values().cloned().collect();
-        connections.sort_by_key(|connection| std::cmp::Reverse(connection.last_seen_unix_ms));
-        connections
-    }
-
-    fn record_traffic(&self, source: Ipv6Addr, destination: Ipv6Addr, bytes: usize) {
-        let now = now_unix_ms();
-        let key = if source <= destination {
-            (source, destination)
-        } else {
-            (destination, source)
-        };
-        let mut traffic = self
-            .state
-            .traffic
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if !traffic.contains_key(&key) && traffic.len() >= 1024 {
-            if let Some(oldest) = traffic
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_seen_unix_ms)
-                .map(|(key, _)| *key)
-            {
-                traffic.remove(&oldest);
-            }
-        }
-        let entry = traffic.entry(key).or_insert(RelayTrafficConnection {
-            source_ip: source,
-            destination_ip: destination,
-            bytes: 0,
-            last_seen_unix_ms: now,
-        });
-        entry.bytes = entry.bytes.saturating_add(bytes as u64);
-        entry.last_seen_unix_ms = now;
     }
 
     async fn usage_snapshot_inner(&self) -> RelayUsageSnapshot {
@@ -1548,7 +1496,11 @@ impl RelayServer {
             payload,
         } = &packet
         {
-            self.record_traffic(*src_ip, *dst_ip, payload.len());
+            self.session_manager.record_relay_connection(
+                (*src_ip).into(),
+                (*dst_ip).into(),
+                payload.len(),
+            );
         }
         if last_failure > last_forwarded {
             record_governance(
@@ -2216,7 +2168,6 @@ impl RelayServer {
             rate: RwLock::new(RelayRateState::default()),
             members: RwLock::new(HashMap::new()),
             metrics: RelayMetrics::default(),
-            traffic: StdMutex::new(HashMap::new()),
             registration_gate: Mutex::new(()),
             drain: Arc::new(RwLock::new(())),
             quota_window: Mutex::new(QuotaWindow::default()),
@@ -3365,11 +3316,11 @@ mod tests {
         assert_eq!(delivered.src_ip, ip_a);
         assert_eq!(delivered.dst_ip, ip_b);
         assert_eq!(delivered.payload, payload);
-        let observed = server.traffic_connections();
+        let observed = session_manager.relay_traffic_connections();
         assert_eq!(observed.len(), 1);
         assert_eq!(
             (observed[0].source_ip, observed[0].destination_ip),
-            (ip_a, ip_b)
+            (ip_a.into(), ip_b.into())
         );
         assert_eq!(observed[0].bytes, payload.len() as u64);
 

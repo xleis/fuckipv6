@@ -880,7 +880,7 @@ function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snaps
     if (ip.includes(":")) {
       const lower = ip.toLowerCase();
       if (lower.startsWith("fc") || lower.startsWith("fd") || /^fe[89ab]/.test(lower)) return "lan";
-      return lower === "::1" || lower.startsWith("2001:2:") || lower === "::" ? "other" : "public";
+      return /^[23][0-9a-f]{0,3}:/.test(lower) ? "public" : "other";
     }
     const octets = ip.split(".").map(Number);
     if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return "other";
@@ -893,14 +893,16 @@ function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snaps
     const ips = peer?.endpoints?.map(endpointIp).filter((ip) => addressKind(ip) === kind) ?? [];
     return [...new Set(ips)].join(", ") || "—";
   };
-  const localIps = snapshot.interfaces?.filter((iface) => iface.kind === "physical" && iface.status === "up")
-    .flatMap((iface) => iface.addresses?.map((address) => address.address) ?? [])
-    .filter((ip) => addressKind(ip) === "lan") ?? [];
+  const interfaceIps = snapshot.interfaces?.filter((iface) => iface.kind === "physical" && iface.status === "up")
+    .flatMap((iface) => iface.addresses?.map((address) => address.address) ?? []) ?? [];
+  const localIps = [...new Set(interfaceIps.filter((ip) => addressKind(ip) === "lan"))];
+  const publicIps = [...new Set(interfaceIps.filter((ip) => addressKind(ip) === "public"))];
   return (
     <section className="overview-activity overview-connections" data-testid="overview-connections">
       <div className="overview-section-heading"><h3>{label(locale, "overview.connections.title")}</h3></div>
       <div className="connection-summary">
         <span>{label(locale, "overview.connections.local")} · {localIps.join(", ") || "—"}</span>
+        <span>{label(locale, "overview.connections.public")} · {publicIps.join(", ") || "—"}</span>
         <span>{label(locale, "overview.connections.scope")}</span>
       </div>
       {connections.length ? <div className="connection-table-wrap"><table className="connection-table">

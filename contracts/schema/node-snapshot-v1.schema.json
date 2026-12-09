@@ -4207,7 +4207,7 @@
           "type": "integer"
         },
         "destination_ip": {
-          "format": "ipv6",
+          "format": "ip",
           "type": "string"
         },
         "last_seen_unix_ms": {
@@ -4219,7 +4219,7 @@
           "type": "string"
         },
         "source_ip": {
-          "format": "ipv6",
+          "format": "ip",
           "type": "string"
         }
       },

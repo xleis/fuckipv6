@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock as StdRwLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, Mutex as TokioMutex, RwLock};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -32,12 +32,21 @@ pub(crate) struct SessionDisconnectOutcome {
     pub preserved: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayTrafficConnection {
+    pub source_ip: IpAddr,
+    pub destination_ip: IpAddr,
+    pub bytes: u64,
+    pub last_seen_unix_ms: u64,
+}
+
 /// 会话管理器
 pub struct SessionManager {
     sessions: Arc<RwLock<HashMap<ClientId, ClientSession>>>,
     ip_allocator: Arc<RwLock<IpAllocator>>,
     leases: Arc<RwLock<HashMap<ClientId, VirtualIps>>>,
     traffic: Arc<TrafficCounters>,
+    relay_connections: StdMutex<HashMap<(IpAddr, IpAddr), RelayTrafficConnection>>,
     blacklist: Arc<RwLock<BlacklistConfig>>,
     blacklist_store: StdRwLock<Option<SharedBlacklistStore>>,
     blacklist_write_lock: TokioMutex<()>,
@@ -375,6 +384,7 @@ impl SessionManager {
             ip_allocator: Arc::new(RwLock::new(ip_allocator)),
             leases: Arc::new(RwLock::new(HashMap::new())),
             traffic: Arc::new(TrafficCounters::new()),
+            relay_connections: StdMutex::new(HashMap::new()),
             blacklist: Arc::new(RwLock::new(BlacklistConfig::default())),
             blacklist_store: StdRwLock::new(None),
             blacklist_write_lock: TokioMutex::new(()),
@@ -403,6 +413,7 @@ impl SessionManager {
             ip_allocator: Arc::new(RwLock::new(ip_allocator)),
             leases: Arc::new(RwLock::new(HashMap::new())),
             traffic: Arc::new(TrafficCounters::new()),
+            relay_connections: StdMutex::new(HashMap::new()),
             blacklist: Arc::new(RwLock::new(blacklist)),
             blacklist_store: StdRwLock::new(None),
             blacklist_write_lock: TokioMutex::new(()),
@@ -1274,6 +1285,49 @@ impl SessionManager {
 
     pub fn record_relay_forward(&self, payload_bytes: usize) {
         self.traffic.record_relay_forward(payload_bytes);
+    }
+
+    pub fn record_relay_connection(&self, source: IpAddr, destination: IpAddr, bytes: usize) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let key = if source <= destination {
+            (source, destination)
+        } else {
+            (destination, source)
+        };
+        let mut connections = self
+            .relay_connections
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !connections.contains_key(&key) && connections.len() >= 1024 {
+            if let Some(oldest) = connections
+                .iter()
+                .min_by_key(|(_, connection)| connection.last_seen_unix_ms)
+                .map(|(key, _)| *key)
+            {
+                connections.remove(&oldest);
+            }
+        }
+        let connection = connections.entry(key).or_insert(RelayTrafficConnection {
+            source_ip: source,
+            destination_ip: destination,
+            bytes: 0,
+            last_seen_unix_ms: now,
+        });
+        connection.bytes = connection.bytes.saturating_add(bytes as u64);
+        connection.last_seen_unix_ms = now;
+    }
+
+    pub fn relay_traffic_connections(&self) -> Vec<RelayTrafficConnection> {
+        let connections = self
+            .relay_connections
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut result: Vec<_> = connections.values().cloned().collect();
+        result.sort_by_key(|connection| std::cmp::Reverse(connection.last_seen_unix_ms));
+        result
     }
 
     pub fn record_relay_error(&self) {

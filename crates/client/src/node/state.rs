@@ -175,8 +175,8 @@ pub struct NodeTrafficConnection {
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeRelayTrafficConnection {
     pub network_name: String,
-    pub source_ip: std::net::Ipv6Addr,
-    pub destination_ip: std::net::Ipv6Addr,
+    pub source_ip: std::net::IpAddr,
+    pub destination_ip: std::net::IpAddr,
     pub bytes: u64,
     pub last_seen_unix_ms: u64,
 }

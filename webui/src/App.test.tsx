@@ -15,7 +15,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import manifestFixture from "../../contracts/typescript/fixtures/node-manifest.json";
 import productFixture from "../../contracts/typescript/fixtures/product-visual-snapshot.json";
 import type {
-  ActivityEntry,
   ConfigurationDocument,
   ConfigurationHistoryEntry,
   JoinRequest,
@@ -452,22 +451,6 @@ function discoverySnapshot(
       },
       state: "ready",
       ...overrides,
-    },
-  };
-}
-
-function activityAt(index: number): ActivityEntry {
-  return {
-    audit_id: `audit-${index}`,
-    actor: "node-owner",
-    action: "network.create",
-    resource: `resource-${index}`,
-    outcome: "succeeded",
-    occurred_at_unix_ms: index * 1000,
-    summary: `raw-summary-${index}`,
-    details: {
-      command: `command-${index}`,
-      token: `secret-${index}`,
     },
   };
 }
@@ -2018,7 +2001,7 @@ describe("React WebUI shell", () => {
     if (!firstSocket) throw new Error("WebSocket was not created");
     const refreshedSnapshot = {
       ...populatedSnapshot,
-      recent_activity: [activityAt(77)],
+      connections: [{ network_name: "home", source_ip: "10.0.0.77", destination_ip: "10.0.0.2", protocol: 6, bytes: 42, last_seen_unix_ms: 1000 }],
     };
     vi.mocked(loadSnapshot).mockResolvedValue(refreshedSnapshot);
 
@@ -2037,7 +2020,7 @@ describe("React WebUI shell", () => {
       expect(loadSnapshot).toHaveBeenCalledTimes(2);
       expect(loadManifest).toHaveBeenCalledTimes(1);
     });
-    await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-77"]')).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByTestId("overview-connections")).getByText("10.0.0.77")).toBeInTheDocument());
     expect(container.querySelector(".stale-indicator")).toHaveTextContent("translated:state.events.polling");
 
     act(() =>
@@ -2079,13 +2062,13 @@ describe("React WebUI shell", () => {
               networks: undefined,
               peers: undefined,
               logs: undefined,
-              recent_activity: [activityAt(78)],
+              connections: [{ network_name: "home", source_ip: "10.0.0.78", destination_ip: "10.0.0.2", protocol: 6, bytes: 42, last_seen_unix_ms: 1000 }],
             },
           }),
         }),
       ),
     );
-    await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-78"]')).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByTestId("overview-connections")).getByText("10.0.0.78")).toBeInTheDocument());
   });
 
   it("coalesces ordinary events into one state read and refreshes actions on permission changes", async () => {
@@ -2098,7 +2081,7 @@ describe("React WebUI shell", () => {
       data: JSON.stringify({ schema_version: 1, ...data }),
     }));
     const revision = populatedSnapshot.revision + 1;
-    const latest = { ...populatedSnapshot, revision, recent_activity: [activityAt(81)] };
+    const latest = { ...populatedSnapshot, revision, connections: [{ network_name: "home", source_ip: "10.0.0.81", destination_ip: "10.0.0.2", protocol: 6, bytes: 42, last_seen_unix_ms: 1000 }] };
     vi.mocked(loadSnapshot).mockResolvedValue(latest);
     act(() => {
       for (let sequence = 1; sequence < 20; sequence++) emit({
@@ -2106,7 +2089,7 @@ describe("React WebUI shell", () => {
       });
       emit({ type: "event", event: { kind: { type: "command_completed", data: { request_id: 1, success: true } }, sequence: 20, snapshot_revision: revision } });
     });
-    await waitFor(() => expect(screen.getByTestId("overview-activity").querySelector('[data-audit-id="audit-81"]')).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByTestId("overview-connections")).getByText("10.0.0.81")).toBeInTheDocument());
     expect(loadSnapshot).toHaveBeenCalledTimes(2);
     expect(loadManifest).toHaveBeenCalledTimes(1);
 
@@ -3118,40 +3101,28 @@ describe("React WebUI shell", () => {
     expect(issues).toHaveTextContent('"network":"lab"');
   });
 
-  it("sorts, truncates, and sanitizes recent overview activity", async () => {
+  it("shows observed virtual interface and relay traffic", async () => {
     authenticate({
       ...snapshot,
-      recent_activity: [3, 6, 1, 5, 2, 4].map(activityAt),
+      connections: [{ network_name: "home", source_ip: "10.66.0.1", destination_ip: "10.66.0.3", protocol: 6, bytes: 1500, last_seen_unix_ms: 1000 }],
+      relay_connections: [{ network_name: "home", source_ip: "fd00::3", destination_ip: "fd00::4", bytes: 2000, last_seen_unix_ms: 1000 }],
     });
     renderApp();
-
-    const activity = await screen.findByTestId("overview-activity");
-    const rows = activity.querySelectorAll(".overview-activity-row");
-    expect(rows).toHaveLength(5);
-    expect(rows[0].querySelector("time")).toHaveAttribute("datetime", "1970-01-01T00:00:06.000Z");
-    expect(rows[4].querySelector("time")).toHaveAttribute("datetime", "1970-01-01T00:00:02.000Z");
-    expect(rows[0]).toHaveAttribute("data-audit-id", "audit-6");
-    expect(rows[0]).toHaveTextContent("translated:overview.activity.detail");
-    expect(activity).not.toHaveTextContent("raw-summary");
-    expect(activity).not.toHaveTextContent("secret-");
-    await userEvent.click(within(activity).getByRole("button", { name: "translated:overview.activity.view_all" }));
-    await screen.findByTestId("activity-timeline");
+    const connections = await screen.findByTestId("overview-connections");
+    expect(connections).toHaveTextContent("10.66.0.1");
+    expect(connections).toHaveTextContent("10.66.0.3");
+    expect(connections).toHaveTextContent("TCP");
+    expect(connections).toHaveTextContent("1.5 KB");
+    expect(connections).toHaveTextContent("fd00::3");
+    expect(connections).toHaveTextContent("fd00::4");
+    expect(connections).toHaveTextContent("translated:overview.connections.relay");
+    expect(connections.querySelectorAll(".connection-bar")).toHaveLength(2);
   });
 
-  it("keeps event history reachable from the overview when there have been no events", async () => {
-    authenticate({ ...snapshot, recent_activity: [] });
-    const user = userEvent.setup();
+  it("shows an empty connection state", async () => {
+    authenticate({ ...snapshot, connections: [], relay_connections: [] });
     renderApp();
-
-    const activity = await screen.findByTestId("overview-activity");
-    expect(activity).toHaveTextContent("translated:overview.activity.empty");
-    await user.click(within(activity).getByRole("button", { name: "translated:overview.activity.view_all" }));
-
-    expect(await screen.findByRole("heading", { name: "translated:page.activity" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "translated:nav.overview" })).toHaveAttribute("aria-current", "page");
-    expect(document.querySelector(".page-switcher")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "translated:nav.overview" }));
-    expect(await screen.findByRole("heading", { name: "translated:page.overview" })).toBeInTheDocument();
+    expect(await screen.findByTestId("overview-connections")).toHaveTextContent("translated:overview.connections.empty");
   });
 
   it.each(["create_network", "join_network"])(

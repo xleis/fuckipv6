@@ -530,11 +530,8 @@ impl EmbeddedCoordinator {
 
     pub fn relay_traffic_connections(
         &self,
-    ) -> Vec<fuckipv6_coordinator::relay::server::RelayTrafficConnection> {
-        self.relay_server
-            .as_ref()
-            .map(RelayServer::traffic_connections)
-            .unwrap_or_default()
+    ) -> Vec<fuckipv6_coordinator::signaling::session::RelayTrafficConnection> {
+        self.session_manager.relay_traffic_connections()
     }
 
     /// Start the local Relay independently of signaling and other node

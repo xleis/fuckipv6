@@ -120,7 +120,7 @@ pub struct EmbeddedServiceSnapshot {
     pub relay_health: Option<RelayHealthSnapshot>,
     pub relay_authorization: Option<RelayAuthorizationAuditSnapshot>,
     pub relay_governance: Option<RelayGovernanceAuditSnapshot>,
-    pub relay_traffic: Vec<fuckipv6_coordinator::relay::server::RelayTrafficConnection>,
+    pub relay_traffic: Vec<fuckipv6_coordinator::signaling::session::RelayTrafficConnection>,
     pub coordinator_candidates: Option<CoordinatorCandidateStatus>,
 }
 

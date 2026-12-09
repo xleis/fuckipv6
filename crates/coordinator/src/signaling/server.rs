@@ -4269,7 +4269,10 @@ async fn handle_relay_packet(
     };
 
     match session_manager.send_to_virtual_ip(dst_ip, packet).await {
-        Ok(()) => session_manager.record_relay_forward(payload_len),
+        Ok(()) => {
+            session_manager.record_relay_forward(payload_len);
+            session_manager.record_relay_connection(src_ip, dst_ip, payload_len);
+        }
         Err(e) => {
             session_manager.record_relay_error();
             return Err(e).with_context(|| format!("信令中继转发失败: {dst_ip}"));
@@ -4282,6 +4285,50 @@ async fn handle_relay_packet(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn signaling_relay_records_successful_forwarding() -> Result<()> {
+        let manager = Arc::new(SessionManager::new("fd00::1000/120")?);
+        let (tx_a, _rx_a) = mpsc::unbounded_channel();
+        let (tx_b, _rx_b) = mpsc::unbounded_channel();
+        let ip_a = manager
+            .register_client(
+                "client-a".to_owned(),
+                vec![1; 32],
+                "192.0.2.10:41000".parse()?,
+                51820,
+                fuckipv6_common::NatType::Open,
+                tx_a.clone(),
+            )
+            .await?
+            .primary_ipv6();
+        let ip_b = manager
+            .register_client(
+                "client-b".to_owned(),
+                vec![2; 32],
+                "192.0.2.11:42000".parse()?,
+                51821,
+                fuckipv6_common::NatType::Open,
+                tx_b,
+            )
+            .await?
+            .primary_ipv6();
+        handle_relay_packet(
+            ip_a.into(),
+            ip_b.into(),
+            Bytes::from_static(b"abc"),
+            &manager,
+            &tx_a,
+            &Some("client-a".to_owned()),
+        )
+        .await?;
+        let connections = manager.relay_traffic_connections();
+        assert_eq!(connections.len(), 1);
+        assert_eq!(connections[0].source_ip, std::net::IpAddr::V6(ip_a));
+        assert_eq!(connections[0].destination_ip, std::net::IpAddr::V6(ip_b));
+        assert_eq!(connections[0].bytes, 3);
+        Ok(())
+    }
 
     #[test]
     fn admin_recovery_service_requires_all_three_durable_stores() -> Result<()> {

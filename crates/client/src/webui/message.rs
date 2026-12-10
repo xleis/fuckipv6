@@ -18,6 +18,8 @@ static SESSIONS: Semaphore = Semaphore::const_new(12);
 pub(super) struct Target {
     network: String,
     peer: String,
+    #[serde(default)]
+    notify: bool,
 }
 #[derive(PartialEq, Eq)]
 struct Route {
@@ -67,24 +69,27 @@ async fn route(ctrl: &AppController, target: &Target) -> Option<Route> {
     })
 }
 
+fn same_origin(headers: &HeaderMap) -> bool {
+    // A cookie-authenticated WebSocket must also be same-origin. The browser
+    // cannot set Fetch Metadata or the Origin header on a cross-site socket.
+    single_header_value(headers, "sec-fetch-site") == Some("same-origin")
+        || single_header_value(headers, "origin")
+            .and_then(|o| Url::parse(o).ok())
+            .is_some_and(|o| {
+                matches!(o.scheme(), "https" | "http")
+                    && single_header_value(headers, "host")
+                        .and_then(|host| Url::parse(&format!("{}://{host}", o.scheme())).ok())
+                        .is_some_and(|host| host.origin() == o.origin())
+            })
+}
+
 pub(super) async fn open(
     State(ctrl): State<Arc<AppController>>,
     Query(target): Query<Target>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    // A cookie-authenticated WebSocket must also be same-origin. The browser
-    // cannot set Fetch Metadata or the Origin header on a cross-site socket.
-    let same_origin = single_header_value(&headers, "sec-fetch-site") == Some("same-origin")
-        || single_header_value(&headers, "origin")
-            .and_then(|o| Url::parse(o).ok())
-            .is_some_and(|o| {
-                matches!(o.scheme(), "https" | "http")
-                    && single_header_value(&headers, "host")
-                        .and_then(|host| Url::parse(&format!("{}://{host}", o.scheme())).ok())
-                        .is_some_and(|host| host.origin() == o.origin())
-            });
-    if !same_origin {
+    if !same_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Ok(permit) = SESSIONS.try_acquire() else {
@@ -95,8 +100,9 @@ pub(super) async fn open(
     };
     ws.max_frame_size(MAX_FRAME).max_message_size(MAX_FRAME).on_upgrade(move |socket| async move {
         let _permit = permit;
+        let notify = target.notify;
         let watch_route = async {loop {sleep(Duration::from_secs(2)).await; if route(&ctrl,&target).await.as_ref()!=Some(&r){ break }}};
-        tokio::select! { _ = watch_route => (), _ = timeout(Duration::from_secs(3600), bridge(socket,&r)) => () }
+        tokio::select! { _ = watch_route => (), _ = timeout(Duration::from_secs(3600), bridge(socket,&r,notify)) => () }
     })
 }
 
@@ -147,7 +153,67 @@ async fn connect(r: &Route) -> Result<TcpStream> {
         sleep(Duration::from_millis(750)).await;
     }
 }
-async fn bridge(mut socket: WebSocket, r: &Route) -> Result<()> {
+const INVITE_PORT: u16 = 41968;
+static INBOXES: Semaphore = Semaphore::const_new(16);
+
+// Invitations contain no user-controlled destination or message text. Resolve
+// the source TUN address to a current peer again before notifying the owner.
+pub(super) async fn inbox(
+    State(ctrl): State<Arc<AppController>>,
+    Query(target): Query<Target>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if !same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(permit) = INBOXES.try_acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let Some(r) = route(&ctrl, &target).await else {
+        return StatusCode::CONFLICT.into_response();
+    };
+    let Ok(listener) = bound(&r, INVITE_PORT).and_then(|s| Ok(s.listen(8)?)) else {
+        return StatusCode::CONFLICT.into_response();
+    };
+    ws.max_message_size(128).on_upgrade(move |mut ws| async move {
+        let _permit = permit;
+        let mut check = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            tokio::select! {
+                _ = ws.recv() => break,
+                _ = check.tick() => if route(&ctrl, &target).await.as_ref() != Some(&r) { break },
+                result = listener.accept() => {
+                    let Ok((mut stream, addr)) = result else { break };
+                    let token = format!("FKINVITE1 {}\n", r.network_id);
+                    let mut data = vec![0; token.len()];
+                    if !matches!(timeout(Duration::from_secs(1), stream.read_exact(&mut data)).await, Ok(Ok(_))) || data != token.as_bytes() { continue }
+                    let Ok(snapshot) = ctrl.node_snapshot().await else { break };
+                    let Some(peer) = snapshot.peers.iter().find(|p| p.online && p.network_name == target.network &&
+                        (p.virtual_ipv4.map(IpAddr::V4) == Some(addr.ip()) || IpAddr::V6(p.virtual_ipv6) == addr.ip())) else { continue };
+                    let request = Target {network: target.network.clone(), peer: peer.peer_id.clone(), notify:false};
+                    if !route(&ctrl, &request).await.is_some_and(|path| path.device == r.device && path.network_id == r.network_id && path.remote == addr.ip()) { continue }
+                    if ws.send(Message::Text(request.peer.into())).await.is_err() { break }
+                }
+            }
+        }
+    })
+}
+
+async fn notify_peer(r: &Route) -> Result<()> {
+    let mut stream = bound(r, 0)?
+        .connect(SocketAddr::new(r.remote, INVITE_PORT))
+        .await?;
+    stream
+        .write_all(format!("FKINVITE1 {}\n", r.network_id).as_bytes())
+        .await?;
+    Ok(())
+}
+
+async fn bridge(mut socket: WebSocket, r: &Route, notify: bool) -> Result<()> {
+    if notify {
+        let _ = timeout(Duration::from_secs(2), notify_peer(r)).await;
+    }
     let mut stream = tokio::select! { res=timeout(Duration::from_secs(90),connect(r)) => res??, _=socket.recv()=>return Ok(()) };
     stream.set_nodelay(true)?;
     let hello = format!("FKMESSAGE1 {}\n", r.network_id);

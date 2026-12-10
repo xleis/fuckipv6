@@ -614,15 +614,15 @@ export function ConfigurationWorkflow({
     >
       {connectionForm ? (
         <div className="configuration-heading-actions connection-toolbar">
-          <span className="visually-hidden" id={titleId}>{label(locale, "page.configuration")}</span>
+          <span className="visually-hidden" id={titleId}>{label(locale, meshDnsForm ? "page.mesh_dns" : "page.configuration")}</span>
           <button className={dirty ? "secondary-button" : "icon-button"} type="button"
             disabled={Boolean(reloadReason)} aria-label={reloadLabel} onClick={() => void loadAll(false)}>
             {dirty ? reloadLabel : <RefreshCw size={16} />}
           </button>
-          <button className="secondary-button" type="button" aria-expanded={showAdvanced}
+          {!meshDnsForm && <button className="secondary-button" type="button" aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced((current) => !current)}>
             {label(locale, "settings.json_editor")}
-          </button>
+          </button>}
         </div>
       ) : <header className="configuration-heading">
         <div className="configuration-heading-mark">
@@ -705,7 +705,7 @@ export function ConfigurationWorkflow({
 
       {connectionForm && connectionNetworks && !showAdvanced ? (
         meshDnsForm ? <MeshDnsSettings networks={connectionNetworks} selectedNetwork={selectedNetwork} locale={locale}
-          disabled={pending || Boolean(firstReason(pageReason, blockReasonText(applyBlocked, locale)))} dirty={dirty}
+          disabled={pending || Boolean(firstReason(pageReason, blockReasonText(applyBlocked, locale)))} dirty={dirty} issues={connectionIssues}
           onChange={(networks) => replaceEditor(JSON.stringify(networks, null, 2))} onSave={saveConnection} /> : <ConnectionSettings
           networks={connectionNetworks}
           dirty={dirty}

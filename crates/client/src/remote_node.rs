@@ -405,6 +405,19 @@ impl RemoteFileTransferClient {
         }
     }
 
+    pub async fn list_targets(&self) -> Result<Vec<crate::ipc::FilePeerTarget>> {
+        let endpoint = self.endpoint.clone();
+        let role = self.role.clone();
+        let future = async move { local_ipc::list_file_targets(&endpoint, role).await };
+        match &self.runtime {
+            Some(runtime) => runtime
+                .spawn(future)
+                .await
+                .context("File target discovery task failed")?,
+            None => future.await,
+        }
+    }
+
     pub async fn list_directory(
         &self,
         request: ListFileDirectoryRequest,

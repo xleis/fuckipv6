@@ -7,12 +7,17 @@ import {
 } from "@tanstack/react-query";
 import {
   AlertCircle,
-  ChevronDown,
+  Activity,
+  DoorOpen,
+  FileText,
+  FolderOpen,
   Globe2,
   KeyRound,
   LoaderCircle,
   Menu,
   Network as NetworkIcon,
+  MessageCircle,
+  RadioTower,
   RefreshCw,
   RotateCcw,
   Route,
@@ -147,6 +152,23 @@ const MODULE_ICONS: Record<string, typeof Globe2> = {
   networks: NetworkIcon,
   routing: Route,
   settings: SettingsIcon,
+};
+
+const PAGE_ICONS: Record<string, typeof Globe2> = {
+  overview: Globe2,
+  node_runtime: ServerCog,
+  identity: KeyRound,
+  logs: FileText,
+  mesh_network: NetworkIcon,
+  exit_node: DoorOpen,
+  message: MessageCircle,
+  files: FolderOpen,
+  relay: RadioTower,
+  routing: Route,
+  mesh_dns: ServerCog,
+  traffic: Activity,
+  settings: SettingsIcon,
+  configuration: NetworkIcon,
 };
 
 const MODULES: ModuleDefinition[] = NAVIGATION_MODULES.map(
@@ -451,8 +473,6 @@ function LoadingScreen({ locale }: { locale: Locale }): JSX.Element {
 function NavigationPanel({
   locale,
   activeModuleId,
-  activePageId,
-  onPage,
   modules = MODULES,
   disabled = false,
   drawer = false,
@@ -462,8 +482,6 @@ function NavigationPanel({
 }: {
   locale: Locale;
   activeModuleId?: string;
-  activePageId?: string;
-  onPage?(id: string): void;
   modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   drawer?: boolean;
@@ -509,23 +527,17 @@ function NavigationPanel({
           const selected = module.id === activeModuleId;
           return (
             <div className="module-group" key={module.id}>
-            <button
-              type="button"
-              className={selected ? "module-button selected" : "module-button"}
-              aria-label={label(locale, module.labelKey)}
-              aria-current={selected ? "page" : undefined}
-              disabled={disabled}
-              onClick={() => onSelect?.(module)}
-            >
-              <Icon size={19} />
-              <span>{label(locale, module.labelKey)}</span>
-            </button>
-            {onPage && ["features", "routing"].includes(module.id) && <div className="module-children">
-              {module.pages.map(id => <button key={id} type="button" disabled={disabled}
-                aria-current={activePageId === id ? "page" : undefined} onClick={() => onPage(id)}>
-                {label(locale, `nav.${id}`)}
-              </button>)}
-            </div>}
+              <button
+                type="button"
+                className={selected ? "module-button selected" : "module-button"}
+                aria-label={label(locale, module.labelKey)}
+                aria-current={selected ? "page" : undefined}
+                disabled={disabled}
+                onClick={() => onSelect?.(module)}
+              >
+                <Icon size={19} />
+                <span>{label(locale, module.labelKey)}</span>
+              </button>
             </div>
           );
         })}
@@ -539,8 +551,6 @@ function NavigationDrawer({
   open,
   locale,
   activeModuleId,
-  activePageId,
-  onPage,
   modules = MODULES,
   disabled = false,
   footer,
@@ -550,8 +560,6 @@ function NavigationDrawer({
   open: boolean;
   locale: Locale;
   activeModuleId?: string;
-  activePageId?: string;
-  onPage?(id: string): void;
   modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   footer?: JSX.Element;
@@ -583,8 +591,6 @@ function NavigationDrawer({
       <NavigationPanel
         locale={locale}
         activeModuleId={activeModuleId}
-        activePageId={activePageId}
-        onPage={onPage}
         modules={modules}
         disabled={disabled}
         drawer
@@ -607,31 +613,28 @@ function PageSwitcher({
   activePageId?: string;
   onSelect(pageId: string): void;
 }): JSX.Element | null {
-  const current = pages.find((page) => page.id === activePageId) ?? pages[0];
-  if (!current) return null;
+  if (pages.length < 2) return null;
   return (
-    <details className="page-switcher">
-      <summary className="page-switcher-trigger">
-        <span>{label(locale, current.nav_label_key)}</span>
-        <ChevronDown size={13} aria-hidden="true" />
-      </summary>
-      <div className="page-switcher-menu" role="menu">
-        {pages.map((page) => (
+    <nav className="page-tabs" aria-label={label(locale, "common.navigation")}>
+      {pages.map((page) => {
+        const Icon = PAGE_ICONS[page.id] ?? Globe2;
+        const selected = page.id === activePageId;
+        return (
           <button
             key={page.id}
+            className={selected ? "page-tab selected" : "page-tab"}
             type="button"
-            role="menuitemradio"
-            aria-checked={page.id === current.id}
-            onClick={(event) => {
-              event.currentTarget.closest("details")?.removeAttribute("open");
-              onSelect(page.id);
-            }}
+            aria-label={label(locale, page.nav_label_key)}
+            data-page-id={page.id}
+            aria-current={selected ? "page" : undefined}
+            onClick={() => onSelect(page.id)}
           >
-            {label(locale, page.nav_label_key)}
+            <Icon size={16} aria-hidden="true" />
+            <span>{label(locale, page.nav_label_key)}</span>
           </button>
-        ))}
-      </div>
-    </details>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -983,9 +986,11 @@ function AppShell({
 }): JSX.Element {
   const messageSupport = useQuery({ queryKey: ["message-support"], staleTime: Infinity,
     queryFn: async () => { const response = await fetch("/api/v1/message/support"); return response.ok && await response.json() === true; }, retry: false });
-  const pages = useMemo(() => desktopPages(manifest, messageSupport.data).filter(page => {
-    const kind = ({ files: "file", exit_node: "exit", relay: "relay" } as Record<string,string>)[page.id];
-    return !kind || !snapshot.capabilities?.capabilities.some(c => c.kind === kind && c.state === "unsupported");
+  const pages = useMemo(() => desktopPages(manifest, messageSupport.data).filter((page) => {
+    const kind = ({ files: "file", exit_node: "exit", relay: "relay" } as Record<string, string>)[page.id];
+    return !kind || !snapshot.capabilities?.capabilities.some((capability) =>
+      capability.kind === kind && capability.state === "unsupported",
+    );
   }), [manifest, messageSupport.data, snapshot.capabilities]);
   const availableModules = useMemo(() => {
     const available = new Map(
@@ -1633,8 +1638,6 @@ function AppShell({
           locale={locale}
           activeModuleId={activeModule.id}
           modules={availableModules}
-          activePageId={activePage?.id}
-          onPage={navigate}
           footer={navigationFooter}
           onSelect={selectModule}
         />
@@ -1644,8 +1647,6 @@ function AppShell({
         locale={locale}
         activeModuleId={activeModule.id}
         modules={availableModules}
-        activePageId={activePage?.id}
-        onPage={(id) => { navigate(id); closeNavigationDrawer(); }}
         footer={navigationFooter}
         onSelect={selectModule}
         onClose={closeNavigationDrawer}
@@ -1671,14 +1672,7 @@ function AppShell({
           ) : null}
           {activePage && activeModule.secondaryPageIds.includes(activePage.id) ? (
             <span className="page-context-title">{label(locale, activePage.title_key)}</span>
-          ) : (
-            <PageSwitcher
-              locale={locale}
-              pages={subpages}
-              activePageId={activePage?.id}
-              onSelect={navigate}
-            />
-          )}
+          ) : null}
           <div className="global-search global-search-topbar">
             <SearchIcon
               className="global-search-icon"
@@ -1734,6 +1728,14 @@ function AppShell({
         </header>
 
         <div className="secondary-shell">
+          {activePage && !activeModule.secondaryPageIds.includes(activePage.id) ? (
+            <PageSwitcher
+              locale={locale}
+              pages={subpages}
+              activePageId={activePage.id}
+              onSelect={navigate}
+            />
+          ) : null}
           {searchOpen ? (
             <div className="global-search-panel" id="global-search-results">
               {searchResults.length === 0 ? (
@@ -1824,11 +1826,12 @@ function AppShell({
                   headingActions={
                     <ActionPanel
                       key={`${activePage.id}:${detailContext?.id ?? detailContext?.name ?? ""}`}
-                      showToolbar={activePage.id !== "settings"}
+                      showToolbar={!(["settings", "mesh_dns"].includes(activePage.id))}
                       pageId={activePage.id}
                       actions={activeActions.filter((action) =>
                         !CONFIGURATION_ACTION_IDS.has(action.id) && !POLICY_ACTION_IDS.has(action.id) &&
-                        !TRAFFIC_POLICY_ACTION_IDS.has(action.id) && action.id !== "update_routing",
+                        !TRAFFIC_POLICY_ACTION_IDS.has(action.id) && action.id !== "update_routing" &&
+                        !(activePage.id === "mesh_dns" && ["get_network_allocation", "update_network_allocation"].includes(action.id)),
                       )}
                       actionGroups={manifest.action_groups}
                       snapshot={actionSnapshot}
@@ -1936,7 +1939,7 @@ function AppShell({
                         TRAFFIC_POLICY_ACTION_IDS.has(action.id),
                       ) ? (
                         <details className="surface-card advanced-disclosure">
-                          <summary>{label(locale, "settings.advanced")}</summary>
+                          <summary>{label(locale, "routing.workspace.rules")}</summary>
                         <TrafficRoutingWorkflow
                           actions={activePage.actions.filter((action) =>
                             TRAFFIC_POLICY_ACTION_IDS.has(action.id),

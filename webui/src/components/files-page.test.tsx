@@ -88,6 +88,22 @@ afterEach(() => {
 });
 
 describe("FilesPage", () => {
+  it("filters only loaded names, without another directory read", async () => {
+    const fetchMock = stubFetch(standardHandler({ directory: {
+      entries: ["Guide.md", "photo.png"].map(path => ({ path, is_directory: false, size: 42 })),
+      next_cursor: null, truncated: false,
+    } }));
+    renderPage();
+    expect(await screen.findByText("photo.png")).toBeVisible();
+    const filter = screen.getByRole("searchbox", { name: translated("file.page.directory.filter") });
+    await userEvent.type(filter, "GUIDE");
+    expect(screen.getByText("Guide.md")).toBeVisible();
+    expect(screen.queryByText("photo.png")).not.toBeInTheDocument();
+    await userEvent.clear(filter);
+    expect(screen.getByText("photo.png")).toBeVisible();
+    expect(callsTo(fetchMock, "/api/v1/file/directory")).toHaveLength(1);
+  });
+
   it("does not borrow a target or poll the unscoped transfer list in network detail", async () => {
     const fetchMock = stubFetch(standardHandler({ targets: [target] }));
     render(<FilesPage snapshot={snapshot} locale="zh-CN" selectedNetwork="other" networkScope="net_other" />);
@@ -163,7 +179,7 @@ describe("FilesPage", () => {
 
     const folder = await screen.findByRole("button", { name: "docs" });
     expect(screen.getByRole("combobox")).toHaveValue(
-      "net_home\u0000node_file_peer",
+      "net_home\u0000node_file_peer\u0000share_home",
     );
     await user.click(folder);
 

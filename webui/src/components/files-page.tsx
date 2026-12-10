@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Search,
   Trash2,
   Upload,
   Users,
@@ -117,7 +118,7 @@ export type FilesPageProps = {
 };
 
 function targetKey(target: FilePeerTarget): string {
-  return `${target.network_id}\u0000${target.peer}`;
+  return `${target.network_id}\u0000${target.peer}\u0000${target.share_id}`;
 }
 
 function entryName(path: string): string {
@@ -405,11 +406,13 @@ export function FilesPage({
   const [targetsError, setTargetsError] = useState<FileError | null>(null);
   const [selectedTargetKey, setSelectedTargetKey] = useState("");
   const [directoryPath, setDirectoryPath] = useState("");
+  const [directoryFilter, setDirectoryFilter] = useState("");
   const [listing, setListing] = useState<FileDirectoryListing | null>(null);
   const [directoryState, setDirectoryState] = useState<LoadState>("idle");
   const [directoryError, setDirectoryError] = useState<FileError | null>(null);
   const [directoryRefresh, setDirectoryRefresh] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
+  const pagination = useRef<AbortController | null>(null);
   const [transfers, setTransfers] = useState<FileTransferStatus[]>([]);
   const [transfersState, setTransfersState] = useState<LoadState>("idle");
   const [transfersError, setTransfersError] = useState<FileError | null>(null);
@@ -495,17 +498,23 @@ export function FilesPage({
     })
       .then((payload) => {
         if (controller.signal.aborted) return;
+        setLoadingMore(false);
         setListing(parseDirectory(payload));
         setDirectoryError(null);
         setDirectoryState("ready");
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        setLoadingMore(false);
         setListing(null);
         setDirectoryError(fileError(locale, error));
         setDirectoryState("error");
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      pagination.current?.abort();
+      pagination.current = null;
+    };
   }, [directoryPath, directoryRefresh, locale, selectedTarget]);
 
   const loadTransfers = useCallback(
@@ -557,6 +566,7 @@ export function FilesPage({
 
   const selectTarget = (key: string) => {
     setSelectedTargetKey(key);
+    setDirectoryFilter("");
     setDirectoryPath("");
     setListing(null);
     setDirectoryState("loading");
@@ -571,13 +581,16 @@ export function FilesPage({
   const navigateDirectory = (path: string) => {
     if (path === directoryPath) return;
     setDirectoryPath(path);
+    setDirectoryFilter("");
     setListing(null);
     setDirectoryState("loading");
     setDirectoryError(null);
   };
 
   const loadMore = async () => {
-    if (!selectedTarget || !listing?.next_cursor || loadingMore) return;
+    if (!selectedTarget || !listing?.next_cursor || pagination.current) return;
+    const controller = new AbortController();
+    pagination.current = controller;
     const query = targetQuery(selectedTarget);
     query.set("path", directoryPath);
     query.set("limit", String(DIRECTORY_PAGE_LIMIT));
@@ -586,8 +599,9 @@ export function FilesPage({
     setDirectoryError(null);
     try {
       const page = parseDirectory(
-        await apiRequest<unknown>(`${FILE_DIRECTORY_PATH}?${query}`),
+        await apiRequest<unknown>(`${FILE_DIRECTORY_PATH}?${query}`, { signal: controller.signal }),
       );
+      if (controller.signal.aborted) return;
       setListing((current) =>
         current
           ? {
@@ -598,9 +612,12 @@ export function FilesPage({
       );
       setDirectoryState("ready");
     } catch (error) {
-      setDirectoryError(fileError(locale, error));
+      if (!controller.signal.aborted) setDirectoryError(fileError(locale, error));
     } finally {
-      setLoadingMore(false);
+      if (pagination.current === controller) {
+        pagination.current = null;
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -724,7 +741,10 @@ export function FilesPage({
   };
 
   const segments = pathSegments(directoryPath);
-  const entries = listing?.entries ?? [];
+  const filter = directoryFilter.trim().toLocaleLowerCase(locale);
+  const entries = (listing?.entries ?? []).filter(({ path }) =>
+    entryName(path).toLocaleLowerCase(locale).includes(filter),
+  );
 
   return (
     <div className="page-content-stack files-page" data-testid="files-page">
@@ -789,7 +809,7 @@ export function FilesPage({
                 <option key={targetKey(target)} value={targetKey(target)}>
                   {tr(locale, "file.page.target.option", {
                     network: target.network_name,
-                    peer: target.peer,
+                    peer: target.peer.slice(0, 19), share: target.share_id.slice(0, 14),
                   })}
                 </option>
               ))}
@@ -884,6 +904,15 @@ export function FilesPage({
             </nav>
           </div>
 
+          {listing && ((listing.entries.length > 0) || filter) ? (
+            <label className="file-directory-filter">
+              <Search size={16} aria-hidden="true" />
+              <input type="search" value={directoryFilter}
+                onChange={(event) => setDirectoryFilter(event.target.value)}
+                aria-label={label(locale, "file.page.directory.filter")}
+                placeholder={label(locale, "file.page.directory.filter")} />
+            </label>
+          ) : null}
           <div className="file-upload-row">
             <label className="file-picker">
               <Upload size={15} />
@@ -962,8 +991,8 @@ export function FilesPage({
             >
               <FolderOpen size={24} />
               <div>
-                <strong>{label(locale, "file.page.directory.empty")}</strong>
-                <p>{label(locale, "file.page.directory.empty_detail")}</p>
+                <strong>{label(locale, filter ? "file.page.directory.no_matches" : "file.page.directory.empty")}</strong>
+                <p>{label(locale, filter && listing?.truncated ? "file.page.directory.filter_partial" : filter ? "file.page.directory.clear_filter" : "file.page.directory.empty_detail")}</p>
               </div>
             </div>
           ) : null}

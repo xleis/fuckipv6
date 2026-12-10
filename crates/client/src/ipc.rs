@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use fuckipv6_common::domain::NodeId;
+use fuckipv6_common::domain::{FileShareId, NetworkId, NodeId};
 use fuckipv6_common::{recent_error_log_lines, PeerInfo};
 use futures::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -895,6 +895,55 @@ impl FileDirectoryControlError {
             Self::Rejected(code) => code,
         }
     }
+}
+
+/// A candidate share on a live mesh session. This selector does not grant
+/// access: the owner still authorizes each directory and transfer request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePeerTarget {
+    pub peer: NodeId,
+    pub network_id: NetworkId,
+    pub network_name: String,
+    pub share_id: FileShareId,
+}
+
+impl FilePeerTarget {
+    fn new(network_id: &NetworkId, network_name: &str, public_key: &[u8]) -> Self {
+        let peer = NodeId::from_public_key(public_key);
+        let share_id =
+            FileShareId::from_public_key(format!("file-share:{peer}:{network_id}").as_bytes());
+        Self {
+            peer,
+            network_id: network_id.clone(),
+            network_name: network_name.to_owned(),
+            share_id,
+        }
+    }
+}
+
+pub(crate) async fn list_file_targets(registry: &MultiNetworkRegistry) -> Vec<FilePeerTarget> {
+    let mut targets = Vec::new();
+    for session in registry.get_all().await {
+        let Some(network_id) = session.network_id.and_then(|id| NetworkId::parse(id).ok()) else {
+            continue;
+        };
+        for peer in session.p2p.get_peers().await {
+            targets.push(FilePeerTarget::new(
+                &network_id,
+                &session.network_name,
+                &peer.public_key,
+            ));
+        }
+    }
+    targets.sort_unstable_by(|left, right| {
+        (&left.network_name, &left.peer, &left.network_id).cmp(&(
+            &right.network_name,
+            &right.peer,
+            &right.network_id,
+        ))
+    });
+    targets.dedup();
+    targets
 }
 
 pub(crate) async fn list_file_directory(

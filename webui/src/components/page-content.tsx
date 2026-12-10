@@ -1,3 +1,4 @@
+import { DhcpDnsPage } from "./dhcp-dns-page";
 import { MessagePage } from "./message-page";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -166,7 +167,7 @@ const TOPOLOGY_ACTION_IDS = new Set([
   "change_member_lifecycle",
 ]);
 
-type PageContentProps = {
+export type PageContentProps = {
   ownerPasswordConfigured?: boolean;
   languageSettings?: {
     preference: LanguagePreference;
@@ -2856,8 +2857,9 @@ function Peers({
         cell: (cell) => <code>{String(cell.getValue())}</code>,
       },
       {
-        header: label(locale, "field.network_name"),
-        accessorKey: "network_name",
+        header: "IPv4",
+        accessorKey: "virtual_ipv4",
+        cell: (cell) => <code>{String(cell.getValue() ?? "—")}</code>,
       },
       {
         header: "IPv6",
@@ -3522,6 +3524,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
   const [modeDraft, setModeDraft] = useState<NodeRoutingMode | null>(null);
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
+  const [saved, setSaved] = useState(false);
   if (!config || !action || !onSubmitAction) return null;
   const pending = isActionPending?.(action, { network_name: selectedNetwork });
   const submit = onSubmitAction;
@@ -3536,6 +3539,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
     event.preventDefault();
     if (!action || !config || !changed || blocked || pending || (mode !== "mesh_only" && !canSelectExit)) return;
     setFailure("");
+    setSaved(false);
     try {
       const result = await submit(action, {
         network_name: selectedNetwork, mode, is_exit_node: config.exit_node_enabled,
@@ -3548,6 +3552,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
       } else {
         setModeDraft(null);
         setTargetDraft(null);
+        setSaved(true);
       }
     } catch {
       setFailure(label(locale, "common.operation_failed_generic"));
@@ -3559,7 +3564,7 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
       <div className="preference-row">
         <label htmlFor="internet-exit-mode">{label(locale, "network.exit.title")}</label>
         <select id="internet-exit-mode" value={mode} disabled={Boolean(blocked || pending)}
-          onChange={(event) => { setModeDraft(event.target.value as NodeRoutingMode); setFailure(""); }}>
+          onChange={(event) => { setModeDraft(event.target.value as NodeRoutingMode); setFailure(""); setSaved(false); }}>
           <option value="mesh_only">{label(locale, "network.exit.local")}</option>
           <option value="global_proxy" disabled={options.length === 0}>{label(locale, "network.exit.global")}</option>
           <option value="bypass_mainland" disabled={options.length === 0}>{label(locale, "choice.routing.bypass_mainland")}</option>
@@ -3569,12 +3574,12 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
         <div className="preference-row">
           <label htmlFor="internet-exit-device">{label(locale, "network.exit.provider")}</label>
           <select id="internet-exit-device" value={target} disabled={Boolean(blocked || pending || mode === "mesh_only")}
-            onChange={(event) => { setTargetDraft(event.target.value); setFailure(""); }}>
+            onChange={(event) => { setTargetDraft(event.target.value); setFailure(""); setSaved(false); }}>
             {options.map(({peer, name}) => <option key={peer.peer_id} value={peer.peer_id}>{name}</option>)}
           </select>
         </div>
       ) : <p className="muted-copy">{label(locale, "network.exit.unavailable")}</p>}
-      {failure || blocked ? <p className="form-error" role="alert">{failure || blocked}</p> : null}
+      {failure || blocked ? <p className="form-error" role="alert">{failure || blocked}</p> : saved ? <p className="routing-save-success" role="status">{label(locale, "routing.save.success")}</p> : null}
       <div className="dialog-actions">
         <button type="submit" className="primary-button" disabled={!changed || Boolean(blocked || pending) || (mode !== "mesh_only" && !canSelectExit)}>
           {label(locale, pending ? "common.operation_in_progress" : "network.exit.apply")}
@@ -3589,16 +3594,106 @@ function Routing(props: PageContentProps) {
   const configs = snapshot.configuration?.networks ?? [];
   const networkName = configs.some((item) => item.network_name === selectedNetwork) ? selectedNetwork : configs[0]?.network_name;
   if (!networkName) return empty(label(locale, "common.no_data"));
+  const config = configs.find((item) => item.network_name === networkName)!;
+  const live = snapshot.networks.find((item) => item.name === networkName);
+  const routes = [
+    ...config.direct_cidrs.map((cidr) => ({ cidr, kind: "direct" as const })),
+    ...config.proxy_cidrs.map((cidr) => ({ cidr, kind: "proxy" as const })),
+  ];
   return (
-    <section className="surface-card management-network">
-      <label className="form-field">
-        <span>{label(locale, "common.choose_network")}</span>
-        <select value={networkName} onChange={(event) => onSelectNetwork(event.target.value)}>
-          {configs.map((item) => <option key={item.network_name} value={item.network_name}>{item.network_name}</option>)}
-        </select>
-      </label>
-      <InternetExit key={networkName} {...props} selectedNetwork={networkName} />
-    </section>
+    <div className="routing-workspace" data-testid="routing-workspace">
+      <header className="routing-workspace-header">
+        <div>
+          <p>{label(locale, "routing.workspace.description")}</p>
+        </div>
+        <label className="form-field routing-network-picker">
+          <span>{label(locale, "common.choose_network")}</span>
+          <select value={networkName} onChange={(event) => onSelectNetwork(event.target.value)}>
+            {configs.map((item) => <option key={item.network_name} value={item.network_name}>{item.network_name}</option>)}
+          </select>
+        </label>
+      </header>
+      <div className="routing-workspace-grid routing-workspace-grid-single">
+        <section className="surface-card routing-details-card" aria-labelledby="routing-details-heading">
+          <div className="card-heading"><div><h3 id="routing-details-heading">{label(locale, "routing.workspace.interface")}</h3></div><Network size={20} aria-hidden="true" /></div>
+          <dl className="routing-detail-list">
+            <div><dt>{label(locale, "routing.workspace.interface_name")}</dt><dd><code>{live?.tun_name || config.tun_name || "—"}</code></dd></div>
+            <div><dt>IPv4</dt><dd><code>{live?.assigned_ipv4 || "—"}</code></dd></div>
+            <div><dt>IPv6</dt><dd><code>{live?.assigned_ipv6 || "—"}</code></dd></div>
+            <div><dt>{label(locale, "routing.workspace.mtu")}</dt><dd>{config.mtu || "—"}</dd></div>
+            <div><dt>{label(locale, "routing.workspace.route_count")}</dt><dd>{routes.length}</dd></div>
+          </dl>
+        </section>
+      </div>
+      <section className="surface-card routing-table-card" aria-labelledby="routing-table-heading">
+        <div className="card-heading"><div><h3 id="routing-table-heading">{label(locale, "routing.workspace.routes_title")}</h3></div>
+          <span className="count-badge">{routes.length}</span></div>
+        {routes.length ? <div className="table-shell"><table><thead><tr>
+          <th>{label(locale, "routing.workspace.destination")}</th><th>{label(locale, "routing.workspace.action")}</th>
+        </tr></thead><tbody>{routes.map(({cidr, kind}, index) => <tr key={`${kind}-${cidr}-${index}`}>
+          <td><code>{cidr}</code></td><td><span className={`routing-kind routing-kind-${kind}`}>{label(locale, `routing.workspace.${kind}`)}</span></td>
+        </tr>)}</tbody></table></div> : <p className="routing-empty-routes">{label(locale, "routing.workspace.no_custom_routes")}</p>}
+      </section>
+    </div>
+  );
+}
+
+function MeshNetworkPage(props: PageContentProps) {
+  const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
+  const networkNames = knownNetworkNames(snapshot);
+  const networkName = networkNames.includes(selectedNetwork) ? selectedNetwork : networkNames[0] ?? "";
+  if (!networkName) return empty(label(locale, "common.no_data"));
+
+  const network = snapshot.networks.find(({ name }) => name === networkName);
+  const config = snapshot.configuration?.networks.find(({ network_name }) => network_name === networkName);
+  const peers = snapshot.peers.filter(({ network_name }) => network_name === networkName);
+  const tone = network?.status === "online" ? "good"
+    : network?.status === "failed" ? "bad"
+      : network?.status === "connecting" || network?.status === "degraded" ? "warn" : "neutral";
+
+  return (
+    <div className="page-stack mesh-network-workspace" data-testid="mesh-network-workspace">
+      <header className="mesh-network-toolbar">
+        <div>
+          <strong>{label(locale, "mesh_network.local_link")}</strong>
+          <p>{label(locale, "mesh_network.local_link_detail")}</p>
+        </div>
+        <label className="form-field">
+          <span>{label(locale, "common.choose_network")}</span>
+          <select value={networkName} onChange={(event) => onSelectNetwork(event.target.value)}>
+            {networkNames.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+      </header>
+
+      <section className="surface-card mesh-network-summary" aria-labelledby="mesh-network-summary-title">
+        <div className="card-heading">
+          <div className="mesh-network-title">
+            <Network size={20} aria-hidden="true" />
+            <h2 id="mesh-network-summary-title">{networkName}</h2>
+          </div>
+          <span className={`status-pill ${tone}`}>
+            {label(locale, `status.network.${network?.status ?? "offline"}`)}
+          </span>
+        </div>
+        <dl className="detail-list">
+          <div><dt>{label(locale, "routing.workspace.interface_name")}</dt><dd><code>{network?.tun_name || config?.tun_name || "—"}</code></dd></div>
+          <div><dt>IPv4</dt><dd><code>{network?.assigned_ipv4 || "—"}</code></dd></div>
+          <div><dt>IPv6</dt><dd><code>{network?.assigned_ipv6 || "—"}</code></dd></div>
+          <div><dt>{label(locale, "routing.workspace.mtu")}</dt><dd>{config?.mtu || "—"}</dd></div>
+          <div><dt>{label(locale, "mesh_network.connected_peers")}</dt><dd>{peers.filter(({ online }) => online).length} / {peers.length}</dd></div>
+        </dl>
+      </section>
+
+      <section className="surface-card mesh-network-peers" aria-labelledby="mesh-network-peers-title">
+        <div className="card-heading">
+          <div><h2 id="mesh-network-peers-title">{label(locale, "network.peer.title")}</h2><p>{label(locale, "mesh_network.peer_detail")}</p></div>
+          <span className="count-badge">{peers.length}</span>
+        </div>
+        {peers.length ? <Peers {...props} snapshot={{ ...snapshot, peers }} />
+          : <p className="empty-copy">{label(locale, "mesh_network.no_peers")}</p>}
+      </section>
+    </div>
   );
 }
 
@@ -3871,6 +3966,34 @@ function ExitGovernanceCard({
         </div>
       )}
     </section>
+  );
+}
+
+function NetworkExitPage(props: PageContentProps) {
+  const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
+  const names = snapshot.configuration?.networks.map(({ network_name }) => network_name) ?? [];
+  return (
+    <div className="page-stack" data-testid="network-exit-workspace">
+      <section className="surface-card network-exit-choice">
+        <div className="card-heading">
+          <div><h2>{label(locale, "network.exit.title")}</h2><p>{label(locale, "routing.workspace.policy_description")}</p></div>
+          <DoorOpen size={20} aria-hidden="true" />
+        </div>
+        {names.length ? <label className="form-field network-exit-network">
+          <span>{label(locale, "common.choose_network")}</span>
+          <select value={names.includes(selectedNetwork) ? selectedNetwork : names[0]} onChange={(event) => onSelectNetwork(event.target.value)}>
+            {names.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label> : null}
+        {names.length ? <InternetExit key={selectedNetwork} {...props} selectedNetwork={names.includes(selectedNetwork) ? selectedNetwork : names[0]!} />
+          : <p className="empty-copy">{label(locale, "common.no_data")}</p>}
+      </section>
+      <details className="surface-card network-exit-provider-details">
+        <summary>{label(locale, "network.exit.provider_details")}</summary>
+        <CapabilityPage snapshot={snapshot} locale={locale} kind="exit" recentDiagnostics={props.recentDiagnostics}
+          onRequestAction={props.onRequestAction} onExportRelayAudit={props.onExportRelayAudit} />
+      </details>
+    </div>
   );
 }
 
@@ -5329,21 +5452,21 @@ function CapabilityPage({
       {kind === "exit" && snapshot.exit_node_capabilities ? (
         <section className="surface-card">
           <div className="card-heading">
-            <h3>Platform</h3>
+            <h3>{label(locale, "features.platform")}</h3>
             <span>{snapshot.exit_node_capabilities.platform}</span>
           </div>
           <div className="capability-grid">
             {[
               [
-                "IPv4 forwarding",
+                label(locale, "features.forwarding_ipv4"),
                 snapshot.exit_node_capabilities.ipv4_forwarding,
               ],
               [
-                "IPv6 forwarding",
+                label(locale, "features.forwarding_ipv6"),
                 snapshot.exit_node_capabilities.ipv6_forwarding,
               ],
               ["NAT", snapshot.exit_node_capabilities.nat],
-              ["Cleanup", snapshot.exit_node_capabilities.cleanup],
+              [label(locale, "features.cleanup"), snapshot.exit_node_capabilities.cleanup],
             ].map(([name, enabled]) => (
               <div
                 className={`capability ${enabled ? "good" : "bad"}`}
@@ -5352,24 +5475,11 @@ function CapabilityPage({
                 <span className="capability-dot" />
                 <div>
                   <strong>{name}</strong>
-                  <span>{enabled ? "available" : "unavailable"}</span>
+                  <span>{label(locale, enabled ? "features.available" : "features.unavailable")}</span>
                 </div>
               </div>
             ))}
           </div>
-        </section>
-      ) : null}
-      {kind === "relay" ? (
-        <section className="surface-card">
-          <div className="card-heading">
-            <h3>{label(locale, "field.enabled")}</h3>
-            <RadioTower size={17} />
-          </div>
-          <p className="muted-copy">
-            {capability?.state === "enabled"
-              ? "Relay capability is active."
-              : "Relay capability is not active."}
-          </p>
         </section>
       ) : null}
       {kind === "relay" ? (
@@ -5888,6 +5998,7 @@ const PAGE_ICONS: Record<string, LucideIcon> = {
   settings: SettingsIcon,
   configuration: Network,
   network_details: Network,
+  mesh_network: Network,
   network_discovery: Compass,
 };
 
@@ -5902,6 +6013,9 @@ export function PageContent(props: PageContentProps) {
     case "networks":
       content = <MyNetworks {...props} />;
       break;
+    case "mesh_network":
+      content = <MeshNetworkPage {...props} />;
+      break;
     case "network_discovery":
       content = <NetworkDiscovery {...props} />;
       break;
@@ -5909,11 +6023,7 @@ export function PageContent(props: PageContentProps) {
       content = <MessagePage snapshot={snapshot} locale={locale} />;
       break;
     case "mesh_dns":
-      content = <section className="surface-card"><h2>{locale === "zh-CN" ? "虚拟地址分配" : "Virtual address allocation"}</h2>
-        {snapshot.networks.map(n => <p key={n.name}><strong>{n.name}</strong> · {[n.assigned_ipv4,n.assigned_ipv6].filter(Boolean).join(" / ") || "—"}</p>)}
-        {page.actions.filter(a => ["get_network_allocation","update_network_allocation"].includes(a.id)).map(a =>
-          <button key={a.id} type="button" onClick={() => props.onRequestAction?.(a.id,{network_name:selectedNetwork})}>{label(locale,a.label_key)}</button>)}
-      </section>;
+      content = <DhcpDnsPage {...props} />;
       break;
     case "configuration":
       content = <></>;
@@ -5931,36 +6041,14 @@ export function PageContent(props: PageContentProps) {
       content = <ActivityPage {...props} />;
       break;
     case "routing":
-      content = <section className="surface-card"><h2>{label(locale, "nav.routing")}</h2>
-        {snapshot.configuration?.networks.map(n => <article key={n.network_name}><strong>{n.network_name}</strong> · {n.routing_mode}
-          <p>{[...n.direct_cidrs,...n.proxy_cidrs].join(", ")}</p></article>)}
-        <button type="button" onClick={() => props.onNavigate("mesh_dns")}>{label(locale,"nav.mesh_dns")}</button>
-        <button type="button" onClick={() => props.onNavigate("exit_node")}>{label(locale,"nav.exit_node")}</button>
-      </section>;
+      content = <Routing {...props} />;
       break;
     case "exit_node":
-      content = (<>
-        <Routing {...props} />
-        <CapabilityPage
-          snapshot={snapshot}
-          locale={locale}
-          kind="exit"
-          recentDiagnostics={props.recentDiagnostics}
-          onRequestAction={props.onRequestAction}
-        /></>
-      );
+      content = <NetworkExitPage {...props} />;
       break;
     case "relay":
-      content = (
-        <CapabilityPage
-          snapshot={snapshot}
-          locale={locale}
-          kind="relay"
-          recentDiagnostics={props.recentDiagnostics}
-          onRequestAction={props.onRequestAction}
-          onExportRelayAudit={props.onExportRelayAudit}
-        />
-      );
+      content = <CapabilityPage snapshot={snapshot} locale={locale} kind="relay" recentDiagnostics={props.recentDiagnostics}
+        onRequestAction={props.onRequestAction} onExportRelayAudit={props.onExportRelayAudit} />;
       break;
     case "logs":
       content = <Logs {...props} />;

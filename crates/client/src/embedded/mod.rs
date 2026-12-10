@@ -17,8 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use fs2::FileExt;
-use fuckipv6_common::domain::{FileShareId, IdempotencyKey, NetworkId, NodeId};
-use serde::Serialize;
+use fuckipv6_common::domain::IdempotencyKey;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -40,15 +39,7 @@ pub struct EmbeddedNodeConfig {
     pub dns_servers: Vec<std::net::IpAddr>,
 }
 
-/// A candidate File target on a live mesh session. The remote owner still
-/// authorizes directory and transfer requests.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct EmbeddedFileTarget {
-    pub peer: NodeId,
-    pub network_id: NetworkId,
-    pub network_name: String,
-    pub share_id: FileShareId,
-}
+pub use crate::ipc::FilePeerTarget as EmbeddedFileTarget;
 
 #[derive(Clone)]
 pub(crate) struct EmbeddedContext {
@@ -272,34 +263,7 @@ impl EmbeddedNodeRuntime {
     /// key, not the transport client ID used by peer telemetry.
     pub async fn list_file_targets(&self) -> Result<Vec<EmbeddedFileTarget>, NodeProblem> {
         self.ensure_running()?;
-        let mut targets = Vec::new();
-        for session in self.supervisor.registry().get_all().await {
-            let Some(network_id) = session.network_id.and_then(|id| NetworkId::parse(id).ok())
-            else {
-                continue;
-            };
-            for peer in session.p2p.get_peers().await {
-                let node_id = NodeId::from_public_key(&peer.public_key);
-                let share_id = FileShareId::from_public_key(
-                    format!("file-share:{node_id}:{network_id}").as_bytes(),
-                );
-                targets.push(EmbeddedFileTarget {
-                    peer: node_id,
-                    network_id: network_id.clone(),
-                    network_name: session.network_name.clone(),
-                    share_id,
-                });
-            }
-        }
-        targets.sort_unstable_by(|left, right| {
-            (&left.network_name, &left.peer, &left.network_id).cmp(&(
-                &right.network_name,
-                &right.peer,
-                &right.network_id,
-            ))
-        });
-        targets.dedup();
-        Ok(targets)
+        Ok(crate::ipc::list_file_targets(self.supervisor.registry()).await)
     }
 
     /// Lists a remote peer's shared directory through the embedded node's P2P File browser.

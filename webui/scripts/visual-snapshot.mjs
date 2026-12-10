@@ -314,31 +314,13 @@ async function clickText(session, selector, text) {
   if (!clicked) throw new Error(`could not find ${selector} containing ${text}`);
 }
 
-async function selectModulePage(session, moduleLabel, pageLabel) {
+async function selectModulePage(session, moduleLabel, pageId) {
   await clickText(session, ".module-button", moduleLabel);
-  await waitForExpression(
-    session,
-    `document.querySelector('.module-button[aria-current="page"]')?.textContent?.trim() === ${JSON.stringify(moduleLabel)}`,
-    `${moduleLabel} module selection`,
-  );
-  const currentLabel = await evaluate(
-    session,
-    `document.querySelector(".page-switcher-trigger")?.textContent?.trim() ?? ""`,
-  );
-  if (currentLabel !== pageLabel) {
-    await clickSelector(session, ".page-switcher-trigger");
-    await waitForExpression(
-      session,
-      `document.querySelector('.page-switcher[open] [role="menuitemradio"]') !== null`,
-      `${moduleLabel} page switcher`,
-    );
-    await clickText(session, '.page-switcher-menu [role="menuitemradio"]', pageLabel);
-    await waitForExpression(
-      session,
-      `document.querySelector(".page-switcher-trigger")?.textContent?.trim() === ${JSON.stringify(pageLabel)}`,
-      `${pageLabel} page selection`,
-    );
+  const pane = `.app-main[data-page=${JSON.stringify(pageId)}]`;
+  if (!await evaluate(session, `Boolean(document.querySelector(${JSON.stringify(pane)}))`)) {
+    await clickSelector(session, `.page-tabs [data-page-id=${JSON.stringify(pageId)}]`);
   }
+  await waitForExpression(session, `Boolean(document.querySelector(${JSON.stringify(pane)}))`, pageId);
 }
 
 async function captureScreenshot(session, filename) {
@@ -371,9 +353,9 @@ async function waitForReady(session, timeoutMs = 20_000) {
       `(() => {
         const body = document.body;
         const shell = document.querySelector(".app-shell");
-        const status = document.querySelector(".nav-footer");
+        const status = document.querySelector('[data-testid="top-lifecycle-status"]');
         return {
-          ready: Boolean(body && shell && status && status.textContent.includes("Live")),
+          ready: Boolean(body && shell && status && document.querySelector(".overview-stack")),
           body: body?.innerText?.slice(0, 240) ?? "",
           font: body ? getComputedStyle(body).fontFamily : "",
         };
@@ -387,7 +369,7 @@ async function waitForReady(session, timeoutMs = 20_000) {
     }
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 50));
   }
-  throw new Error("WebUI product shell did not become ready");
+  throw new Error(`WebUI product shell did not become ready: ${await evaluate(session, "document.body?.innerText ?? ''")}`);
 }
 
 function pngDimensions(buffer) {
@@ -466,6 +448,19 @@ async function main() {
     await cdp.send("Page.navigate", { url: `${fixtureServer.origin}/` });
     await waitForReady(cdp);
 
+    const requestedPage = process.argv.find((argument) => argument.startsWith("--page="))?.slice(7);
+    if (requestedPage) {
+      const sections = JSON.parse(await readFile(join(WEBUI_ROOT, "src/navigation.json"), "utf8"));
+      const module = sections.find((entry) => entry.page_ids.includes(requestedPage));
+      if (!module) throw new Error(`not a primary page: ${requestedPage}`);
+      const messages = JSON.parse(await readFile(join(REPO_ROOT, "crates/common/assets/i18n.json"), "utf8"));
+      await selectModulePage(cdp, messages.messages.en[module.label_key], requestedPage);
+      await evaluate(cdp, "document.fonts.ready.then(() => true)");
+      const capture = await captureScreenshot(cdp, `${requestedPage}.png`);
+      process.stdout.write(`${capture.path}\n`);
+      return;
+    }
+
     const overviewCapture = await captureScreenshot(cdp, "overview.png");
     const { image, dimensions } = overviewCapture;
 
@@ -477,11 +472,11 @@ async function main() {
           .split(",")[0]
           .trim()
           .replace(/^["']|["']$/g, "");
-        const pageOptions = [...document.querySelectorAll('.page-switcher-menu [role="menuitemradio"]')]
+        const pageOptions = [...document.querySelectorAll('.page-tabs [data-page-id]')]
           .map(text)
           .filter(Boolean);
         const currentPage =
-          text(document.querySelector(".page-switcher-trigger")) ||
+          text(document.querySelector('.page-tabs [aria-current="page"]')) ||
           text(document.querySelector('.module-button[aria-current="page"]')) ||
           text(document.querySelector(".workspace h1"));
         return {
@@ -546,8 +541,8 @@ async function main() {
               ["networks_heading", '[data-testid="overview-networks"] .overview-section-heading'],
               ["network_first", '[data-testid="overview-networks"] .overview-network-row'],
               ["network_second", '[data-testid="overview-networks"] .overview-network-row:nth-of-type(2)'],
-              ["activity", '[data-testid="overview-activity"]'],
-              ["activity_heading", '[data-testid="overview-activity"] .overview-section-heading'],
+              ["activity", '[data-testid="overview-connections"]'],
+              ["activity_heading", '[data-testid="overview-connections"] .overview-section-heading'],
               ["shortcuts", '[data-testid="overview-shortcuts"]'],
               ["shortcut_first", '[data-testid="overview-shortcuts"] > :first-child'],
             ].map(([name, selector]) => {
@@ -638,7 +633,30 @@ async function main() {
       }
     }
 
-    await selectModulePage(cdp, "Nodes", "Node runtime");
+    await selectModulePage(cdp, "Routing", "routing");
+    await waitForExpression(cdp, `Boolean(document.querySelector('[data-testid="routing-workspace"]'))`, "Routing workspace");
+    const routingCapture = await captureScreenshot(cdp, "routing.png");
+    const routingSemantics = await evaluate(cdp, `(() => ({
+      heading: document.querySelector(".routing-workspace-header h2")?.textContent?.trim() ?? "",
+      network: document.querySelector(".routing-network-picker select")?.value ?? "",
+      interface: document.querySelector(".routing-detail-list code")?.textContent?.trim() ?? "",
+      destinations: [...document.querySelectorAll(".routing-table-card tbody tr td:first-child")].map((cell) => cell.textContent?.trim()),
+      apply: Boolean(document.querySelector(".routing-policy-card button[type=submit]")),
+    }))()`);
+    if (!routingSemantics.heading || !routingSemantics.network || !routingSemantics.apply) {
+      throw new Error(`invalid Routing workspace: ${JSON.stringify(routingSemantics)}`);
+    }
+    await writeFile(join(OUTPUT_ROOT, "routing.json"), `${JSON.stringify({
+      schema_version: 1,
+      surface: "webui",
+      fixture_revision: fixture.snapshot.revision,
+      chrome: (await cdp.send("Browser.getVersion")).product,
+      dimensions: routingCapture.dimensions,
+      sha256: createHash("sha256").update(routingCapture.image).digest("hex"),
+      semantics: routingSemantics,
+    }, null, 2)}\n`);
+
+    await selectModulePage(cdp, "Nodes", "node_runtime");
     await waitForExpression(
       cdp,
       `Boolean(document.querySelector(".page-command-primary"))`,
@@ -664,7 +682,7 @@ async function main() {
         };
       })()`,
     );
-    if (commandSemantics.heading !== "Node runtime") {
+    if (commandSemantics.heading !== "Node status") {
       throw new Error(`unexpected runtime heading: ${JSON.stringify(commandSemantics.heading)}`);
     }
     if (commandSemantics.primary.length !== 1 || commandSemantics.more !== 1) {
@@ -754,7 +772,7 @@ async function main() {
       `!document.querySelector(".action-workspace")`,
       "action workspace close",
     );
-    await selectModulePage(cdp, "Networks", "My networks");
+    await selectModulePage(cdp, "Networks", "networks");
     await waitForExpression(
       cdp,
       `Boolean(document.querySelector(".topology-page .topology-canvas"))`,
@@ -770,7 +788,7 @@ async function main() {
           [
             ["sidebar_icon_rail", ".primary-nav"],
             ["topbar", ".global-bar"],
-            ["page_switcher", ".page-switcher"],
+            ["page_switcher", ".page-tabs"],
             ["topbar_search", ".global-search-topbar"],
             ["workspace", ".workspace"],
             ["page_heading", ".app-main[data-page=networks] .page-heading h1"],
@@ -811,8 +829,8 @@ async function main() {
           viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
           modules: [...document.querySelectorAll(".module-button")].map(text),
           page_switcher: {
-            current: text(document.querySelector(".page-switcher-trigger")),
-            options: [...document.querySelectorAll('.page-switcher-menu [role="menuitemradio"]')]
+            current: text(document.querySelector('.page-tabs [aria-current="page"]')),
+            options: [...document.querySelectorAll('.page-tabs [data-page-id]')]
               .map(text)
               .filter(Boolean),
           },
@@ -889,7 +907,7 @@ async function main() {
       )}\n`,
     );
     process.stdout.write(
-      `${imagePath}\n${metadataPath}\n${topologyCapture.path}\n${join(OUTPUT_ROOT, "topology.json")}\n`,
+      `${imagePath}\n${metadataPath}\n${routingCapture.path}\n${join(OUTPUT_ROOT, "routing.json")}\n${topologyCapture.path}\n${join(OUTPUT_ROOT, "topology.json")}\n`,
     );
   } catch (error) {
     if (chrome && chrome.exitCode === null) {

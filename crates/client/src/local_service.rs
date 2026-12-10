@@ -668,6 +668,23 @@ async fn serve_connection(
                     }
                 }
             }
+            LocalCommand::ListFileTargets => {
+                let Some(registry) = registry.as_ref() else {
+                    send_local_error(
+                        connection,
+                        LocalError::new(
+                            IpcErrorCode::Unsupported,
+                            "当前节点服务未启用 File 控制面",
+                        ),
+                    )
+                    .await?;
+                    continue;
+                };
+                let targets = crate::ipc::list_file_targets(registry).await;
+                connection
+                    .send_response(&LocalResponse::FileTargets(targets))
+                    .await?;
+            }
             crate::local_ipc::LocalCommand::ListFileDirectory(request) => {
                 let Some(registry) = registry.as_ref() else {
                     send_local_error(

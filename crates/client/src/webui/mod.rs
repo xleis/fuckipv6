@@ -194,7 +194,7 @@ fn create_app_web_router_with_mutation_limiter(
         .route("/api/coordinator/unban", post(handle_coordinator_unban))
         .route("/api/v1/message/support", get(|| async { Json(cfg!(target_os = "linux")) }));
     #[cfg(target_os = "linux")]
-    let protected = protected.route("/api/v1/message/session", get(message::open));
+    let protected = protected.route("/api/v1/message/session", get(message::open)).route("/api/v1/message/inbox", get(message::inbox));
     let protected = protected.with_state(controller).layer(Extension(FileWebState::default()));
     let node_state = node_adapter.as_ref().map(NodeHttpAdapter::state_store);
     let protected = match node_adapter {

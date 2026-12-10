@@ -180,6 +180,7 @@ pub enum LocalCommand {
     /// Requester-side latest transfer status. The runtime projection contains
     /// no peer address, local filesystem path or wire frame.
     ListFileTransfers,
+    ListFileTargets,
     StopNode,
 }
 
@@ -206,6 +207,7 @@ pub enum LocalResponse {
     FileTransferAccepted,
     FileDirectoryListing(Box<FileDirectoryListing>),
     FileTransfers(Vec<FileTransferStatus>),
+    FileTargets(Vec<crate::ipc::FilePeerTarget>),
     DataplaneMetrics(Vec<crate::ipc::NetworkDataplaneSnapshot>),
     Pong,
 }
@@ -954,6 +956,26 @@ pub async fn list_file_directory(
     match response {
         LocalResponse::FileDirectoryListing(listing) => Ok(*listing),
         other => bail!("本地 IPC 返回了意外 File 目录浏览响应: {other:?}"),
+    }
+}
+
+pub async fn list_file_targets(
+    endpoint: &LocalEndpoint,
+    role: IpcRole,
+) -> Result<Vec<crate::ipc::FilePeerTarget>> {
+    let response = request_with_timeout(
+        endpoint,
+        role,
+        &LocalRequest {
+            request_id: 1,
+            command: LocalCommand::ListFileTargets,
+        },
+        FILE_DIRECTORY_RESPONSE_TIMEOUT,
+    )
+    .await?;
+    match response {
+        LocalResponse::FileTargets(targets) => Ok(targets),
+        other => bail!("本地 IPC 返回了意外 File 共享目标响应: {other:?}"),
     }
 }
 

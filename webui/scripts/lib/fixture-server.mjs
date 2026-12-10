@@ -79,6 +79,15 @@ export async function startFixtureServer({ manifest, fixture, distRoot, sharedAs
           jsonResponse(response, { preference: languagePreference });
         }
         return;
+      case "/api/v1/message/support":
+        jsonResponse(response, false);
+        return;
+      case "/api/v1/file/targets":
+        jsonResponse(response, []);
+        return;
+      case "/api/v1/file/transfers":
+        jsonResponse(response, []);
+        return;
       case "/api/v1/manifest":
         jsonResponse(response, {
           schema_version: 1,

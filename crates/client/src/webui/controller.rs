@@ -1,7 +1,7 @@
 use anyhow::Result;
 use fuckipv6_common::domain::{
     default_network_icon, default_network_language, default_network_purpose,
-    default_network_region, CapabilityKind, FileShareId, NetworkJoinMode, NetworkVisibility,
+    default_network_region, CapabilityKind, NetworkJoinMode, NetworkVisibility,
 };
 #[cfg(test)]
 use fuckipv6_common::domain::{MembershipRole, MembershipState, NetworkId};
@@ -33,18 +33,7 @@ use crate::node::{NodeCommandFuture, NodeCommandHandler, NodeCommandResult};
 use crate::p2p::connection::PeerProbeOutcome;
 use crate::remote_node::{RemoteFileTransferClient, RemoteNodeSession};
 
-/// Path- and address-free selector for an online File peer.
-///
-/// The share id is deterministic for the authenticated owner/network pair and
-/// is only an opaque selector. The remote owner still enforces its signed share
-/// revision, ACL, member epoch and capability state for every request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FilePeerTarget {
-    pub peer: String,
-    pub network_id: String,
-    pub network_name: String,
-    pub share_id: String,
-}
+pub use crate::ipc::FilePeerTarget;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LogsResponse {
@@ -975,45 +964,10 @@ impl AppController {
     }
 
     pub async fn list_file_targets(&self) -> Result<Vec<FilePeerTarget>, AppControllerError> {
-        self.file_transfer_client()?;
-        let snapshot = self.node.state.snapshot().await;
-        let mut network_ids = std::collections::BTreeMap::new();
-        for membership in &snapshot.memberships {
-            if membership.network_id.trim().is_empty() || membership.network_name.trim().is_empty()
-            {
-                continue;
-            }
-            network_ids.insert(
-                membership.network_name.as_str(),
-                membership.network_id.as_str(),
-            );
-        }
-        let mut targets = std::collections::BTreeMap::new();
-        for peer in &snapshot.peers {
-            if !peer.online || peer.peer_id.trim().is_empty() {
-                continue;
-            }
-            let Some(network_id) = network_ids.get(peer.network_name.as_str()).copied() else {
-                continue;
-            };
-            let share_id = FileShareId::from_public_key(
-                format!("file-share:{}:{}", peer.peer_id, network_id).as_bytes(),
-            );
-            targets.insert(
-                (
-                    peer.network_name.clone(),
-                    peer.peer_id.clone(),
-                    network_id.to_owned(),
-                ),
-                FilePeerTarget {
-                    peer: peer.peer_id.clone(),
-                    network_id: network_id.to_owned(),
-                    network_name: peer.network_name.clone(),
-                    share_id: share_id.as_str().to_owned(),
-                },
-            );
-        }
-        Ok(targets.into_values().collect())
+        self.file_transfer_client()?
+            .list_targets()
+            .await
+            .map_err(file_transfer_controller_error)
     }
 
     pub async fn list_file_directory(

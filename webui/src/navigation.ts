@@ -69,10 +69,10 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
           return adjust(original, "network.tab.members", [
             ...networks.filter((action) => MEMBER_ACTIONS.has(action.id)), ...actions("peers"),
           ]);
-        case "exit_node":
-          return {...original, actions: [...original.actions,...actions("routing").filter(a => a.id === "update_routing")]};
         case "node_runtime":
           return { ...original, actions: [...original.actions, ...settings.filter((action) => action.id === "shutdown_node")] };
+        case "exit_node":
+          return { ...original, actions: [...original.actions, ...actions("routing").filter((action) => action.id === "update_routing")] };
         case "settings":
           return { ...original, title_key: "nav.settings", actions: original.actions.filter((action) => POLICY_ACTION_IDS.has(action.id)) };
         default:
@@ -81,6 +81,7 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
     }),
     ...(message ? [page("message", [])] : []),
     ...(available("networks") ? [
+      scoped("mesh_network", "nav.mesh_network"),
       scoped("network_discovery", "network.tab.discover", networks.filter((action) => NETWORK_DISCOVERY_ACTIONS.has(action.id))),
       scoped("network_details", "network.tab.overview", [
         ...networks.filter(({id}) => id !== "create_network" && !NETWORK_DISCOVERY_ACTIONS.has(id) && !MEMBER_ACTIONS.has(id) && !isCoordinatorAction(id)),
@@ -97,7 +98,7 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
       ...(available("files") ? [scoped("network_files", "nav.files")] : []),
     ] : []),
     ...(available("settings") ? [
-      ...(available("routing") ? [page("mesh_dns", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id) || ["get_network_allocation", "update_network_allocation"].includes(action.id)))] : []),
+      ...(available("routing") ? [page("mesh_dns", [...settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id) || ["get_network_allocation", "update_network_allocation"].includes(action.id)), ...networks.filter(action => action.id === "restart_networks")])] : []),
       page("configuration", settings.filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))),
     ] : []),
   ];

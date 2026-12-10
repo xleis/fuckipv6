@@ -48,6 +48,9 @@ const filesPage = manifest.pages.find(
 const exitNodePage = manifest.pages.find(
   (page) => page.id === "exit_node",
 ) as NodeUiPage;
+const routingPage = manifest.pages.find(
+  (page) => page.id === "routing",
+) as NodeUiPage;
 const relayPage = manifest.pages.find(
   (page) => page.id === "relay",
 ) as NodeUiPage;
@@ -1170,7 +1173,7 @@ describe("joined-network controls", () => {
   });
 
   it("switches to an authorized online Exit without changing the local Exit role", async () => {
-    const page = desktopPages(manifest).find((item) => item.id === "exit_node")!;
+    const page = desktopPages(manifest).find(({ id }) => id === "exit_node")!;
     const snapshot = policySnapshot(true);
     const config = snapshot.configuration!.networks.find((item) => item.network_name === "home")!;
     snapshot.configuration = { ...snapshot.configuration!, networks: [ { ...config, routing_mode: "mesh_only", exit_node: null, exit_node_enabled: true } ] };
@@ -1192,6 +1195,45 @@ describe("joined-network controls", () => {
     await user.click(screen.getByRole("button", { name: translated("network.exit.apply") }));
     expect(onSubmitAction).toHaveBeenCalledWith(expect.objectContaining({id: "update_routing"}),
       { network_name: "home", mode: "global_proxy", exit_node: "peer-tokyo", is_exit_node: true }, expect.any(Function));
+  });
+});
+
+describe("routing workspace", () => {
+  it("shows the selected network interface and direct/proxy route inventory", () => {
+    const snapshot = policySnapshot(true);
+    const config = snapshot.configuration!.networks.find((item) => item.network_name === "home")!;
+    snapshot.configuration = { ...snapshot.configuration!, networks: [{
+      ...config, direct_cidrs: ["192.168.10.0/24"], proxy_cidrs: ["0.0.0.0/0"], tun_name: "fk-home", mtu: 1420,
+    }] };
+    renderSettings(snapshot, { page: routingPage });
+    expect(screen.getByTestId("routing-workspace")).toBeInTheDocument();
+    expect(screen.getByText("fk-home")).toBeInTheDocument();
+    expect(screen.getByText("1420")).toBeInTheDocument();
+    expect(screen.getByText("192.168.10.0/24")).toBeInTheDocument();
+    expect(screen.getByText("0.0.0.0/0")).toBeInTheDocument();
+    expect(screen.getByText(translated("routing.workspace.direct"))).toBeInTheDocument();
+    expect(screen.getByText(translated("routing.workspace.proxy"))).toBeInTheDocument();
+  });
+
+  it("shows the selected virtual LAN interface and only its member links", () => {
+    const mesh = desktopPages(manifest).find((page) => page.id === "mesh_network") as NodeUiPage;
+    const snapshot: NodeSnapshot = {
+      ...baseSnapshot,
+      peers: [
+        ...baseSnapshot.peers,
+        { ...baseSnapshot.peers[0]!, peer_id: "peer-studio", network_name: "studio", virtual_ipv6: "fd00::3" },
+      ],
+    };
+    render(
+      <PageContent page={mesh} snapshot={snapshot} locale="zh-CN" selectedNetwork="home"
+        recentDiagnostics={null} onSelectNetwork={() => {}} onNavigate={() => {}} onRequestAction={() => {}} />,
+    );
+
+    const workspace = screen.getByTestId("mesh-network-workspace");
+    expect(workspace).toHaveTextContent("10.66.0.2");
+    expect(workspace).toHaveTextContent("fk-home");
+    expect(within(workspace).getByTestId("network-peer-paths")).toHaveTextContent("peer-tokyo");
+    expect(within(workspace).getByTestId("network-peer-paths")).not.toHaveTextContent("peer-studio");
   });
 });
 
@@ -2302,5 +2344,18 @@ describe("Relay capability status", () => {
     expect(missing).toHaveTextContent(translated("relay.status.no_health"));
     expect(missing).toHaveTextContent(translated("relay.health.unknown"));
     expect(missing).not.toHaveTextContent(translated("relay.health.healthy"));
+  });
+});
+
+describe("routing workspace", () => {
+  it("shows the selected network exit policy, assigned interface, and route table together", () => {
+    const routing = desktopPages(manifest).find(page => page.id === "routing") as NodeUiPage;
+    render(
+      <PageContent page={routing} snapshot={baseSnapshot} locale="zh-CN" selectedNetwork="home"
+        recentDiagnostics={null} onSelectNetwork={() => {}} onNavigate={() => {}} onRequestAction={() => {}} />,
+    );
+    expect(screen.getByRole("heading", { name: translated("routing.workspace.interface") })).toBeInTheDocument();
+    expect(screen.getByText("10.66.0.2")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: translated("routing.workspace.routes_title") })).toBeInTheDocument();
   });
 });

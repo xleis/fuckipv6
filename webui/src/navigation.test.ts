@@ -10,10 +10,12 @@ const actions = (id: string) => pages.find((page) => page.id === id)!.actions.ma
 describe("desktop navigation", () => {
   it("keeps discovery at its icon entry point, with details nested under Networks", () => {
     expect(NAVIGATION_MODULES.map((module) => module.id)).toEqual([
-      "overview", "networks", "nodes", "routing", "features", "settings",
+      "overview", "networks", "nodes", "features", "routing", "settings",
     ]);
     expect(navigationModuleForPage("identity").id).toBe("nodes");
     expect(navigationModuleForPage("routing").id).toBe("routing");
+    expect(navigationModuleForPage("mesh_network").id).toBe("features");
+    expect(navigationModuleForPage("identity").pageIds).toContain("identity");
     expect(navigationModuleForPage("activity").id).toBe("overview");
     const networks = navigationModuleForPage("network_discovery");
     expect(networks.id).toBe("networks");

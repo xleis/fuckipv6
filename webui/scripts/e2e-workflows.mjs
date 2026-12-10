@@ -30,7 +30,7 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
   await record("shell-renders", () => shell.waitFor());
   await record("main-pages-open-from-navigation", async () => {
     for (const key of ["nav.networks", "nav.nodes", "nav.routing", "nav.settings", "nav.overview"]) {
-      const button = sidebar.getByRole("button", { name: messages[key], exact: true });
+      const button = sidebar.locator(`.module-button[aria-label=${JSON.stringify(messages[key])}]`);
       await button.click();
       assert.equal(await button.getAttribute("aria-current"), "page");
     }
@@ -45,7 +45,7 @@ async function verifyShell(page, server, manifest, modules, messages, record) {
 
   // Begin away from the initial Overview page so a no-op click cannot pass.
   for (const module of [...modules.slice(1), modules[0]]) {
-    const button = sidebar.getByRole("button", { name: messages[module.label_key], exact: true });
+    const button = sidebar.locator(`.module-button[aria-label=${JSON.stringify(messages[module.label_key])}]`);
     const target = manifest.pages.find((entry) => entry.id === module.default_page_id) ?? {
       id: module.default_page_id, title_key: `page.${module.default_page_id}`,
     };

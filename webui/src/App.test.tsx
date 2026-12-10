@@ -730,6 +730,13 @@ async function expectModulePages(
   module: string,
   pages: string[],
 ): Promise<void> {
+  if (module === "features") {
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".module-feature-list .module-button"));
+    expect(buttons.map((button) => button.dataset.pageId)).toEqual(pages);
+    await user.click(buttons[0]);
+    expect(document.querySelector(".page-tabs")).toBeNull();
+    return;
+  }
   const moduleButton = document.querySelector<HTMLButtonElement>(`.module-button[aria-label="translated:nav.${module}"]`);
   if (!moduleButton) throw new Error(`module ${module} is not visible`);
   await user.click(moduleButton);
@@ -742,6 +749,12 @@ async function selectModulePage(
   module: string,
   page: string,
 ): Promise<void> {
+  if (module === "features") {
+    const button = document.querySelector<HTMLButtonElement>(`.module-feature-list [data-page-id="${page}"]`);
+    if (!button) throw new Error(`page ${page} is not visible`);
+    await user.click(button);
+    return;
+  }
   const moduleButton = document.querySelector<HTMLButtonElement>(`.module-button[aria-label="translated:nav.${module}"]`);
   if (!moduleButton) throw new Error(`module ${module} is not visible`);
   await user.click(moduleButton);
@@ -946,14 +959,19 @@ describe("React WebUI shell", () => {
     await screen.findByRole("heading", { name: "translated:page.overview" });
     const sidebar = within(screen.getByRole("navigation", { name: "translated:common.main_navigation" }));
     expect(Array.from(sidebar.getByRole("button", { name: "translated:nav.overview" }).closest("nav")!.querySelectorAll(".module-button")).map((button) => button.getAttribute("aria-label"))).toEqual([
-      "translated:nav.overview", "translated:nav.networks", "translated:nav.nodes", "translated:nav.features", "translated:nav.routing", "translated:nav.settings",
+      "translated:nav.overview", "translated:nav.networks", "translated:nav.nodes", "translated:nav.mesh_network", "translated:nav.exit_node", "translated:nav.files", "translated:nav.relay", "translated:nav.routing", "translated:nav.settings",
     ]);
     await expectModulePages(user, "overview", []);
     await expectModulePages(user, "nodes", ["node_runtime", "identity", "logs"]);
     expect(screen.getByRole("heading", { name: "translated:page.node_runtime" })).toBeInTheDocument();
     await expectModulePages(user, "routing", ["routing", "mesh_dns", "traffic"]);
     expect(screen.getByRole("heading", { name: "translated:page.routing" })).toBeInTheDocument();
+    expect(sidebar.getByText("translated:nav.features")).toHaveClass("module-group-label");
+    expect(sidebar.queryByRole("button", { name: "translated:nav.features" })).not.toBeInTheDocument();
     await expectModulePages(user, "features", ["mesh_network", "exit_node", "files", "relay"]);
+    await selectModulePage(user, "features", "files");
+    expect(sidebar.getByRole("button", { name: "translated:nav.files" })).toHaveAttribute("aria-current", "page");
+    expect(sidebar.getByRole("button", { name: "translated:nav.files" }).querySelector("svg")).toBeInTheDocument();
     await expectModulePages(user, "settings", ["settings", "configuration"]);
   });
 
@@ -2184,7 +2202,7 @@ describe("React WebUI shell", () => {
     const { container } = renderApp();
 
     await screen.findByRole("heading", { name: "translated:page.overview" });
-    await user.click(screen.getByRole("button", { name: "translated:nav.features" }));
+    await user.click(screen.getByRole("button", { name: "translated:nav.mesh_network" }));
     expect(screen.queryByRole("button", { name: "translated:nav.exit_node" })).not.toBeInTheDocument();
     expect(container.querySelector('[data-page="mesh_network"]')).toBeInTheDocument();
   });

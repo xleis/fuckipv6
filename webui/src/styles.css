@@ -11416,7 +11416,10 @@ th {
 .connection-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
 .connection-empty { padding: 0 var(--overview-padding) 14px; color: var(--text-secondary); font-size: 12px; }
 
-.module-group > .module-button { width: 100%; }
+.module-group > .module-button, .module-feature-list > .module-button { width: 100%; }
+.module-feature-group { margin-block: 10px; }
+.module-group-label { display: block; padding: 4px 10px 8px; color: var(--text-muted); font-size: 11px; font-weight: 650; }
+.module-feature-list { display: grid; gap: 4px; }
 .primary-nav .module-list { overflow-y: auto; min-height: 0; }
 .app-shell[data-navigation-mode="desktop"] { grid-template-columns: 176px minmax(0,1fr); }
 .primary-nav:not(.drawer) .module-button { justify-content: flex-start; gap: .6rem; height: 38px; padding-inline: 10px; }

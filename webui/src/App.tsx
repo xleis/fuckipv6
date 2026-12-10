@@ -473,6 +473,9 @@ function LoadingScreen({ locale }: { locale: Locale }): JSX.Element {
 function NavigationPanel({
   locale,
   activeModuleId,
+  activePageId,
+  pages = [],
+  onSelectPage,
   modules = MODULES,
   disabled = false,
   drawer = false,
@@ -482,6 +485,9 @@ function NavigationPanel({
 }: {
   locale: Locale;
   activeModuleId?: string;
+  activePageId?: string;
+  pages?: readonly NodeUiPage[];
+  onSelectPage?(pageId: string): void;
   modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   drawer?: boolean;
@@ -523,6 +529,41 @@ function NavigationPanel({
         aria-label={label(locale, "common.main_navigation")}
       >
         {modules.map((module) => {
+          if (module.id === "features" && pages.length > 0) {
+            return (
+              <div className="module-group module-feature-group" key={module.id}>
+                <span className="module-group-label" id="network-features-label">
+                  {label(locale, module.labelKey)}
+                </span>
+                <div className="module-feature-list" role="group" aria-labelledby="network-features-label">
+                  {module.pages.map((id) => {
+                    const page = pages.find((candidate) => candidate.id === id);
+                    if (!page) return null;
+                    const Icon = PAGE_ICONS[id] ?? Globe2;
+                    const selected = id === activePageId;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={selected ? "module-button selected" : "module-button"}
+                        data-page-id={id}
+                        aria-label={label(locale, page.nav_label_key)}
+                        aria-current={selected ? "page" : undefined}
+                        disabled={disabled}
+                        onClick={() => {
+                          onSelectPage?.(id);
+                          onClose?.();
+                        }}
+                      >
+                        <Icon size={19} aria-hidden="true" />
+                        <span>{label(locale, page.nav_label_key)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          }
           const Icon = module.icon;
           const selected = module.id === activeModuleId;
           return (
@@ -551,6 +592,9 @@ function NavigationDrawer({
   open,
   locale,
   activeModuleId,
+  activePageId,
+  pages = [],
+  onSelectPage,
   modules = MODULES,
   disabled = false,
   footer,
@@ -560,6 +604,9 @@ function NavigationDrawer({
   open: boolean;
   locale: Locale;
   activeModuleId?: string;
+  activePageId?: string;
+  pages?: readonly NodeUiPage[];
+  onSelectPage?(pageId: string): void;
   modules?: readonly ModuleDefinition[];
   disabled?: boolean;
   footer?: JSX.Element;
@@ -591,6 +638,9 @@ function NavigationDrawer({
       <NavigationPanel
         locale={locale}
         activeModuleId={activeModuleId}
+        activePageId={activePageId}
+        pages={pages}
+        onSelectPage={onSelectPage}
         modules={modules}
         disabled={disabled}
         drawer
@@ -1637,6 +1687,9 @@ function AppShell({
         <NavigationPanel
           locale={locale}
           activeModuleId={activeModule.id}
+          activePageId={activePage?.id}
+          pages={pages}
+          onSelectPage={navigate}
           modules={availableModules}
           footer={navigationFooter}
           onSelect={selectModule}
@@ -1646,6 +1699,9 @@ function AppShell({
         open={navigationLayout === "compact" && navigationDrawerOpen}
         locale={locale}
         activeModuleId={activeModule.id}
+        activePageId={activePage?.id}
+        pages={pages}
+        onSelectPage={navigate}
         modules={availableModules}
         footer={navigationFooter}
         onSelect={selectModule}
@@ -1728,7 +1784,8 @@ function AppShell({
         </header>
 
         <div className="secondary-shell">
-          {activePage && !activeModule.secondaryPageIds.includes(activePage.id) ? (
+          {activePage && !activeModule.secondaryPageIds.includes(activePage.id) &&
+          (activeModule.id !== "features" || navigationLayout === "mobile") ? (
             <PageSwitcher
               locale={locale}
               pages={subpages}

@@ -23,9 +23,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
 
 use crate::file_share::{
-    FileDirectoryListing, FileOwnerServiceError, FileShareConfiguration, FileSharePreview,
-    FileTransferCommand, FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest,
-    StartFileTransferRequest,
+    FileDirectoryListing, FileOperationRequest, FileOperationResult, FileOwnerServiceError,
+    FileShareConfiguration, FileSharePreview, FileTransferCommand, FileTransferHandle,
+    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
 };
 use crate::node::{
     NodeCommandRequest, NodeCommandResult, NodeEvent, NodeFileCapabilitySnapshot,
@@ -177,6 +177,7 @@ pub enum LocalCommand {
     /// Requester-side logical directory browsing. No local owner root is
     /// accepted or returned on this boundary.
     ListFileDirectory(ListFileDirectoryRequest),
+    FileOperation(FileOperationRequest),
     /// Requester-side latest transfer status. The runtime projection contains
     /// no peer address, local filesystem path or wire frame.
     ListFileTransfers,
@@ -206,6 +207,7 @@ pub enum LocalResponse {
     FileTransferStarted(FileTransferHandle),
     FileTransferAccepted,
     FileDirectoryListing(Box<FileDirectoryListing>),
+    FileOperationResult(Box<FileOperationResult>),
     FileTransfers(Vec<FileTransferStatus>),
     FileTargets(Vec<crate::ipc::FilePeerTarget>),
     DataplaneMetrics(Vec<crate::ipc::NetworkDataplaneSnapshot>),
@@ -956,6 +958,27 @@ pub async fn list_file_directory(
     match response {
         LocalResponse::FileDirectoryListing(listing) => Ok(*listing),
         other => bail!("本地 IPC 返回了意外 File 目录浏览响应: {other:?}"),
+    }
+}
+
+pub async fn file_operation(
+    endpoint: &LocalEndpoint,
+    role: IpcRole,
+    request: FileOperationRequest,
+) -> Result<FileOperationResult> {
+    let response = request_with_timeout(
+        endpoint,
+        role,
+        &LocalRequest {
+            request_id: 1,
+            command: LocalCommand::FileOperation(request),
+        },
+        FILE_DIRECTORY_RESPONSE_TIMEOUT,
+    )
+    .await?;
+    match response {
+        LocalResponse::FileOperationResult(result) => Ok(*result),
+        other => bail!("本地 IPC 返回了意外 File 操作响应: {other:?}"),
     }
 }
 

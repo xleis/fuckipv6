@@ -446,36 +446,125 @@ impl LocalShareRoot {
         revision_hint: u64,
     ) -> FileShareResult<FileVersion> {
         let mut file = self.open_read(path)?;
-        let size = file
-            .metadata()
-            .map_err(|error| {
-                FileShareError::io(
-                    FileShareErrorCode::Io,
-                    "shared file metadata is unavailable",
-                    error,
-                )
-            })?
-            .len();
-        let mut hasher = blake3::Hasher::new();
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let read = file.read(&mut buffer).map_err(|error| {
-                FileShareError::io(
-                    FileShareErrorCode::Io,
-                    "shared file could not be read for version verification",
-                    error,
-                )
-            })?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
+        file_version_from_handle(&mut file, revision_hint)
+    }
+
+    pub fn object_version(&self, path: &SharedPath) -> FileShareResult<FileVersion> {
+        let metadata = self.read_metadata(path)?;
+        if !metadata.is_directory {
+            return self.file_version(path, 1);
         }
-        Ok(FileVersion {
-            content_hash: ContentHash::from_digest_bytes(*hasher.finalize().as_bytes()),
-            size,
-            revision: revision_hint,
-        })
+        Ok(directory_file_version(
+            metadata.size,
+            metadata.modified_at_unix_ms.unwrap_or_default(),
+        ))
+    }
+
+    pub fn create_directory(&self, path: &SharedPath) -> FileShareResult<()> {
+        self.reject_root_io(path)?;
+        #[cfg(unix)]
+        {
+            let parent = self.open_parent_directory_unix(path)?;
+            let name = final_component(path)?;
+            if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+                return Err(map_io(
+                    FileShareErrorCode::Io,
+                    "shared directory could not be created safely",
+                    io::Error::last_os_error(),
+                ));
+            }
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            self.create_directory_windows(path)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.create_directory_portable(path)
+        }
+    }
+
+    pub fn rename_new(&self, source: &SharedPath, destination: &SharedPath) -> FileShareResult<()> {
+        self.reject_root_io(source)?;
+        self.reject_root_io(destination)?;
+        #[cfg(all(unix, any(target_os = "linux", target_vendor = "apple")))]
+        {
+            let source_parent = self.open_parent_directory_unix(source)?;
+            let destination_parent = self.open_parent_directory_unix(destination)?;
+            let source_name = final_component(source)?;
+            let destination_name = final_component(destination)?;
+            let result = unsafe {
+                rename_noreplace_at(
+                    source_parent.as_raw_fd(),
+                    source_name.as_ptr(),
+                    destination_parent.as_raw_fd(),
+                    destination_name.as_ptr(),
+                )
+            };
+            if result != 0 {
+                let error = io::Error::last_os_error();
+                return Err(map_io(
+                    FileShareErrorCode::Io,
+                    "shared path could not be renamed safely",
+                    error,
+                ));
+            }
+            Ok(())
+        }
+        #[cfg(all(unix, not(any(target_os = "linux", target_vendor = "apple"))))]
+        {
+            let _ = (source, destination);
+            Err(FileShareError::new(
+                FileShareErrorCode::Io,
+                "atomic no-replace rename is not available on this Unix platform",
+            ))
+        }
+        #[cfg(windows)]
+        {
+            self.rename_windows(source, destination)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.rename_portable(source, destination)
+        }
+    }
+
+    pub fn delete_versioned(
+        &self,
+        path: &SharedPath,
+        is_directory: bool,
+        expected_version: &FileVersion,
+    ) -> FileShareResult<()> {
+        self.reject_root_io(path)?;
+        if self.object_version(path)? != *expected_version {
+            return Err(FileShareError::new(
+                FileShareErrorCode::VersionMismatch,
+                "shared object changed before deletion",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            let parent = self.open_parent_directory_unix(path)?;
+            let name = final_component(path)?;
+            let flags = if is_directory { libc::AT_REMOVEDIR } else { 0 };
+            if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) } != 0 {
+                return Err(map_io(
+                    FileShareErrorCode::Io,
+                    "shared object could not be removed safely",
+                    io::Error::last_os_error(),
+                ));
+            }
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            self.delete_windows(path, is_directory, expected_version)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.delete_portable(path, is_directory)
+        }
     }
 
     /// Fail unless the target name is absent. Publication still uses an atomic
@@ -535,6 +624,61 @@ impl LocalShareRoot {
 
     pub(crate) fn temporary_directory_path(&self) -> PathBuf {
         self.canonical_root.join(FILE_TEMP_DIRECTORY)
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn create_directory_portable(&self, path: &SharedPath) -> FileShareResult<()> {
+        self.validate_portable_target_parent(path)?;
+        fs::create_dir(self.canonical_root.join(path.as_str())).map_err(|error| {
+            map_io(
+                FileShareErrorCode::Io,
+                "shared directory could not be created safely",
+                error,
+            )
+        })
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn rename_portable(
+        &self,
+        source: &SharedPath,
+        destination: &SharedPath,
+    ) -> FileShareResult<()> {
+        self.validate_portable_target_parent(source)?;
+        self.validate_portable_target_parent(destination)?;
+        let source_path = self.canonical_root.join(source.as_str());
+        let destination_path = self.canonical_root.join(destination.as_str());
+        if fs::symlink_metadata(&destination_path).is_ok() {
+            return Err(FileShareError::new(
+                FileShareErrorCode::TargetExists,
+                "shared rename target already exists",
+            ));
+        }
+        fs::rename(source_path, destination_path).map_err(|error| {
+            map_io(
+                FileShareErrorCode::Io,
+                "shared path could not be renamed safely",
+                error,
+            )
+        })
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn delete_portable(&self, path: &SharedPath, is_directory: bool) -> FileShareResult<()> {
+        self.validate_portable_target_parent(path)?;
+        let target = self.canonical_root.join(path.as_str());
+        let result = if is_directory {
+            fs::remove_dir(target)
+        } else {
+            fs::remove_file(target)
+        };
+        result.map_err(|error| {
+            map_io(
+                FileShareErrorCode::Io,
+                "shared object could not be removed safely",
+                error,
+            )
+        })
     }
 
     pub(crate) fn temporary_file_path(&self, name: &str) -> PathBuf {
@@ -1665,8 +1809,103 @@ fn libc_read_flags() -> libc::c_int {
     libc::O_RDONLY
 }
 
+pub(super) fn file_version_from_handle(
+    file: &mut File,
+    revision_hint: u64,
+) -> FileShareResult<FileVersion> {
+    let size = file
+        .metadata()
+        .map_err(|error| {
+            FileShareError::io(
+                FileShareErrorCode::Io,
+                "shared file metadata is unavailable",
+                error,
+            )
+        })?
+        .len();
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| {
+            FileShareError::io(
+                FileShareErrorCode::Io,
+                "shared file could not be read for version verification",
+                error,
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(FileVersion {
+        content_hash: ContentHash::from_digest_bytes(*hasher.finalize().as_bytes()),
+        size,
+        revision: revision_hint,
+    })
+}
+
+pub(super) fn directory_file_version(size: u64, modified_at_unix_ms: u64) -> FileVersion {
+    FileVersion {
+        content_hash: ContentHash::from_bytes(
+            format!("directory:{size}:{modified_at_unix_ms}").as_bytes(),
+        ),
+        size,
+        revision: 1,
+    }
+}
+
 fn unix_millis(time: SystemTime) -> Option<u64> {
     u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
+#[cfg(all(unix, target_os = "linux", target_env = "musl"))]
+unsafe fn rename_noreplace_at(
+    source_parent: std::ffi::c_int,
+    source: *const libc::c_char,
+    destination_parent: std::ffi::c_int,
+    destination: *const libc::c_char,
+) -> std::ffi::c_int {
+    libc::syscall(
+        libc::SYS_renameat2,
+        source_parent,
+        source,
+        destination_parent,
+        destination,
+        libc::RENAME_NOREPLACE,
+    ) as std::ffi::c_int
+}
+
+#[cfg(all(unix, target_os = "linux", not(target_env = "musl")))]
+unsafe fn rename_noreplace_at(
+    source_parent: std::ffi::c_int,
+    source: *const libc::c_char,
+    destination_parent: std::ffi::c_int,
+    destination: *const libc::c_char,
+) -> std::ffi::c_int {
+    libc::renameat2(
+        source_parent,
+        source,
+        destination_parent,
+        destination,
+        libc::RENAME_NOREPLACE,
+    )
+}
+
+#[cfg(all(unix, target_vendor = "apple"))]
+unsafe fn rename_noreplace_at(
+    source_parent: std::ffi::c_int,
+    source: *const libc::c_char,
+    destination_parent: std::ffi::c_int,
+    destination: *const libc::c_char,
+) -> std::ffi::c_int {
+    libc::renameatx_np(
+        source_parent,
+        source,
+        destination_parent,
+        destination,
+        libc::RENAME_EXCL,
+    )
 }
 
 #[cfg(unix)]
@@ -1674,6 +1913,8 @@ fn map_io(fallback: FileShareErrorCode, message: &'static str, error: io::Error)
     let code = match error.raw_os_error() {
         Some(code) if code == libc::ELOOP => FileShareErrorCode::SymlinkRejected,
         Some(code) if code == libc::EEXIST => FileShareErrorCode::TargetExists,
+        Some(code) if code == libc::ENOTEMPTY => FileShareErrorCode::DirectoryNotEmpty,
+        Some(code) if code == libc::ESTALE => FileShareErrorCode::VersionMismatch,
         Some(code) if code == libc::ENOENT => fallback,
         Some(code) if code == libc::EACCES || code == libc::EPERM => fallback,
         _ => fallback,
@@ -1887,6 +2128,93 @@ mod tests {
                 .expect("absent"),
             ()
         );
+    }
+
+    #[test]
+    fn creates_renames_and_deletes_files_with_version_and_no_replace_checks() {
+        let (temporary, share) = root();
+        let docs = SharedPath::parse("docs").expect("docs path");
+        share.create_directory(&docs).expect("create folder");
+        assert!(temporary.path().join("docs").is_dir());
+        assert_eq!(
+            share.create_directory(&docs).unwrap_err().code(),
+            FileShareErrorCode::TargetExists
+        );
+
+        let source = SharedPath::parse("docs/source.txt").expect("source path");
+        let destination = SharedPath::parse("docs/final.txt").expect("destination path");
+        fs::write(temporary.path().join("docs/source.txt"), b"source").expect("source file");
+        fs::write(temporary.path().join("docs/final.txt"), b"existing").expect("destination file");
+
+        assert_eq!(
+            share.rename_new(&source, &destination).unwrap_err().code(),
+            FileShareErrorCode::TargetExists
+        );
+        assert_eq!(
+            fs::read(temporary.path().join("docs/source.txt")).expect("source remains"),
+            b"source"
+        );
+        assert_eq!(
+            fs::read(temporary.path().join("docs/final.txt")).expect("destination remains"),
+            b"existing"
+        );
+
+        fs::remove_file(temporary.path().join("docs/final.txt")).expect("remove conflict target");
+        share
+            .rename_new(&source, &destination)
+            .expect("rename without replacement");
+        assert!(!temporary.path().join("docs/source.txt").exists());
+        assert_eq!(
+            fs::read(temporary.path().join("docs/final.txt")).expect("renamed file"),
+            b"source"
+        );
+
+        let empty_directory = SharedPath::parse("docs/empty").expect("empty folder path");
+        share
+            .create_directory(&empty_directory)
+            .expect("create empty folder");
+        let empty_version = share
+            .object_version(&empty_directory)
+            .expect("folder version");
+        share
+            .delete_versioned(&empty_directory, true, &empty_version)
+            .expect("delete empty folder");
+        assert!(!temporary.path().join("docs/empty").exists());
+
+        let current_version = share.object_version(&destination).expect("file version");
+        fs::write(temporary.path().join("docs/final.txt"), b"changed").expect("change source");
+        assert_eq!(
+            share
+                .delete_versioned(&destination, false, &current_version)
+                .unwrap_err()
+                .code(),
+            FileShareErrorCode::VersionMismatch
+        );
+        assert_eq!(
+            fs::read(temporary.path().join("docs/final.txt")).expect("changed file remains"),
+            b"changed"
+        );
+        let current_version = share.object_version(&destination).expect("updated version");
+        share
+            .delete_versioned(&destination, false, &current_version)
+            .expect("delete unchanged file");
+        assert!(!temporary.path().join("docs/final.txt").exists());
+    }
+
+    #[test]
+    fn refuses_to_delete_nonempty_directories() {
+        let (temporary, share) = root();
+        let directory = SharedPath::parse("busy").expect("directory path");
+        share
+            .create_directory(&directory)
+            .expect("create directory");
+        fs::write(temporary.path().join("busy/child.txt"), b"child").expect("child file");
+        let version = share.object_version(&directory).expect("directory version");
+        let error = share
+            .delete_versioned(&directory, true, &version)
+            .expect_err("nonempty directory deletion must fail");
+        assert_eq!(error.code(), FileShareErrorCode::DirectoryNotEmpty);
+        assert!(temporary.path().join("busy/child.txt").exists());
     }
 
     #[cfg(any(unix, windows))]

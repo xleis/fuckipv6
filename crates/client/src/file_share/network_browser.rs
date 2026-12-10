@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use fuckipv6_common::domain::{FileShareId, SharedPath};
+use fuckipv6_common::domain::{FileShareId, FileVersion, SharedPath};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{oneshot, Notify};
@@ -45,6 +45,43 @@ pub struct ListFileDirectoryRequest {
     pub limit: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileOperationRequest {
+    pub peer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<String>,
+    pub share_id: String,
+    pub operation: FileOperation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FileOperation {
+    ReadVersion {
+        path: String,
+    },
+    CreateDirectory {
+        path: String,
+    },
+    Rename {
+        source: String,
+        destination: String,
+    },
+    Delete {
+        path: String,
+        is_directory: bool,
+        expected_version: FileVersion,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileOperationResult {
+    Version { version: FileVersion },
+    Completed,
 }
 
 /// User-safe directory entry returned by the authenticated owner.
@@ -113,8 +150,16 @@ struct PendingDirectoryRequest {
 /// One bounded table of non-persistent directory requests.
 pub(crate) struct FileNetworkBrowser {
     pending: BTreeMap<[u8; 16], PendingDirectoryRequest>,
+    pending_operations: BTreeMap<[u8; 16], PendingFileOperation>,
     outbound: VecDeque<BrowserOutbound>,
     notify: Arc<Notify>,
+}
+
+struct PendingFileOperation {
+    peer: OriginPeer,
+    expected_version: bool,
+    deadline_unix_ms: u64,
+    reply: oneshot::Sender<Result<FileOperationResult, String>>,
 }
 
 impl Default for FileNetworkBrowser {
@@ -127,6 +172,7 @@ impl FileNetworkBrowser {
     pub(crate) fn new() -> Self {
         Self {
             pending: BTreeMap::new(),
+            pending_operations: BTreeMap::new(),
             outbound: VecDeque::new(),
             notify: Arc::new(Notify::new()),
         }
@@ -138,11 +184,11 @@ impl FileNetworkBrowser {
 
     #[cfg(test)]
     pub(crate) fn pending_count(&self) -> usize {
-        self.pending.len()
+        self.pending.len() + self.pending_operations.len()
     }
 
     pub(crate) fn owns_request(&self, request_id: &[u8; 16]) -> bool {
-        self.pending.contains_key(request_id)
+        self.pending.contains_key(request_id) || self.pending_operations.contains_key(request_id)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -160,10 +206,13 @@ impl FileNetworkBrowser {
         if actor_access_epoch == 0
             || limit == 0
             || limit > MAX_DIRECTORY_LIST_LIMIT
-            || self.pending.len() >= MAX_PENDING_FILE_DIRECTORY_BROWSERS
+            || self.pending.len() + self.pending_operations.len()
+                >= MAX_PENDING_FILE_DIRECTORY_BROWSERS
         {
             return Err(
-                if self.pending.len() >= MAX_PENDING_FILE_DIRECTORY_BROWSERS {
+                if self.pending.len() + self.pending_operations.len()
+                    >= MAX_PENDING_FILE_DIRECTORY_BROWSERS
+                {
                     FileDirectoryBrowserError::Capacity
                 } else {
                     FileDirectoryBrowserError::InvalidRequest
@@ -207,8 +256,109 @@ impl FileNetworkBrowser {
         self.outbound.pop_front()
     }
 
+    pub(crate) fn start_operation(
+        &mut self,
+        peer: OriginPeer,
+        actor_access_epoch: u64,
+        share_id: FileShareId,
+        operation: FileOperation,
+        now_unix_ms: u64,
+        reply: &mut Option<oneshot::Sender<Result<FileOperationResult, String>>>,
+    ) -> Result<BrowserRequestHandle, FileDirectoryBrowserError> {
+        if actor_access_epoch == 0
+            || self.pending_operations.len() + self.pending.len()
+                >= MAX_PENDING_FILE_DIRECTORY_BROWSERS
+        {
+            return Err(
+                if self.pending_operations.len() + self.pending.len()
+                    >= MAX_PENDING_FILE_DIRECTORY_BROWSERS
+                {
+                    FileDirectoryBrowserError::Capacity
+                } else {
+                    FileDirectoryBrowserError::InvalidRequest
+                },
+            );
+        }
+        let (request, expected_version) = match operation {
+            FileOperation::ReadVersion { path } => {
+                let path = SharedPath::parse(path)
+                    .map_err(|_| FileDirectoryBrowserError::InvalidRequest)?;
+                (FileNetworkRequest::ReadVersion { share_id, path }, true)
+            }
+            FileOperation::CreateDirectory { path } => {
+                let path = SharedPath::parse(path)
+                    .map_err(|_| FileDirectoryBrowserError::InvalidRequest)?;
+                (
+                    FileNetworkRequest::CreateDirectory { share_id, path },
+                    false,
+                )
+            }
+            FileOperation::Rename {
+                source,
+                destination,
+            } => {
+                let source = SharedPath::parse(source)
+                    .map_err(|_| FileDirectoryBrowserError::InvalidRequest)?;
+                let destination = SharedPath::parse(destination)
+                    .map_err(|_| FileDirectoryBrowserError::InvalidRequest)?;
+                (
+                    FileNetworkRequest::Rename {
+                        share_id,
+                        source,
+                        destination,
+                    },
+                    false,
+                )
+            }
+            FileOperation::Delete {
+                path,
+                is_directory,
+                expected_version,
+            } => {
+                let path = SharedPath::parse(path)
+                    .map_err(|_| FileDirectoryBrowserError::InvalidRequest)?;
+                (
+                    FileNetworkRequest::Delete {
+                        share_id,
+                        path,
+                        is_directory,
+                        expected_version,
+                    },
+                    false,
+                )
+            }
+        };
+        let request_id = self.random_request_id()?;
+        let frame = FileNetworkFrame::request(request_id, request)
+            .map_err(|_| FileDirectoryBrowserError::InvalidRequest)?;
+        let Some(reply) = reply.take() else {
+            return Err(FileDirectoryBrowserError::InvalidRequest);
+        };
+        self.pending_operations.insert(
+            request_id,
+            PendingFileOperation {
+                peer: peer.clone(),
+                expected_version,
+                deadline_unix_ms: now_unix_ms.saturating_add(FILE_DIRECTORY_BROWSE_TTL_MS),
+                reply,
+            },
+        );
+        self.outbound.push_back(BrowserOutbound {
+            peer,
+            actor_access_epoch,
+            frame,
+        });
+        self.notify.notify_one();
+        Ok(BrowserRequestHandle { request_id })
+    }
+
     pub(crate) fn fail_request(&mut self, request_id: &[u8; 16], code: &str) {
         if let Some(pending) = self.pending.remove(request_id) {
+            let _ = pending.reply.send(Err(code.to_owned()));
+            self.remove_queued_outbound(request_id);
+            return;
+        }
+        if let Some(pending) = self.pending_operations.remove(request_id) {
             let _ = pending.reply.send(Err(code.to_owned()));
             self.remove_queued_outbound(request_id);
         }
@@ -225,7 +375,7 @@ impl FileNetworkBrowser {
         // observed at or after the absolute deadline fails closed immediately.
         self.expire(now_unix_ms);
         let Some(pending) = self.pending.get(&request_id) else {
-            return Err(FileDirectoryBrowserError::UnknownRequest);
+            return self.handle_operation_response(peer, request_id, response, now_unix_ms);
         };
         if pending.peer != *peer {
             return Err(FileDirectoryBrowserError::PeerMismatch);
@@ -242,17 +392,57 @@ impl FileNetworkBrowser {
     /// Expire one request at its absolute deadline. Late responses are rejected
     /// as unknown and cannot complete a newer request because IDs are random.
     pub(crate) fn expire(&mut self, now_unix_ms: u64) -> usize {
-        let expired = self
+        let mut expired = self
             .pending
             .iter()
             .filter_map(|(request_id, pending)| {
                 (now_unix_ms >= pending.deadline_unix_ms).then_some(*request_id)
             })
             .collect::<Vec<_>>();
+        expired.extend(
+            self.pending_operations
+                .iter()
+                .filter_map(|(request_id, pending)| {
+                    (now_unix_ms >= pending.deadline_unix_ms).then_some(*request_id)
+                }),
+        );
         for request_id in &expired {
             self.fail_request(request_id, "file_browse_timeout");
         }
         expired.len()
+    }
+
+    fn handle_operation_response(
+        &mut self,
+        peer: &OriginPeer,
+        request_id: [u8; 16],
+        response: FileNetworkResponse,
+        now_unix_ms: u64,
+    ) -> Result<(), FileDirectoryBrowserError> {
+        self.expire(now_unix_ms);
+        let Some(pending) = self.pending_operations.get(&request_id) else {
+            return Err(FileDirectoryBrowserError::UnknownRequest);
+        };
+        if pending.peer != *peer {
+            return Err(FileDirectoryBrowserError::PeerMismatch);
+        }
+        let pending = self
+            .pending_operations
+            .remove(&request_id)
+            .ok_or(FileDirectoryBrowserError::UnknownRequest)?;
+        self.remove_queued_outbound(&request_id);
+        let result = match response {
+            FileNetworkResponse::Error { code, .. } => Err(code),
+            FileNetworkResponse::Version { version } if pending.expected_version => {
+                Ok(FileOperationResult::Version { version })
+            }
+            FileNetworkResponse::MutationCompleted if !pending.expected_version => {
+                Ok(FileOperationResult::Completed)
+            }
+            _ => Err("file_operation_invalid_response".to_owned()),
+        };
+        let _ = pending.reply.send(result);
+        Ok(())
     }
 
     fn remove_queued_outbound(&mut self, request_id: &[u8; 16]) {
@@ -272,7 +462,10 @@ impl FileNetworkBrowser {
             let mut request_id = [0u8; 16];
             getrandom::fill(&mut request_id)
                 .map_err(|_| FileDirectoryBrowserError::InvalidRequest)?;
-            if request_id != [0; 16] && !self.pending.contains_key(&request_id) {
+            if request_id != [0; 16]
+                && !self.pending.contains_key(&request_id)
+                && !self.pending_operations.contains_key(&request_id)
+            {
                 return Ok(request_id);
             }
         }

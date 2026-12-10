@@ -28,9 +28,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{sleep, Instant};
 
 use crate::file_share::{
-    FileDirectoryListing, FileTransferDirection, FileTransferStatus, ListFileDirectoryRequest,
-    StartFileTransferRequest, DEFAULT_FILE_DIRECTORY_LIST_LIMIT, DEFAULT_FILE_TRANSFER_CHUNK_SIZE,
-    MAX_DIRECTORY_LIST_LIMIT,
+    FileDirectoryListing, FileOperation, FileOperationRequest, FileTransferDirection,
+    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
+    DEFAULT_FILE_DIRECTORY_LIST_LIMIT, DEFAULT_FILE_TRANSFER_CHUNK_SIZE, MAX_DIRECTORY_LIST_LIMIT,
 };
 use crate::webui::controller::{AppController, FilePeerTarget};
 
@@ -200,6 +200,48 @@ pub(crate) async fn handle_directory(
         .await
         .map(Json)
         .map_err(|error| api_error_from_app_controller("File 目录浏览失败", &error))
+}
+
+pub(crate) async fn handle_operation(
+    State(controller): State<Arc<AppController>>,
+    Json(request): Json<FileOperationRequest>,
+) -> ApiResponse<Json<serde_json::Value>> {
+    if request.peer.trim().is_empty() || request.share_id.trim().is_empty() {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "File peer 和 share_id 不能为空",
+        ));
+    }
+    let paths: Vec<&str> = match &request.operation {
+        FileOperation::ReadVersion { path }
+        | FileOperation::CreateDirectory { path }
+        | FileOperation::Delete { path, .. } => vec![path],
+        FileOperation::Rename {
+            source,
+            destination,
+        } => vec![source, destination],
+    };
+    for path in paths {
+        let parsed = SharedPath::parse(path.to_owned()).map_err(|error| {
+            api_error(
+                StatusCode::BAD_REQUEST,
+                format!("File 逻辑路径无效: {error}"),
+            )
+        })?;
+        if parsed.is_root() {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "不能对共享根目录执行此操作",
+            ));
+        }
+    }
+    let result = controller
+        .file_operation(request)
+        .await
+        .map_err(|error| api_error_from_app_controller("File 操作失败", &error))?;
+    serde_json::to_value(result)
+        .map(Json)
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "File 操作结果无法编码"))
 }
 
 pub(crate) async fn handle_transfers(

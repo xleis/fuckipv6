@@ -252,6 +252,90 @@ describe("FilesPage", () => {
     expect(screen.getByText(translated("file.page.choose_file"))).toBeVisible();
   });
 
+  it("creates a directory through the authenticated peer operation API", async () => {
+    const fetchMock = stubFetch(({ url, init }) => {
+      if (url.pathname === "/api/v1/file/targets") return json([target]);
+      if (url.pathname === "/api/v1/file/transfers") return json([]);
+      if (url.pathname === "/api/v1/file/directory") {
+        return json({ entries: [], next_cursor: null, truncated: false });
+      }
+      if (url.pathname === "/api/v1/file/operations" && init.method === "POST") {
+        return json({ kind: "completed" });
+      }
+      throw new Error(`unexpected request ${url.pathname}`);
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByTestId("file-directory-empty");
+    await user.click(screen.getByRole("button", { name: translated("file.page.create_directory") }));
+    await user.type(screen.getByRole("textbox", { name: translated("file.page.name") }), "photos");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: translated("file.page.create_directory") }));
+
+    await waitFor(() => expect(callsTo(fetchMock, "/api/v1/file/operations")).toHaveLength(1));
+    const [operation] = callsTo(fetchMock, "/api/v1/file/operations");
+    expect(JSON.parse(String(operation.init.body))).toMatchObject({
+      peer: target.peer,
+      network_id: target.network_id,
+      share_id: target.share_id,
+      operation: { kind: "create_directory", path: "photos" },
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(translated("file.page.operation.created"));
+    expect(callsTo(fetchMock, "/api/v1/file/directory")).toHaveLength(2);
+  });
+
+  it("renames without overwriting and reads a version before delete", async () => {
+    const version = { content_hash: `hash_${"a".repeat(43)}`, size: 12, revision: 4 };
+    const fetchMock = stubFetch(({ url, init }) => {
+      if (url.pathname === "/api/v1/file/targets") return json([target]);
+      if (url.pathname === "/api/v1/file/transfers") return json([]);
+      if (url.pathname === "/api/v1/file/directory") {
+        const path = url.searchParams.get("path");
+        return json({
+          entries: path === "reports"
+            ? [{ path: "reports/final.txt", is_directory: false, size: 12 }]
+            : [{ path: "reports", is_directory: true, size: 0 }],
+          next_cursor: null,
+          truncated: false,
+        });
+      }
+      if (url.pathname === "/api/v1/file/operations" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { operation: { kind: string } };
+        return json(body.operation.kind === "read_version" ? { kind: "version", version } : { kind: "completed" });
+      }
+      throw new Error(`unexpected request ${url.pathname}`);
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "reports" }));
+    await screen.findByRole("button", { name: "final.txt" });
+    await user.click(screen.getByRole("button", { name: translated("file.page.rename_aria") }));
+    const name = screen.getByRole("textbox", { name: translated("file.page.name") });
+    await user.clear(name);
+    await user.type(name, "approved.txt");
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: translated("file.page.rename") }));
+    await waitFor(() => expect(callsTo(fetchMock, "/api/v1/file/operations")).toHaveLength(1));
+
+    await user.click(screen.getByRole("button", { name: translated("file.page.delete_aria") }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: translated("file.page.delete") }));
+    await waitFor(() => expect(callsTo(fetchMock, "/api/v1/file/operations")).toHaveLength(3));
+    const operations = callsTo(fetchMock, "/api/v1/file/operations").map(({ init }) =>
+      JSON.parse(String(init.body)) as { operation: Record<string, unknown> },
+    );
+    expect(operations.map(({ operation }) => operation.kind)).toEqual(["rename", "read_version", "delete"]);
+    expect(operations[0].operation).toMatchObject({
+      source: "reports/final.txt",
+      destination: "reports/approved.txt",
+    });
+    expect(operations[2].operation).toMatchObject({
+      path: "reports/final.txt",
+      is_directory: false,
+      expected_version: version,
+    });
+  });
+
   it("starts a download by POST and clicks a hidden token anchor", async () => {
     const fetchMock = stubFetch(({ url, init }) => {
       if (url.pathname === "/api/v1/file/targets") return json([target]);

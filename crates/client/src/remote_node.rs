@@ -13,8 +13,9 @@ use tokio::time::{sleep, timeout};
 
 use crate::cli::commands::RuntimeOptions;
 use crate::file_share::{
-    FileDirectoryListing, FileShareConfiguration, FileSharePreview, FileTransferHandle,
-    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
+    FileDirectoryListing, FileOperationRequest, FileOperationResult, FileShareConfiguration,
+    FileSharePreview, FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest,
+    StartFileTransferRequest,
 };
 use crate::local_ipc::{
     self, EndpointRole, FrameKind, IpcErrorCode, IpcRole, LocalCommand, LocalError, LocalEvent,
@@ -430,6 +431,22 @@ impl RemoteFileTransferClient {
                 .spawn(future)
                 .await
                 .context("File directory browse task failed")?,
+            None => future.await,
+        }
+    }
+
+    pub async fn file_operation(
+        &self,
+        request: FileOperationRequest,
+    ) -> Result<FileOperationResult> {
+        let endpoint = self.endpoint.clone();
+        let role = self.role.clone();
+        let future = async move { local_ipc::file_operation(&endpoint, role, request).await };
+        match &self.runtime {
+            Some(runtime) => runtime
+                .spawn(future)
+                .await
+                .context("File operation task failed")?,
             None => future.await,
         }
     }

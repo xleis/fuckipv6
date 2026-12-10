@@ -1,3 +1,4 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -5,10 +6,12 @@ import {
   ArrowUpFromLine,
   File as FileIcon,
   Folder,
+  FolderPlus,
   FolderOpen,
   HardDrive,
   LoaderCircle,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   Search,
@@ -40,6 +43,7 @@ const FILE_DIRECTORY_PATH = "/api/v1/file/directory";
 const FILE_TRANSFERS_PATH = "/api/v1/file/transfers";
 const FILE_UPLOADS_PATH = "/api/v1/file/uploads";
 const FILE_DOWNLOADS_PATH = "/api/v1/file/downloads";
+const FILE_OPERATIONS_PATH = "/api/v1/file/operations";
 const DIRECTORY_PAGE_LIMIT = 100;
 const MAX_WEB_FILE_BYTES = 1024 * 1024 * 1024;
 const ACTIVE_TRANSFER_POLL_MS = 750;
@@ -58,6 +62,27 @@ type FileDirectoryEntry = {
   size: number;
   modified_at_unix_ms?: number | null;
 };
+
+type FileVersion = {
+  content_hash: string;
+  size: number;
+  revision: number;
+};
+
+type FileOperation =
+  | { kind: "read_version"; path: string }
+  | { kind: "create_directory"; path: string }
+  | { kind: "rename"; source: string; destination: string }
+  | { kind: "delete"; path: string; is_directory: boolean; expected_version: FileVersion };
+
+type FileOperationResult =
+  | { kind: "version"; version: FileVersion }
+  | { kind: "completed" };
+
+type FileOperationDialog =
+  | { kind: "create_directory" }
+  | { kind: "rename"; entry: FileDirectoryEntry }
+  | { kind: "delete"; entry: FileDirectoryEntry };
 
 type FileDirectoryListing = {
   entries: FileDirectoryEntry[];
@@ -209,6 +234,31 @@ function fileError(locale: Locale, error: unknown): FileError {
     };
   }
   if (error instanceof HttpError) {
+    const fileErrorCode = error.payload?.problem?.params?.file_error_code;
+    if (["file_version_mismatch", "file_delete_version_mismatch"].includes(fileErrorCode ?? "")) {
+      return {
+        titleKey: "file.page.error.version_mismatch",
+        detail: label(locale, "file.page.error.version_mismatch_detail"),
+      };
+    }
+    if (fileErrorCode === "file_directory_not_empty") {
+      return {
+        titleKey: "file.page.error.directory_not_empty",
+        detail: label(locale, "file.page.error.directory_not_empty_detail"),
+      };
+    }
+    if (fileErrorCode === "file_target_exists") {
+      return {
+        titleKey: "file.page.error.target_exists",
+        detail: label(locale, "file.page.error.target_exists_detail"),
+      };
+    }
+    if (error.status === 409) {
+      return {
+        titleKey: "file.page.error.conflict",
+        detail: label(locale, "file.page.error.conflict_detail"),
+      };
+    }
     if (error.status === 403) {
       return {
         titleKey: "file.page.error.permission",
@@ -333,6 +383,37 @@ function parseDirectory(payload: unknown): FileDirectoryListing {
   };
 }
 
+function parseFileVersion(payload: unknown): FileVersion {
+  if (typeof payload !== "object" || payload === null) {
+    throw new Error("File version response is invalid");
+  }
+  const value = payload as Record<string, unknown>;
+  if (
+    typeof value.content_hash !== "string" ||
+    typeof value.size !== "number" ||
+    typeof value.revision !== "number"
+  ) {
+    throw new Error("File version fields are invalid");
+  }
+  return {
+    content_hash: value.content_hash,
+    size: value.size,
+    revision: value.revision,
+  };
+}
+
+function parseFileOperationResult(payload: unknown): FileOperationResult {
+  if (typeof payload !== "object" || payload === null) {
+    throw new Error("File operation response is invalid");
+  }
+  const value = payload as Record<string, unknown>;
+  if (value.kind === "completed") return { kind: "completed" };
+  if (value.kind === "version") {
+    return { kind: "version", version: parseFileVersion(value.version) };
+  }
+  throw new Error("File operation response kind is invalid");
+}
+
 function parseTransfers(payload: unknown): FileTransferStatus[] {
   if (!Array.isArray(payload))
     throw new Error("File transfers response is not an array");
@@ -424,6 +505,11 @@ export function FilesPage({
   const [uploadError, setUploadError] = useState<FileError | null>(null);
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<FileError | null>(null);
+  const [operationDialog, setOperationDialog] = useState<FileOperationDialog | null>(null);
+  const [operationName, setOperationName] = useState("");
+  const [operationBusy, setOperationBusy] = useState(false);
+  const [operationError, setOperationError] = useState<FileError | null>(null);
+  const [operationNotice, setOperationNotice] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const selectedTarget = useMemo(
@@ -683,6 +769,89 @@ export function FilesPage({
     }
   };
 
+  const sendFileOperation = async (operation: FileOperation): Promise<FileOperationResult> => {
+    if (!selectedTarget) throw new Error("File target is unavailable");
+    const result = await apiRequest<unknown>(FILE_OPERATIONS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        peer: selectedTarget.peer,
+        network_id: selectedTarget.network_id,
+        share_id: selectedTarget.share_id,
+        operation,
+      }),
+    });
+    return parseFileOperationResult(result);
+  };
+
+  const openOperationDialog = (dialog: FileOperationDialog) => {
+    setOperationDialog(dialog);
+    setOperationName(dialog.kind === "rename" ? entryName(dialog.entry.path) : "");
+    setOperationError(null);
+    setOperationNotice(null);
+  };
+
+  const submitFileOperation = async () => {
+    if (!selectedTarget || !operationDialog || operationBusy) return;
+    setOperationBusy(true);
+    setOperationError(null);
+    setOperationNotice(null);
+    try {
+      if (operationDialog.kind === "create_directory") {
+        const path = childPath(directoryPath, operationName.trim());
+        if (!path) throw new Error("invalid_file_name");
+        await sendFileOperation({ kind: "create_directory", path });
+        setOperationNotice(tr(locale, "file.page.operation.created", { name: entryName(path) }));
+      } else if (operationDialog.kind === "rename") {
+        const name = operationName.trim();
+        const destination = childPath(directoryPath, name);
+        if (!destination) throw new Error("invalid_file_name");
+        if (destination === operationDialog.entry.path) {
+          setOperationDialog(null);
+          return;
+        }
+        await sendFileOperation({
+          kind: "rename",
+          source: operationDialog.entry.path,
+          destination,
+        });
+        setOperationNotice(tr(locale, "file.page.operation.renamed", {
+          from: entryName(operationDialog.entry.path),
+          to: entryName(destination),
+        }));
+      } else {
+        const result = await sendFileOperation({
+          kind: "read_version",
+          path: operationDialog.entry.path,
+        });
+        if (result.kind !== "version") throw new Error("File version is missing");
+        await sendFileOperation({
+          kind: "delete",
+          path: operationDialog.entry.path,
+          is_directory: operationDialog.entry.is_directory,
+          expected_version: result.version,
+        });
+        setOperationNotice(tr(locale, "file.page.operation.deleted", {
+          name: entryName(operationDialog.entry.path),
+        }));
+      }
+      setOperationDialog(null);
+      setOperationName("");
+      refreshDirectory();
+    } catch (error) {
+      if (error instanceof Error && error.message === "invalid_file_name") {
+        setOperationError({
+          titleKey: "file.page.error.invalid_filename",
+          detail: label(locale, "file.page.error.invalid_filename_detail"),
+        });
+      } else {
+        setOperationError(fileError(locale, error));
+      }
+    } finally {
+      setOperationBusy(false);
+    }
+  };
+
   const downloadEntry = async (entry: FileDirectoryEntry) => {
     if (!selectedTarget || entry.is_directory || downloadingPath) return;
     if (entry.size > MAX_WEB_FILE_BYTES) {
@@ -902,7 +1071,24 @@ export function FilesPage({
                 </span>
               ))}
             </nav>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => openOperationDialog({ kind: "create_directory" })}
+              disabled={directoryState !== "ready" || operationBusy}
+            >
+              <FolderPlus size={15} />
+              {label(locale, "file.page.create_directory")}
+            </button>
           </div>
+
+          {operationNotice ? <p className="form-success" role="status">{operationNotice}</p> : null}
+          {operationError ? (
+            <div className="file-inline-error" role="alert">
+              <strong>{label(locale, operationError.titleKey)}</strong>
+              <span>{operationError.detail}</span>
+            </div>
+          ) : null}
 
           {listing && ((listing.entries.length > 0) || filter) ? (
             <label className="file-directory-filter">
@@ -1017,7 +1203,7 @@ export function FilesPage({
                     const name = entryName(entry.path);
                     return (
                       <tr key={entry.path}>
-                        <td>
+                        <td className="file-entry-primary">
                           <button
                             className="file-entry-name"
                             type="button"
@@ -1039,42 +1225,63 @@ export function FilesPage({
                             <span>{name}</span>
                           </button>
                         </td>
-                        <td>
+                        <td className="file-entry-size" data-label={label(locale, "file.page.table.size")}>
                           {entry.is_directory
                             ? label(locale, "file.page.folder")
                             : formatBytes(locale, entry.size)}
                         </td>
-                        <td>
+                        <td className="file-entry-modified" data-label={label(locale, "file.page.table.modified")}>
                           {entry.modified_at_unix_ms
                             ? formatTimestamp(locale, entry.modified_at_unix_ms)
                             : label(locale, "common.unknown")}
                         </td>
-                        <td>
-                          {!entry.is_directory ? (
+                        <td className="file-entry-controls">
+                          <div className="file-entry-actions">
+                            {!entry.is_directory ? (
+                              <button
+                                className="secondary-button file-row-action"
+                                type="button"
+                                onClick={() => void downloadEntry(entry)}
+                                disabled={
+                                  downloadingPath !== null ||
+                                  entry.size > MAX_WEB_FILE_BYTES ||
+                                  operationBusy
+                                }
+                                aria-label={tr(locale, "file.page.download_aria", { name })}
+                              >
+                                {downloadingPath === entry.path ? (
+                                  <LoaderCircle className="spin" size={15} />
+                                ) : (
+                                  <ArrowDownToLine size={15} />
+                                )}
+                                {downloadingPath === entry.path
+                                  ? label(locale, "file.page.downloading")
+                                  : label(locale, "file.page.download")}
+                              </button>
+                            ) : null}
                             <button
                               className="secondary-button file-row-action"
                               type="button"
-                              onClick={() => void downloadEntry(entry)}
-                              disabled={
-                                downloadingPath !== null ||
-                                entry.size > MAX_WEB_FILE_BYTES
-                              }
-                              aria-label={tr(
-                                locale,
-                                "file.page.download_aria",
-                                { name },
-                              )}
+                              onClick={() => openOperationDialog({ kind: "rename", entry })}
+                              disabled={operationBusy}
+                              aria-label={tr(locale, "file.page.rename_aria", { name })}
+                              title={label(locale, "file.page.rename")}
                             >
-                              {downloadingPath === entry.path ? (
-                                <LoaderCircle className="spin" size={15} />
-                              ) : (
-                                <ArrowDownToLine size={15} />
-                              )}
-                              {downloadingPath === entry.path
-                                ? label(locale, "file.page.downloading")
-                                : label(locale, "file.page.download")}
+                              <Pencil size={15} />
+                              {label(locale, "file.page.rename")}
                             </button>
-                          ) : null}
+                            <button
+                              className="danger-button file-row-action"
+                              type="button"
+                              onClick={() => openOperationDialog({ kind: "delete", entry })}
+                              disabled={operationBusy}
+                              aria-label={tr(locale, "file.page.delete_aria", { name })}
+                              title={label(locale, "file.page.delete")}
+                            >
+                              <Trash2 size={15} />
+                              {label(locale, "file.page.delete")}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1273,6 +1480,84 @@ export function FilesPage({
         ) : null}
       </section> : null}
 
+      <Dialog.Root
+        open={operationDialog !== null}
+        onOpenChange={(open) => {
+          if (!open && !operationBusy) {
+            setOperationDialog(null);
+            setOperationError(null);
+          }
+        }}
+      >
+        {operationDialog ? (
+          <Dialog.Portal>
+            <Dialog.Overlay className="dialog-overlay" />
+            <Dialog.Content
+              className={`dialog-content confirm-dialog file-operation-dialog${operationDialog.kind === "delete" ? " danger-confirm-dialog" : ""}`}
+              onEscapeKeyDown={(event) => { if (operationBusy) event.preventDefault(); }}
+              onPointerDownOutside={(event) => { if (operationBusy) event.preventDefault(); }}
+            >
+              <div className="dialog-heading">
+                <div className="dialog-icon">
+                  {operationDialog.kind === "create_directory" ? <FolderPlus size={20} /> :
+                    operationDialog.kind === "rename" ? <Pencil size={20} /> : <Trash2 size={20} />}
+                </div>
+                <div>
+                  <Dialog.Title>
+                    {label(locale, operationDialog.kind === "create_directory" ? "file.page.create_directory" :
+                      operationDialog.kind === "rename" ? "file.page.rename" : "file.page.delete")}
+                  </Dialog.Title>
+                  <Dialog.Description>
+                    {operationDialog.kind === "delete"
+                      ? operationDialog.entry.is_directory
+                        ? tr(locale, "file.page.delete_directory_detail", { name: entryName(operationDialog.entry.path) })
+                        : tr(locale, "file.page.delete_file_detail", { name: entryName(operationDialog.entry.path) })
+                      : label(locale, operationDialog.kind === "create_directory" ? "file.page.create_directory_detail" : "file.page.rename_detail")}
+                  </Dialog.Description>
+                </div>
+              </div>
+              {operationDialog.kind !== "delete" ? (
+                <label className="form-field file-operation-name-field">
+                  <span>{label(locale, "file.page.name")}</span>
+                  <input
+                    autoFocus
+                    value={operationName}
+                    maxLength={255}
+                    onChange={(event) => setOperationName(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") void submitFileOperation(); }}
+                  />
+                </label>
+              ) : null}
+              {operationError ? (
+                <div className="file-inline-error" role="alert">
+                  <strong>{label(locale, operationError.titleKey)}</strong>
+                  <span>{operationError.detail}</span>
+                </div>
+              ) : null}
+              <div className="dialog-actions">
+                <Dialog.Close asChild>
+                  <button className="secondary-button" type="button" disabled={operationBusy}>
+                    {label(locale, "common.cancel")}
+                  </button>
+                </Dialog.Close>
+                <button
+                  className={operationDialog.kind === "delete" ? "danger-button" : "primary-button"}
+                  type="button"
+                  onClick={() => void submitFileOperation()}
+                  disabled={operationBusy || (operationDialog.kind !== "delete" && !operationName.trim())}
+                >
+                  {operationBusy ? <LoaderCircle className="spin" size={15} /> :
+                    operationDialog.kind === "delete" ? <Trash2 size={15} /> :
+                      operationDialog.kind === "rename" ? <Pencil size={15} /> : <FolderPlus size={15} />}
+                  {operationBusy ? label(locale, "file.page.operation.pending") :
+                    label(locale, operationDialog.kind === "delete" ? "file.page.delete" :
+                      operationDialog.kind === "rename" ? "file.page.rename" : "file.page.create_directory")}
+                </button>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        ) : null}
+      </Dialog.Root>
     </div>
   );
 }

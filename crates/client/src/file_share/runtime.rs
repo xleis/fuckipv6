@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use fuckipv6_common::domain::{
-    AccessContext, FileQuotaError, FileShareId, NodeId, OperationId, SharedPath, TransferId,
-    TransferManifest, TransferSession,
+    AccessContext, FileQuotaError, FileShareId, FileVersion, NodeId, OperationId, SharedPath,
+    TransferId, TransferManifest, TransferSession,
 };
 
 use super::capability::{FileCapabilityError, FileCapabilitySnapshot, FileShareCapability};
@@ -110,6 +110,64 @@ impl FileRuntime {
     ) -> Result<LocalFileMetadata, FileRuntimeError> {
         self.adapter
             .read_metadata(context, network_enabled, share_id, path)
+            .map_err(Into::into)
+    }
+
+    pub fn read_version(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        path: SharedPath,
+    ) -> Result<FileVersion, FileRuntimeError> {
+        self.adapter
+            .read_version(context, network_enabled, share_id, path)
+            .map_err(Into::into)
+    }
+
+    pub fn create_directory(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        path: SharedPath,
+    ) -> Result<(), FileRuntimeError> {
+        self.adapter
+            .create_directory(context, network_enabled, share_id, path)
+            .map_err(Into::into)
+    }
+
+    pub fn rename_new(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        source: SharedPath,
+        destination: SharedPath,
+    ) -> Result<(), FileRuntimeError> {
+        self.adapter
+            .rename_new(context, network_enabled, share_id, source, destination)
+            .map_err(Into::into)
+    }
+
+    pub fn delete_versioned(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        path: SharedPath,
+        is_directory: bool,
+        expected_version: FileVersion,
+    ) -> Result<(), FileRuntimeError> {
+        self.adapter
+            .delete_versioned(
+                context,
+                network_enabled,
+                share_id,
+                path,
+                is_directory,
+                expected_version,
+            )
             .map_err(Into::into)
     }
 

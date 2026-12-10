@@ -8,13 +8,13 @@ use std::path::Path;
 use std::ptr::{addr_of, addr_of_mut, null, null_mut};
 use std::slice;
 
-use fuckipv6_common::domain::SharedPath;
+use fuckipv6_common::domain::{FileVersion, SharedPath};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileDispositionInformation, FileIdBothDirectoryInformation, FileLinkInformation, NtCreateFile,
-    NtQueryDirectoryFile, NtSetInformationFile, FILE_CREATE, FILE_DIRECTORY_FILE,
-    FILE_LINK_INFORMATION, FILE_OPEN, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT,
-    FILE_SYNCHRONOUS_IO_NONALERT,
+    FileDispositionInformation, FileIdBothDirectoryInformation, FileLinkInformation,
+    FileRenameInformation, NtCreateFile, NtQueryDirectoryFile, NtSetInformationFile, FILE_CREATE,
+    FILE_DIRECTORY_FILE, FILE_LINK_INFORMATION, FILE_OPEN, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT,
+    FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
     BOOLEAN, FALSE, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, STATUS_BUFFER_OVERFLOW,
@@ -197,6 +197,203 @@ pub(super) fn scan_directory(
 }
 
 impl LocalShareRoot {
+    pub(super) fn create_directory_windows(&self, path: &SharedPath) -> FileShareResult<()> {
+        let components: Vec<&str> = path.components().collect();
+        let (name, parents) = components.split_last().ok_or_else(|| {
+            FileShareError::new(FileShareErrorCode::PathRejected, "shared path is empty")
+        })?;
+        let parent = self.open_windows_components(parents)?;
+        let _directory = open_relative_checked(
+            &parent,
+            name,
+            DIRECTORY_CREATE_ACCESS,
+            FILE_CREATE,
+            DIRECTORY_OPTIONS,
+            ExpectedKind::Directory,
+            FileShareErrorCode::Io,
+            "shared directory could not be created safely",
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn rename_windows(
+        &self,
+        source: &SharedPath,
+        destination: &SharedPath,
+    ) -> FileShareResult<()> {
+        let source_parts: Vec<&str> = source.components().collect();
+        let (source_name, source_parents) = source_parts.split_last().ok_or_else(|| {
+            FileShareError::new(FileShareErrorCode::PathRejected, "shared path is empty")
+        })?;
+        let destination_parts: Vec<&str> = destination.components().collect();
+        let (destination_name, destination_parents) =
+            destination_parts.split_last().ok_or_else(|| {
+                FileShareError::new(FileShareErrorCode::PathRejected, "shared path is empty")
+            })?;
+        let source_parent = self.open_windows_components(source_parents)?;
+        let destination_parent = self.open_windows_components(destination_parents)?;
+        let source_file = open_relative(
+            &source_parent,
+            source_name,
+            FILE_DELETE_ACCESS,
+            FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            FileShareErrorCode::Io,
+            "shared path could not be opened for rename",
+        )?;
+        let source_information = file_information(&source_file).map_err(|error| {
+            FileShareError::io(
+                FileShareErrorCode::Io,
+                "shared path metadata is unavailable",
+                error,
+            )
+        })?;
+        if source_information.dwFileAttributes
+            & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)
+            != 0
+        {
+            return Err(FileShareError::new(
+                FileShareErrorCode::SymlinkRejected,
+                "shared path is not a regular file or directory",
+            ));
+        }
+
+        let target_name: Vec<u16> = destination_name.encode_utf16().collect();
+        let target_name_bytes =
+            target_name
+                .len()
+                .checked_mul(size_of::<u16>())
+                .ok_or_else(|| {
+                    FileShareError::new(
+                        FileShareErrorCode::PathRejected,
+                        "shared path is too large",
+                    )
+                })?;
+        let information_length = offset_of!(FILE_RENAME_INFORMATION, FileName)
+            .checked_add(target_name_bytes)
+            .ok_or_else(|| {
+                FileShareError::new(FileShareErrorCode::PathRejected, "shared path is too large")
+            })?;
+        let mut buffer = vec![0_u64; information_length.div_ceil(size_of::<u64>())];
+        let rename = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+        unsafe {
+            (*rename).Anonymous.ReplaceIfExists = FALSE;
+            (*rename).RootDirectory = destination_parent.as_raw_handle() as HANDLE;
+            (*rename).FileNameLength = u32::try_from(target_name_bytes).map_err(|_| {
+                FileShareError::new(FileShareErrorCode::PathRejected, "shared path is too large")
+            })?;
+            std::ptr::copy_nonoverlapping(
+                target_name.as_ptr(),
+                addr_of_mut!((*rename).FileName).cast::<u16>(),
+                target_name.len(),
+            );
+        }
+        let mut status_block = zeroed_status_block();
+        let status = unsafe {
+            NtSetInformationFile(
+                source_file.as_raw_handle() as HANDLE,
+                &mut status_block,
+                rename.cast::<c_void>(),
+                u32::try_from(information_length).map_err(|_| {
+                    FileShareError::new(
+                        FileShareErrorCode::PathRejected,
+                        "shared path is too large",
+                    )
+                })?,
+                FileRenameInformation,
+            )
+        };
+        if status < 0 {
+            return Err(nt_status_error(
+                status,
+                FileShareErrorCode::Io,
+                "shared path could not be renamed safely",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn delete_windows(
+        &self,
+        path: &SharedPath,
+        is_directory: bool,
+        expected_version: &FileVersion,
+    ) -> FileShareResult<()> {
+        let components: Vec<&str> = path.components().collect();
+        let (name, parents) = components.split_last().ok_or_else(|| {
+            FileShareError::new(FileShareErrorCode::PathRejected, "shared path is empty")
+        })?;
+        let parent = self.open_windows_components(parents)?;
+        let target = open_relative_checked(
+            &parent,
+            name,
+            FILE_DELETE_ACCESS
+                | if is_directory {
+                    FILE_LIST_DIRECTORY
+                } else {
+                    FILE_READ_DATA
+                },
+            FILE_OPEN,
+            if is_directory {
+                DIRECTORY_OPTIONS
+            } else {
+                FILE_OPTIONS
+            },
+            if is_directory {
+                ExpectedKind::Directory
+            } else {
+                ExpectedKind::RegularFile
+            },
+            FileShareErrorCode::Io,
+            "shared object could not be opened for removal",
+        )?;
+        let metadata = target.metadata().map_err(|error| {
+            FileShareError::io(
+                FileShareErrorCode::Io,
+                "shared object metadata is unavailable before removal",
+                error,
+            )
+        })?;
+        let current_version = if is_directory {
+            super::directory_file_version(
+                metadata.len(),
+                metadata
+                    .modified()
+                    .ok()
+                    .and_then(super::unix_millis)
+                    .unwrap_or_default(),
+            )
+        } else {
+            let mut readable = target.try_clone().map_err(|error| {
+                FileShareError::io(
+                    FileShareErrorCode::Io,
+                    "shared file handle could not be cloned for removal",
+                    error,
+                )
+            })?;
+            super::file_version_from_handle(&mut readable, 1)?
+        };
+        if &current_version != expected_version {
+            return Err(FileShareError::new(
+                FileShareErrorCode::VersionMismatch,
+                "shared object changed before deletion",
+            ));
+        }
+        if is_directory && !enumerate_raw(&target)?.is_empty() {
+            return Err(FileShareError::new(
+                FileShareErrorCode::DirectoryNotEmpty,
+                "only empty shared directories can be removed",
+            ));
+        }
+        set_delete_on_close(&target).map_err(|error| {
+            FileShareError::io(
+                FileShareErrorCode::Io,
+                "shared object could not be removed safely",
+                error,
+            )
+        })
+    }
+
     pub(super) fn open_windows_read(&self, path: &SharedPath) -> FileShareResult<File> {
         let components: Vec<&str> = path.components().collect();
         let (final_name, parents) = components.split_last().ok_or_else(|| {

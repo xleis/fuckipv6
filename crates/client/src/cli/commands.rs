@@ -4095,10 +4095,11 @@ async fn drive_pending_file_downloads(runtime: &mut ClientRuntime) {
             .file_network
             .as_ref()
             .and_then(|file| file.transfer_access(&download.transfer_id, &download.operation_id));
+        let access_slice = access.as_ref().map(std::slice::from_ref);
         let authorized = trusted_file_owner_request_member(
             runtime,
             &download.actor,
-            access.as_ref(),
+            access_slice,
             now_unix_ms,
             true,
         )
@@ -4686,6 +4687,68 @@ async fn start_runtime_file_directory_listing(
     Ok(())
 }
 
+async fn start_runtime_file_operation(
+    runtime: &mut ClientRuntime,
+    request: Box<ipc::FileOperationRequest>,
+    reply: &mut Option<
+        tokio::sync::oneshot::Sender<Result<crate::file_share::FileOperationResult, String>>,
+    >,
+) -> Result<(), String> {
+    macro_rules! reject {
+        ($code:expr) => {{
+            let code = $code.to_owned();
+            if let Some(reply) = reply.take() {
+                let _ = reply.send(Err(code.clone()));
+            }
+            return Err(code);
+        }};
+    }
+    let request = *request;
+    let peer_node_id = match NodeId::parse(request.peer) {
+        Ok(peer) => peer,
+        Err(_) => reject!("file_operation_peer_invalid"),
+    };
+    let share_id = match FileShareId::parse(request.share_id) {
+        Ok(share) => share,
+        Err(_) => reject!("file_operation_share_invalid"),
+    };
+    let now_unix_ms = unix_time_ms();
+    let local_node_id = runtime.file_origin.local_node_id().clone();
+    let (local_member, _) =
+        match trusted_file_request_member(runtime, &local_node_id, now_unix_ms).await {
+            Ok(member) => member,
+            Err(response) => reject!(file_network_error_code(&response)),
+        };
+    let Some(peer) = runtime.p2p.peer_route_by_node_id(&peer_node_id).await else {
+        reject!("file_operation_peer_unavailable");
+    };
+    if peer.node_id != peer_node_id
+        || !runtime
+            .p2p
+            .has_established_session_by_ip(IpAddr::V6(peer.virtual_ip))
+            .await
+    {
+        reject!("file_operation_peer_unavailable");
+    }
+    if let Err(response) = trusted_file_request_member(runtime, &peer_node_id, now_unix_ms).await {
+        reject!(file_network_error_code(&response));
+    }
+    if let Err(error) = runtime.file_browser.start_operation(
+        OriginPeer {
+            node_id: peer_node_id,
+            virtual_ip: peer.virtual_ip,
+        },
+        local_member.member_access_epoch,
+        share_id,
+        request.operation,
+        now_unix_ms,
+        reply,
+    ) {
+        reject!(error.code());
+    }
+    Ok(())
+}
+
 async fn start_runtime_file_origin_transfer(
     runtime: &mut ClientRuntime,
     request: Box<ipc::StartFileTransferRequest>,
@@ -4880,6 +4943,13 @@ async fn handle_runtime_command(
                 if let Some(reply) = reply {
                     let _ = reply.send(Err(code));
                 }
+            }
+            RuntimeCommandOutcome::Continue
+        }
+        ipc::RuntimeCommand::FileOperation { request, reply } => {
+            let mut reply = Some(reply);
+            if let Err(code) = start_runtime_file_operation(runtime, request, &mut reply).await {
+                tracing::debug!(error_code = %code, "File 远端操作未能启动");
             }
             RuntimeCommandOutcome::Continue
         }
@@ -6337,11 +6407,17 @@ async fn handle_file_network_frame(
                 .file_network
                 .as_ref()
                 .and_then(|file| file.request_access(&request));
-            let recheck = matches!(request, FileNetworkRequest::Finish { .. });
+            let recheck = matches!(
+                request,
+                FileNetworkRequest::Finish { .. }
+                    | FileNetworkRequest::CreateDirectory { .. }
+                    | FileNetworkRequest::Rename { .. }
+                    | FileNetworkRequest::Delete { .. }
+            );
             let response = match trusted_file_owner_request_member(
                 runtime,
                 &peer.node_id,
-                access.as_ref(),
+                access.as_deref(),
                 now_unix_ms,
                 recheck,
             )
@@ -6427,10 +6503,11 @@ async fn handle_file_network_frame(
                         .and_then(|file| file.transfer_access(&transfer_id, &operation_id))
                 })
                 .flatten();
+            let access_slice = access.as_ref().map(std::slice::from_ref);
             let (member, _, epoch) = match trusted_file_owner_request_member(
                 runtime,
                 &peer.node_id,
-                access.as_ref(),
+                access_slice,
                 now_unix_ms,
                 true,
             )
@@ -6638,7 +6715,12 @@ fn file_network_request_ids(request: &FileNetworkRequest) -> Option<(TransferId,
         FileNetworkRequest::Resume { request } => {
             Some((request.transfer_id.clone(), request.operation_id.clone()))
         }
-        FileNetworkRequest::ReadMetadata { .. } | FileNetworkRequest::ListDirectory { .. } => None,
+        FileNetworkRequest::ReadMetadata { .. }
+        | FileNetworkRequest::ReadVersion { .. }
+        | FileNetworkRequest::CreateDirectory { .. }
+        | FileNetworkRequest::Rename { .. }
+        | FileNetworkRequest::Delete { .. }
+        | FileNetworkRequest::ListDirectory { .. } => None,
     }
 }
 
@@ -6647,6 +6729,10 @@ fn file_network_request_kind(request: &FileNetworkRequest) -> &'static str {
         FileNetworkRequest::OpenUpload { .. } => "open_upload",
         FileNetworkRequest::OpenDownload { .. } => "open_download",
         FileNetworkRequest::ReadMetadata { .. } => "read_metadata",
+        FileNetworkRequest::ReadVersion { .. } => "read_version",
+        FileNetworkRequest::CreateDirectory { .. } => "create_directory",
+        FileNetworkRequest::Rename { .. } => "rename",
+        FileNetworkRequest::Delete { .. } => "delete",
         FileNetworkRequest::ListDirectory { .. } => "list_directory",
         FileNetworkRequest::Resume { .. } => "resume",
         FileNetworkRequest::Pause { .. } => "pause",
@@ -6671,7 +6757,7 @@ fn file_network_resume_diagnostics(request: &FileNetworkRequest) -> Option<Strin
 async fn trusted_file_owner_request_member(
     runtime: &ClientRuntime,
     actor: &NodeId,
-    access: Option<&fuckipv6_common::domain::FileAccessRequest>,
+    access: Option<&[fuckipv6_common::domain::FileAccessRequest]>,
     now_unix_ms: u64,
     recheck: bool,
 ) -> Result<(crate::file_share::TrustedFileMember, bool, Option<u64>), FileNetworkResponse> {
@@ -6690,12 +6776,7 @@ async fn trusted_file_owner_request_member(
             )
             .await
             .ok_or_else(|| file_network_error("file_transfer_access_revoked"))?;
-        file.recheck_group_access(
-            epoch,
-            access,
-            &member.context,
-            recheck && !required.is_empty(),
-        )?;
+        file.recheck_group_access(epoch, access, &member.context, recheck)?;
         Some(epoch)
     } else {
         None
@@ -6824,6 +6905,8 @@ fn file_network_response_kind(response: &FileNetworkResponse) -> &'static str {
     match response {
         FileNetworkResponse::Opened { .. } => "opened",
         FileNetworkResponse::Metadata { .. } => "metadata",
+        FileNetworkResponse::Version { .. } => "version",
+        FileNetworkResponse::MutationCompleted => "mutation_completed",
         FileNetworkResponse::DirectoryEntries { .. } => "directory_entries",
         FileNetworkResponse::Progress { .. } => "progress",
         FileNetworkResponse::ChunkAccepted { .. } => "chunk_accepted",

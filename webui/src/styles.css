@@ -9775,6 +9775,10 @@ button:disabled {
 }
 
 @media (max-width: 599px) {
+  .app-shell[data-navigation-mode="mobile"] .app-main {
+    padding-bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom, 0px));
+  }
+
   .app-main {
     grid-template-rows: 54px auto minmax(0, 1fr);
   }
@@ -9795,7 +9799,8 @@ button:disabled {
 
   .workspace {
     padding: 12px;
-    padding-bottom: calc(var(--bottom-nav-h) + 12px);
+    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
   }
 
   .topology-hero h1 {
@@ -10374,9 +10379,25 @@ article,
   text-overflow: ellipsis;
 }
 
+.file-entry-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+
 .file-row-action {
   min-height: 30px;
   padding-inline: var(--space-2);
+}
+
+.file-operation-name-field {
+  margin-block: var(--space-4);
+}
+
+.file-operation-name-field input {
+  width: 100%;
 }
 
 .file-load-more {
@@ -10455,6 +10476,87 @@ article,
   .file-picker,
   .file-transfer-actions > button {
     width: 100%;
+  }
+
+  .file-table-shell table,
+  .file-table-shell tbody {
+    display: block;
+    min-width: 0;
+  }
+
+  .file-table-shell thead {
+    display: none;
+  }
+
+  .file-table-shell tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .file-table-shell tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .file-table-shell td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .file-entry-primary,
+  .file-entry-controls {
+    grid-column: 1 / -1;
+  }
+
+  .file-entry-name {
+    display: flex;
+    width: 100%;
+  }
+
+  .file-entry-name svg {
+    flex-shrink: 0;
+  }
+
+  .file-entry-name span {
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .file-entry-size::before,
+  .file-entry-modified::before {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--text-muted);
+    font-size: 10px;
+    content: attr(data-label);
+  }
+
+  .file-entry-actions {
+    justify-content: flex-start;
+  }
+
+  .file-entry-actions > button {
+    min-height: 34px;
+    padding-inline: 8px;
+  }
+
+  .file-operation-dialog {
+    top: 50%;
+    left: 50%;
+    width: calc(100vw - 24px);
+    height: auto;
+    max-height: calc(100dvh - 24px);
+    transform: translate(-50%, -50%);
+  }
+
+  .file-operation-dialog .dialog-heading > div:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .file-breadcrumb {

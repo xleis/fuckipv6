@@ -708,6 +708,29 @@ async fn serve_connection(
                     }
                 }
             }
+            crate::local_ipc::LocalCommand::FileOperation(request) => {
+                let Some(registry) = registry.as_ref() else {
+                    send_local_error(
+                        connection,
+                        LocalError::new(
+                            IpcErrorCode::Unsupported,
+                            "当前节点服务未启用 File 操作控制面",
+                        ),
+                    )
+                    .await?;
+                    continue;
+                };
+                match crate::ipc::file_operation(registry, Box::new(request)).await {
+                    Ok(result) => {
+                        connection
+                            .send_response(&LocalResponse::FileOperationResult(Box::new(result)))
+                            .await?
+                    }
+                    Err(error) => {
+                        send_local_error(connection, LocalError::file_directory(error)).await?
+                    }
+                }
+            }
             crate::local_ipc::LocalCommand::ListFileTransfers => {
                 let Some(registry) = registry.as_ref() else {
                     send_local_error(

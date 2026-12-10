@@ -36,8 +36,8 @@ pub(crate) use network::{
 };
 pub(crate) use network_browser::FileNetworkBrowser;
 pub use network_browser::{
-    FileDirectoryEntry, FileDirectoryListing, ListFileDirectoryRequest,
-    DEFAULT_FILE_DIRECTORY_LIST_LIMIT,
+    FileDirectoryEntry, FileDirectoryListing, FileOperation, FileOperationRequest,
+    FileOperationResult, ListFileDirectoryRequest, DEFAULT_FILE_DIRECTORY_LIST_LIMIT,
 };
 pub(crate) use network_origin::{
     FileNetworkOrigin, FileNetworkOriginError, OriginPeer, OriginTransferEvent,

@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use fuckipv6_common::domain::{
     AccessContext, ConcurrentNamePolicy, ContentHash, FileAccessDenial, FileAccessDenialCode,
-    FileAccessRequest, FileAction, FileChunk, FileId, FileQuotaError, FileShareId,
-    FileTransferError, FileVersion, OperationId, ResumeRequest, SharedPath, TransferBinding,
-    TransferDirection, TransferId, TransferManifest, TransferSession, TransferState,
+    FileAccessRequest, FileAction, FileChunk, FileDeleteError, FileDeleteRequest, FileId,
+    FileQuotaError, FileShareId, FileTransferError, FileVersion, OperationId, ResumeRequest,
+    SharedPath, TransferBinding, TransferDirection, TransferId, TransferManifest, TransferSession,
+    TransferState,
 };
 use tokio::sync::watch;
 
@@ -97,6 +98,8 @@ pub enum FileTransferAdapterError {
     ShareMismatch,
     #[error("the File bandwidth quota requires a retry after {retry_after_ms} ms")]
     RateLimited { retry_after_ms: u64 },
+    #[error("File delete policy rejected the operation: {0:?}")]
+    DeletePolicy(FileDeleteError),
 }
 
 impl From<FileQuotaError> for FileTransferAdapterError {
@@ -121,6 +124,7 @@ impl FileTransferAdapterError {
             Self::Cancelled => "file_transfer_cancelled",
             Self::ShareMismatch => "file_transfer_share_mismatch",
             Self::RateLimited { .. } => "file_transfer_rate_limited",
+            Self::DeletePolicy(error) => error.code(),
         }
     }
 }
@@ -165,6 +169,124 @@ impl FileTransferAdapter {
         let metadata = lease.root().read_metadata(&path)?;
         lease.permit().ensure_current()?;
         Ok(metadata)
+    }
+
+    pub fn read_version(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        path: SharedPath,
+    ) -> Result<FileVersion, FileTransferAdapterError> {
+        let lease = self.capability.authorize(
+            &FileAccessRequest {
+                path: path.clone(),
+                action: FileAction::Delete,
+            },
+            context,
+            network_enabled,
+        )?;
+        if &lease.share().id != share_id {
+            return Err(FileTransferAdapterError::ShareMismatch);
+        }
+        lease.permit().ensure_current()?;
+        let version = lease.root().object_version(&path)?;
+        lease.permit().ensure_current()?;
+        Ok(version)
+    }
+
+    pub fn create_directory(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        path: SharedPath,
+    ) -> Result<(), FileTransferAdapterError> {
+        let lease = self.capability.authorize(
+            &FileAccessRequest {
+                path: path.clone(),
+                action: FileAction::CreateDirectory,
+            },
+            context,
+            network_enabled,
+        )?;
+        if &lease.share().id != share_id {
+            return Err(FileTransferAdapterError::ShareMismatch);
+        }
+        lease.permit().ensure_current()?;
+        lease.root().create_directory(&path)?;
+        lease.permit().ensure_current()?;
+        Ok(())
+    }
+
+    pub fn rename_new(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        source: SharedPath,
+        destination: SharedPath,
+    ) -> Result<(), FileTransferAdapterError> {
+        let request = |path: SharedPath| FileAccessRequest {
+            path,
+            action: FileAction::Rename,
+        };
+        let source_lease =
+            self.capability
+                .authorize(&request(source.clone()), context, network_enabled)?;
+        let destination_lease =
+            self.capability
+                .authorize(&request(destination.clone()), context, network_enabled)?;
+        if &source_lease.share().id != share_id || &destination_lease.share().id != share_id {
+            return Err(FileTransferAdapterError::ShareMismatch);
+        }
+        source_lease.permit().ensure_current()?;
+        destination_lease.permit().ensure_current()?;
+        source_lease.root().rename_new(&source, &destination)?;
+        source_lease.permit().ensure_current()?;
+        destination_lease.permit().ensure_current()?;
+        Ok(())
+    }
+
+    pub fn delete_versioned(
+        &self,
+        context: &AccessContext,
+        network_enabled: bool,
+        share_id: &FileShareId,
+        path: SharedPath,
+        is_directory: bool,
+        expected_version: FileVersion,
+    ) -> Result<(), FileTransferAdapterError> {
+        let lease = self.capability.authorize(
+            &FileAccessRequest {
+                path: path.clone(),
+                action: FileAction::Delete,
+            },
+            context,
+            network_enabled,
+        )?;
+        if &lease.share().id != share_id {
+            return Err(FileTransferAdapterError::ShareMismatch);
+        }
+        let current_version = lease.root().object_version(&path)?;
+        lease
+            .share()
+            .validate_delete(
+                &FileDeleteRequest {
+                    path: path.clone(),
+                    expected_version: Some(expected_version.clone()),
+                    is_directory,
+                    recursive: false,
+                },
+                Some(&current_version),
+            )
+            .map_err(FileTransferAdapterError::DeletePolicy)?;
+        lease.permit().ensure_current()?;
+        lease
+            .root()
+            .delete_versioned(&path, is_directory, &expected_version)?;
+        lease.permit().ensure_current()?;
+        Ok(())
     }
 
     /// Enumerate one shared directory under the parent's `List` permission.
@@ -1407,9 +1529,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use fuckipv6_common::domain::{
-        FileAcl, FileAclEffect, FileAclRule, FileChunk, FileDeletePolicy, FileQuota, FileShareId,
-        FileShareMode, FileVersion, NetworkId, NetworkRole, NodeId, OperationId, SubjectSelector,
-        SymlinkPolicy, TransferBinding, TransferId, TransferManifest, FILE_SHARE_SCHEMA_VERSION,
+        FileAcl, FileAclEffect, FileAclRule, FileAction, FileChunk, FileDeletePolicy, FileQuota,
+        FileShareId, FileShareMode, FileVersion, NetworkId, NetworkRole, NodeId, OperationId,
+        SubjectSelector, SymlinkPolicy, TransferBinding, TransferId, TransferManifest,
+        FILE_SHARE_SCHEMA_VERSION,
     };
     use tempfile::TempDir;
 
@@ -1657,6 +1780,61 @@ mod tests {
             .entries
             .iter()
             .all(|entry| !entry.path.as_str().contains("private")));
+    }
+
+    #[test]
+    fn file_management_operations_use_acl_and_version_checks() {
+        let (temporary, capability, share) = setup();
+        let adapter = FileTransferAdapter::new(capability);
+        let access_context = context(&share);
+        let directory = SharedPath::parse("docs").expect("directory path");
+        adapter
+            .create_directory(&access_context, true, &share.id, directory.clone())
+            .expect("create directory");
+        std::fs::write(temporary.path().join("docs/source.txt"), b"content").expect("source file");
+        let source = SharedPath::parse("docs/source.txt").expect("source path");
+        let destination = SharedPath::parse("docs/final.txt").expect("destination path");
+        let version = adapter
+            .read_version(&access_context, true, &share.id, source.clone())
+            .expect("read delete version");
+        adapter
+            .rename_new(
+                &access_context,
+                true,
+                &share.id,
+                source,
+                destination.clone(),
+            )
+            .expect("rename file");
+        adapter
+            .delete_versioned(
+                &access_context,
+                true,
+                &share.id,
+                destination.clone(),
+                false,
+                version,
+            )
+            .expect("delete unchanged file");
+        assert!(!temporary.path().join("docs/final.txt").exists());
+
+        let mut restricted = share.clone();
+        for acl in [&mut restricted.network_acl, &mut restricted.local_acl] {
+            for rule in &mut acl.rules {
+                rule.actions.remove(&FileAction::Delete);
+            }
+        }
+        let (temporary, capability, restricted) = setup_with(restricted);
+        std::fs::write(temporary.path().join("private.txt"), b"private").expect("file");
+        let denied = FileTransferAdapter::new(capability)
+            .read_version(
+                &context(&restricted),
+                true,
+                &restricted.id,
+                SharedPath::parse("private.txt").expect("path"),
+            )
+            .expect_err("version reads must require Delete permission");
+        assert_eq!(denied.code(), "file_acl_no_allow");
     }
 
     #[test]

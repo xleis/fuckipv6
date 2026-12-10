@@ -167,6 +167,7 @@ fn create_app_web_router_with_mutation_limiter(
         .route("/api/routing", post(handle_routing))
         .route("/api/v1/file/targets", get(file_api::handle_targets))
         .route("/api/v1/file/directory", get(file_api::handle_directory))
+        .route("/api/v1/file/operations", post(file_api::handle_operation))
         .route("/api/v1/file/transfers", get(file_api::handle_transfers))
         .route("/api/v1/file/uploads", post(file_api::handle_upload))
         .route(

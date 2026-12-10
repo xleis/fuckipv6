@@ -17,9 +17,9 @@ use std::sync::Arc;
 use fuckipv6_common::domain::{
     referenced_groups, AccessContext, ActivityEntry, AuditEntry, AuditId, AuditOutcome,
     CapabilityKind, ContentHash, FileAccessRequest, FileAction, FileShareId, FileTransferError,
-    GroupId, MembershipRole, NetworkId, NetworkMemberDirectory, NetworkRole, NodeId, OperationId,
-    ResumeRequest, SharedPath, TransferBinding, TransferDirection, TransferId, TransferManifest,
-    TransferSession, TransferState,
+    FileVersion, GroupId, MembershipRole, NetworkId, NetworkMemberDirectory, NetworkRole, NodeId,
+    OperationId, ResumeRequest, SharedPath, TransferBinding, TransferDirection, TransferId,
+    TransferManifest, TransferSession, TransferState,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -87,6 +87,8 @@ pub(crate) enum FileNetworkError {
 /// in a request: the receiver derives it from the Secure Session route.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum FileNetworkRequest {
+    // Postcard encodes enum variants by index. Keep the original variants in
+    // place and append every new operation to preserve existing peer frames.
     OpenUpload {
         share_id: FileShareId,
         transfer_id: TransferId,
@@ -125,12 +127,32 @@ pub(crate) enum FileNetworkRequest {
         transfer_id: TransferId,
         operation_id: OperationId,
     },
+    ReadVersion {
+        share_id: FileShareId,
+        path: SharedPath,
+    },
+    CreateDirectory {
+        share_id: FileShareId,
+        path: SharedPath,
+    },
+    Rename {
+        share_id: FileShareId,
+        source: SharedPath,
+        destination: SharedPath,
+    },
+    Delete {
+        share_id: FileShareId,
+        path: SharedPath,
+        is_directory: bool,
+        expected_version: FileVersion,
+    },
 }
 
 /// User-safe response values. Filesystem paths, OS errors, roots and peer
 /// identities are represented only by stable codes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum FileNetworkResponse {
+    // Keep the original response tags stable for postcard encoded frames.
     Opened {
         session: Box<TransferSession>,
     },
@@ -157,6 +179,10 @@ pub(crate) enum FileNetworkResponse {
         code: String,
         retry_after_ms: Option<u64>,
     },
+    Version {
+        version: FileVersion,
+    },
+    MutationCompleted,
 }
 
 /// Progress projection safe to send over the network.
@@ -620,25 +646,52 @@ impl FileNetworkDataPlane {
         }
     }
 
-    pub(crate) fn request_access(&self, request: &FileNetworkRequest) -> Option<FileAccessRequest> {
-        let (path, action) = match request {
-            FileNetworkRequest::OpenUpload { path, .. } => (path, FileAction::Upload),
-            FileNetworkRequest::OpenDownload { path, .. } => (path, FileAction::Download),
-            FileNetworkRequest::ReadMetadata { path, .. } => (path, FileAction::ReadMetadata),
-            FileNetworkRequest::ListDirectory { path, .. } => (path, FileAction::List),
+    pub(crate) fn request_access(
+        &self,
+        request: &FileNetworkRequest,
+    ) -> Option<Vec<FileAccessRequest>> {
+        let accesses = match request {
+            FileNetworkRequest::OpenUpload { path, .. } => vec![(path, FileAction::Upload)],
+            FileNetworkRequest::OpenDownload { path, .. } => vec![(path, FileAction::Download)],
+            FileNetworkRequest::ReadMetadata { path, .. } => vec![(path, FileAction::ReadMetadata)],
+            // Version reads are only exposed to support a subsequent delete;
+            // requiring Delete prevents them from widening metadata access.
+            FileNetworkRequest::ReadVersion { path, .. } => vec![(path, FileAction::Delete)],
+            FileNetworkRequest::ListDirectory { path, .. } => vec![(path, FileAction::List)],
+            FileNetworkRequest::CreateDirectory { path, .. } => {
+                vec![(path, FileAction::CreateDirectory)]
+            }
+            FileNetworkRequest::Rename {
+                source,
+                destination,
+                ..
+            } => vec![
+                (source, FileAction::Rename),
+                (destination, FileAction::Rename),
+            ],
+            FileNetworkRequest::Delete { path, .. } => vec![(path, FileAction::Delete)],
             FileNetworkRequest::Resume { request } => {
-                (&request.path, transfer_action(request.direction))
+                vec![(&request.path, transfer_action(request.direction))]
             }
             FileNetworkRequest::Finish {
                 transfer_id,
                 operation_id,
-            } => return self.transfer_access(transfer_id, operation_id),
+            } => {
+                return self
+                    .transfer_access(transfer_id, operation_id)
+                    .map(|access| vec![access])
+            }
             FileNetworkRequest::Pause { .. } | FileNetworkRequest::Cancel { .. } => return None,
         };
-        Some(FileAccessRequest {
-            path: path.clone(),
-            action,
-        })
+        Some(
+            accesses
+                .into_iter()
+                .map(|(path, action)| FileAccessRequest {
+                    path: path.clone(),
+                    action,
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn transfer_access(
@@ -664,25 +717,29 @@ impl FileNetworkDataPlane {
 
     pub(crate) fn groups_for_access(
         &self,
-        request: &FileAccessRequest,
+        requests: &[FileAccessRequest],
     ) -> (u64, BTreeSet<GroupId>) {
         let epoch = *self.subscribe_capability_epoch().borrow();
         let required = self
             .runtime
             .capability()
             .with_current_share(|share| {
-                let rules = share
-                    .network_acl
-                    .rules
-                    .iter()
-                    .chain(&share.local_acl.rules)
-                    .filter(|rule| rule.actions.contains(&request.action))
-                    .filter(|rule| {
-                        request.path.is_same_or_descendant_of(&rule.path_prefix)
-                            || (request.action == FileAction::List
-                                && rule.path_prefix.is_same_or_descendant_of(&request.path))
-                    });
-                referenced_groups(rules.flat_map(|rule| &rule.subjects))
+                let mut required = BTreeSet::new();
+                for request in requests {
+                    let rules = share
+                        .network_acl
+                        .rules
+                        .iter()
+                        .chain(&share.local_acl.rules)
+                        .filter(|rule| rule.actions.contains(&request.action))
+                        .filter(|rule| {
+                            request.path.is_same_or_descendant_of(&rule.path_prefix)
+                                || (request.action == FileAction::List
+                                    && rule.path_prefix.is_same_or_descendant_of(&request.path))
+                        });
+                    required.extend(referenced_groups(rules.flat_map(|rule| &rule.subjects)));
+                }
+                required
             })
             .unwrap_or_default();
         (epoch, required)
@@ -691,7 +748,7 @@ impl FileNetworkDataPlane {
     pub(crate) fn recheck_group_access(
         &self,
         epoch: u64,
-        request: &FileAccessRequest,
+        requests: &[FileAccessRequest],
         context: &AccessContext,
         recheck: bool,
     ) -> Result<(), FileNetworkResponse> {
@@ -702,8 +759,12 @@ impl FileNetworkDataPlane {
             && self
                 .runtime
                 .capability()
-                .with_current_share(|share| share.authorize(request, context, true))
-                .is_none_or(|decision| decision.is_err())
+                .with_current_share(|share| {
+                    requests
+                        .iter()
+                        .any(|request| share.authorize(request, context, true).is_err())
+                })
+                .unwrap_or(true)
         {
             return Err(network_error("file_transfer_access_revoked", None));
         }
@@ -782,6 +843,50 @@ impl FileNetworkDataPlane {
                 member_access_epoch,
                 share_id,
                 path,
+            ),
+            FileNetworkRequest::ReadVersion { share_id, path } => self.read_version(
+                actor,
+                context,
+                network_enabled,
+                member_access_epoch,
+                share_id,
+                path,
+            ),
+            FileNetworkRequest::CreateDirectory { share_id, path } => self.create_directory(
+                actor,
+                context,
+                network_enabled,
+                member_access_epoch,
+                share_id,
+                path,
+            ),
+            FileNetworkRequest::Rename {
+                share_id,
+                source,
+                destination,
+            } => self.rename(
+                actor,
+                context,
+                network_enabled,
+                member_access_epoch,
+                share_id,
+                source,
+                destination,
+            ),
+            FileNetworkRequest::Delete {
+                share_id,
+                path,
+                is_directory,
+                expected_version,
+            } => self.delete(
+                actor,
+                context,
+                network_enabled,
+                member_access_epoch,
+                share_id,
+                path,
+                is_directory,
+                expected_version,
             ),
             FileNetworkRequest::ListDirectory {
                 share_id,
@@ -862,6 +967,97 @@ impl FileNetworkDataPlane {
                     modified_at_unix_ms: metadata.modified_at_unix_ms,
                 },
             },
+            Err(error) => runtime_error(&error),
+        }
+    }
+
+    fn read_version(
+        &self,
+        actor: &NodeId,
+        context: &AccessContext,
+        network_enabled: bool,
+        member_access_epoch: u64,
+        share_id: FileShareId,
+        path: SharedPath,
+    ) -> FileNetworkResponse {
+        if &context.actor != actor || member_access_epoch == 0 {
+            return network_error("file_metadata_peer_mismatch", None);
+        }
+        match self
+            .runtime
+            .read_version(context, network_enabled, &share_id, path)
+        {
+            Ok(version) => FileNetworkResponse::Version { version },
+            Err(error) => runtime_error(&error),
+        }
+    }
+
+    fn create_directory(
+        &self,
+        actor: &NodeId,
+        context: &AccessContext,
+        network_enabled: bool,
+        member_access_epoch: u64,
+        share_id: FileShareId,
+        path: SharedPath,
+    ) -> FileNetworkResponse {
+        if &context.actor != actor || member_access_epoch == 0 {
+            return network_error("file_mutation_peer_mismatch", None);
+        }
+        match self
+            .runtime
+            .create_directory(context, network_enabled, &share_id, path)
+        {
+            Ok(()) => FileNetworkResponse::MutationCompleted,
+            Err(error) => runtime_error(&error),
+        }
+    }
+
+    fn rename(
+        &self,
+        actor: &NodeId,
+        context: &AccessContext,
+        network_enabled: bool,
+        member_access_epoch: u64,
+        share_id: FileShareId,
+        source: SharedPath,
+        destination: SharedPath,
+    ) -> FileNetworkResponse {
+        if &context.actor != actor || member_access_epoch == 0 {
+            return network_error("file_mutation_peer_mismatch", None);
+        }
+        match self
+            .runtime
+            .rename_new(context, network_enabled, &share_id, source, destination)
+        {
+            Ok(()) => FileNetworkResponse::MutationCompleted,
+            Err(error) => runtime_error(&error),
+        }
+    }
+
+    fn delete(
+        &self,
+        actor: &NodeId,
+        context: &AccessContext,
+        network_enabled: bool,
+        member_access_epoch: u64,
+        share_id: FileShareId,
+        path: SharedPath,
+        is_directory: bool,
+        expected_version: FileVersion,
+    ) -> FileNetworkResponse {
+        if &context.actor != actor || member_access_epoch == 0 {
+            return network_error("file_mutation_peer_mismatch", None);
+        }
+        match self.runtime.delete_versioned(
+            context,
+            network_enabled,
+            &share_id,
+            path,
+            is_directory,
+            expected_version,
+        ) {
+            Ok(()) => FileNetworkResponse::MutationCompleted,
             Err(error) => runtime_error(&error),
         }
     }
@@ -2093,7 +2289,9 @@ fn validate_network_response(response: &FileNetworkResponse) -> Result<(), FileN
         FileNetworkResponse::Progress { .. }
         | FileNetworkResponse::ChunkAccepted { .. }
         | FileNetworkResponse::Completed { .. }
-        | FileNetworkResponse::Metadata { .. } => Ok(()),
+        | FileNetworkResponse::Metadata { .. }
+        | FileNetworkResponse::Version { .. }
+        | FileNetworkResponse::MutationCompleted => Ok(()),
     }
 }
 

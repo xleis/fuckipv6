@@ -10048,6 +10048,11 @@ mod tests {
                                             "测试运行时不支持 File 目录浏览".into(),
                                         ));
                                     }
+                                    ipc::RuntimeCommand::FileOperation { reply, .. } => {
+                                        let _ = reply.send(Err(
+                                            "测试运行时不支持 File 文件操作".into(),
+                                        ));
+                                    }
                                     ipc::RuntimeCommand::StartFileTransfer { reply, .. } => {
                                         let _ =
                                             reply.send(Err("测试运行时不支持 File 传输".into()));

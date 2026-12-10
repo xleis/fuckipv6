@@ -16,8 +16,8 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::file_share::{
-    FileDirectoryListing, FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest,
-    StartFileTransferRequest,
+    FileDirectoryListing, FileOperationRequest, FileOperationResult, FileTransferHandle,
+    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
 };
 use crate::local_ipc::{IpcErrorCode, LocalError};
 use crate::node::{
@@ -976,6 +976,16 @@ impl AppController {
     ) -> Result<FileDirectoryListing, AppControllerError> {
         self.file_transfer_client()?
             .list_directory(request)
+            .await
+            .map_err(file_transfer_controller_error)
+    }
+
+    pub async fn file_operation(
+        &self,
+        request: FileOperationRequest,
+    ) -> Result<FileOperationResult, AppControllerError> {
+        self.file_transfer_client()?
+            .file_operation(request)
             .await
             .map_err(file_transfer_controller_error)
     }

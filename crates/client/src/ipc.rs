@@ -20,9 +20,9 @@ use crate::p2p::connection::{P2pEngine, PeerProbeOutcome};
 use crate::stats::StatsCollector;
 
 pub use crate::file_share::{
-    FileDirectoryEntry, FileDirectoryListing, FileTransferDirection, FileTransferHandle,
-    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
-    DEFAULT_FILE_DIRECTORY_LIST_LIMIT, DEFAULT_FILE_TRANSFER_CHUNK_SIZE,
+    FileDirectoryEntry, FileDirectoryListing, FileOperationRequest, FileOperationResult,
+    FileTransferDirection, FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest,
+    StartFileTransferRequest, DEFAULT_FILE_DIRECTORY_LIST_LIMIT, DEFAULT_FILE_TRANSFER_CHUNK_SIZE,
 };
 
 pub const DEFAULT_IPC_ADDR: &str = "127.0.0.1:6668";
@@ -117,6 +117,10 @@ pub(crate) enum RuntimeCommand {
     ListFileDirectory {
         request: Box<ListFileDirectoryRequest>,
         reply: oneshot::Sender<Result<FileDirectoryListing, String>>,
+    },
+    FileOperation {
+        request: Box<FileOperationRequest>,
+        reply: oneshot::Sender<Result<FileOperationResult, String>>,
     },
     ListFileTransfers {
         reply: oneshot::Sender<Result<Vec<FileTransferStatus>, String>>,
@@ -964,6 +968,29 @@ pub(crate) async fn list_file_directory(
 
     match tokio::time::timeout(Duration::from_secs(20), response).await {
         Ok(Ok(Ok(listing))) => Ok(listing),
+        Ok(Ok(Err(code))) => Err(FileDirectoryControlError::Rejected(code)),
+        Ok(Err(_)) => Err(FileDirectoryControlError::RuntimeUnavailable),
+        Err(_) => Err(FileDirectoryControlError::Timeout),
+    }
+}
+
+pub(crate) async fn file_operation(
+    registry: &MultiNetworkRegistry,
+    request: Box<FileOperationRequest>,
+) -> Result<FileOperationResult, FileDirectoryControlError> {
+    let control_tx =
+        select_file_transfer_control_sender(registry, request.network_id.as_deref(), &request.peer)
+            .await
+            .map_err(|error| FileDirectoryControlError::Rejected(error.code().to_owned()))?;
+    let (reply, response) = oneshot::channel();
+    if control_tx
+        .send(RuntimeCommand::FileOperation { request, reply })
+        .is_err()
+    {
+        return Err(FileDirectoryControlError::RuntimeUnavailable);
+    }
+    match tokio::time::timeout(Duration::from_secs(20), response).await {
+        Ok(Ok(Ok(result))) => Ok(result),
         Ok(Ok(Err(code))) => Err(FileDirectoryControlError::Rejected(code)),
         Ok(Err(_)) => Err(FileDirectoryControlError::RuntimeUnavailable),
         Err(_) => Err(FileDirectoryControlError::Timeout),

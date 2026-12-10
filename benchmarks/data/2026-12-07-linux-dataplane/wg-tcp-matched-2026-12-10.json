@@ -1,0 +1,225 @@
+{
+  "work": "/tmp/w12-p2p-invite.20261209T200311Z.1748085",
+  "samples": [
+    {
+      "name": "tcp1-1",
+      "gbps": 4.020613925524799,
+      "retransmits": 0,
+      "p99_ms": 11.6,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1573,
+          "received": 1572,
+          "lost": 1
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": null
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp1-2",
+      "gbps": 3.8877451378054184,
+      "retransmits": 0,
+      "p99_ms": 12.5,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1573,
+          "received": 1573,
+          "lost": 0
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": null
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp1-3",
+      "gbps": 4.0048252010283605,
+      "retransmits": 0,
+      "p99_ms": 12.1,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1567,
+          "received": 1567,
+          "lost": 0
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": null
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp8-1",
+      "gbps": 4.051188030980259,
+      "retransmits": 3478,
+      "p99_ms": 76.4,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1269,
+          "received": 1266,
+          "lost": 3
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": null
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        },
+        {
+          "udp_rcvbuf_errors": 147,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp8-2",
+      "gbps": 4.31647152345817,
+      "retransmits": 13054,
+      "p99_ms": 67.1,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1251,
+          "received": 1247,
+          "lost": 4
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": null
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        },
+        {
+          "udp_rcvbuf_errors": 545,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp8-3",
+      "gbps": 4.248532992741128,
+      "retransmits": 6006,
+      "p99_ms": 56.7,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1246,
+          "received": 1244,
+          "lost": 2
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": null
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        },
+        {
+          "udp_rcvbuf_errors": 299,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0
+        }
+      ]
+    }
+  ],
+  "experiment": {
+    "date": "2026-12-10",
+    "purpose": "three-round 15-second direct-path TCP exploratory WG baseline, same routed-netns runner/CPU placement as the candidate run immediately afterward",
+    "binary_sha256": "4affb070d8d804a656254b8d19013c62916b38ddc77c1455fc1b46c6c72b92f8",
+    "runner_sha256": "374b9582c83b3c9159e1c712caa166265b085875258c4a1ff1278ec778a03546",
+    "cases": "tcp1 tcp8, 3 repetitions, 15 seconds each",
+    "cpu_pinning": "sender 2-3, receiver 4-5, coordinator 6; performance governor",
+    "zero_loss_runner_result": "failed ICMP zero-loss gate: TCP1 sample 1 lost 1 probe; TCP8 runs lost 3, 4, and 3 probes, respectively.",
+    "metrics_limit": "wireguard-go branch does not expose fuckipv6 relay/dataplane counters."
+  }
+}

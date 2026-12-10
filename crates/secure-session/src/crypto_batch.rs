@@ -51,7 +51,7 @@ impl CryptoWorker {
             .map(usize::from)
             .unwrap_or(1);
         let worker_threads = if requested_workers == 0 {
-            available.saturating_sub(1).clamp(1, DEFAULT_MAX_WORKERS)
+            available.clamp(1, DEFAULT_MAX_WORKERS)
         } else if requested_workers <= MAX_CONFIGURED_WORKERS {
             requested_workers
         } else {
@@ -59,6 +59,12 @@ impl CryptoWorker {
                 "crypto worker count must be 0 or 1..={MAX_CONFIGURED_WORKERS}, got {requested_workers}"
             ));
         };
+        tracing::info!(
+            requested_workers,
+            available_parallelism = available,
+            worker_threads,
+            "Configured Secure Session AEAD worker pool"
+        );
         let pool = ThreadPoolBuilder::new()
             .num_threads(worker_threads)
             .thread_name(|index| format!("fuckipv6-crypto-{index}"))
@@ -78,7 +84,7 @@ static WORKER: OnceLock<Result<CryptoWorker, String>> = OnceLock::new();
 
 /// Configure the process-wide data-plane crypto worker count.
 ///
-/// `0` selects `min(available_parallelism - 1, 8)`. A non-zero value is bounded
+/// `0` selects `min(available_parallelism, 8)`. A non-zero value is bounded
 /// to `1..=256`. Configuration is process-global and first-call-wins because
 /// all peers share one persistent pool. Repeating the same request after the
 /// pool has started is an accepted no-op so a host can restart its data plane
@@ -226,14 +232,28 @@ pub fn crypto_batch_metrics() -> CryptoBatchMetrics {
     }
 }
 
-/// Whether a batch is large enough to dispatch to the crypto worker pool.
+/// Whether a batch can use multiple crypto workers at its current size.
 pub fn parallel_threshold_reached(packet_count: usize, plaintext_bytes: usize) -> bool {
-    packet_count >= 4 && plaintext_bytes >= 4096
+    packet_count >= 4
+        && plaintext_bytes >= 4096
+        && worker().is_some_and(|worker| worker.worker_threads > 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_worker_count_uses_available_parallelism_with_a_cap() {
+        let available = std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1);
+        let worker = CryptoWorker::new(0).expect("create automatic crypto worker");
+        assert_eq!(
+            worker.worker_threads,
+            available.clamp(1, DEFAULT_MAX_WORKERS)
+        );
+    }
 
     #[test]
     fn startup_failure_is_retained_and_a_fresh_pool_can_start() {

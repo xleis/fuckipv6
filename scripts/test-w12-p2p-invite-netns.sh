@@ -19,11 +19,20 @@
 # Set WG_GO_BIN to a pinned wireguard-go executable.
 # Set FIP6_BENCH_METRICS=1 with a binary supporting the dataplane_metrics IPC request.
 # FIP6_BENCH_CASES selects a space-separated subset, including tcp2 and tcp4.
+# FIP6_BENCH_CRYPTO_WORKERS sets p2p.crypto_workers before invitation startup.
+# FIP6_BENCH_INBOUND_QUEUE_CAPACITY sets the packet queue before invitation startup.
 # FIP6_BENCH_PERF_EVENTS overrides the perf stat event list.
 # FIP6_BENCH_UDP_GSRO=1 enables iperf3's application-side UDP offload for comparison.
 # FIP6_BENCH_UDP_WINDOW sets the iperf3 socket buffer size for UDP comparisons.
-# FIP6_BENCH_REQUIRE_ZERO_LOSS=1 fails on any UDP datagram or ICMP probe loss.
+# FIP6_BENCH_UDP_SEQUENCE=1 uses a sequenced UDP sender and draining receiver
+# for unlimited UDP cases. It records exact unique counts, including tail loss.
+# FIP6_BENCH_WARMUP_ATTEMPTS overrides direct-path warmup probes (default 10).
+# FIP6_BENCH_TUN_FQ_CODEL_TARGET optionally tunes both TUN qdiscs (e.g. 10ms).
+# FIP6_BENCH_REQUIRE_ZERO_LOSS=1 requires zero ICMP/UDP loss, TCP retransmits,
+# kernel UDP receive-buffer errors, dataplane queue drops, and qdisc drops.
 # FIP6_VERIFY_UDP_SEGMENT=1 adds a Linux UDP_SEGMENT echo check.
+# Benchmark CPU placement separates tunnel nodes from the iperf endpoints:
+# sender/probe 0-1, node1 2-3, receiver 4-5, node2 6-7, Coordinator 8.
 
 set -Eeuo pipefail
 
@@ -31,6 +40,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${FIP6_BENCH_BIN:-$ROOT/target/release/fuckipv6}"
 BENCH_IMPL="${FIP6_BENCH_IMPL:-fuckipv6}"
 WG_GO_BIN="${WG_GO_BIN:-$(command -v wireguard-go || true)}"
+BENCH_SENDER_CPUS="0-1"
+BENCH_NODE1_CPUS="2-3"
+BENCH_RECEIVER_CPUS="4-5"
+BENCH_NODE2_CPUS="6-7"
+BENCH_PROBE_CPUS="0-1"
+BENCH_COORDINATOR_CPU="8"
+BENCH_PERF_CPUS="0-8"
 NETWORK="w12-p2p-invite"
 NSH="w12pinvh"
 NS1="w12pinv1"
@@ -59,6 +75,7 @@ TCP_ECHO1_PID=""
 TCP_ECHO2_PID=""
 UDP_ECHO1_PID=""
 UDP_ECHO2_PID=""
+UDP_SEQUENCE_PID=""
 ECHO_V4_PIDS=()
 
 info() { printf '[INFO] %s\n' "$*"; }
@@ -69,6 +86,9 @@ require_tools() {
     local -a tools=(git ip jq mount perl ping python3 ss unshare)
     if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
         tools+=(iperf3 perf taskset tc)
+        if [ "${FIP6_BENCH_UDP_SEQUENCE:-0}" = 1 ]; then
+            tools+=(cc)
+        fi
         if [ "$BENCH_IMPL" = wireguard-go ]; then
             tools+=(wg)
         fi
@@ -110,6 +130,7 @@ cleanup() {
     kill_pid_checked "$TCP_ECHO2_PID" TERM
     kill_pid_checked "$UDP_ECHO1_PID" TERM
     kill_pid_checked "$UDP_ECHO2_PID" TERM
+    kill_pid_checked "$UDP_SEQUENCE_PID" TERM
     local pid
     for pid in "${ECHO_V4_PIDS[@]}"; do kill_pid_checked "$pid" TERM; done
     kill_pid_checked "$N1PID" TERM
@@ -127,6 +148,7 @@ cleanup() {
     kill_pid_checked "$TCP_ECHO2_PID" KILL
     kill_pid_checked "$UDP_ECHO1_PID" KILL
     kill_pid_checked "$UDP_ECHO2_PID" KILL
+    kill_pid_checked "$UDP_SEQUENCE_PID" KILL
     for pid in "${ECHO_V4_PIDS[@]}"; do kill_pid_checked "$pid" KILL; done
     kill_pid_checked "$N1PID" KILL
     kill_pid_checked "$N2PID" KILL
@@ -244,6 +266,42 @@ PYCLIENT
 snapshot_to() {
     local socket_path=$1 output=$2
     ipc_command "$socket_path" '{"command":"get_snapshot"}' >"$output"
+}
+
+configure_benchmark_dataplane() {
+    local side=$1 socket_path=$2 workers=$3 capacity=$4 coordinator_url join_command config_command
+    local revision networks
+    coordinator_url="ws://10.78.1.1:$HOST_PORT"
+
+    join_command=$(jq -cn --arg target "$coordinator_url" --arg name "$NETWORK" \
+        '{command:"join_network",payload:{target:$target,network_name:$name,start:false}}')
+    ipc_command "$socket_path" "$join_command" >"$WORK/node$side-bench-config-join.json"
+    jq -e '.status == "completed" and (.data.message | contains("已保存"))' \
+        "$WORK/node$side-bench-config-join.json" >/dev/null \
+        || fail "node$side failed to create the offline benchmark config"
+
+    ipc_command "$socket_path" '{"command":"get_configuration"}' \
+        >"$WORK/node$side-bench-config-before.json"
+    revision=$(jq -er '.data.revision' "$WORK/node$side-bench-config-before.json")
+    networks=$(jq -cer --arg name "$NETWORK" --arg workers "$workers" --arg capacity "$capacity" '
+        .data.networks
+        | if has($name) then
+            .[$name].p2p |= (
+                if $workers != "" then .crypto_workers = ($workers | tonumber) else . end
+                | if $capacity != "" then .inbound_queue_capacity = ($capacity | tonumber) else . end
+            )
+          else error("benchmark network config is missing") end
+    ' "$WORK/node$side-bench-config-before.json")
+    config_command=$(jq -cn --argjson revision "$revision" --argjson networks "$networks" \
+        '{command:"apply_configuration",payload:{expected_revision:$revision,networks:$networks}}')
+    ipc_command "$socket_path" "$config_command" >"$WORK/node$side-bench-config-applied.json"
+    jq -e --arg name "$NETWORK" --arg workers "$workers" --arg capacity "$capacity" '
+        .status == "configuration_applied"
+        and ($workers == "" or .data.document.networks[$name].p2p.crypto_workers == ($workers | tonumber))
+        and ($capacity == "" or .data.document.networks[$name].p2p.inbound_queue_capacity == ($capacity | tonumber))
+    ' "$WORK/node$side-bench-config-applied.json" >/dev/null \
+        || fail "node$side did not apply the requested dataplane settings"
+    info "node$side benchmark config: crypto_workers=${workers:-auto} inbound_queue_capacity=${capacity:-default} (revision $revision)"
 }
 
 verify_tun_rebuild() {
@@ -498,9 +556,9 @@ start_wireguard_go_diagnostic() {
     TUN2="w12wg2$$"
     local ns interface local_ip local_port peer_ip peer_port peer_addr local_key peer_key
     (umask 077; wg genkey >"$WORK/wg1.key"; wg genkey >"$WORK/wg2.key")
-    ip netns exec "$NS1" taskset -c 2-3 "$WG_GO_BIN" -f "$TUN1" >"$WORK/wg1.log" 2>&1 &
+    ip netns exec "$NS1" taskset -c "$BENCH_NODE1_CPUS" "$WG_GO_BIN" -f "$TUN1" >"$WORK/wg1.log" 2>&1 &
     N1PID=$!
-    ip netns exec "$NS2" taskset -c 4-5 "$WG_GO_BIN" -f "$TUN2" >"$WORK/wg2.log" 2>&1 &
+    ip netns exec "$NS2" taskset -c "$BENCH_NODE2_CPUS" "$WG_GO_BIN" -f "$TUN2" >"$WORK/wg2.log" 2>&1 &
     N2PID=$!
     local side attempt
     for side in 1 2; do
@@ -549,6 +607,9 @@ snapshot_dataplane_counters() {
             ns=$NS2 tun=$TUN2 underlay=$VN2
         fi
         ip netns exec "$ns" cat /proc/net/snmp /proc/net/snmp6 >"$raw$side.snmp"
+        # Capture the live P2P UDP socket's effective receive-buffer limit and
+        # queued memory alongside kernel drop counters for each sample.
+        ip netns exec "$ns" ss -u -a -n -m -p >"$raw$side.udp-sockets"
         # Per-CPU backlog drops identify ingress loss after a successful TUN
         # write but before IPv6/UDP socket delivery. softnet_stat columns are
         # hexadecimal: processed, dropped, time_squeeze, cpu_collision,
@@ -562,8 +623,22 @@ snapshot_dataplane_counters() {
 }
 
 warm_dataplane_diagnostic() {
-    local attempt
-    for attempt in $(seq 1 10); do
+    local attempt attempts="${FIP6_BENCH_WARMUP_ATTEMPTS:-10}" probe1 probe2
+    [[ "$attempts" =~ ^[1-9][0-9]*$ ]] || fail "invalid direct-path warmup attempt count"
+    for attempt in $(seq 1 "$attempts"); do
+        if [ "$BENCH_IMPL" = fuckipv6 ]; then
+            # Exercise the peer's built-in endpoint probe before relying on
+            # best-effort ICMP traffic to discover a healthy UDP path.
+            probe1=$(ipc_command "$NODE1_SOCK" "{\"command\":\"probe_peer\",\"payload\":{\"network_name\":\"$NETWORK\",\"target\":\"$IP2\",\"timeout_ms\":1000}}" 2>/dev/null || true)
+            probe2=$(ipc_command "$NODE2_SOCK" "{\"command\":\"probe_peer\",\"payload\":{\"network_name\":\"$NETWORK\",\"target\":\"$IP1\",\"timeout_ms\":1000}}" 2>/dev/null || true)
+            printf '%s\n' "$probe1" >"$WORK/warmup-probe1.json"
+            printf '%s\n' "$probe2" >"$WORK/warmup-probe2.json"
+            if ! jq -e '.status == "probe" and .data.p2p_active and (.data.timed_out | not)' <<<"$probe1" >/dev/null ||
+                ! jq -e '.status == "probe" and .data.p2p_active and (.data.timed_out | not)' <<<"$probe2" >/dev/null; then
+                sleep 1
+                continue
+            fi
+        fi
         if ip netns exec "$NS1" ping -6 -n -c 4 -i 0.2 -W 1 "$IP2" >>"$WORK/warmup.ping"; then
             if [ "$BENCH_IMPL" = wireguard-go ]; then
                 return 0
@@ -584,8 +659,123 @@ warm_dataplane_diagnostic() {
     fail "diagnostic warmup failed to establish a bidirectional direct path"
 }
 
+run_sequence_udp() {
+    local raw=$1 payload=$2 attempt
+    ip netns exec "$NS2" taskset -c "$BENCH_RECEIVER_CPUS" "$WORK/udp-sequence" \
+        recv "$IP2" "$UDP_ECHO_PORT" "$payload" "${FIP6_BENCH_DURATION:-10}" 2097152 >"$raw.sequence-recv" &
+    UDP_SEQUENCE_PID=$!
+    for attempt in $(seq 1 100); do
+        if [ "$(head -n 1 "$raw.sequence-recv")" = ready ]; then break; fi
+        kill -0 "$UDP_SEQUENCE_PID" 2>/dev/null || fail "sequence receiver exited before binding"
+        sleep 0.05
+    done
+    [ "$(head -n 1 "$raw.sequence-recv")" = ready ] || fail "sequence receiver failed to bind"
+    perf stat -a -C "$BENCH_PERF_CPUS" -x, -e "${FIP6_BENCH_PERF_EVENTS:-cycles,instructions,task-clock}" -o "$raw.perf" -- \
+        ip netns exec "$NS1" taskset -c "$BENCH_SENDER_CPUS" "$WORK/udp-sequence" \
+        send "$IP2" "$UDP_ECHO_PORT" "$payload" "${FIP6_BENCH_DURATION:-10}" 0 >"$raw.sequence-send" || return 1
+    # The sender has finished. Keep consuming queued and in-flight datagrams
+    # before interrupting the receiver, which drains until EAGAIN on shutdown.
+    sleep 0.25
+    kill_pid_checked "$UDP_SEQUENCE_PID" INT
+    wait "$UDP_SEQUENCE_PID" || return 1
+    UDP_SEQUENCE_PID=""
+    jq -en --slurpfile sender "$raw.sequence-send" \
+        --slurpfile receiver <(tail -n 1 "$raw.sequence-recv") --argjson payload "$payload" '
+        $sender[0] as $s | $receiver[0] as $r |
+        select($s.sent > 0 and $s.send_errors == 0 and $r.invalid == 0 and $r.duplicate == 0
+            and $r.received <= $s.sent and $r.max_id < $s.sent) |
+        {tool: "udp-sequence", sender: $s, receiver: $r, end: {
+            sum_sent: {bytes: ($s.sent * $payload), packets: $s.sent, seconds: $s.seconds,
+                bits_per_second: ($s.sent * $payload * 8 / $s.seconds)},
+            sum_received: {bytes: ($r.received * $payload), packets: $r.received, seconds: $s.seconds,
+                bits_per_second: ($r.received * $payload * 8 / $s.seconds),
+                lost_packets: ($s.sent - $r.received),
+                lost_percent: (100 * ($s.sent - $r.received) / $s.sent)}
+        }}' >"$raw.json"
+}
+
+udp_rcvbuf_errors() {
+    awk '
+        $1 == "Udp:" && !header {
+            for (i = 2; i <= NF; i++) if ($i == "RcvbufErrors") column = i
+            header = 1
+            next
+        }
+        $1 == "Udp:" && header { ipv4 = $(column); found4 = 1 }
+        $1 == "Udp6RcvbufErrors" { ipv6 = $2; found6 = 1 }
+        END {
+            if (!found4 || !found6) exit 1
+            print ipv4 + ipv6
+        }
+    ' "$1"
+}
+
+softnet_drops() {
+    local processed dropped rest total=0
+    while read -r processed dropped rest; do
+        [[ "$dropped" =~ ^[[:xdigit:]]+$ ]] || return 1
+        total=$((total + 16#$dropped))
+    done <"$1"
+    printf '%s\n' "$total"
+}
+
+capture_node_affinity() {
+    local side pid
+    for side in 1 2; do
+        pid=$(sed -nE 's/.*\{"pid":([0-9]+),"role":"node","state":"ready"\}.*/\1/p' \
+            "$WORK/node$side/node.log" | tail -1)
+        [ -n "$pid" ] && [ -r "/proc/$pid/status" ] || return 1
+        {
+            printf 'pid=%s\n' "$pid"
+            rg '^(Cpus_allowed_list|Mems_allowed_list):' "/proc/$pid/status"
+            cat "/proc/$pid/cgroup"
+        } >"$WORK/node$side.affinity"
+    done
+}
+
+no_new_dataplane_drops() {
+    local raw=$1 side before after qdisc
+    for side in 1 2; do
+        before=$(udp_rcvbuf_errors "$raw.before$side.snmp") || return 1
+        after=$(udp_rcvbuf_errors "$raw.after$side.snmp") || return 1
+        [ "$before" = "$after" ] || return 1
+
+        before=$(softnet_drops "$raw.before$side.softnet_stat") || return 1
+        after=$(softnet_drops "$raw.after$side.softnet_stat") || return 1
+        [ "$before" = "$after" ] || return 1
+
+        for qdisc in tun underlay; do
+            jq -es '
+                def drops: ([.[] | .drops // 0] | add // 0);
+                (.[0] | drops) == (.[1] | drops)
+            ' "$raw.before$side.$qdisc-qdisc.json" "$raw.after$side.$qdisc-qdisc.json" \
+                >/dev/null || return 1
+        done
+
+        jq -es --arg network "$NETWORK" '
+            def snapshot: .data[] | select(.network_name == $network);
+            def dropped($m): [
+                $m.global.tun_read_errors,
+                $m.global.tun_write_errors,
+                $m.global.tun_write_queue_drops,
+                $m.global.p2p_send_errors,
+                $m.global.p2p_recv_errors,
+                $m.global.outbound_queue_full,
+                $m.dataplane.udp.fallback_packets,
+                $m.dataplane.inbound_queue.dropped_full,
+                $m.dataplane.inbound_queue.dropped_byte_full,
+                $m.dataplane.inbound_queue.rejected_closed
+            ];
+            (.[0] | snapshot) as $before | (.[1] | snapshot) as $after |
+            dropped($before) == dropped($after)
+        ' "$raw.before$side.metrics.json" "$raw.after$side.metrics.json" \
+            >/dev/null || return 1
+    done
+}
+
 record_dataplane_loss() {
     local raw=$1 payload=$2 sent received missing sequence_loss probe_sent probe_received
+    local tcp_retransmits=0 udp_rcvbuf_delta=0 before after side
     read -r probe_sent probe_received < <(awk '/packets transmitted/ { print $1, $4 }' "$raw.ping")
     if [ "$payload" -gt 0 ]; then
         # UDP runs start at sequence zero with no omitted traffic. Byte totals
@@ -598,16 +788,30 @@ record_dataplane_loss() {
     else
         sent=null received=null missing=null sequence_loss=null
     fi
+    if [ "$payload" -eq 0 ]; then
+        tcp_retransmits=$(jq -er '.end.sum_sent.retransmits // 0' "$raw.json") || \
+            fail "iperf3 did not report TCP retransmissions for $raw"
+    else
+        tcp_retransmits=null
+    fi
+    for side in 1 2; do
+        before=$(udp_rcvbuf_errors "$raw.before$side.snmp") || fail "cannot read IPv4/IPv6 UDP receive-buffer counters"
+        after=$(udp_rcvbuf_errors "$raw.after$side.snmp") || fail "cannot read IPv4/IPv6 UDP receive-buffer counters"
+        udp_rcvbuf_delta=$((udp_rcvbuf_delta + after - before))
+    done
     jq -n --argjson sent "$sent" --argjson received "$received" --argjson missing "$missing" \
         --argjson sequence_loss "$sequence_loss" --argjson probe_sent "$probe_sent" \
-        --argjson probe_received "$probe_received" '
+        --argjson probe_received "$probe_received" --argjson tcp_retransmits "$tcp_retransmits" \
+        --argjson udp_rcvbuf_delta "$udp_rcvbuf_delta" '
         {udp: {sent: $sent, received: $received, send_receive_gap: $missing, sequence_loss: $sequence_loss},
+         tcp: {retransmits: $tcp_retransmits}, udp_rcvbuf_errors: $udp_rcvbuf_delta,
          icmp: {sent: $probe_sent, received: $probe_received, lost: ($probe_sent - $probe_received)}}' \
         >"$raw.loss.json"
 }
 
 run_dataplane_diagnostic() {
     local mtu repeat name large_payload acceptance_failed=0
+    local strict_failed
     local -a cases
     read -ra cases <<<"${FIP6_BENCH_CASES:-tcp1 tcp8 udp_mtu udp64 udp_mtu_controlled udp64_controlled}"
     [ "${#cases[@]}" -gt 0 ] || fail "no benchmark cases selected"
@@ -630,13 +834,21 @@ run_dataplane_diagnostic() {
     fi
     sha256sum "${BASH_SOURCE[0]}" >"$WORK/runner.sha256"
     uname -r >"$WORK/kernel.txt"
+    if [ "${FIP6_BENCH_UDP_SEQUENCE:-0}" = 1 ]; then
+        cc -O2 -Wall -Wextra -Werror "$ROOT/scripts/w12-udp-sequence.c" -o "$WORK/udp-sequence"
+        sha256sum "$ROOT/scripts/w12-udp-sequence.c" "$WORK/udp-sequence" >"$WORK/udp-sequence.sha256"
+    fi
     iperf3 --version >"$WORK/iperf3-version.txt"
     perf --version >"$WORK/perf-version.txt"
     cat /proc/loadavg >"$WORK/load.before"
-    for cpu in 2 3 4 5 6; do
+    for cpu in 0 1 2 3 4 5 6 7 8; do
         cat "/sys/devices/system/cpu/cpu${cpu}/cpufreq/scaling_governor" || true
     done >"$WORK/governors.txt"
-    ip netns exec "$NS2" taskset -c 4-5 iperf3 -s -6 -B "$IP2" -p "$TCP_ECHO_PORT" \
+    if [ -n "${FIP6_BENCH_TUN_FQ_CODEL_TARGET:-}" ]; then
+        ip netns exec "$NS1" tc qdisc replace dev "$TUN1" root fq_codel target "$FIP6_BENCH_TUN_FQ_CODEL_TARGET"
+        ip netns exec "$NS2" tc qdisc replace dev "$TUN2" root fq_codel target "$FIP6_BENCH_TUN_FQ_CODEL_TARGET"
+    fi
+    ip netns exec "$NS2" taskset -c "$BENCH_RECEIVER_CPUS" iperf3 -s -6 -B "$IP2" -p "$TCP_ECHO_PORT" \
         >"$WORK/iperf3-server.log" 2>&1 &
     TCP_ECHO2_PID=$!
     wait_for_echo_port "$NS2" "$IP2" "$TCP_ECHO_PORT" iperf3
@@ -645,7 +857,7 @@ run_dataplane_diagnostic() {
     for repeat in $(seq 1 "$FIP6_BENCH_RUNS"); do
         for name in "${cases[@]}"; do
             local -a flags=()
-            local payload=0 omit=0
+            local payload=0 omit=0 probe_count
             local raw="$WORK/$name-$repeat"
             case "$name" in
                 tcp1|tcp2|tcp4|tcp8) omit=1; flags=(-P "${name#tcp}");;
@@ -660,17 +872,22 @@ run_dataplane_diagnostic() {
             if [ "$payload" -gt 0 ] && [ -n "${FIP6_BENCH_UDP_WINDOW:-}" ]; then
                 flags+=(-w "$FIP6_BENCH_UDP_WINDOW")
             fi
+            probe_count=$((( ${FIP6_BENCH_DURATION:-10} + omit) * 100 + 50))
             cat /proc/loadavg >"$raw.load.before"
             snapshot_dataplane_diagnostic "$raw.before"
             snapshot_dataplane_counters "$raw.before"
             local ping_pid
-            LC_ALL=C ip netns exec "$NS1" taskset -c 2-3 ping -6 -n -D -i 0.01 "$IP2" >"$raw.ping" 2>&1 &
+            LC_ALL=C ip netns exec "$NS1" taskset -c "$BENCH_PROBE_CPUS" ping -6 -n -D -i 0.01 \
+                -c "$probe_count" "$IP2" >"$raw.ping" 2>&1 &
             ping_pid=$!
             local test_ok=1
-            perf stat -a -C 2-5 -x, -e "${FIP6_BENCH_PERF_EVENTS:-cycles,instructions,task-clock}" -o "$raw.perf" -- \
-                ip netns exec "$NS1" taskset -c 2-3 iperf3 -6 -c "$IP2" -p "$TCP_ECHO_PORT" \
+            if [ "${FIP6_BENCH_UDP_SEQUENCE:-0}" = 1 ] && [[ "$name" = udp64 || "$name" = udp_mtu ]]; then
+                run_sequence_udp "$raw" "$payload"
+            else
+            perf stat -a -C "$BENCH_PERF_CPUS" -x, -e "${FIP6_BENCH_PERF_EVENTS:-cycles,instructions,task-clock}" -o "$raw.perf" -- \
+                ip netns exec "$NS1" taskset -c "$BENCH_SENDER_CPUS" iperf3 -6 -c "$IP2" -p "$TCP_ECHO_PORT" \
                     -t "${FIP6_BENCH_DURATION:-10}" -O "$omit" -J "${flags[@]}" >"$raw.json" || test_ok=0
-            kill_pid_checked "$ping_pid" INT
+            fi
             wait "$ping_pid" || true
             [ "$test_ok" -eq 1 ] || fail "iperf3 failed on $name run $repeat"
             snapshot_dataplane_counters "$raw.after"
@@ -716,14 +933,26 @@ run_dataplane_diagnostic() {
             fi
             printf '{"direct_at_end":%s,"no_relay_observed":%s}\n' "$direct" "$no_relay" >"$raw.path.json"
             info "completed $name run $repeat (direct at end: $direct, no relay observed: $no_relay)"
-            if [ "${FIP6_BENCH_REQUIRE_ZERO_LOSS:-0}" = 1 ] && {
-                [ "$direct" != true ] || [ "$no_relay" = false ] || ! jq -e '
+            if [ "${FIP6_BENCH_REQUIRE_ZERO_LOSS:-0}" = 1 ]; then
+                strict_failed=0
+                if [ "$direct" != true ] || [ "$no_relay" != true ]; then
+                    info "$name run $repeat failed direct-path/no-relay acceptance"
+                    strict_failed=1
+                fi
+                if ! jq -e '
                     .icmp.sent > 0 and .icmp.lost == 0 and
-                    (.udp.sent == null or (.udp.sent > 0 and .udp.send_receive_gap == 0 and .udp.sequence_loss == 0))
-                ' "$raw.loss.json" >/dev/null
-            }; then
-                info "$name run $repeat failed the direct-path zero-loss check"
-                acceptance_failed=1
+                    (.udp.sent == null or (.udp.sent > 0 and .udp.send_receive_gap == 0 and .udp.sequence_loss == 0)) and
+                    (.tcp.retransmits == null or .tcp.retransmits == 0) and
+                    .udp_rcvbuf_errors == 0
+                ' "$raw.loss.json" >/dev/null; then
+                    info "$name run $repeat packet-loss/retransmit check failed: $(jq -c '{tcp,udp_rcvbuf_errors,icmp,udp}' "$raw.loss.json")"
+                    strict_failed=1
+                fi
+                if ! no_new_dataplane_drops "$raw"; then
+                    info "$name run $repeat kernel/qdisc/dataplane-drop check failed"
+                    strict_failed=1
+                fi
+                [ "$strict_failed" -eq 0 ] || acceptance_failed=1
             fi
         done
     done
@@ -908,9 +1137,9 @@ PY
     local -a benchmark_pin_host=() benchmark_pin_node1=() benchmark_pin_node2=()
     if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
         node_log=info
-        benchmark_pin_host=(taskset -c 6)
-        benchmark_pin_node1=(taskset -c 2-3)
-        benchmark_pin_node2=(taskset -c 4-5)
+        benchmark_pin_host=(taskset -c "$BENCH_COORDINATOR_CPU")
+        benchmark_pin_node1=(taskset -c "$BENCH_NODE1_CPUS")
+        benchmark_pin_node2=(taskset -c "$BENCH_NODE2_CPUS")
     fi
     local common_clean_env=(env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u XDG_CURRENT_DESKTOP -u DESKTOP_SESSION)
     local host_env=("${common_clean_env[@]}" HOME="$WORK/host/home" XDG_CONFIG_HOME="$WORK/host/xdg"
@@ -992,6 +1221,9 @@ SH
     SOCKET_NS["$NODE2_SOCK"]="$NS2"
     wait_for_socket "$NODE1_SOCK" 60 || { tail -160 "$WORK/node1/node.log" >&2 || true; fail "node1 socket did not appear"; }
     wait_for_socket "$NODE2_SOCK" 60 || { tail -160 "$WORK/node2/node.log" >&2 || true; fail "node2 socket did not appear"; }
+    if [ -n "${FIP6_BENCH_RUNS:-}" ]; then
+        capture_node_affinity || fail "failed to capture benchmark node CPU affinity"
+    fi
     snapshot_to "$NODE1_SOCK" "$WORK/node1-identity.json"
     snapshot_to "$NODE2_SOCK" "$WORK/node2-identity.json"
     NODE1_ID=$(jq -r '.data.identity.node_id // empty' "$WORK/node1-identity.json")
@@ -1012,6 +1244,22 @@ SH
         || { tail -160 "$WORK/rejected/join.log" >&2 || true; fail "rejection did not report invite_only semantics"; }
     cmp -s "$WORK/network-before.json" "$NETWORK_JSON" || fail "rejected fk:// join mutated authoritative membership"
     info "fk:// rejection confirmed; authoritative roster unchanged"
+
+    if [ -n "${FIP6_BENCH_CRYPTO_WORKERS:-}" ] || [ -n "${FIP6_BENCH_INBOUND_QUEUE_CAPACITY:-}" ]; then
+        if [ -n "${FIP6_BENCH_CRYPTO_WORKERS:-}" ]; then
+            [[ "$FIP6_BENCH_CRYPTO_WORKERS" =~ ^[1-9][0-9]*$ ]] \
+                && [ "$FIP6_BENCH_CRYPTO_WORKERS" -le 256 ] \
+                || fail "FIP6_BENCH_CRYPTO_WORKERS must be in 1..=256"
+        fi
+        if [ -n "${FIP6_BENCH_INBOUND_QUEUE_CAPACITY:-}" ]; then
+            [[ "$FIP6_BENCH_INBOUND_QUEUE_CAPACITY" =~ ^[1-9][0-9]*$ ]] \
+                && [ "$FIP6_BENCH_INBOUND_QUEUE_CAPACITY" -le 65536 ] \
+                || fail "FIP6_BENCH_INBOUND_QUEUE_CAPACITY must be in 1..=65536"
+        fi
+        info "preparing offline dataplane configs before formal invitation redemption"
+        configure_benchmark_dataplane 1 "$NODE1_SOCK" "${FIP6_BENCH_CRYPTO_WORKERS:-}" "${FIP6_BENCH_INBOUND_QUEUE_CAPACITY:-}"
+        configure_benchmark_dataplane 2 "$NODE2_SOCK" "${FIP6_BENCH_CRYPTO_WORKERS:-}" "${FIP6_BENCH_INBOUND_QUEUE_CAPACITY:-}"
+    fi
 
     info "creating a formal max_uses=2 invitation through the host node command bus"
     local create_command preview_command redeem_command

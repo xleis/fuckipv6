@@ -213,6 +213,14 @@ pub struct TrafficConnection {
     pub last_seen_unix_ms: u64,
 }
 
+fn normalized_flow_key(source: IpAddr, destination: IpAddr, protocol: u8) -> (IpAddr, IpAddr, u8) {
+    if source <= destination {
+        (source, destination, protocol)
+    } else {
+        (destination, source, protocol)
+    }
+}
+
 pub(crate) fn packet_addresses(packet: &[u8]) -> Option<(IpAddr, IpAddr, u8)> {
     match packet.first()? >> 4 {
         4 if packet.len() >= 20
@@ -325,25 +333,45 @@ impl StatsCollector {
 
     pub(crate) fn record_connection_observations(
         &self,
-        observations: impl IntoIterator<Item = ((IpAddr, IpAddr, u8), u64)>,
+        mut observations: Vec<((IpAddr, IpAddr, u8), u64)>,
     ) {
-        let observations: Vec<_> = observations.into_iter().collect();
         if observations.is_empty() {
             return;
         }
+
+        // Packets of the same flow commonly arrive in runs. Merge adjacent
+        // observations before taking the shared lock, keeping the first
+        // packet's direction and requiring only one pass through the batch.
+        let mut runs = 1;
+        let (source, destination, protocol) = observations[0].0;
+        let mut last_key = normalized_flow_key(source, destination, protocol);
+        for index in 1..observations.len() {
+            let ((source, destination, protocol), bytes) = observations[index];
+            let key = normalized_flow_key(source, destination, protocol);
+            if key == last_key {
+                let total = &mut observations[runs - 1].1;
+                *total = total.saturating_add(bytes);
+            } else {
+                observations[runs] = observations[index];
+                last_key = key;
+                runs += 1;
+            }
+        }
+        observations.truncate(runs);
+
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
         let mut flows = self.flows.lock().unwrap_or_else(|error| error.into_inner());
         for ((source, destination, protocol), bytes) in observations {
-            let (first, second) = if source <= destination {
-                (source, destination)
-            } else {
-                (destination, source)
-            };
-            let key = (first, second, protocol);
-            if !flows.contains_key(&key) && flows.len() >= 1024 {
+            let key = normalized_flow_key(source, destination, protocol);
+            if let Some(flow) = flows.get_mut(&key) {
+                flow.bytes = flow.bytes.saturating_add(bytes);
+                flow.last_seen_unix_ms = flow.last_seen_unix_ms.max(now);
+                continue;
+            }
+            if flows.len() >= 1024 {
                 if let Some(oldest) = flows
                     .iter()
                     .min_by_key(|(_, flow)| flow.last_seen_unix_ms)
@@ -352,15 +380,16 @@ impl StatsCollector {
                     flows.remove(&oldest);
                 }
             }
-            let flow = flows.entry(key).or_insert(TrafficConnection {
-                source_ip: source,
-                destination_ip: destination,
-                protocol,
-                bytes: 0,
-                last_seen_unix_ms: now,
-            });
-            flow.bytes = flow.bytes.saturating_add(bytes);
-            flow.last_seen_unix_ms = now;
+            flows.insert(
+                key,
+                TrafficConnection {
+                    source_ip: source,
+                    destination_ip: destination,
+                    protocol,
+                    bytes,
+                    last_seen_unix_ms: now,
+                },
+            );
         }
     }
 

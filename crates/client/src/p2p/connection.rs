@@ -12,6 +12,8 @@ use fuckipv6_secure_session::{DataHeader, AEAD_TAG_LEN, DATA_HEADER_LEN, MAX_DAT
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -508,6 +510,7 @@ pub struct P2pEngine {
     incoming_tx: InboundQueueSender,
     incoming_rx: Arc<Mutex<InboundQueueReceiver>>,
     udp_buffer_pool: Arc<UdpBufferPool>,
+    udp_receive_pool: Arc<UdpBufferPool>,
     udp_batch_size: usize,
     udp_batch_stats: Arc<UdpBatchStats>,
     local_ip: Arc<RwLock<Option<IpAddr>>>,
@@ -684,6 +687,10 @@ impl P2pEngine {
         ));
         let udp_buffer_pool =
             UdpBufferPool::with_buffer_size(DEFAULT_UDP_BUFFER_POOL_CAPACITY, 2048);
+        let udp_receive_pool = UdpBufferPool::with_buffer_size(
+            udp_batch_size.saturating_mul(2),
+            super::buffer_pool::UDP_RECEIVE_BUFFER_SIZE,
+        );
         let udp_batch_stats = Arc::new(UdpBatchStats::default());
         let (incoming_tx, incoming_rx, _) = inbound_queue::channel(inbound_queue_capacity);
 
@@ -694,6 +701,7 @@ impl P2pEngine {
             ip_index.clone(),
             receiver_index.clone(),
             udp_buffer_pool.clone(),
+            udp_receive_pool.clone(),
             udp_batch_size,
             udp_batch_stats.clone(),
             local_ip.clone(),
@@ -716,6 +724,7 @@ impl P2pEngine {
             incoming_tx,
             incoming_rx: Arc::new(Mutex::new(incoming_rx)),
             udp_buffer_pool,
+            udp_receive_pool,
             udp_batch_size,
             udp_batch_stats,
             local_ip,
@@ -1384,7 +1393,15 @@ impl P2pEngine {
 
     /// Snapshot UDP receive buffer allocation and reuse counters.
     pub fn udp_buffer_pool_metrics(&self) -> UdpBufferPoolMetrics {
-        self.udp_buffer_pool.metrics()
+        let small = self.udp_buffer_pool.metrics();
+        let receive = self.udp_receive_pool.metrics();
+        UdpBufferPoolMetrics {
+            capacity: small.capacity.saturating_add(receive.capacity),
+            hits: small.hits.saturating_add(receive.hits),
+            allocations: small.allocations.saturating_add(receive.allocations),
+            returns: small.returns.saturating_add(receive.returns),
+            full_returns: small.full_returns.saturating_add(receive.full_returns),
+        }
     }
 
     /// Bounded ingress admission and depth counters for this engine.
@@ -1456,6 +1473,28 @@ impl P2pEngine {
 
         if endpoints.is_empty() {
             anyhow::bail!("对等节点没有可用的连接地址");
+        }
+
+        // Signaling can repeat PeerOnline/ConnectInfo with an unchanged
+        // registration. Replacing the SecurePeerState for such an upsert revokes
+        // its live epoch and creates an authentication gap while the duplicate
+        // handshake completes. Preserve the active session, endpoint health and
+        // authenticated TCP links when the peer's security/routing identity is
+        // unchanged; real identity, address, NAT or endpoint changes still take
+        // the replacement path below.
+        let unchanged_registration = {
+            let connections = self.connections.read().await;
+            connections.get(&client_id).is_some_and(|existing| {
+                existing.peer_info.public_key == peer_info.public_key
+                    && existing.peer_info.virtual_ip == peer_info.virtual_ip
+                    && existing.peer_info.virtual_ips == peer_info.virtual_ips
+                    && existing.peer_info.nat_type == peer_info.nat_type
+                    && existing.endpoints == endpoints
+            })
+        };
+        if unchanged_registration {
+            tracing::debug!(%client_id, "忽略未变化的对等节点更新，保留现有 Secure Session epoch");
+            return Ok(());
         }
 
         tracing::info!(
@@ -1665,14 +1704,14 @@ impl P2pEngine {
             health.record_inbound();
         }
         if confirmed {
-            let (commit_destination, packet) = secure
+            let (_, packet) = secure
                 .seal(&[])
                 .await
                 .context("无法生成 Secure Session v2 rekey 提交探针")?;
             send_secure_data_via_signaling(
                 &self.control_signaling,
                 &self.local_ip,
-                commit_destination,
+                destination,
                 &packet,
             )
             .await
@@ -3054,6 +3093,7 @@ fn spawn_udp_receiver(
     ip_index: Arc<RwLock<HashMap<IpAddr, Arc<str>>>>,
     receiver_index: Arc<RwLock<ReceiverIndex>>,
     buffer_pool: Arc<UdpBufferPool>,
+    receive_buffer_pool: Arc<UdpBufferPool>,
     udp_batch_size: usize,
     udp_batch_stats: Arc<UdpBatchStats>,
     local_ip: Arc<RwLock<Option<IpAddr>>>,
@@ -3063,11 +3103,13 @@ fn spawn_udp_receiver(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut receive_scratch = udp_batch::UdpReceiveScratch::for_socket(&socket);
-        // Large buffers are scratch owned solely by this receiver, never by
-        // queued packets. Reuse them across syscalls without pool traffic.
+        // Keep one receive buffer per recvmmsg slot. Ordinary datagrams can
+        // move directly into the authenticated queue; only GRO tails need a
+        // split copy because several datagrams share one kernel receive slot.
         let mut payloads: Vec<_> = (0..udp_batch_size)
-            .map(|_| InboundPayload::from_vec(vec![0; super::buffer_pool::UDP_RECEIVE_BUFFER_SIZE]))
+            .map(|_| receive_buffer_pool.acquire())
             .collect();
+        let mut batches_since_yield = 0usize;
         loop {
             let receive_result = tokio::select! {
                 biased;
@@ -3077,7 +3119,11 @@ fn spawn_udp_receiver(
                     }
                     continue;
                 }
-                result = udp_batch::receive_batch(&socket, &mut payloads, &mut receive_scratch) => result,
+                result = udp_batch::receive_batch(
+                    &socket,
+                    &mut payloads,
+                    &mut receive_scratch,
+                ) => result,
             };
             match receive_result {
                 Ok(received) if !received.is_empty() => {
@@ -3085,16 +3131,35 @@ fn spawn_udp_receiver(
                     let mut count = 0;
                     for (index, (size, addr)) in received.into_iter().enumerate() {
                         let stride = receive_scratch.stride(index, size);
-                        let bytes = &payloads[index][..size];
-                        // An empty datagram still takes one receive slot.
-                        for segment in bytes
-                            .chunks(stride)
-                            .chain(bytes.is_empty().then_some(bytes))
-                        {
-                            datagrams.push((addr, buffer_pool.copy_from(segment)));
+                        let mut payload =
+                            std::mem::replace(&mut payloads[index], receive_buffer_pool.acquire());
+                        let first_segment_len = size.min(stride);
+
+                        if size > stride {
+                            let tail = payload.as_slice()[stride..size]
+                                .chunks(stride)
+                                .map(|segment| (addr, buffer_pool.copy_from(segment)))
+                                .collect::<Vec<_>>();
+                            payload.truncate(first_segment_len);
+                            datagrams.push((addr, payload));
                             count += 1;
-                            if datagrams.len() == udp_batch_size {
-                                dispatch_udp_batch(
+                            dispatch_full_udp_batches(
+                                &socket,
+                                &connections,
+                                &ip_index,
+                                &receiver_index,
+                                &local_ip,
+                                &overlay,
+                                &incoming_tx,
+                                &mut datagrams,
+                                udp_batch_size,
+                                &mut batches_since_yield,
+                            )
+                            .await;
+                            for datagram in tail {
+                                datagrams.push(datagram);
+                                count += 1;
+                                dispatch_full_udp_batches(
                                     &socket,
                                     &connections,
                                     &ip_index,
@@ -3102,11 +3167,29 @@ fn spawn_udp_receiver(
                                     &local_ip,
                                     &overlay,
                                     &incoming_tx,
-                                    std::mem::take(&mut datagrams),
+                                    &mut datagrams,
+                                    udp_batch_size,
+                                    &mut batches_since_yield,
                                 )
                                 .await;
-                                datagrams = Vec::with_capacity(udp_batch_size);
                             }
+                        } else {
+                            payload.truncate(size);
+                            datagrams.push((addr, payload));
+                            count += 1;
+                            dispatch_full_udp_batches(
+                                &socket,
+                                &connections,
+                                &ip_index,
+                                &receiver_index,
+                                &local_ip,
+                                &overlay,
+                                &incoming_tx,
+                                &mut datagrams,
+                                udp_batch_size,
+                                &mut batches_since_yield,
+                            )
+                            .await;
                         }
                     }
                     udp_batch_stats.record_recv(count);
@@ -3122,6 +3205,11 @@ fn spawn_udp_receiver(
                             datagrams,
                         )
                         .await;
+                        batches_since_yield += 1;
+                        if batches_since_yield >= 8 {
+                            batches_since_yield = 0;
+                            tokio::task::yield_now().await;
+                        }
                     }
                 }
                 Ok(_) => {
@@ -3136,6 +3224,41 @@ fn spawn_udp_receiver(
             }
         }
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_full_udp_batches(
+    socket: &UdpSocket,
+    connections: &Arc<RwLock<HashMap<String, PeerConnection>>>,
+    ip_index: &Arc<RwLock<HashMap<IpAddr, Arc<str>>>>,
+    receiver_index: &Arc<RwLock<ReceiverIndex>>,
+    local_ip: &Arc<RwLock<Option<IpAddr>>>,
+    overlay: &Arc<super::overlay::P2pOverlay>,
+    incoming_tx: &InboundQueueSender,
+    datagrams: &mut Vec<(SocketAddr, InboundPayload)>,
+    batch_size: usize,
+    batches_since_yield: &mut usize,
+) {
+    if datagrams.len() < batch_size {
+        return;
+    }
+
+    dispatch_udp_batch(
+        socket,
+        connections,
+        ip_index,
+        receiver_index,
+        local_ip,
+        overlay,
+        incoming_tx,
+        std::mem::replace(datagrams, Vec::with_capacity(batch_size)),
+    )
+    .await;
+    *batches_since_yield += 1;
+    if *batches_since_yield >= 8 {
+        *batches_since_yield = 0;
+        tokio::task::yield_now().await;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3334,7 +3457,7 @@ async fn dispatch_udp_batch(
                 }
             }
         }
-        let delivered_bytes = incoming_tx.try_send_batch(accepted);
+        let delivered_bytes = incoming_tx.send_batch_wait(accepted).await;
         if delivered_bytes > 0 {
             route.health.record_payload(delivered_bytes);
         }
@@ -3447,9 +3570,9 @@ async fn dispatch_secure_control(
             }
             if confirmed {
                 match secure.seal(&[]).await {
-                    Ok((destination, packet)) => {
+                    Ok((_, packet)) => {
                         if let Err(error) = socket
-                            .send_to(&packet, dual_stack_send_endpoint(destination))
+                            .send_to(&packet, dual_stack_send_endpoint(addr))
                             .await
                         {
                             tracing::debug!(
@@ -3746,6 +3869,27 @@ async fn handle_pong_datagram(
     .latency();
     record_peer_udp_probe_response(connections, client_id).await;
     record_peer_probe_response(connections, client_id, timestamp, rtt_us).await;
+
+    // A signaling handshake can finish before the peer learns our UDP endpoint.
+    // Prove possession of the active keys on the discovered path. Only the
+    // receiver's AEAD check may commit the endpoint migration.
+    let secure = connections
+        .read()
+        .await
+        .get(client_id)
+        .map(|connection| connection.secure.clone());
+    if let Some(secure) = secure {
+        if let Ok(_session) = secure.acquire_session_permission().await {
+            if let Ok((_, packet)) = secure.seal(&[]).await {
+                if let Err(error) = socket
+                    .send_to(&packet, dual_stack_send_endpoint(addr))
+                    .await
+                {
+                    tracing::debug!(%error, %addr, "无法发送已认证的 UDP 路径探针");
+                }
+            }
+        }
+    }
     send_quality_report(socket, connections, local_ip, client_id, addr).await;
     tracing::debug!(
         "P2P pong from {} ({}) via {} RTT={}us",
@@ -3848,15 +3992,38 @@ fn bind_dual_stack_udp(port: u16) -> Result<UdpSocket> {
     #[cfg(target_os = "linux")]
     {
         // UDP GRO can enqueue several large skbs before the receiver runs.
-        // Linux doubles the requested size for socket accounting. Respect a
-        // larger administrator default and leave lower kernel caps in force.
-        const REQUESTED_RCVBUF: usize = 512 * 1024;
+        // Ask the service's CAP_NET_ADMIN for a larger per-socket burst budget
+        // without changing the host-wide rmem_max. Fall back to the ordinary
+        // capped socket option for unprivileged/manual launches.
+        const TARGET_RCVBUF: usize = 16 * 1024 * 1024;
+        const FALLBACK_REQUESTED_RCVBUF: usize = 2 * 1024 * 1024;
         if socket
             .recv_buffer_size()
-            .is_ok_and(|current| current < 2 * REQUESTED_RCVBUF)
+            .is_ok_and(|current| current < TARGET_RCVBUF)
         {
-            if let Err(error) = socket.set_recv_buffer_size(REQUESTED_RCVBUF) {
-                tracing::debug!(%error, "Could not increase P2P UDP receive buffer");
+            let target = TARGET_RCVBUF as libc::c_int;
+            // SAFETY: the pointer references a live integer for the duration
+            // of setsockopt, and `socket` owns a valid UDP file descriptor.
+            let forced = unsafe {
+                libc::setsockopt(
+                    socket.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_RCVBUFFORCE,
+                    std::ptr::addr_of!(target).cast(),
+                    std::mem::size_of_val(&target) as libc::socklen_t,
+                )
+            };
+            if forced != 0 {
+                let error = std::io::Error::last_os_error();
+                tracing::debug!(%error, "Could not force P2P UDP receive buffer; using capped request");
+                if socket
+                    .recv_buffer_size()
+                    .is_ok_and(|current| current < 2 * FALLBACK_REQUESTED_RCVBUF)
+                {
+                    if let Err(error) = socket.set_recv_buffer_size(FALLBACK_REQUESTED_RCVBUF) {
+                        tracing::debug!(%error, "Could not increase P2P UDP receive buffer");
+                    }
+                }
             }
         }
     }
@@ -4185,6 +4352,52 @@ mod tests {
         .await?;
 
         Ok((engine_a, engine_b, ip_a, ip_b, endpoint_a, endpoint_b))
+    }
+
+    #[tokio::test]
+    async fn identical_peer_upsert_preserves_established_secure_epoch() -> Result<()> {
+        let (engine_a, engine_b, ip_a, ip_b, _, _) = established_direct_peers().await?;
+        let (peer_info, secure_before) = {
+            let connections = engine_a.connections.read().await;
+            let connection = connections.get("b").expect("established peer");
+            (connection.peer_info.clone(), connection.secure.clone())
+        };
+        let epoch_before = secure_before
+            .epoch()
+            .await
+            .expect("established Secure Session epoch");
+
+        engine_a.add_peer(peer_info).await?;
+
+        let secure_after = engine_a
+            .connections
+            .read()
+            .await
+            .get("b")
+            .expect("peer after duplicate upsert")
+            .secure
+            .clone();
+        assert!(
+            Arc::ptr_eq(&secure_before, &secure_after),
+            "an identical signaling update must not revoke and replace the live session"
+        );
+        assert_eq!(secure_after.epoch().await, Some(epoch_before));
+        assert!(
+            engine_a
+                .has_established_session_by_ip(IpAddr::V6(ip_b))
+                .await
+        );
+
+        let packet = engine_a
+            .encrypt_for_peer(IpAddr::V6(ip_b), b"same epoch after duplicate upsert")
+            .await?;
+        assert_eq!(
+            engine_b
+                .decrypt_from_peer(IpAddr::V6(ip_a), &packet)
+                .await?,
+            b"same epoch after duplicate upsert"
+        );
+        Ok(())
     }
 
     async fn wait_for_authenticated_tcp_link(
@@ -4897,7 +5110,12 @@ mod tests {
         .await;
 
         assert_eq!(
-            engine_b.receiver_index.read().await.route_lookups.load(Ordering::Relaxed),
+            engine_b
+                .receiver_index
+                .read()
+                .await
+                .route_lookups
+                .load(Ordering::Relaxed),
             16,
             "each colliding packet takes one dispatch lookup plus one candidate lookup, proving batch bypass"
         );
@@ -5452,6 +5670,7 @@ mod tests {
             "reusing ciphertext across transports must not create a replay exception"
         );
 
+        let pool_before = engine_b.udp_buffer_pool_metrics();
         let payload = vec![0x60, 0, 0, 0, 0, 0, 0, 0];
         let mut direct_packet = vec![0u8; DATA_HEADER_LEN + payload.len() + AEAD_TAG_LEN];
         direct_packet[DATA_HEADER_LEN..DATA_HEADER_LEN + payload.len()].copy_from_slice(&payload);
@@ -5520,17 +5739,21 @@ mod tests {
             assert!(payload.is_pooled());
         }
         let pool_metrics = engine_b.udp_buffer_pool_metrics();
+        let pool_allocations = pool_metrics
+            .allocations
+            .saturating_sub(pool_before.allocations);
+        let pool_hits = pool_metrics.hits.saturating_sub(pool_before.hits);
         assert!(
-            pool_metrics.hit_rate() >= 0.95,
-            "steady direct UDP RX should reuse pooled allocations: {pool_metrics:?}"
+            pool_hits as f64 / (pool_hits + pool_allocations).max(1) as f64 >= 0.95,
+            "steady direct UDP RX should reuse pooled allocations: before={pool_before:?}, after={pool_metrics:?}"
         );
         assert!(
-            pool_metrics.allocations <= engine_b.udp_batch_size() as u64 + 4,
+            pool_allocations <= engine_b.udp_batch_size() as u64 + 4,
             "steady direct UDP RX may allocate one receive batch, but must not allocate per packet: {pool_metrics:?}"
         );
-        assert_eq!(pool_metrics.full_returns, 0);
+        assert_eq!(pool_metrics.full_returns, pool_before.full_returns);
         let queue_metrics = engine_b.inbound_queue_metrics();
-        assert_eq!(queue_metrics.capacity, 1024);
+        assert_eq!(queue_metrics.capacity, DEFAULT_INBOUND_QUEUE_CAPACITY);
         assert_eq!(queue_metrics.depth, 0);
         assert_eq!(queue_metrics.dequeued, queue_metrics.enqueued);
         assert_eq!(queue_metrics.dropped_full, 0);
@@ -5712,6 +5935,47 @@ mod tests {
             }
         })
         .await?;
+
+        let secure_a = engine_a.connections.read().await["b"].secure.clone();
+        let secure_b = engine_b.connections.read().await["a"].secure.clone();
+        let (_, mut probe_a) = secure_a.seal(&[]).await?;
+        let (_, mut probe_b) = secure_b.seal(&[]).await?;
+        secure_b
+            .open_from_source_in_place(SocketAddr::new(ip_a.into(), 0), &mut probe_a)
+            .await?;
+        secure_a
+            .open_from_source_in_place(SocketAddr::new(ip_b.into(), 0), &mut probe_b)
+            .await?;
+        for (engine, peer, peer_ip, endpoint) in [
+            (&engine_a, "b", ip_b, endpoint_b),
+            (&engine_b, "a", ip_a, endpoint_a),
+        ] {
+            let socket = engine.socket()?;
+            handle_pong_datagram(
+                socket.as_ref(),
+                &engine.connections,
+                &engine.local_ip,
+                endpoint,
+                peer,
+                peer_ip.into(),
+                0,
+            )
+            .await;
+        }
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if secure_a.authenticated_peer().await == Some(endpoint_b)
+                    && secure_b.authenticated_peer().await == Some(endpoint_a)
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .context("UDP probes must restore the port-zero relay session")?;
+        assert_eq!(engine_a.inbound_queue_metrics().depth, 0);
+        assert_eq!(engine_b.inbound_queue_metrics().depth, 0);
 
         let rebound_socket = UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).await?;
         let rebound_endpoint = rebound_socket.local_addr()?;

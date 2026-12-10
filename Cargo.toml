@@ -93,3 +93,9 @@ futures = "0.3"
 bytes = "1"
 criterion = "0.5"
 rayon = "1.10"
+
+[profile.release]
+# Smaller, faster binaries for low-memory routers; symbols are not needed at runtime.
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

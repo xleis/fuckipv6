@@ -1,0 +1,357 @@
+{
+  "work": "/tmp/w12-p2p-invite.20261209T200509Z.1756334",
+  "samples": [
+    {
+      "name": "tcp1-1",
+      "gbps": 3.6546324811885182,
+      "retransmits": 0,
+      "p99_ms": 10.8,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1600,
+          "received": 1600,
+          "lost": 0
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": true
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 13,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 672,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp1-2",
+      "gbps": 3.5774978680282463,
+      "retransmits": 0,
+      "p99_ms": 13.2,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1594,
+          "received": 1594,
+          "lost": 0
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": true
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 22,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 704,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp1-3",
+      "gbps": 3.5803010842196406,
+      "retransmits": 0,
+      "p99_ms": 11.7,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1597,
+          "received": 1596,
+          "lost": 1
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": true
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 34,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 928,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp8-1",
+      "gbps": 3.7444376409272944,
+      "retransmits": 0,
+      "p99_ms": 21.8,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1272,
+          "received": 1272,
+          "lost": 0
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": true
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 22,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 672,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp8-2",
+      "gbps": 3.535600644541888,
+      "retransmits": 0,
+      "p99_ms": 70.5,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1240,
+          "received": 1240,
+          "lost": 0
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": true
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 34,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        },
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 896,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        }
+      ]
+    },
+    {
+      "name": "tcp8-3",
+      "gbps": 3.229707227559301,
+      "retransmits": 160,
+      "p99_ms": 64.2,
+      "loss": {
+        "udp": {
+          "sent": null,
+          "received": null,
+          "send_receive_gap": null,
+          "sequence_loss": null
+        },
+        "icmp": {
+          "sent": 1222,
+          "received": 1222,
+          "lost": 0
+        }
+      },
+      "path": {
+        "direct_at_end": true,
+        "no_relay_observed": true
+      },
+      "counters": [
+        {
+          "udp_rcvbuf_errors": 0,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 34,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        },
+        {
+          "udp_rcvbuf_errors": 5,
+          "tun_qdisc_drops": 0,
+          "underlay_qdisc_drops": 0,
+          "inbound_queue_capacity": 4096,
+          "inbound_queue_max_depth": 1312,
+          "dropped_full": 0,
+          "dropped_byte_full": 0,
+          "rejected_closed": 0,
+          "tun_write_errors": 0,
+          "tun_write_queue_drops": 0,
+          "p2p_recv_errors": 0,
+          "p2p_send_errors": 0,
+          "relay_attempts": 0,
+          "fallback_packets": 0
+        }
+      ]
+    }
+  ],
+  "experiment": {
+    "date": "2026-12-10",
+    "purpose": "three-round 15-second direct-path TCP candidate comparison immediately after a same-runner WireGuard test",
+    "candidate_binary_sha256": "42e382fb5f56f88a67342d8c1515215d8ccf3a0368f900877d7fff4b0165b7c3",
+    "runner_sha256": "374b9582c83b3c9159e1c712caa166265b085875258c4a1ff1278ec778a03546",
+    "cases": "tcp1 tcp8; 3 repetitions; 15 seconds per sample",
+    "cpu_pinning": "sender 2-3, receiver 4-5, coordinator 6; performance governor",
+    "strict_zero_loss": "not enabled for this run; one TCP1 ICMP probe was lost, all TCP8 ICMP probes arrived; TCP8 had 160 retransmissions in one sample and five UDP receive-buffer errors, with zero auth queue drops.",
+    "noise": "Concurrent UI work had ended before these runs, but separate implementation runs are still sequential rather than randomized/interleaved."
+  }
+}

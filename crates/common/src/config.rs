@@ -186,7 +186,7 @@ pub struct P2pConfig {
     #[serde(default)]
     pub listen_port: u16,
 
-    /// 已认证入站数据队列容量。队列满时丢弃最新数据并计数。
+    /// 已认证入站数据队列容量。直连 UDP 数据等待空间；非阻塞提交在队列满时丢弃并计数。
     #[serde(default = "default_inbound_queue_capacity")]
     pub inbound_queue_capacity: usize,
 
@@ -1088,7 +1088,7 @@ mod tests {
             .to_string()
             .contains("inbound_queue_capacity"));
 
-        config.p2p.inbound_queue_capacity = 1024;
+        config.p2p.inbound_queue_capacity = default_inbound_queue_capacity();
         config.p2p.udp_batch_size = 0;
         assert!(config
             .validate()

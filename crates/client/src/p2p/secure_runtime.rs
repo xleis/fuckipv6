@@ -35,7 +35,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::AtomicBool;
 #[cfg(any(test, feature = "secure-lock-metrics"))]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
+#[cfg(any(test, feature = "secure-lock-metrics"))]
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
@@ -56,6 +58,58 @@ const REKEY_LEAD_TIME: Duration = Duration::from_secs(30);
 /// A completed initiator handshake waits for authenticated new-epoch traffic
 /// from the responder before its new send keys become active.
 const STAGED_GENERATION_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Thread-local diagnostics for the narrow receive-epoch retirement race.
+///
+/// These counters exist only in test/debug builds: they are deliberately not
+/// part of the runtime metrics or release dataplane. Keeping them thread-local
+/// also avoids adding synchronization to the packet receive path.
+#[cfg(any(test, debug_assertions))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct EpochRaceDiagnostics {
+    active_generation_installs: u64,
+    retired_epochs_pruned: u64,
+    retired_epochs_evicted: u64,
+    retired_epoch_open_attempts: u64,
+    missing_retired_epoch_slots: u64,
+    last_missing_epoch: Option<u16>,
+    last_active_epoch: Option<u16>,
+    retired_slots_at_last_miss: usize,
+}
+
+#[cfg(any(test, debug_assertions))]
+thread_local! {
+    static EPOCH_RACE_DIAGNOSTICS: std::cell::Cell<EpochRaceDiagnostics> =
+        const { std::cell::Cell::new(EpochRaceDiagnostics {
+            active_generation_installs: 0,
+            retired_epochs_pruned: 0,
+            retired_epochs_evicted: 0,
+            retired_epoch_open_attempts: 0,
+            missing_retired_epoch_slots: 0,
+            last_missing_epoch: None,
+            last_active_epoch: None,
+            retired_slots_at_last_miss: 0,
+        }) };
+}
+
+#[cfg(any(test, debug_assertions))]
+fn update_epoch_race_diagnostics(update: impl FnOnce(&mut EpochRaceDiagnostics)) {
+    EPOCH_RACE_DIAGNOSTICS.with(|diagnostics| {
+        let mut current = diagnostics.get();
+        update(&mut current);
+        diagnostics.set(current);
+    });
+}
+
+#[cfg(test)]
+fn reset_epoch_race_diagnostics() {
+    EPOCH_RACE_DIAGNOSTICS.with(|diagnostics| diagnostics.set(EpochRaceDiagnostics::default()));
+}
+
+#[cfg(test)]
+fn epoch_race_diagnostics() -> EpochRaceDiagnostics {
+    EPOCH_RACE_DIAGNOSTICS.with(std::cell::Cell::get)
+}
 
 /// One frame that must be sent on the shared UDP socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,7 +440,6 @@ struct SecureState {
     pending_responder: Option<PendingResponder>,
 }
 
-/// Per-peer v2 state shared by the UDP receiver and the packet sender.
 pub(crate) struct SecurePeerState {
     local_identity: Ed25519Identity,
     expected_peer: VerifyingKey,
@@ -780,7 +833,8 @@ impl SecurePeerState {
             .as_ref()
             .map(|staged| &staged.confirmation)
             .or(state.initial_confirm.as_ref());
-        Ok(confirmation.map(confirmation_action))
+        Ok(confirmation
+            .map(|confirmation| confirmation_action(confirmation, confirmation.destination)))
     }
 
     /// Process one authenticated or rejectable v2 control frame.
@@ -869,7 +923,9 @@ impl SecurePeerState {
                     .or(state.initial_confirm.as_ref())
                 {
                     if confirmation.accept_frame == accept {
-                        return Ok(vec![confirmation_action(confirmation)]);
+                        // An exact retransmission may arrive on the other transport.
+                        // Reply there without rebinding the data endpoint.
+                        return Ok(vec![confirmation_action(confirmation, source)]);
                     }
                 }
                 let Some(pending) = state.pending_initiator.as_ref() else {
@@ -908,7 +964,7 @@ impl SecurePeerState {
                     destination: source,
                     expires_at: now + STAGED_GENERATION_TIMEOUT,
                 };
-                let action = confirmation_action(&confirmation);
+                let action = confirmation_action(&confirmation, source);
                 if state.driver.is_some() {
                     state.staged_initiator = Some(StagedInitiator {
                         driver,
@@ -918,7 +974,7 @@ impl SecurePeerState {
                     install_active_generation(&mut state, driver, now)?;
                     state.initial_confirm = Some(confirmation);
                 }
-                state.authenticated_peer = Some(source);
+                record_control_endpoint(&mut state, source, signaling_authenticated);
                 Ok(vec![action])
             }
             ControlMessage::Confirm(confirm) => {
@@ -957,7 +1013,7 @@ impl SecurePeerState {
                     return Err(SecureRuntimeError::EpochRollback);
                 }
                 install_active_generation(&mut state, driver, now)?;
-                state.authenticated_peer = Some(source);
+                record_control_endpoint(&mut state, source, signaling_authenticated);
                 state.active_confirm = Some(confirm);
                 state.active_generation_confirmed = true;
                 Ok(Vec::new())
@@ -1596,6 +1652,11 @@ fn open_with_driver_core(
         .iter()
         .position(|retired| retired.epoch == epoch);
     if let Some(index) = retired {
+        #[cfg(any(test, debug_assertions))]
+        update_epoch_race_diagnostics(|diagnostics| {
+            diagnostics.retired_epoch_open_attempts =
+                diagnostics.retired_epoch_open_attempts.saturating_add(1);
+        });
         let opened = state.retired[index]
             .driver
             .open_in_place(packet, now)
@@ -1606,6 +1667,14 @@ fn open_with_driver_core(
         };
     }
 
+    #[cfg(any(test, debug_assertions))]
+    update_epoch_race_diagnostics(|diagnostics| {
+        diagnostics.missing_retired_epoch_slots =
+            diagnostics.missing_retired_epoch_slots.saturating_add(1);
+        diagnostics.last_missing_epoch = Some(epoch);
+        diagnostics.last_active_epoch = state.driver.as_ref().and_then(SessionDriver::epoch);
+        diagnostics.retired_slots_at_last_miss = state.retired.len();
+    });
     Err(DriverError::Data(SessionError::UnknownEpoch).into())
 }
 
@@ -1633,9 +1702,20 @@ fn move_plaintext_to_front(packet: &mut [u8], plaintext_len: usize) -> usize {
     plaintext_len
 }
 
-fn confirmation_action(confirmation: &InitiatorConfirmation) -> SecureControlAction {
+fn record_control_endpoint(state: &mut SecureState, source: SocketAddr, via_signaling: bool) {
+    // Signaling authenticates a virtual IP, not a reachable UDP endpoint.
+    // It can bootstrap a relay-only session but must not replace a direct path.
+    if !via_signaling || state.authenticated_peer.is_none() {
+        state.authenticated_peer = Some(source);
+    }
+}
+
+fn confirmation_action(
+    confirmation: &InitiatorConfirmation,
+    destination: SocketAddr,
+) -> SecureControlAction {
     SecureControlAction {
-        destination: confirmation.destination,
+        destination,
         frame: confirmation.confirm_frame.clone(),
         kind: "CONFIRM",
     }
@@ -1670,9 +1750,37 @@ fn prune_state(state: &mut SecureState, now: Instant) {
     {
         state.staged_initiator = None;
     }
+    prune_retired_generations(state, now);
+}
+
+fn prune_retired_generations(state: &mut SecureState, now: Instant) {
+    #[cfg(any(test, debug_assertions))]
+    let before = state.retired.len();
     state
         .retired
         .retain(|generation| now < generation.discard_at);
+    #[cfg(any(test, debug_assertions))]
+    let pruned = before - state.retired.len();
+    #[cfg(any(test, debug_assertions))]
+    let evicted = state
+        .retired
+        .len()
+        .saturating_sub(MAX_RETIRED_RECEIVE_EPOCHS);
+    while state.retired.len() > MAX_RETIRED_RECEIVE_EPOCHS {
+        state.retired.pop_back();
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    if pruned > 0 || evicted > 0 {
+        update_epoch_race_diagnostics(|diagnostics| {
+            diagnostics.retired_epochs_pruned = diagnostics
+                .retired_epochs_pruned
+                .saturating_add(pruned as u64);
+            diagnostics.retired_epochs_evicted = diagnostics
+                .retired_epochs_evicted
+                .saturating_add(evicted as u64);
+        });
+    }
 }
 
 fn driver_rekey_due(driver: &SessionDriver, active_since: Option<Instant>, now: Instant) -> bool {
@@ -1716,11 +1824,14 @@ fn install_active_generation(
             epoch: old_epoch,
             discard_at: now + RETIRED_EPOCH_GRACE,
         });
-        while state.retired.len() > MAX_RETIRED_RECEIVE_EPOCHS {
-            state.retired.pop_back();
-        }
     }
     state.driver = Some(driver);
+    prune_retired_generations(state, now);
+    #[cfg(any(test, debug_assertions))]
+    update_epoch_race_diagnostics(|diagnostics| {
+        diagnostics.active_generation_installs =
+            diagnostics.active_generation_installs.saturating_add(1);
+    });
     state.active_generation_confirmed = false;
     state.active_since = Some(now);
     state.active_confirm = None;
@@ -2267,6 +2378,146 @@ mod tests {
                 .expect("open new epoch"),
             b"new epoch send"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn authenticated_batch_survives_epoch_install_before_publication() {
+        let (initiator, responder, initiator_addr, responder_addr) = pair();
+        establish(&initiator, &responder, initiator_addr, responder_addr).await;
+        let (_, old_packet) = initiator
+            .seal(b"authenticated before epoch install")
+            .await
+            .expect("seal old-generation packet");
+
+        initiator.force_rekey_due().await;
+        let accept =
+            accept_with_cookie(&initiator, &responder, initiator_addr, responder_addr).await;
+        let confirm = initiator
+            .handle_control(
+                responder_addr,
+                fuckipv6_secure_session::wire::decode_control(&accept[0].frame)
+                    .expect("decode rekey ACCEPT"),
+            )
+            .await
+            .expect("stage initiator generation");
+        reset_epoch_race_diagnostics();
+
+        // Pause after the raw frame has authenticated and its plaintext batch
+        // is ready, but before the receiver publishes it to the ingress queue.
+        let (authenticated_tx, authenticated_rx) = tokio::sync::oneshot::channel();
+        let (publish_tx, publish_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let responder_for_open = responder.clone();
+        let open_task = tokio::spawn(async move {
+            let mut packets = vec![old_packet];
+            let plaintext_len = {
+                let mut refs = packets
+                    .iter_mut()
+                    .map(Vec::as_mut_slice)
+                    .collect::<Vec<_>>();
+                let results = responder_for_open
+                    .open_from_source_batch_per_packet_in_place(initiator_addr, &mut refs)
+                    .await
+                    .expect("authenticate receive batch");
+                *results[0].as_ref().expect("old packet authenticated")
+            };
+            authenticated_tx
+                .send(())
+                .expect("test receiver is waiting for authentication");
+            release_rx.await.expect("release publication gate");
+            publish_tx
+                .send(packets[0][..plaintext_len].to_vec())
+                .expect("test receiver is waiting for published plaintext");
+        });
+
+        authenticated_rx
+            .await
+            .expect("batch reaches the post-authentication gate");
+        responder
+            .handle_control(
+                initiator_addr,
+                fuckipv6_secure_session::wire::decode_control(&confirm[0].frame)
+                    .expect("decode rekey CONFIRM"),
+            )
+            .await
+            .expect("install and confirm next epoch while plaintext awaits publication");
+        assert_eq!(responder.epoch().await, Some(2));
+        release_tx.send(()).expect("release authenticated batch");
+        assert_eq!(
+            publish_rx.await.expect("publish authenticated plaintext"),
+            b"authenticated before epoch install"
+        );
+        open_task.await.expect("authenticated receive task exits");
+
+        let diagnostics = epoch_race_diagnostics();
+        assert_eq!(diagnostics.active_generation_installs, 1);
+        assert_eq!(diagnostics.missing_retired_epoch_slots, 0);
+        assert_eq!(diagnostics.retired_epochs_pruned, 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn receive_epoch_diagnostics_distinguish_retained_and_pruned_packets() {
+        let (initiator, responder, initiator_addr, responder_addr) = pair();
+        establish(&initiator, &responder, initiator_addr, responder_addr).await;
+        let (_, retained_packet) = initiator
+            .seal(b"queued within receive grace")
+            .await
+            .expect("seal in-grace packet");
+        let (_, expired_packet) = initiator
+            .seal(b"queued beyond receive grace")
+            .await
+            .expect("seal expired packet");
+
+        initiator.force_rekey_due().await;
+        let accept =
+            accept_with_cookie(&initiator, &responder, initiator_addr, responder_addr).await;
+        let confirm = initiator
+            .handle_control(
+                responder_addr,
+                fuckipv6_secure_session::wire::decode_control(&accept[0].frame)
+                    .expect("decode rekey ACCEPT"),
+            )
+            .await
+            .expect("stage initiator generation");
+        reset_epoch_race_diagnostics();
+        responder
+            .handle_control(
+                initiator_addr,
+                fuckipv6_secure_session::wire::decode_control(&confirm[0].frame)
+                    .expect("decode rekey CONFIRM"),
+            )
+            .await
+            .expect("activate responder generation");
+
+        assert_eq!(
+            responder
+                .open(initiator_addr, retained_packet)
+                .await
+                .expect("an old datagram queued within the receive grace remains valid"),
+            b"queued within receive grace"
+        );
+        {
+            let mut state = responder.lock_state(SecureLockOperation::Diagnostics).await;
+            prune_state(
+                &mut state,
+                Instant::now() + RETIRED_EPOCH_GRACE + Duration::from_millis(1),
+            );
+        }
+        assert!(matches!(
+            responder.open(initiator_addr, expired_packet).await,
+            Err(SecureRuntimeError::Driver(DriverError::Data(
+                SessionError::UnknownEpoch
+            )))
+        ));
+
+        let diagnostics = epoch_race_diagnostics();
+        assert_eq!(diagnostics.active_generation_installs, 1);
+        assert_eq!(diagnostics.retired_epoch_open_attempts, 1);
+        assert_eq!(diagnostics.retired_epochs_pruned, 1);
+        assert_eq!(diagnostics.missing_retired_epoch_slots, 1);
+        assert_eq!(diagnostics.last_missing_epoch, Some(1));
+        assert_eq!(diagnostics.last_active_epoch, Some(2));
+        assert_eq!(diagnostics.retired_slots_at_last_miss, 0);
     }
 
     #[tokio::test]
@@ -3172,6 +3423,117 @@ mod tests {
             responder.authenticated_peer().await,
             Some(initiator_signaling)
         );
+    }
+
+    #[tokio::test]
+    async fn signaling_rekey_preserves_direct_endpoints_and_both_receive_epochs() {
+        let (initiator, responder, initiator_addr, responder_addr) = pair();
+        establish(&initiator, &responder, initiator_addr, responder_addr).await;
+        let initiator_virtual = "[fd00::1]:0".parse().unwrap();
+        let responder_virtual = "[fd00::2]:0".parse().unwrap();
+        let (_, old_to_initiator) = responder.seal(b"old reverse").await.unwrap();
+
+        initiator.force_rekey_due().await;
+        // ACCEPT and CONFIRM may travel over a different transport from HELLO.
+        let accept =
+            accept_with_cookie(&initiator, &responder, initiator_addr, responder_addr).await;
+        let accept = fuckipv6_secure_session::wire::decode_control(&accept[0].frame).unwrap();
+        let confirm = initiator
+            .handle_control_from_signaling(responder_virtual, accept.clone())
+            .await
+            .unwrap();
+        let direct_copy = initiator
+            .handle_control(responder_addr, accept)
+            .await
+            .unwrap();
+        assert_eq!(confirm[0].destination, responder_virtual);
+        assert_eq!(direct_copy[0].destination, responder_addr);
+        assert_eq!(direct_copy[0].frame, confirm[0].frame);
+        assert_eq!(
+            initiator
+                .retry_staged_confirm()
+                .await
+                .unwrap()
+                .unwrap()
+                .destination,
+            responder_virtual
+        );
+
+        let (target, old_to_responder) = initiator.seal(b"old forward").await.unwrap();
+        assert_eq!(target, responder_addr);
+        let confirm = fuckipv6_secure_session::wire::decode_control(&confirm[0].frame).unwrap();
+        responder
+            .handle_control_from_signaling(initiator_virtual, confirm.clone())
+            .await
+            .unwrap();
+        assert!(responder
+            .handle_control(initiator_addr, confirm)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(responder.epoch().await, Some(2));
+        let (target, probe) = responder.seal(&[]).await.unwrap();
+        assert_eq!(target, initiator_addr);
+        assert!(initiator.open_from_session(probe).await.unwrap().is_empty());
+        assert_eq!(initiator.epoch().await, Some(2));
+
+        assert_eq!(
+            responder
+                .open(initiator_addr, old_to_responder)
+                .await
+                .unwrap(),
+            b"old forward"
+        );
+        assert_eq!(
+            initiator
+                .open(responder_addr, old_to_initiator)
+                .await
+                .unwrap(),
+            b"old reverse"
+        );
+        for (sender, receiver, source, destination) in [
+            (&initiator, &responder, initiator_addr, responder_addr),
+            (&responder, &initiator, responder_addr, initiator_addr),
+        ] {
+            let (target, packet) = sender.seal(b"new epoch").await.unwrap();
+            assert_eq!(target, destination);
+            assert_eq!(receiver.open(source, packet).await.unwrap(), b"new epoch");
+        }
+    }
+
+    #[tokio::test]
+    async fn signaling_duplicate_controls_reply_on_signaling_after_direct_control() {
+        let (initiator, responder, initiator_addr, responder_addr) = pair();
+        establish(&initiator, &responder, initiator_addr, responder_addr).await;
+        initiator.force_rekey_due().await;
+        let accept =
+            accept_with_cookie(&initiator, &responder, initiator_addr, responder_addr).await;
+        let accept = fuckipv6_secure_session::wire::decode_control(&accept[0].frame).unwrap();
+        let confirm = initiator
+            .handle_control(responder_addr, accept.clone())
+            .await
+            .unwrap();
+        let responder_virtual = "[fd00::2]:0".parse().unwrap();
+        let relay_copy = initiator
+            .handle_control_from_signaling(responder_virtual, accept)
+            .await
+            .unwrap();
+        assert_eq!(confirm[0].destination, responder_addr);
+        assert_eq!(relay_copy[0].destination, responder_virtual);
+        assert_eq!(relay_copy[0].frame, confirm[0].frame);
+
+        let confirm = fuckipv6_secure_session::wire::decode_control(&confirm[0].frame).unwrap();
+        responder
+            .handle_control(initiator_addr, confirm.clone())
+            .await
+            .unwrap();
+        assert!(responder
+            .handle_control_from_signaling("[fd00::1]:0".parse().unwrap(), confirm)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(initiator.authenticated_peer().await, Some(responder_addr));
+        assert_eq!(responder.authenticated_peer().await, Some(initiator_addr));
     }
 
     #[tokio::test]

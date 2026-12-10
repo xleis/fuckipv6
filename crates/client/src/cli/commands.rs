@@ -7761,8 +7761,8 @@ async fn write_kernel_packets(
     stats: StatsCollector,
 ) {
     let mut batch: Vec<InboundPayload> = Vec::with_capacity(DATA_PLANE_BATCH_SIZE);
+    let mut permits = Vec::with_capacity(DATA_PLANE_BATCH_SIZE);
     while let Some(first) = kernel_rx.recv().await {
-        let mut permits = Vec::with_capacity(DATA_PLANE_BATCH_SIZE);
         let mut next = Some(first);
         while let Some(entry) = next {
             let QueuedHostPackets { packets, _slots } = entry;
@@ -7782,7 +7782,7 @@ async fn write_kernel_packets(
             write_payloads_to_tun(tun.as_mut(), &stats, packets, "P2P packet").await;
         }
         batch.clear();
-        drop(permits);
+        permits.clear();
     }
 }
 
@@ -7794,67 +7794,66 @@ fn spawn_tun_reader(
     stats: StatsCollector,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        // Keep spare buffers on the reader so a short read does not send them
+        // through the recycling channel only to receive them again next time.
+        let mut buffers: Vec<TunPacket> = Vec::with_capacity(DATA_PLANE_BATCH_SIZE);
         loop {
-            let first = match buffer_rx.recv().await {
-                Some(packet) => packet,
-                None => break,
-            };
-            let mut packets = vec![first];
-            while packets.len() < DATA_PLANE_BATCH_SIZE {
-                match buffer_rx.try_recv() {
-                    Ok(packet) => packets.push(packet),
-                    Err(mpsc::error::TryRecvError::Empty) => break,
-                    Err(mpsc::error::TryRecvError::Disconnected) => break,
-                }
+            if buffers.is_empty() {
+                let Some(first) = buffer_rx.recv().await else {
+                    break;
+                };
+                buffers.push(first);
+            }
+            while buffers.len() < DATA_PLANE_BATCH_SIZE {
+                let Ok(packet) = buffer_rx.try_recv() else {
+                    break;
+                };
+                buffers.push(packet);
             }
 
-            let mut buffer_slices: Vec<&mut [u8]> = packets
-                .iter_mut()
-                .map(|packet| {
+            let lengths = {
+                let mut slices: [&mut [u8]; DATA_PLANE_BATCH_SIZE] =
+                    std::array::from_fn(|_| &mut [][..]);
+                let slices = &mut slices[..buffers.len()];
+                for (slice, packet) in slices.iter_mut().zip(buffers.iter_mut()) {
                     let end = packet.buffer.len() - AEAD_TAG_LEN;
-                    &mut packet.buffer[DATA_HEADER_LEN..end]
-                })
-                .collect();
-            let lengths = tun.read_batch(&mut buffer_slices).await;
-            drop(buffer_slices);
+                    *slice = &mut packet.buffer[DATA_HEADER_LEN..end];
+                }
+                tun.read_batch(slices).await
+            };
 
             match lengths {
-                Ok(lengths) if !lengths.is_empty() && lengths[0] == 0 => {
+                Ok(lengths) if lengths.first() == Some(&0) => {
                     tracing::warn!("TUN read EOF (0 bytes)，退出 reader 任务");
-                    for packet in packets {
-                        let _ = buffer_tx.send(packet.recycle());
-                    }
                     break;
                 }
-                Ok(lengths) => {
-                    for (index, packet) in packets.iter_mut().enumerate() {
-                        if let Some(size) = lengths.get(index).copied() {
+                Ok(lengths) if !lengths.is_empty() => {
+                    let count = lengths.len().min(buffers.len());
+                    let packets = buffers
+                        .drain(..count)
+                        .zip(lengths)
+                        .map(|(mut packet, size)| {
                             debug_assert!(
                                 size + DATA_HEADER_LEN + AEAD_TAG_LEN <= packet.buffer.len()
                             );
                             packet.len = size;
-                        }
-                    }
-                    let unread = packets.split_off(lengths.len().min(packets.len()));
+                            packet
+                        })
+                        .collect();
                     if packet_tx.send(packets).is_err() {
-                        for packet in unread {
-                            let _ = buffer_tx.send(packet.recycle());
-                        }
-                        return;
-                    }
-                    for packet in unread {
-                        let _ = buffer_tx.send(packet.recycle());
+                        break;
                     }
                 }
+                Ok(_) => tokio::task::yield_now().await,
                 Err(error) => {
-                    for packet in packets {
-                        let _ = buffer_tx.send(packet.recycle());
-                    }
                     stats.record_tun_read_error().await;
                     tracing::error!("TUN read error: {:?}", error);
                     break;
                 }
             }
+        }
+        for packet in buffers {
+            let _ = buffer_tx.send(packet.recycle());
         }
     })
 }

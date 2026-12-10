@@ -1,0 +1,6227 @@
+{
+  "base_commit": "64eb54645f2fe8f42cac10dbe1685f272aca024a",
+  "topology": "Linux routed namespaces, MTU 1280, sender CPU 2–3, receiver CPU 4–5, coordinator CPU 6",
+  "measurement_seconds": 15,
+  "runs": [
+    {
+      "label": "receive",
+      "binary.sha256": [
+        "e35e46389b4bddd86b4a23fec8735779f9dbd62fe747e798664b0f3a435be3aa"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "udp-sequence.sha256": [
+        "2d65f2eed3159d1255ce4e3968617b90c27cc645bbbe2f3e623aadc8f36f136f",
+        "92b61c6f1f584e555d710f29b5165247026d3b14a910dcbeaa52551f67440d23"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 3.204375598612187,
+          "retransmits": 0,
+          "p99_ms": 13.1,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1601,
+              "received": 1601,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.43",
+            "9.14",
+            "8.23"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 23
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 3.4951294396451322,
+          "retransmits": 0,
+          "p99_ms": 11.7,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1597,
+              "received": 1597,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.94",
+            "8.80",
+            "8.18"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 23
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 3.4873931858346,
+          "retransmits": 0,
+          "p99_ms": 11.7,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1596,
+              "received": 1596,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.81",
+            "8.67",
+            "8.17"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 32
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1139
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 3.50914667339908,
+          "retransmits": 0,
+          "p99_ms": 22.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1225,
+              "received": 1225,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.85",
+            "9.10",
+            "8.23"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 23
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 3.5347161680318377,
+          "retransmits": 0,
+          "p99_ms": 29.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1207,
+              "received": 1207,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.20",
+            "8.76",
+            "8.17"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 27
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1139
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 3.5380419508560768,
+          "retransmits": 0,
+          "p99_ms": 25.9,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1216,
+              "received": 1216,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.27",
+            "8.48",
+            "8.12"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 32
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1139
+            }
+          ]
+        },
+        {
+          "name": "udp64-1",
+          "gbps": 0.23572027805131018,
+          "retransmits": null,
+          "p99_ms": 2.22,
+          "loss": {
+            "udp": {
+              "sent": 6905984,
+              "received": 6905984,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1397,
+              "received": 1397,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.12",
+            "9.43",
+            "8.28"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "udp64-2",
+          "gbps": 0.23603392258977549,
+          "retransmits": null,
+          "p99_ms": 2.25,
+          "loss": {
+            "udp": {
+              "sent": 6915072,
+              "received": 6915072,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1392,
+              "received": 1392,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.55",
+            "9.15",
+            "8.26"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 23
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "udp64-3",
+          "gbps": 0.24183349878678212,
+          "retransmits": null,
+          "p99_ms": 2.33,
+          "loss": {
+            "udp": {
+              "sent": 7085056,
+              "received": 7085056,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1399,
+              "received": 1399,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.43",
+            "8.70",
+            "8.16"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 27
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1139
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-1",
+          "gbps": 2.468042430045645,
+          "retransmits": null,
+          "p99_ms": 2.62,
+          "loss": {
+            "udp": {
+              "sent": 3756160,
+              "received": 3756160,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1389,
+              "received": 1389,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.28",
+            "9.29",
+            "8.26"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-2",
+          "gbps": 2.480384274275456,
+          "retransmits": null,
+          "p99_ms": 3.03,
+          "loss": {
+            "udp": {
+              "sent": 3774976,
+              "received": 3774976,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1381,
+              "received": 1381,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.93",
+            "8.89",
+            "8.20"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 23
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-3",
+          "gbps": 2.4980690186941716,
+          "retransmits": null,
+          "p99_ms": 2.57,
+          "loss": {
+            "udp": {
+              "sent": 3801856,
+              "received": 3801856,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1385,
+              "received": 1385,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.56",
+            "8.67",
+            "8.16"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 27
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1139
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 3.4873931858346,
+          "median_p99_ms": 11.7,
+          "icmp_sent": 4794,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 3.5347161680318377,
+          "median_p99_ms": 25.9,
+          "icmp_sent": 3648,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp64",
+          "samples": 3,
+          "median_gbps": 0.23603392258977549,
+          "median_p99_ms": 2.25,
+          "icmp_sent": 4188,
+          "icmp_lost": 0,
+          "udp_sent": 20906112,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp_mtu",
+          "samples": 3,
+          "median_gbps": 2.480384274275456,
+          "median_p99_ms": 2.62,
+          "icmp_sent": 4155,
+          "icmp_lost": 0,
+          "udp_sent": 11332992,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        }
+      ]
+    },
+    {
+      "label": "exit-cache",
+      "binary.sha256": [
+        "56e90a930de2bf9a51ccca92f4cdfc66099a57e634b2bdf2522e9e3dbb28b0b4"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "udp-sequence.sha256": [
+        "2d65f2eed3159d1255ce4e3968617b90c27cc645bbbe2f3e623aadc8f36f136f",
+        "92b61c6f1f584e555d710f29b5165247026d3b14a910dcbeaa52551f67440d23"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 3.3420413890753102,
+          "retransmits": 0,
+          "p99_ms": 12.4,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1590,
+              "received": 1590,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.51",
+            "8.21",
+            "7.51"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 31
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 928
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 3.2757356810747655,
+          "retransmits": 0,
+          "p99_ms": 13.7,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1587,
+              "received": 1587,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.71",
+            "8.72",
+            "7.73"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 3.3847909106719376,
+          "retransmits": 0,
+          "p99_ms": 14.0,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1590,
+              "received": 1590,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.33",
+            "8.88",
+            "7.87"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 3.215351316234106,
+          "retransmits": 647,
+          "p99_ms": 68.7,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1169,
+              "received": 1169,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.00",
+            "8.28",
+            "7.54"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 21,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1120
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 3.4375084749912963,
+          "retransmits": 0,
+          "p99_ms": 51.8,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1155,
+              "received": 1155,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.62",
+            "8.79",
+            "7.78"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 3.4235218993455825,
+          "retransmits": 0,
+          "p99_ms": 31.0,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1178,
+              "received": 1178,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.26",
+            "8.89",
+            "7.89"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        },
+        {
+          "name": "udp64-1",
+          "gbps": 0.24434941216376216,
+          "retransmits": null,
+          "p99_ms": 2.17,
+          "loss": {
+            "udp": {
+              "sent": 7158720,
+              "received": 7158720,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1389,
+              "received": 1389,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.75",
+            "8.22",
+            "7.49"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 730
+            }
+          ]
+        },
+        {
+          "name": "udp64-2",
+          "gbps": 0.22000982021822027,
+          "retransmits": null,
+          "p99_ms": 2.46,
+          "loss": {
+            "udp": {
+              "sent": 6445632,
+              "received": 6445632,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1394,
+              "received": 1394,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.98",
+            "8.50",
+            "7.63"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        },
+        {
+          "name": "udp64-3",
+          "gbps": 0.24767360166527969,
+          "retransmits": null,
+          "p99_ms": 2.2,
+          "loss": {
+            "udp": {
+              "sent": 7256064,
+              "received": 7256064,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1399,
+              "received": 1399,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "10.45",
+            "9.01",
+            "7.87"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-1",
+          "gbps": 2.4248140824850735,
+          "retransmits": null,
+          "p99_ms": 2.9,
+          "loss": {
+            "udp": {
+              "sent": 3690368,
+              "received": 3690368,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1397,
+              "received": 1397,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.52",
+            "8.10",
+            "7.46"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 928
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-2",
+          "gbps": 2.2630407693646664,
+          "retransmits": null,
+          "p99_ms": 3.56,
+          "loss": {
+            "udp": {
+              "sent": 3444160,
+              "received": 3444160,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1413,
+              "received": 1413,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.50",
+            "8.64",
+            "7.69"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-3",
+          "gbps": 2.418548465595584,
+          "retransmits": null,
+          "p99_ms": 3.26,
+          "loss": {
+            "udp": {
+              "sent": 3680832,
+              "received": 3680832,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1400,
+              "received": 1400,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.47",
+            "8.86",
+            "7.84"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1185
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 3.3420413890753102,
+          "median_p99_ms": 13.7,
+          "icmp_sent": 4767,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 3.4235218993455825,
+          "median_p99_ms": 51.8,
+          "icmp_sent": 3502,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            647,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 21
+        },
+        {
+          "case": "udp64",
+          "samples": 3,
+          "median_gbps": 0.24434941216376216,
+          "median_p99_ms": 2.2,
+          "icmp_sent": 4182,
+          "icmp_lost": 0,
+          "udp_sent": 20860416,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp_mtu",
+          "samples": 3,
+          "median_gbps": 2.418548465595584,
+          "median_p99_ms": 3.26,
+          "icmp_sent": 4210,
+          "icmp_lost": 0,
+          "udp_sent": 10815360,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        }
+      ]
+    },
+    {
+      "label": "v3",
+      "binary.sha256": [
+        "6af11fbd44c2511c2f6db60bfe6261e7a316ea20cc8fcda59a22b7b991578b4e"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "udp-sequence.sha256": [
+        "2d65f2eed3159d1255ce4e3968617b90c27cc645bbbe2f3e623aadc8f36f136f",
+        "92b61c6f1f584e555d710f29b5165247026d3b14a910dcbeaa52551f67440d23"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 3.4689821638514076,
+          "retransmits": 0,
+          "p99_ms": 11.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1597,
+              "received": 1597,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.69",
+            "8.90",
+            "8.23"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 800
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 3.532095983416111,
+          "retransmits": 0,
+          "p99_ms": 11.0,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1597,
+              "received": 1597,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.00",
+            "8.93",
+            "8.29"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 864
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 3.4856544960679385,
+          "retransmits": 0,
+          "p99_ms": 11.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1596,
+              "received": 1596,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.55",
+            "8.53",
+            "8.20"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 38
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 3.449899552803028,
+          "retransmits": 0,
+          "p99_ms": 46.4,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1181,
+              "received": 1181,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.98",
+            "8.95",
+            "8.26"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 864
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 3.47639244146885,
+          "retransmits": 0,
+          "p99_ms": 53.8,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1193,
+              "received": 1193,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.79",
+            "8.88",
+            "8.29"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 3.5256149678970443,
+          "retransmits": 0,
+          "p99_ms": 40.2,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1199,
+              "received": 1199,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.17",
+            "8.62",
+            "8.23"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 38
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "udp64-1",
+          "gbps": 0.2505355868176779,
+          "retransmits": null,
+          "p99_ms": 2.01,
+          "loss": {
+            "udp": {
+              "sent": 7339968,
+              "received": 7339968,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1393,
+              "received": 1393,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.61",
+            "9.11",
+            "8.28"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 768
+            }
+          ]
+        },
+        {
+          "name": "udp64-2",
+          "gbps": 0.25779454257442486,
+          "retransmits": null,
+          "p99_ms": 2.16,
+          "loss": {
+            "udp": {
+              "sent": 7552576,
+              "received": 7552576,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1384,
+              "received": 1384,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.99",
+            "8.94",
+            "8.27"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 864
+            }
+          ]
+        },
+        {
+          "name": "udp64-3",
+          "gbps": 0.2550988706830455,
+          "retransmits": null,
+          "p99_ms": 2.04,
+          "loss": {
+            "udp": {
+              "sent": 7473664,
+              "received": 7473664,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1387,
+              "received": 1387,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.65",
+            "8.84",
+            "8.28"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-1",
+          "gbps": 2.461823175864952,
+          "retransmits": null,
+          "p99_ms": 3.43,
+          "loss": {
+            "udp": {
+              "sent": 3746752,
+              "received": 3746752,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1386,
+              "received": 1386,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.25",
+            "8.82",
+            "8.20"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 768
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-2",
+          "gbps": 2.417352309692084,
+          "retransmits": null,
+          "p99_ms": 2.96,
+          "loss": {
+            "udp": {
+              "sent": 3679040,
+              "received": 3679040,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1398,
+              "received": 1398,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.24",
+            "8.78",
+            "8.23"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 864
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-3",
+          "gbps": 2.5209429322957,
+          "retransmits": null,
+          "p99_ms": 2.66,
+          "loss": {
+            "udp": {
+              "sent": 3836736,
+              "received": 3836736,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1385,
+              "received": 1385,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.42",
+            "8.55",
+            "8.20"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 36
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 960
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 3.4856544960679385,
+          "median_p99_ms": 11.5,
+          "icmp_sent": 4790,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 3.47639244146885,
+          "median_p99_ms": 46.4,
+          "icmp_sent": 3573,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp64",
+          "samples": 3,
+          "median_gbps": 0.2550988706830455,
+          "median_p99_ms": 2.04,
+          "icmp_sent": 4164,
+          "icmp_lost": 0,
+          "udp_sent": 22366208,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp_mtu",
+          "samples": 3,
+          "median_gbps": 2.461823175864952,
+          "median_p99_ms": 2.96,
+          "icmp_sent": 4169,
+          "icmp_lost": 0,
+          "udp_sent": 11262528,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        }
+      ]
+    },
+    {
+      "label": "wireguard-go",
+      "binary.sha256": [
+        "89662b23a8db37326a5ea28494e8109308f982b8dd69d76358aeca60d3258e51"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 3.9685792361672823,
+          "retransmits": 0,
+          "p99_ms": 12.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1573,
+              "received": 1573,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": null
+          },
+          "load_before": [
+            "6.64",
+            "8.21",
+            "8.11"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 3.9210672175306343,
+          "retransmits": 0,
+          "p99_ms": 13.0,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1568,
+              "received": 1568,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": null
+          },
+          "load_before": [
+            "6.70",
+            "8.06",
+            "8.07"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 3.790631264510501,
+          "retransmits": 0,
+          "p99_ms": 14.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1562,
+              "received": 1562,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": null
+          },
+          "load_before": [
+            "7.13",
+            "8.05",
+            "8.06"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 4.18933857891456,
+          "retransmits": 16228,
+          "p99_ms": 76.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1273,
+              "received": 1269,
+              "lost": 4
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": null
+          },
+          "load_before": [
+            "6.89",
+            "8.19",
+            "8.11"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 688,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 3.8211969916898725,
+          "retransmits": 15353,
+          "p99_ms": 86.4,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1271,
+              "received": 1270,
+              "lost": 1
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": null
+          },
+          "load_before": [
+            "7.44",
+            "8.16",
+            "8.10"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 610,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 4.143308319238585,
+          "retransmits": 9146,
+          "p99_ms": 71.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1265,
+              "received": 1259,
+              "lost": 6
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": null
+          },
+          "load_before": [
+            "7.24",
+            "8.03",
+            "8.06"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 368,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 3.9210672175306343,
+          "median_p99_ms": 13.0,
+          "icmp_sent": 4703,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 4.143308319238585,
+          "median_p99_ms": 76.5,
+          "icmp_sent": 3809,
+          "icmp_lost": 11,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            16228,
+            15353,
+            9146
+          ],
+          "udp_rcvbuf_errors": 1666
+        }
+      ]
+    },
+    {
+      "label": "batch-queue",
+      "binary.sha256": [
+        "dd9425d2bbfb8867c3597158f5152c683ec391c6388ce9711b5b620a9290baa4"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 3.504285982745821,
+          "retransmits": 0,
+          "p99_ms": 12.4,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1595,
+              "received": 1595,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "5.72",
+            "7.78",
+            "7.94"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 24
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 512
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 3.465084599430351,
+          "retransmits": 0,
+          "p99_ms": 12.0,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1595,
+              "received": 1595,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.01",
+            "7.87",
+            "7.96"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 28
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 896
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 3.4003526436761997,
+          "retransmits": 0,
+          "p99_ms": 13.0,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1590,
+              "received": 1590,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.04",
+            "8.01",
+            "8.01"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 896
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 3.5437719607185683,
+          "retransmits": 0,
+          "p99_ms": 31.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1193,
+              "received": 1193,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.53",
+            "7.85",
+            "7.96"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 24
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 896
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 3.5132638100402183,
+          "retransmits": 0,
+          "p99_ms": 41.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1210,
+              "received": 1210,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.38",
+            "7.91",
+            "7.98"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 896
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 3.4471467398691487,
+          "retransmits": 128,
+          "p99_ms": 59.3,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1179,
+              "received": 1179,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.87",
+            "7.98",
+            "8.00"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 35
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 4,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1184
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 3.465084599430351,
+          "median_p99_ms": 12.4,
+          "icmp_sent": 4780,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 3.5132638100402183,
+          "median_p99_ms": 41.6,
+          "icmp_sent": 3582,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            128
+          ],
+          "udp_rcvbuf_errors": 4
+        }
+      ]
+    },
+    {
+      "label": "v3-napi",
+      "binary.sha256": [
+        "6af11fbd44c2511c2f6db60bfe6261e7a316ea20cc8fcda59a22b7b991578b4e"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "udp-sequence.sha256": [
+        "2d65f2eed3159d1255ce4e3968617b90c27cc645bbbe2f3e623aadc8f36f136f",
+        "92b61c6f1f584e555d710f29b5165247026d3b14a910dcbeaa52551f67440d23"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 3.3006955073345114,
+          "retransmits": 0,
+          "p99_ms": 13.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1587,
+              "received": 1587,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "5.01",
+            "7.21",
+            "7.74"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 21
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 544
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 3.3944930964513884,
+          "retransmits": 0,
+          "p99_ms": 12.3,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1590,
+              "received": 1590,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.90",
+            "7.77",
+            "7.90"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1036
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 3.408397835957106,
+          "retransmits": 0,
+          "p99_ms": 11.8,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1594,
+              "received": 1594,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.15",
+            "7.88",
+            "7.93"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 3.316857201000266,
+          "retransmits": 0,
+          "p99_ms": 124.0,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1214,
+              "received": 1214,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "6.03",
+            "7.33",
+            "7.77"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 832
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 3.426371984909409,
+          "retransmits": 0,
+          "p99_ms": 27.1,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1221,
+              "received": 1221,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.41",
+            "7.88",
+            "7.93"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1036
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 3.458904625384851,
+          "retransmits": 96,
+          "p99_ms": 64.9,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1220,
+              "received": 1220,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.26",
+            "7.92",
+            "7.94"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 3,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp64-1",
+          "gbps": 0.20933324906740822,
+          "retransmits": null,
+          "p99_ms": 2.95,
+          "loss": {
+            "udp": {
+              "sent": 6132864,
+              "received": 6132864,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1397,
+              "received": 1397,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.06",
+            "7.96",
+            "7.96"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1036
+            }
+          ]
+        },
+        {
+          "name": "udp64-2",
+          "gbps": 0.2472865436842214,
+          "retransmits": null,
+          "p99_ms": 2.26,
+          "loss": {
+            "udp": {
+              "sent": 7244736,
+              "received": 7244736,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1401,
+              "received": 1401,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.17",
+            "7.88",
+            "7.93"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp64-3",
+          "gbps": 0.1654580111847508,
+          "retransmits": null,
+          "p99_ms": 5.25,
+          "loss": {
+            "udp": {
+              "sent": 4847424,
+              "received": 4847424,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1403,
+              "received": 1403,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.48",
+            "7.99",
+            "7.96"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-1",
+          "gbps": 2.228445312047402,
+          "retransmits": null,
+          "p99_ms": 6.86,
+          "loss": {
+            "udp": {
+              "sent": 3391552,
+              "received": 3391552,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1414,
+              "received": 1414,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.06",
+            "7.89",
+            "7.94"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1036
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-2",
+          "gbps": 2.4767772298112067,
+          "retransmits": null,
+          "p99_ms": 2.49,
+          "loss": {
+            "udp": {
+              "sent": 3769472,
+              "received": 3769472,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1390,
+              "received": 1390,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.38",
+            "7.90",
+            "7.94"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1036
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-3",
+          "gbps": 2.0289647605911796,
+          "retransmits": null,
+          "p99_ms": 526.0,
+          "loss": {
+            "udp": {
+              "sent": 3124032,
+              "received": 3087924,
+              "send_receive_gap": 36108,
+              "sequence_loss": 36108
+            },
+            "icmp": {
+              "sent": 1409,
+              "received": 1387,
+              "lost": 22
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.73",
+            "7.82",
+            "7.91"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 30
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 1182,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 3.3944930964513884,
+          "median_p99_ms": 12.3,
+          "icmp_sent": 4771,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 3.426371984909409,
+          "median_p99_ms": 64.9,
+          "icmp_sent": 3655,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            96
+          ],
+          "udp_rcvbuf_errors": 3
+        },
+        {
+          "case": "udp64",
+          "samples": 3,
+          "median_gbps": 0.20933324906740822,
+          "median_p99_ms": 2.95,
+          "icmp_sent": 4201,
+          "icmp_lost": 0,
+          "udp_sent": 18225024,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp_mtu",
+          "samples": 3,
+          "median_gbps": 2.228445312047402,
+          "median_p99_ms": 6.86,
+          "icmp_sent": 4213,
+          "icmp_lost": 22,
+          "udp_sent": 10285056,
+          "udp_lost": 36108,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 1182
+        }
+      ]
+    },
+    {
+      "label": "batch64",
+      "binary.sha256": [
+        "9fe9136615e9b35f6c482cf53782d054f0d88ad97a6821ae68a26a5b2c9970ab"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "udp-sequence.sha256": [
+        "2d65f2eed3159d1255ce4e3968617b90c27cc645bbbe2f3e623aadc8f36f136f",
+        "92b61c6f1f584e555d710f29b5165247026d3b14a910dcbeaa52551f67440d23"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 4.199853027162802,
+          "retransmits": 0,
+          "p99_ms": 10.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1601,
+              "received": 1601,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.92",
+            "16.29",
+            "14.40"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 31
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 576
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 4.170068134174353,
+          "retransmits": 0,
+          "p99_ms": 10.8,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1597,
+              "received": 1597,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.22",
+            "14.90",
+            "14.05"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 33
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 4.202934743441566,
+          "retransmits": 0,
+          "p99_ms": 10.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1598,
+              "received": 1598,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "10.37",
+            "14.01",
+            "13.79"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 38
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 4.206858193486664,
+          "retransmits": 0,
+          "p99_ms": 27.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1389,
+              "received": 1388,
+              "lost": 1
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "10.37",
+            "16.07",
+            "14.36"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 31
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 4.067727700957707,
+          "retransmits": 0,
+          "p99_ms": 39.2,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1332,
+              "received": 1332,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.22",
+            "14.53",
+            "13.94"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 33
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 4.234072884361334,
+          "retransmits": 0,
+          "p99_ms": 47.8,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1338,
+              "received": 1338,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.83",
+            "13.71",
+            "13.70"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 38
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp64-1",
+          "gbps": 0.18870476466660865,
+          "retransmits": null,
+          "p99_ms": 2.9,
+          "loss": {
+            "udp": {
+              "sent": 5528576,
+              "received": 5528576,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1381,
+              "received": 1381,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.65",
+            "15.27",
+            "14.15"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 31
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp64-2",
+          "gbps": 0.18076978708964742,
+          "retransmits": null,
+          "p99_ms": 4.16,
+          "loss": {
+            "udp": {
+              "sent": 5296064,
+              "received": 5296064,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1380,
+              "received": 1380,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.99",
+            "14.22",
+            "13.86"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 33
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp64-3",
+          "gbps": 0.19161630301007274,
+          "retransmits": null,
+          "p99_ms": 2.53,
+          "loss": {
+            "udp": {
+              "sent": 5613760,
+              "received": 5613760,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1378,
+              "received": 1378,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.72",
+            "13.26",
+            "13.55"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 38
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-1",
+          "gbps": 2.689478092169162,
+          "retransmits": null,
+          "p99_ms": 2.77,
+          "loss": {
+            "udp": {
+              "sent": 4093184,
+              "received": 4093184,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1392,
+              "received": 1392,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "10.15",
+            "15.65",
+            "14.25"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 31
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-2",
+          "gbps": 2.7833246240074945,
+          "retransmits": null,
+          "p99_ms": 3.18,
+          "loss": {
+            "udp": {
+              "sent": 4236032,
+              "received": 4236032,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1376,
+              "received": 1376,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "10.00",
+            "14.44",
+            "13.92"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 33
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-3",
+          "gbps": 2.749808971739516,
+          "retransmits": null,
+          "p99_ms": 3.66,
+          "loss": {
+            "udp": {
+              "sent": 4185024,
+              "received": 4185024,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1389,
+              "received": 1389,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "10.17",
+            "13.53",
+            "13.64"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 38
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1088
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 4.199853027162802,
+          "median_p99_ms": 10.5,
+          "icmp_sent": 4796,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 4.206858193486664,
+          "median_p99_ms": 39.2,
+          "icmp_sent": 4059,
+          "icmp_lost": 1,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp64",
+          "samples": 3,
+          "median_gbps": 0.18870476466660865,
+          "median_p99_ms": 2.9,
+          "icmp_sent": 4139,
+          "icmp_lost": 0,
+          "udp_sent": 16438400,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp_mtu",
+          "samples": 3,
+          "median_gbps": 2.749808971739516,
+          "median_p99_ms": 3.18,
+          "icmp_sent": 4157,
+          "icmp_lost": 0,
+          "udp_sent": 12514240,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        }
+      ]
+    },
+    {
+      "label": "queue1024",
+      "binary.sha256": [
+        "3d67f294a14eadbc933b5859575bd125af46f4bb4de8f7192634e029650c1147"
+      ],
+      "runner.sha256": [
+        "c086ba8fbf3d441f435fc1f9a949d8a3689e086dba11c79c2b697588e05c5d7f"
+      ],
+      "udp-sequence.sha256": [
+        "2d65f2eed3159d1255ce4e3968617b90c27cc645bbbe2f3e623aadc8f36f136f",
+        "92b61c6f1f584e555d710f29b5165247026d3b14a910dcbeaa52551f67440d23"
+      ],
+      "kernel": "7.3.7-zen1-1-zen",
+      "governors": [
+        "performance",
+        "performance",
+        "performance",
+        "performance",
+        "performance"
+      ],
+      "samples": [
+        {
+          "name": "tcp1-1",
+          "gbps": 3.4981593825647344,
+          "retransmits": 0,
+          "p99_ms": 11.7,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1594,
+              "received": 1594,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.61",
+            "13.34",
+            "13.59"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 28
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 576
+            }
+          ]
+        },
+        {
+          "name": "tcp1-2",
+          "gbps": 3.4410227092314414,
+          "retransmits": 0,
+          "p99_ms": 11.8,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1591,
+              "received": 1591,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.60",
+            "12.24",
+            "13.19"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "tcp1-3",
+          "gbps": 3.425103462391213,
+          "retransmits": 0,
+          "p99_ms": 11.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1594,
+              "received": 1594,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.42",
+            "11.53",
+            "12.87"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "tcp8-1",
+          "gbps": 3.4037223932727567,
+          "retransmits": 0,
+          "p99_ms": 38.4,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1195,
+              "received": 1195,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.23",
+            "13.19",
+            "13.54"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 28
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 576
+            }
+          ]
+        },
+        {
+          "name": "tcp8-2",
+          "gbps": 3.37176063566539,
+          "retransmits": 0,
+          "p99_ms": 36.6,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1197,
+              "received": 1197,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.71",
+            "11.95",
+            "13.07"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "tcp8-3",
+          "gbps": 3.4011728143662014,
+          "retransmits": 0,
+          "p99_ms": 34.5,
+          "loss": {
+            "udp": {
+              "sent": null,
+              "received": null,
+              "send_receive_gap": null,
+              "sequence_loss": null
+            },
+            "icmp": {
+              "sent": 1181,
+              "received": 1181,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.58",
+            "11.41",
+            "12.81"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "udp64-1",
+          "gbps": 0.2194076818564242,
+          "retransmits": null,
+          "p99_ms": 2.34,
+          "loss": {
+            "udp": {
+              "sent": 6427968,
+              "received": 6427968,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1387,
+              "received": 1387,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.57",
+            "12.48",
+            "13.28"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 28
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "udp64-2",
+          "gbps": 0.24375792743284294,
+          "retransmits": null,
+          "p99_ms": 2.36,
+          "loss": {
+            "udp": {
+              "sent": 7141376,
+              "received": 7141376,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1396,
+              "received": 1396,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.02",
+            "11.80",
+            "12.98"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "udp64-3",
+          "gbps": 0.24845038439184705,
+          "retransmits": null,
+          "p99_ms": 2.28,
+          "loss": {
+            "udp": {
+              "sent": 7278848,
+              "received": 7278848,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1394,
+              "received": 1394,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "9.10",
+            "11.22",
+            "12.70"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-1",
+          "gbps": 2.3683816590344753,
+          "retransmits": null,
+          "p99_ms": 3.87,
+          "loss": {
+            "udp": {
+              "sent": 3604544,
+              "received": 3604544,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1397,
+              "received": 1397,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "7.75",
+            "12.76",
+            "13.39"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 28
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 576
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-2",
+          "gbps": 2.256573681755477,
+          "retransmits": null,
+          "p99_ms": 3.57,
+          "loss": {
+            "udp": {
+              "sent": 3434368,
+              "received": 3434368,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1414,
+              "received": 1414,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.31",
+            "11.87",
+            "13.03"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        },
+        {
+          "name": "udp_mtu-3",
+          "gbps": 2.3523785484702464,
+          "retransmits": null,
+          "p99_ms": 3.72,
+          "loss": {
+            "udp": {
+              "sent": 3580160,
+              "received": 3580160,
+              "send_receive_gap": 0,
+              "sequence_loss": 0
+            },
+            "icmp": {
+              "sent": 1409,
+              "received": 1409,
+              "lost": 0
+            }
+          },
+          "path": {
+            "direct_at_end": true,
+            "no_relay_observed": true
+          },
+          "load_before": [
+            "8.98",
+            "11.30",
+            "12.75"
+          ],
+          "counters": [
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 44
+            },
+            {
+              "udp_rcvbuf_errors": {
+                "ipv4": 0,
+                "ipv6": 0
+              },
+              "tun_qdisc_drops": 0,
+              "underlay_qdisc_drops": 0,
+              "tun_read_errors": 0,
+              "tun_write_errors": 0,
+              "tun_write_queue_drops": 0,
+              "p2p_send_errors": 0,
+              "p2p_recv_errors": 0,
+              "outbound_queue_full": 0,
+              "relay_attempts": 0,
+              "dropped_full": 0,
+              "dropped_byte_full": 0,
+              "rejected_closed": 0,
+              "inbound_queue_max_depth": 1024
+            }
+          ]
+        }
+      ],
+      "summary": [
+        {
+          "case": "tcp1",
+          "samples": 3,
+          "median_gbps": 3.4410227092314414,
+          "median_p99_ms": 11.7,
+          "icmp_sent": 4779,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "tcp8",
+          "samples": 3,
+          "median_gbps": 3.4011728143662014,
+          "median_p99_ms": 36.6,
+          "icmp_sent": 3573,
+          "icmp_lost": 0,
+          "udp_sent": 0,
+          "udp_lost": 0,
+          "retransmits": [
+            0,
+            0,
+            0
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp64",
+          "samples": 3,
+          "median_gbps": 0.24375792743284294,
+          "median_p99_ms": 2.34,
+          "icmp_sent": 4177,
+          "icmp_lost": 0,
+          "udp_sent": 20848192,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        },
+        {
+          "case": "udp_mtu",
+          "samples": 3,
+          "median_gbps": 2.3523785484702464,
+          "median_p99_ms": 3.72,
+          "icmp_sent": 4220,
+          "icmp_lost": 0,
+          "udp_sent": 10619072,
+          "udp_lost": 0,
+          "retransmits": [
+            null,
+            null,
+            null
+          ],
+          "udp_rcvbuf_errors": 0
+        }
+      ]
+    }
+  ]
+}

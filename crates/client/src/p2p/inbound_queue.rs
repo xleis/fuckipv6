@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 
 use super::connection::InboundPacket;
 
@@ -80,6 +80,7 @@ pub(crate) struct InboundQueueStats {
     rejected_closed: AtomicU64,
     control_frames_bypassed: AtomicU64,
     consumer_waits: AtomicU64,
+    space_available: Notify,
 }
 
 impl InboundQueueStats {
@@ -173,6 +174,7 @@ impl InboundQueueStats {
         self.dequeued_bytes.fetch_add(bytes, Ordering::Relaxed);
         self.depth.fetch_sub(count, Ordering::AcqRel);
         self.release_bytes(bytes);
+        self.space_available.notify_one();
     }
 }
 
@@ -207,6 +209,7 @@ impl InboundQueueSender {
     }
 
     /// Queue one authenticated burst and return the accepted plaintext bytes.
+    #[cfg(test)]
     /// Under pressure, fall back to packet admission so available capacity can
     /// still be used and the existing per-packet drop policy is preserved.
     pub(crate) fn try_send_batch(&self, mut packets: Vec<InboundPacket>) -> usize {
@@ -239,6 +242,91 @@ impl InboundQueueSender {
                 .sum(),
             Err((QueueEntry::Packet(_), _)) => unreachable!(),
         }
+    }
+
+    /// Wait for bounded queue capacity instead of discarding authenticated
+    /// direct-path data. TCP can then apply natural backpressure, while the
+    /// queue's packet and retained-byte limits remain strict.
+    pub(crate) async fn send_batch_wait(&self, packets: Vec<InboundPacket>) -> usize {
+        let mut pending = packets.into_iter().peekable();
+        let mut delivered_bytes = 0usize;
+
+        while pending.peek().is_some() {
+            let capacity = self.stats.capacity.load(Ordering::Relaxed).max(1);
+            let max_bytes = self.stats.max_bytes.load(Ordering::Relaxed);
+            let mut batch = Vec::with_capacity(capacity.min(128));
+            let mut retained_bytes = 0u64;
+
+            while batch.len() < capacity {
+                let Some(packet) = pending.peek() else {
+                    break;
+                };
+                let packet_bytes = packet.retained_len() as u64;
+                if retained_bytes.saturating_add(packet_bytes) > max_bytes {
+                    if batch.is_empty() {
+                        pending.next();
+                        self.stats.dropped_byte_full.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    break;
+                }
+                retained_bytes += packet_bytes;
+                batch.push(pending.next().expect("peeked packet is present"));
+            }
+
+            if batch.is_empty() {
+                continue;
+            }
+
+            let count = batch.len() as u64;
+            let packet_bytes = batch.iter().map(InboundPacket::len).sum::<usize>();
+            let batch = if batch.len() == 1 {
+                QueueEntry::Packet(batch.into_iter().next().expect("one packet"))
+            } else {
+                QueueEntry::Batch(batch)
+            };
+            let mut entry = Some(batch);
+
+            loop {
+                let notified = self.stats.space_available.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+
+                let permit = match self.tx.clone().reserve_owned().await {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        self.stats
+                            .rejected_closed
+                            .fetch_add(count + pending.count() as u64, Ordering::Relaxed);
+                        return delivered_bytes;
+                    }
+                };
+
+                if self.stats.try_reserve_bytes(retained_bytes) {
+                    if self.stats.try_reserve_depth(count) {
+                        self.stats.record_enqueued(count, retained_bytes);
+                        permit.send(entry.take().expect("queue entry is present"));
+                        delivered_bytes = delivered_bytes.saturating_add(packet_bytes);
+                        break;
+                    }
+                    self.stats.release_bytes(retained_bytes);
+                }
+
+                drop(permit);
+                tokio::select! {
+                    biased;
+                    _ = self.tx.closed() => {
+                        self.stats
+                            .rejected_closed
+                            .fetch_add(count + pending.count() as u64, Ordering::Relaxed);
+                        return delivered_bytes;
+                    }
+                    _ = notified => {}
+                }
+            }
+        }
+
+        delivered_bytes
     }
 
     fn enqueue(
@@ -340,11 +428,16 @@ impl InboundQueueReceiver {
         if max == 0 {
             return None;
         }
+        let first = if self.pending.len() == 0 {
+            Some(self.next_entry().await?)
+        } else {
+            None
+        };
         let mut packets = Vec::with_capacity(max);
-        packets.extend(self.pending.by_ref().take(max));
-        if packets.is_empty() {
-            let entry = self.next_entry().await?;
+        if let Some(entry) = first {
             self.append(entry, &mut packets, max);
+        } else {
+            packets.extend(self.pending.by_ref().take(max));
         }
         while packets.len() < max {
             let Ok(entry) = self.rx.try_recv() else { break };
@@ -587,6 +680,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn direct_batch_waits_for_capacity_and_preserves_order_without_drops() {
+        let (tx, mut rx, stats) = channel(2);
+        assert!(tx.try_send(packet(1)));
+        assert!(tx.try_send(packet(2)));
+
+        let sender = tx.clone();
+        let mut send = tokio::spawn(async move {
+            sender
+                .send_batch_wait(vec![packet(3), packet(4), packet(5)])
+                .await
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), &mut send)
+                .await
+                .is_err()
+        );
+
+        for expected in 1..=5 {
+            let InboundPacket::AuthenticatedPlaintext { payload, .. } =
+                rx.recv().await.expect("queued packet")
+            else {
+                panic!("expected authenticated plaintext");
+            };
+            assert_eq!(payload.as_slice(), &[expected]);
+            tokio::task::yield_now().await;
+        }
+
+        assert_eq!(send.await.expect("sender task"), 3);
+        let metrics = stats.metrics();
+        assert_eq!(metrics.enqueued, 5);
+        assert_eq!(metrics.dequeued, 5);
+        assert_eq!(metrics.depth, 0);
+        assert_eq!(metrics.dropped_full, 0);
+        assert_eq!(metrics.dropped_byte_full, 0);
+        assert_eq!(metrics.rejected_closed, 0);
+    }
+
+    #[tokio::test]
+    async fn direct_batch_wakes_when_full_queue_receiver_closes() {
+        let (tx, rx, stats) = channel_with_limits(2, 1);
+        assert!(tx.try_send(packet(1)));
+
+        let mut send = Box::pin(tx.send_batch_wait(vec![packet(2), packet(3)]));
+        assert!(
+            tokio::time::timeout(std::time::Duration::ZERO, send.as_mut())
+                .await
+                .is_err()
+        );
+        drop(rx);
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), send)
+                .await
+                .expect("closing the queue wakes the producer"),
+            0
+        );
+        assert_eq!(stats.metrics().rejected_closed, 2);
+        assert_eq!(stats.metrics().dropped_byte_full, 0);
+    }
+
+    #[tokio::test]
     async fn receive_batch_preserves_order_limit_and_accounting() {
         let (tx, mut rx, stats) = channel(4);
         for marker in 0..3 {
@@ -712,7 +865,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_capacity_4097_plus_burst_keeps_oldest_1024_and_drops_newest() {
+    async fn default_capacity_plus_burst_keeps_oldest_and_drops_newest() {
         const BURST: usize = DEFAULT_INBOUND_QUEUE_CAPACITY * 8 + 1;
         let (tx, mut rx, stats) = channel(DEFAULT_INBOUND_QUEUE_CAPACITY);
         for marker in 0..BURST {

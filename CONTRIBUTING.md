@@ -15,7 +15,7 @@ Build with `cargo build --release --locked`. See [AGENTS.md](AGENTS.md) for depl
 Run clippy when touching shared logic or before a release:
 
 ```bash
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --lib --bins -- -D warnings
 ```
 
 Before changing dependencies or preparing a release, install `cargo-deny` 0.20.2

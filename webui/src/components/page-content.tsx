@@ -5847,9 +5847,8 @@ function NetworkDetails(props: PageContentProps) {
   );
 }
 
-function MyNetworks(props: PageContentProps) {
-  const { page, snapshot, locale, onNavigate, onRequestAction } = props;
-  const [view, setView] = useState<"topology" | "list">("list");
+function NetworksPage(props: PageContentProps) {
+  const { page, locale, onNavigate, onRequestAction } = props;
   const headingActions = (
     <>
       {props.headingActions}
@@ -5868,22 +5867,22 @@ function MyNetworks(props: PageContentProps) {
         <h1 id="page-title">{label(locale, page.title_key)}</h1>
         <div className="page-heading-actions">{headingActions}</div>
       </header>
-      <nav className="network-tabs" aria-label={label(locale, "network.view.label")}>
-        <button type="button" aria-pressed={view === "topology"} onClick={() => setView("topology")}>{label(locale, "nav.topology")}</button>
-        <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")}>{label(locale, "network.view.list")}</button>
-      </nav>
-      {view === "topology" ? (
-        <TopologyPage embedded allNetworks topology={snapshot.topology ?? null} locale={locale} actions={[]}
-          presentationSignals={props.topologySignals}
-          emptyDetailKey={snapshot.lifecycle.phase === "running" && knownNetworkNames(snapshot).length === 0
-            ? "network.topology.get_started"
-            : undefined}
-          onOpenNetwork={(id) => {
-            const network = snapshot.topology?.boundaries.find((entry) => entry.network_id === id);
-            if (network) onNavigate(NETWORK_DETAIL, network.name);
-          }} />
-      ) : <JoinedNetworks {...props} />}
+      <JoinedNetworks {...props} />
     </div>
+  );
+}
+
+function NetworkTopologyPage({ snapshot, locale, topologySignals, onNavigate }: PageContentProps) {
+  return (
+    <TopologyPage embedded allNetworks topology={snapshot.topology ?? null} locale={locale} actions={[]}
+      presentationSignals={topologySignals}
+      emptyDetailKey={snapshot.lifecycle.phase === "running" && knownNetworkNames(snapshot).length === 0
+        ? "network.topology.get_started"
+        : undefined}
+      onOpenNetwork={(id) => {
+        const network = snapshot.topology?.boundaries.find((entry) => entry.network_id === id);
+        if (network) onNavigate(NETWORK_DETAIL, network.name);
+      }} />
   );
 }
 
@@ -6006,7 +6005,10 @@ export function PageContent(props: PageContentProps) {
       content = <Overview {...props} />;
       break;
     case "networks":
-      content = <MyNetworks {...props} />;
+      content = <NetworksPage {...props} />;
+      break;
+    case "network_topology":
+      content = <NetworkTopologyPage {...props} />;
       break;
     case "mesh_network":
       content = <MeshNetworkPage {...props} />;

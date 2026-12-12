@@ -63,7 +63,7 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
     ...manifest.pages.filter((original) => original.id !== "peers").map((original) => {
       switch (original.id) {
         case "networks":
-          return adjust(original, "network.tab.mine", networks.filter((action) => action.id === "create_network"));
+          return adjust(original, "network.tab.networks", networks.filter((action) => action.id === "create_network"));
         case "topology":
           return adjust(original, "network.tab.members", [
             ...networks.filter((action) => MEMBER_ACTIONS.has(action.id)), ...actions("peers"),
@@ -80,6 +80,7 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
     }),
     scoped("applications", "nav.app_catalog"),
     ...(message ? [page("message", [])] : []),
+    ...(available("topology") ? [scoped("network_topology", "page.network_topology")] : []),
     ...(available("networks") ? [
       scoped("mesh_network", "nav.connectivity"),
       scoped("network_discovery", "network.tab.discover", networks.filter((action) => NETWORK_DISCOVERY_ACTIONS.has(action.id))),

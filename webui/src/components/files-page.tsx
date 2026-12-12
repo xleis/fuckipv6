@@ -1200,7 +1200,7 @@ export function FilesPage({
                   {entries.map((entry) => {
                     const name = entryName(entry.path);
                     return (
-                      <tr key={entry.path}>
+                      <tr key={entry.path} data-file-path={entry.path}>
                         <td className="file-entry-primary">
                           <button
                             className="file-entry-name"
@@ -1245,6 +1245,7 @@ export function FilesPage({
                                   entry.size > MAX_WEB_FILE_BYTES ||
                                   operationBusy
                                 }
+                                data-file-action="download"
                                 aria-label={tr(locale, "file.page.download_aria", { name })}
                               >
                                 {downloadingPath === entry.path ? (
@@ -1262,6 +1263,7 @@ export function FilesPage({
                               type="button"
                               onClick={() => openOperationDialog({ kind: "rename", entry })}
                               disabled={operationBusy}
+                              data-file-action="rename"
                               aria-label={tr(locale, "file.page.rename_aria", { name })}
                               title={label(locale, "file.page.rename")}
                             >
@@ -1273,6 +1275,7 @@ export function FilesPage({
                               type="button"
                               onClick={() => openOperationDialog({ kind: "delete", entry })}
                               disabled={operationBusy}
+                              data-file-action="delete"
                               aria-label={tr(locale, "file.page.delete_aria", { name })}
                               title={label(locale, "file.page.delete")}
                             >

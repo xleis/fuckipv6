@@ -1,10 +1,29 @@
 import brandMark from "../../crates/client/assets/icons/brand-mark.svg?inline";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
+import { WorkspaceMenu } from "./components/workspace-menu";
 import { App } from "./App";
 import { initAppearance } from "./appearance";
 import "./styles.css";
 import "./workspace.css";
+
+// Suppress native browser chrome even while React is starting or recovering.
+window.addEventListener("contextmenu", (event) => event.preventDefault());
+window.addEventListener("dragstart", (event) => {
+  if (event.target instanceof Element && event.target.closest("img, a")) event.preventDefault();
+});
+window.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing) return;
+  const key = event.key.toLowerCase();
+  const modifier = event.ctrlKey || event.metaKey;
+  if (key === "f5" || (modifier && key === "r")) {
+    const refresh = document.querySelector<HTMLButtonElement>("[data-workspace-refresh]");
+    if (refresh) { event.preventDefault(); if (!event.repeat) refresh.click(); }
+  } else if (key === "f12" || (modifier && (["p", "s", "u"].includes(key) ||
+      (event.shiftKey && ["i", "j", "c"].includes(key))))) {
+    event.preventDefault();
+  }
+});
 
 initAppearance();
 const favicon = document.createElement("link");
@@ -31,5 +50,6 @@ if (!root) throw new Error("WebUI root element is missing");
 createRoot(root).render(
   <QueryClientProvider client={queryClient}>
     <App />
+    <WorkspaceMenu />
   </QueryClientProvider>,
 );

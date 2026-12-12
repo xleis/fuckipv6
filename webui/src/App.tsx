@@ -1477,6 +1477,7 @@ function AppShell({
             <button
               className="icon-button"
               type="button"
+              data-workspace-refresh
               disabled={manualRefreshPending}
               onClick={() => void refresh()}
               title={label(locale, "common.refresh")}

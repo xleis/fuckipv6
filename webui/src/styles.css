@@ -9359,8 +9359,8 @@ button:disabled {
   gap: 0 5px;
   margin: 4px 0 0;
   color: var(--text);
-  font-size: clamp(24px, 3.1cqi, 32px);
-  letter-spacing: -.035em;
+  font-size: 28px;
+  letter-spacing: 0;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;

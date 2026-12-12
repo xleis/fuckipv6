@@ -327,6 +327,21 @@ function NetworkContextMenu({
   onRequestAction(actionId: string, initialValues?: ActionValues): void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [copyNotice, setCopyNotice] = useState("");
+  const addresses = [["IPv4", network.assigned_ipv4], ["IPv6", network.assigned_ipv6]] as const;
+  async function copyAddress(address: string) {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopyNotice(label(locale, "menu.copied"));
+    } catch {
+      setCopyNotice(label(locale, "menu.clipboard_failed"));
+    }
+  }
+  useEffect(() => {
+    if (!copyNotice) return;
+    const timer = window.setTimeout(() => setCopyNotice(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [copyNotice]);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -530,6 +545,11 @@ function NetworkContextMenu({
                       {label(locale, "action.list_network_members")}
                     </DropdownMenu.Item>
                   ) : null}
+                  {addresses.map(([family, address]) => address && (
+                    <DropdownMenu.Item key={family} className="dropdown-item" onSelect={() => void copyAddress(address)}>
+                      {label(locale, "common.copy")} {family}
+                    </DropdownMenu.Item>
+                  ))}
                   <DropdownMenu.Separator className="context-separator" />
                   <DropdownMenu.Item
                     className="dropdown-item danger"
@@ -554,6 +574,7 @@ function NetworkContextMenu({
           <div className="network-addresses">
             <code>{network.assigned_ipv4 ?? "IPv4 —"}</code>
             <code>{network.assigned_ipv6 ?? "IPv6 —"}</code>
+            {copyNotice && <span role="status">{copyNotice}</span>}
           </div>
           <div className="network-card-links">
             <button className="secondary-button" type="button" onClick={() => navigate("network_details")}>
@@ -595,6 +616,11 @@ function NetworkContextMenu({
               {label(locale, "action.list_network_members")}
             </ContextMenu.Item>
           ) : null}
+          {addresses.map(([family, address]) => address && (
+            <ContextMenu.Item key={family} className="context-item" onSelect={() => void copyAddress(address)}>
+              {label(locale, "common.copy")} {family}
+            </ContextMenu.Item>
+          ))}
           <ContextMenu.Separator className="context-separator" />
           <ContextMenu.Item
             className="context-item danger"

@@ -49,11 +49,6 @@ experimental/
 │   ├── 06_long_connection_reuse/
 │   ├── 07_reconnect_rescue/
 │   └── 08_firewall_cleanup/
-├── code/
-│   ├── README.md             # 代码入口与模式说明
-│   ├── lxt_public_synack_v4/ # 核心 sidecar / echo / probe / 阻断脚本
-│   ├── lxt_v5_bulk_test/     # 18 MiB 分块负载工具
-│   └── lxt_v6_google_proxy/  # HTTP CONNECT 代理
 ├── reports/                  # V4–V8 五份独立报告
 │   ├── LXT_V4_PUBLIC_TEST_REPORT.md
 │   ├── LXT_V5_BULK_TEST_REPORT.md
@@ -72,60 +67,10 @@ V4 的证据主要内嵌在 `reports/LXT_V4_PUBLIC_TEST_REPORT.md`；V5–V8 的
 
 ---
 
-## 3. 代码入口
+## 3. 产品入口
 
-| 文件 | 作用 |
-|---|---|
-| `code/lxt_public_synack_v4/lxt_public_lab.py` | 四种模式：`server-sidecar`、`client-sidecar`、`echo-server`、`probe`；AF_PACKET + TUN；HMAC-SHA256 |
-| `code/lxt_public_synack_v4/client_drop_nft.sh` | 客户端 nft 临时阻断：`start SERVER_IP NIC [TTL]` / `stop` / `status` |
-| `code/lxt_public_synack_v4/client_drop_once.sh` | 原始 iptables 一次性阻断脚本（V4 ZIP 自带） |
-| `code/lxt_public_synack_v4/phase4_client.sh` | 对照 + 救援的客户端编排；stdin 读 key；trap 清理 |
-| `code/lxt_public_synack_v4/test_offline.py` | 无网络特权的离线静态/单元检查 |
-| `code/lxt_v5_bulk_test/lxt_bulk_probe.py` | 18 MiB 双向随机分块 + SHA-256；`server` / `client` |
-| `code/lxt_v6_google_proxy/lxt_http_proxy.py` | 最小 HTTP CONNECT 代理；线程/连接；双向隧道 |
+实验脚本已移除，以下仅保留历史结果。正式运行入口是 `fuckipv6 lxt-rescue`；后续验收遵循 [AGENTS.md](../AGENTS.md) 的实机验收要求。
 
-正式入口（主工程 Rust 实现；服务端仍需单独运行目标 TCP 服务）：
-
-```bash
-# 两台主机使用同一个 0600 十六进制密钥文件
-sudo install -d -m 0700 /etc/fuckipv6
-sudo sh -c 'umask 077 && openssl rand -hex 32 > /etc/fuckipv6/lxt-rescue.key'
-sudo chmod 600 /etc/fuckipv6/lxt-rescue.key
-
-# 服务端；需要 root 或 CAP_NET_RAW
-sudo ./target/release/fuckipv6 lxt-rescue server --interface eth0 \
-  --tcp-port 39090 --bind 0.0.0.0 --udp-port 39091 \
-  --key-file /etc/fuckipv6/lxt-rescue.key
-
-# 客户端；需要 root 或 CAP_NET_RAW + CAP_NET_ADMIN
-sudo ./target/release/fuckipv6 lxt-rescue client --interface eth0 \
-  --server 198.51.100.10 --tcp-port 39090 --udp-port 39091 \
-  --tun lxtrescue0 --key-file /etc/fuckipv6/lxt-rescue.key
-```
-
-历史 Python 复现命令（仅用于对照实验，不是主工程运行时）：
-
-```bash
-# 服务端 echo（每 2 条关闭，用于重连测试）
-python3 lxt_public_lab.py echo-server --bind 0.0.0.0 --tcp-port 39090 --close-after 2
-
-# 服务端 sidecar（需要 root/RAW/TUN 权限；key 只从环境变量读）
-sudo env LXT_LAB_KEY="$LXT_LAB_KEY" python3 lxt_public_lab.py server-sidecar \
-  --interface eth0 --tcp-port 39090 --udp-port 39091
-
-# 客户端 sidecar
-sudo env LXT_LAB_KEY="$LXT_LAB_KEY" python3 lxt_public_lab.py client-sidecar \
-  --interface eth0 --server 198.51.100.10 --tcp-port 39090 --udp-port 39091
-
-# 正常探测 / 阻断对照
-python3 lxt_public_lab.py probe --server 198.51.100.10 --count 6 --timeout 4
-
-# 18 MiB 双向
-python3 lxt_bulk_probe.py client --server 198.51.100.10 --port 39090 \
-  --up-mib 1 --down-mib 1 --connections 3 --rounds 3 --mode cycle --rate-mbps 10
-```
-
----
 
 ## 4. 核心实现要点
 

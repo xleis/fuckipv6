@@ -80,7 +80,6 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
     }),
     scoped("applications", "nav.app_catalog"),
     ...(message ? [page("message", [])] : []),
-    ...(available("topology") ? [scoped("network_topology", "page.network_topology")] : []),
     ...(available("networks") ? [
       scoped("mesh_network", "nav.connectivity"),
       scoped("network_discovery", "network.tab.discover", networks.filter((action) => NETWORK_DISCOVERY_ACTIONS.has(action.id))),

@@ -207,7 +207,6 @@ export function pageHasContent(
     case "traffic":
       return snapshot.networks.length > 0;
     case "topology":
-    case "network_topology":
       return Boolean(snapshot.topology?.boundaries.length);
     case "peers":
       return (snapshot.peers?.length ?? 0) > 0;

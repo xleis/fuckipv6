@@ -9,7 +9,6 @@ import {
 import {
   AlertCircle,
   Activity,
-  Cable,
   ChartNoAxesColumn,
   EthernetPort,
   LayoutDashboard,
@@ -143,13 +142,12 @@ import {
 const PAGE_ICONS: Record<string, typeof Globe2> = {
   overview: LayoutDashboard,
   networks: NetworkIcon,
-  network_topology: Waypoints,
   activity: Activity,
   applications: LayoutGrid,
   node_runtime: ServerCog,
   identity: KeyRound,
   logs: FileText,
-  mesh_network: Cable,
+  mesh_network: Waypoints,
   exit_node: Globe2,
   message: MessageCircle,
   files: FolderOpen,

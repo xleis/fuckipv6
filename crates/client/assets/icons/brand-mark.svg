@@ -1,5 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M19.52 14.74A8 8 0 1 1 19.52 9.26" />
-  <path d="M6.4 12h9.8" stroke-width="1.7" />
-  <path d="M14 9.6 16.8 12 14 14.4" stroke-width="1.7" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>fuckipv6</title>
+  <defs>
+    <linearGradient id="loop" x1="10" y1="16" x2="44" y2="59" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#98dfac"/>
+      <stop offset="1" stop-color="#319875"/>
+    </linearGradient>
+  </defs>
+  <path d="M36 6 14 26a18 18 0 1 0 25 26l9-9a10 10 0 0 0-14-14l-8 8" stroke="url(#loop)" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="52.5" cy="12" r="5.5" fill="#62bf95"/>
 </svg>

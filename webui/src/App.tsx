@@ -1,3 +1,4 @@
+import brandMark from "../../crates/client/assets/icons/brand-mark.svg?inline";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   useMutation,
@@ -455,7 +456,7 @@ function NavigationPanel({ locale, pages = [], activePageId, onSelectPage, foote
   return (
     <aside className={onClose ? "primary-nav drawer" : "primary-nav"} data-ui-region="sidebar" aria-label={navigationLabel}>
       <div className="brand-lockup">
-        <Waypoints size={26} aria-hidden="true" />
+        <img src={brandMark} width={30} height={30} alt="" draggable={false} />
         <span>fuckipv6</span>
         {onClose && (
           <button className="icon-button nav-close-button" type="button" aria-label={label(locale, "common.close_drawer")} onClick={onClose}>
@@ -668,7 +669,7 @@ function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
   return (
     <main className="auth-shell">
       <section className="auth-card" aria-labelledby="auth-title">
-        <span className="auth-brand"><Waypoints size={22} aria-hidden="true" />fuckipv6</span>
+        <span className="auth-brand"><img src={brandMark} width={30} height={30} alt="" draggable={false} />fuckipv6</span>
         <h1 id="auth-title">{label(locale, "owner_auth.login.title")}</h1>
         {failure ? (
           <div className="inline-notice danger" role="alert">

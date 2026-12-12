@@ -1,3 +1,4 @@
+import brandMark from "../../crates/client/assets/icons/brand-mark.svg?inline";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -6,6 +7,10 @@ import "./styles.css";
 import "./workspace.css";
 
 initAppearance();
+const favicon = document.createElement("link");
+favicon.rel = "icon";
+favicon.href = brandMark;
+document.head.append(favicon);
 
 const queryClient = new QueryClient({
   defaultOptions: {

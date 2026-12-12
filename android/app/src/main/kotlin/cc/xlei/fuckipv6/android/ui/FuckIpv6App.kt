@@ -41,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -170,8 +169,7 @@ fun FuckIpv6App(
                     val label = contracts.i18n.translate(systemLocale, module.labelKey)
                     NavigationBarItem(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("module-${module.id}"),
+                            .heightIn(min = 48.dp),
                         selected = module.id == selectedModule.id,
                         onClick = { requestedPageId = module.defaultPageId },
                         icon = { ModuleIcon(module.id) },
@@ -192,8 +190,7 @@ fun FuckIpv6App(
                     selectedModule.pageIds.forEach { pageId ->
                         Tab(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("page-tab-$pageId"),
+                                .heightIn(min = 48.dp),
                             selected = pageId == selectedPageId,
                             onClick = { requestedPageId = pageId },
                             text = {
@@ -672,7 +669,6 @@ fun ContractFailureScreen(message: String?) {
             )
             Text(
                 modifier = Modifier
-                    .testTag("contract-failure-toggle")
                     .clickable { showRawMessage = !showRawMessage },
                 text = if (showRawMessage) "隐藏技术详情" else "技术详情",
                 color = MaterialTheme.colorScheme.primary,
@@ -680,7 +676,6 @@ fun ContractFailureScreen(message: String?) {
             )
             if (showRawMessage) {
                 Text(
-                    modifier = Modifier.testTag("contract-failure-detail"),
                     text = message ?: "contract_violation",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall

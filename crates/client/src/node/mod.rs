@@ -17,13 +17,6 @@ mod ui_manifest;
 
 pub use authorization::{NetworkCommandScope, NodeCommandContext};
 
-#[cfg(test)]
-pub(crate) fn test_owner_context() -> NodeCommandContext {
-    NodeCommandContext::local_owner(
-        fuckipv6_common::domain::NodeId::from_public_key(b"fuckipv6-command-bus-test-owner"),
-        "test",
-    )
-}
 pub use command::{
     validate_network_name, NodeAcknowledgeMembershipPolicyCommand, NodeAdminRecoveryListCommand,
     NodeAdminRecoveryStatusCommand, NodeApplyConfigurationCommand, NodeApplyPolicyCommand,
@@ -85,8 +78,6 @@ pub(crate) use runtime_control::{
     NetworkRuntimeManager, RuntimeControlError, StartSummary, RESTART_TIMEOUT, START_TIMEOUT,
     STOP_TIMEOUT,
 };
-#[cfg(test)]
-pub(crate) use runtime_handler::spawn_command_bus_with_runtime;
 pub(crate) use runtime_handler::NodeStateRefresher;
 pub use runtime_handler::{spawn_command_bus, spawn_command_bus_with_services, NodeRuntimeHandler};
 pub use state::{

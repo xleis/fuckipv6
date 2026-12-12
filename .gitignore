@@ -28,7 +28,6 @@ Thumbs.db
 
 # 生成物与本地工作区
 /dist/
-/test_workspace/
 /release/*.zip
 /release/fuckipv6-windows/*.exe
 
@@ -43,12 +42,7 @@ __pycache__/
 /release/fuckipv6-linux-*
 /release/fuckipv6-*-linux-*
 
-# Fuzzing build and generated corpus
-/fuzz/target/
 /crates/client/target/
-/fuzz/artifacts/
-/fuzz/coverage/
-/fuzz/corpus/
 
 # Android/Gradle local state and generated Rust JNI libraries
 /android/.gradle/

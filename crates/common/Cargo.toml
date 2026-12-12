@@ -40,11 +40,3 @@ unicode-segmentation = { workspace = true }
 unicode-casefold = "0.2"
 unicode-normalization = "0.1"
 sys-locale = "0.3"
-
-[dev-dependencies]
-criterion = { workspace = true }
-proptest = "1"
-
-[[bench]]
-name = "protocol"
-harness = false

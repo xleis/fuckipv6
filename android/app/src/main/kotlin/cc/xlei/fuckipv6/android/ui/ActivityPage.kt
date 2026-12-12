@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -36,8 +35,7 @@ fun ActivityContent(
 ) {
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag(if (onViewAll == null) "activity-feed" else "overview-activity"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -50,19 +48,17 @@ fun ActivityContent(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 TextButton(
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("overview-activity-view-all"),
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = onViewAll,
                 ) { Text(contracts.i18n.translate(locale, "overview.activity.view_all")) }
             }
             when {
                 feed == null -> Text(
-                    modifier = Modifier.testTag("activity-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 feed.entries.isEmpty() -> Text(
-                    modifier = Modifier.testTag("activity-empty"),
                     text = contracts.i18n.translate(locale, "common.no_data"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -70,8 +66,7 @@ fun ActivityContent(
                 else -> (if (onViewAll == null) feed.entries else feed.entries.take(3)).forEach { entry ->
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("activity-${entry.auditId}"),
+                            .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
@@ -114,8 +109,7 @@ fun TrafficContent(
 ) {
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("traffic-counters"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -128,7 +122,6 @@ fun TrafficContent(
             )
             if (traffic == null) {
                 Text(
-                    modifier = Modifier.testTag("traffic-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -137,21 +130,18 @@ fun TrafficContent(
                 TrailRow(
                     contracts = contracts,
                     locale = locale,
-                    tag = "traffic-tun-rx",
                     labelKey = "traffic.row.tun_rx",
                     value = FilePageData.formatBytes(traffic.tunRxBytes),
                 )
                 TrailRow(
                     contracts = contracts,
                     locale = locale,
-                    tag = "traffic-tun-tx",
                     labelKey = "traffic.row.tun_tx",
                     value = FilePageData.formatBytes(traffic.tunTxBytes),
                 )
                 TrailRow(
                     contracts = contracts,
                     locale = locale,
-                    tag = "traffic-errors",
                     labelKey = "traffic.row.errors",
                     value = traffic.errorCount.toString(),
                 )
@@ -164,7 +154,6 @@ fun TrafficContent(
 private fun TrailRow(
     contracts: SharedContracts,
     locale: Locale,
-    tag: String,
     labelKey: String,
     value: String,
 ) {
@@ -178,7 +167,6 @@ private fun TrailRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            modifier = Modifier.testTag(tag),
             text = value,
             style = MaterialTheme.typography.bodyLarge,
         )

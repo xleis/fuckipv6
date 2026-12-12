@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -111,7 +110,6 @@ fun RelayPageContent(
                 )
                 if (health == null) {
                     Text(
-                        modifier = Modifier.testTag("relay-no-health"),
                         text = contracts.i18n.translate(locale, "relay.status.no_health"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -137,7 +135,6 @@ fun RelayPageContent(
                         locale,
                         if (data.relayEnabled) "common.enabled" else "common.disabled",
                     ),
-                    modifier = Modifier.testTag("relay-role-current"),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -146,14 +143,12 @@ fun RelayPageContent(
                     Text(contracts.i18n.translate(locale, "field.enabled"))
                     Spacer(modifier = Modifier.weight(1f))
                     Switch(
-                        modifier = Modifier.testTag("relay-role-enabled"),
                         checked = requestedEnabled,
                         enabled = actionDecision.canSubmit,
                         onCheckedChange = { requestedEnabled = it },
                     )
                 }
                 Button(
-                    modifier = Modifier.testTag("relay-role-action"),
                     enabled = actionDecision.canSubmit,
                     onClick = { showConfirmation = true },
                 ) {
@@ -161,7 +156,6 @@ fun RelayPageContent(
                 }
                 actionDecision.reasonKey?.let { reasonKey ->
                     Text(
-                        modifier = Modifier.testTag("relay-role-blocked-reason"),
                         text = contracts.i18n.translate(locale, reasonKey),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -195,7 +189,6 @@ fun RelayPageContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("relay-role-confirm"),
                     onClick = {
                         showConfirmation = false
                         data.onSetRelayRole?.invoke(requestedEnabled)
@@ -206,7 +199,6 @@ fun RelayPageContent(
             },
             dismissButton = {
                 TextButton(
-                    modifier = Modifier.testTag("relay-role-cancel"),
                     onClick = { showConfirmation = false },
                 ) {
                     Text(contracts.i18n.translate(locale, "common.cancel"))
@@ -232,7 +224,6 @@ private fun RelayHealthBody(
             locale,
             if (health.listenerBound) "relay.listener.bound" else "relay.listener.unbound",
         ),
-        modifier = Modifier.testTag("relay-listener"),
     )
     RelayDetail(
         label = contracts.i18n.translate(locale, "relay.reachability"),
@@ -284,7 +275,7 @@ private fun RelayHealthBody(
         TechnicalDetails(
             contracts = contracts,
             locale = locale,
-            testTagPrefix = "relay-tech-details",
+            expansionKey = "relay-tech-details",
         ) {
             health.listenAddr?.let { address ->
                 TechValue(
@@ -324,7 +315,6 @@ private fun RelayGovernanceBody(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                modifier = Modifier.testTag("relay-governance-count"),
                 text = contracts.i18n.translate(
                     locale,
                     "relay.governance.bounded",
@@ -352,8 +342,7 @@ private fun RelayGovernanceBody(
                 governance.events.forEach { event ->
                     Text(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("relay-governance-event"),
+                            .fillMaxWidth(),
                         text = contracts.i18n.translate(
                             locale,
                             "relay.governance.action.${event.action.wireName()}",
@@ -368,7 +357,7 @@ private fun RelayGovernanceBody(
                     TechnicalDetails(
                         contracts = contracts,
                         locale = locale,
-                        testTagPrefix = "relay-governance-tech-details",
+                        expansionKey = "relay-governance-tech-details",
                     ) {
                         eventsWithReason.forEach { (event, code) ->
                             TechValue(

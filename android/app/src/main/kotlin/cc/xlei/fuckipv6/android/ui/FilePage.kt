@@ -15,7 +15,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -40,8 +39,7 @@ fun FilePageContent(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("file-capability-card"),
+                .fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -58,7 +56,6 @@ fun FilePageContent(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        modifier = Modifier.testTag("file-capability-state"),
                         text = contracts.i18n.translate(locale, data.stateKey),
                         style = MaterialTheme.typography.labelLarge,
                         color = when (data.stateTone) {
@@ -73,7 +70,6 @@ fun FilePageContent(
                     FileDetailRow(
                         contracts = contracts,
                         locale = locale,
-                        testTag = "file-capability-network",
                         labelKey = "settings.row.file_network",
                         value = network,
                     )
@@ -81,7 +77,6 @@ fun FilePageContent(
                 FileDetailRow(
                     contracts = contracts,
                     locale = locale,
-                    testTag = "file-capability-transfers",
                     labelKey = "settings.row.file_active_transfers",
                     value = data.activeTransfers.toString(),
                 )
@@ -89,14 +84,12 @@ fun FilePageContent(
                     FileDetailRow(
                         contracts = contracts,
                         locale = locale,
-                        testTag = "file-capability-available",
                         labelKey = "file.page.local_state.available",
                         value = available,
                     )
                 }
                 data.rootErrorCode?.let {
                     Text(
-                        modifier = Modifier.testTag("file-capability-root-error"),
                         text = contracts.i18n.translate(
                             locale,
                             "file.page.local_state.root_error",
@@ -113,7 +106,7 @@ fun FilePageContent(
                     TechnicalDetails(
                         contracts = contracts,
                         locale = locale,
-                        testTagPrefix = "file-tech-details",
+                        expansionKey = "file-tech-details",
                     ) {
                         data.shareRevision?.let { revision ->
                             TechValue(
@@ -150,7 +143,6 @@ fun FilePageContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    modifier = Modifier.testTag("file-capability-transfer-surface"),
                     text = contracts.i18n.translate(locale, data.transferSurfaceKey),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -161,8 +153,7 @@ fun FilePageContent(
         if (onPickSafFolder != null || safShares.isNotEmpty()) {
             Card(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("saf-shares-card"),
+                    .fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -175,7 +166,6 @@ fun FilePageContent(
                     )
                     if (safRevokedNotice) {
                         Text(
-                            modifier = Modifier.testTag("saf-revoked-notice"),
                             text = contracts.i18n.translate(locale, "android.saf.revoked"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
@@ -183,7 +173,6 @@ fun FilePageContent(
                     }
                     if (safShares.isEmpty()) {
                         Text(
-                            modifier = Modifier.testTag("saf-shares-empty"),
                             text = contracts.i18n.translate(locale, "android.saf.empty"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -192,8 +181,7 @@ fun FilePageContent(
                         safShares.forEach { share ->
                             Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("saf-share-${share.displayLabel}"),
+                                    .fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -230,8 +218,7 @@ fun FilePageContent(
                         if (onPickSafFolder != null) {
                             Button(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("saf-pick-folder"),
+                                    .heightIn(min = 48.dp),
                                 onClick = onPickSafFolder,
                             ) {
                                 Text(contracts.i18n.translate(locale, "android.saf.pick_folder"))
@@ -240,8 +227,7 @@ fun FilePageContent(
                         if (onVerifySafGrants != null) {
                             OutlinedButton(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("saf-verify-grants"),
+                                    .heightIn(min = 48.dp),
                                 onClick = onVerifySafGrants,
                             ) {
                                 Text(contracts.i18n.translate(locale, "android.saf.verify_grants"))
@@ -258,7 +244,6 @@ fun FilePageContent(
 private fun FileDetailRow(
     contracts: SharedContracts,
     locale: Locale,
-    testTag: String,
     labelKey: String,
     value: String,
 ) {
@@ -275,8 +260,7 @@ private fun FileDetailRow(
         )
         Text(
             modifier = Modifier
-                .padding(start = 12.dp)
-                .testTag(testTag),
+                .padding(start = 12.dp),
             text = value,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,

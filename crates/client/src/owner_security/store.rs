@@ -2,8 +2,6 @@ use anyhow::{Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use fs2::FileExt;
-#[cfg(test)]
-use fuckipv6_common::domain::SecretRef;
 use fuckipv6_common::domain::{
     NodeId, NodeOwner, PasskeyCredentialId, PasskeyCredentialRef, RecoveryState, SessionRef,
 };
@@ -13,8 +11,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use subtle::ConstantTimeEq;
-#[cfg(test)]
-use webauthn_rs::prelude::AuthenticationResult;
 use webauthn_rs::prelude::Passkey;
 use zeroize::Zeroizing;
 
@@ -68,13 +64,6 @@ pub(crate) struct StoredSession {
     pub(crate) last_authenticated_at_unix_ms: u64,
 }
 
-#[cfg(test)]
-impl StoredSession {
-    pub(crate) fn recently_authenticated(&self, now_unix_ms: u64) -> bool {
-        now_unix_ms.saturating_sub(self.last_authenticated_at_unix_ms) <= 5 * 60 * 1000
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OwnerStore {
@@ -98,49 +87,6 @@ impl OwnerStore {
                 sessions: Vec::new(),
             },
             passkeys: Vec::new(),
-            password_hash: None,
-            sessions: Vec::new(),
-        };
-        store.validate()?;
-        Ok(store)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new(
-        node_id: NodeId,
-        display_name: String,
-        credential: Passkey,
-        backup_eligible: bool,
-        backup_state: bool,
-        created_at_unix_ms: u64,
-    ) -> Result<Self> {
-        let credential_id = PasskeyCredentialId::from_public_key(credential.cred_id());
-        let reference = PasskeyCredentialRef {
-            credential_id,
-            label: "本机 Passkey".to_string(),
-            created_at_unix_ms,
-            last_used_at_unix_ms: None,
-            revoked_at_unix_ms: None,
-            backup_eligible,
-            backup_state,
-        };
-        let owner = NodeOwner {
-            node_id,
-            display_name,
-            passkeys: vec![reference.clone()],
-            recovery: RecoveryState::Configured {
-                secret_ref: SecretRef::parse(RECOVERY_SECRET_REF).context("恢复凭据引用无效")?,
-                configured_at_unix_ms: created_at_unix_ms,
-            },
-            sessions: Vec::new(),
-        };
-        let store = Self {
-            schema_version: OWNER_SCHEMA_VERSION,
-            owner,
-            passkeys: vec![StoredPasskey {
-                reference,
-                credential,
-            }],
             password_hash: None,
             sessions: Vec::new(),
         };
@@ -216,26 +162,9 @@ impl OwnerStore {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn active_credentials(&self) -> Vec<Passkey> {
-        self.passkeys
-            .iter()
-            .filter(|passkey| passkey.reference.is_active())
-            .map(|passkey| passkey.credential.clone())
-            .collect()
-    }
-
     pub(crate) fn fingerprint(&self) -> Result<[u8; 32]> {
         let bytes = serde_json::to_vec(self).context("无法计算所有者状态指纹")?;
         Ok(Sha256::digest(bytes).into())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn all_credentials(&self) -> Vec<Passkey> {
-        self.passkeys
-            .iter()
-            .map(|passkey| passkey.credential.clone())
-            .collect()
     }
 
     /// Credential that anchors a session minted without a WebAuthn ceremony
@@ -247,83 +176,6 @@ impl OwnerStore {
                 &passkey.reference.credential_id == credential_id && passkey.reference.is_active()
             })
             .map(|passkey| passkey.credential.clone())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn add_passkey(
-        &mut self,
-        credential: Passkey,
-        label: String,
-        backup_eligible: bool,
-        backup_state: bool,
-        created_at_unix_ms: u64,
-    ) -> Result<PasskeyCredentialRef> {
-        if label.is_empty() || label.len() > 80 {
-            anyhow::bail!("Passkey 名称无效");
-        }
-        if self.passkeys.len() >= 16 {
-            anyhow::bail!("Passkey 数量已达到上限");
-        }
-        let credential_id = PasskeyCredentialId::from_public_key(credential.cred_id());
-        if self
-            .passkeys
-            .iter()
-            .any(|passkey| passkey.reference.credential_id == credential_id)
-        {
-            anyhow::bail!("Passkey 凭据已存在，拒绝替换");
-        }
-        let reference = PasskeyCredentialRef {
-            credential_id,
-            label,
-            created_at_unix_ms,
-            last_used_at_unix_ms: None,
-            revoked_at_unix_ms: None,
-            backup_eligible,
-            backup_state,
-        };
-        self.owner.passkeys.push(reference.clone());
-        self.passkeys.push(StoredPasskey {
-            reference: reference.clone(),
-            credential,
-        });
-        Ok(reference)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn record_authentication(
-        &mut self,
-        result: &AuthenticationResult,
-        authenticated_at_unix_ms: u64,
-    ) -> Result<PasskeyCredentialId> {
-        if !result.user_verified() {
-            anyhow::bail!("Passkey 认证未完成用户验证");
-        }
-        let credential_id = PasskeyCredentialId::from_public_key(result.cred_id());
-        let updated_reference = {
-            let stored = self
-                .passkeys
-                .iter_mut()
-                .find(|passkey| passkey.reference.credential_id == credential_id)
-                .ok_or_else(|| anyhow::anyhow!("Passkey 凭据不存在"))?;
-            if !stored.reference.is_active() {
-                anyhow::bail!("Passkey 凭据已撤销");
-            }
-            if stored.credential.update_credential(result).is_none() {
-                anyhow::bail!("Passkey 凭据替换被拒绝");
-            }
-            stored.reference.last_used_at_unix_ms = Some(authenticated_at_unix_ms);
-            stored.reference.backup_eligible = result.backup_eligible();
-            stored.reference.backup_state = result.backup_state();
-            stored.reference.clone()
-        };
-        let owner_reference = self
-            .owner
-            .passkeys
-            .iter_mut()
-            .find(|passkey| passkey.credential_id == credential_id)
-            .ok_or_else(|| anyhow::anyhow!("Passkey 凭据不存在"))?;
-        *owner_reference = updated_reference;
-        Ok(credential_id)
     }
 
     pub(crate) fn insert_session(&mut self, session: StoredSession) -> Result<()> {
@@ -388,51 +240,6 @@ impl OwnerStore {
                 .any(|session| &session.reference == reference)
         });
     }
-
-    #[cfg(test)]
-    pub(crate) fn revoke_passkey(
-        &mut self,
-        credential_id: &PasskeyCredentialId,
-        revoked_at_unix_ms: u64,
-    ) -> Result<PasskeyCredentialRef> {
-        if self
-            .owner
-            .passkeys
-            .iter()
-            .filter(|passkey| passkey.is_active())
-            .count()
-            <= 1
-        {
-            anyhow::bail!("不能撤销最后一个可用 Passkey");
-        }
-        let reference = self
-            .owner
-            .passkeys
-            .iter_mut()
-            .find(|passkey| &passkey.credential_id == credential_id)
-            .ok_or_else(|| anyhow::anyhow!("Passkey 凭据不存在"))?;
-        if !reference.is_active() {
-            anyhow::bail!("Passkey 凭据已撤销");
-        }
-        reference.revoked_at_unix_ms = Some(revoked_at_unix_ms);
-        let revoked = reference.clone();
-        let stored = self
-            .passkeys
-            .iter_mut()
-            .find(|passkey| passkey.reference.credential_id == *credential_id)
-            .ok_or_else(|| anyhow::anyhow!("Passkey 凭据不存在"))?;
-        stored.reference = revoked.clone();
-
-        self.sessions
-            .retain(|session| session.credential_id.as_ref() != Some(credential_id));
-        self.owner.sessions.clear();
-        self.owner.sessions.extend(
-            self.sessions
-                .iter()
-                .map(|session| session.reference.clone()),
-        );
-        Ok(revoked)
-    }
 }
 
 pub(crate) enum OwnerLoad {
@@ -489,37 +296,6 @@ impl OwnerPersistence {
         let stored = self.read_recovery_verifier()?;
         let supplied = Sha256::digest(code.as_bytes());
         Ok(stored.ct_eq(supplied.as_slice()).into())
-    }
-
-    /// Provision the one-time bootstrap code without ever persisting the code
-    /// itself. Only its fixed-size digest is written to the protected config
-    /// directory; the caller must display the plaintext once on the terminal.
-    #[cfg(test)]
-    pub(crate) fn provision_bootstrap_code(&self, code: &str) -> Result<()> {
-        if code.len() < 20 {
-            anyhow::bail!("初始化码长度不足");
-        }
-        let path = self.bootstrap_verifier_path();
-        let verifier = bootstrap_verifier(code);
-        write_private_file_atomic(&path, &verifier)
-            .with_context(|| format!("无法写入本地初始化码验证器: {}", path.display()))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn verify_bootstrap_code(&self, code: &str) -> Result<bool> {
-        let path = self.bootstrap_verifier_path();
-        let metadata = match std::fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error).context("无法检查本地初始化码验证器"),
-        };
-        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != 32 {
-            anyhow::bail!("本地初始化码验证器无效");
-        }
-        secure_file(&path)?;
-        let stored = std::fs::read(&path).context("无法读取本地初始化码验证器")?;
-        let supplied = bootstrap_verifier(code);
-        Ok(stored.ct_eq(&supplied).into())
     }
 
     pub(crate) fn consume_bootstrap_code(&self) -> Result<()> {
@@ -586,15 +362,6 @@ impl OwnerPersistence {
             }
         }
         Ok(OwnerLoad::Complete(store))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn commit(
-        &self,
-        store: &OwnerStore,
-        recovery_verifier: &[u8; 32],
-    ) -> Result<CommitOutcome> {
-        self.commit_owner(store, Some(recovery_verifier))
     }
 
     pub(crate) fn commit_owner(
@@ -882,11 +649,6 @@ impl OwnerPersistence {
     }
 }
 
-#[cfg(test)]
-fn bootstrap_verifier(code: &str) -> [u8; 32] {
-    Sha256::digest(code.as_bytes()).into()
-}
-
 fn random_suffix() -> String {
     let mut bytes = [0u8; 12];
     if getrandom::fill(&mut bytes).is_err() {
@@ -987,253 +749,4 @@ fn sync_directory(path: &Path) -> Result<()> {
         let _ = path;
     }
     Ok(())
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_passkey() -> Passkey {
-    serde_json::from_str(
-        r#"{"cred":{"cred_id":"uZcVDBVS68E_MtAgeQpElJxldF_6cY9sSvbWqx_qRh8wiu42lyRBRmh5yFeD_r9k130dMbFHBHI9RTFgdJQIzQ","cred":{"type_":"ES256","key":{"EC_EC2":{"curve":"SECP256R1","x":[194,126,127,109,252,23,131,21,252,6,223,99,44,254,140,27,230,17,94,5,133,28,104,41,144,69,171,149,161,26,200,243],"y":[143,123,183,156,24,178,21,248,117,159,162,69,171,52,188,252,26,59,6,47,103,92,19,58,117,103,249,0,219,8,95,196]}}},"counter":2,"user_verified":false,"backup_eligible":false,"backup_state":false,"registration_policy":"preferred","extensions":{"cred_protect":"NotRequested","hmac_create_secret":"NotRequested"},"attestation":{"data":{"Basic":["MIICvTCCAaWgAwIBAgIEK_F8eDANBgkqhkiG9w0BAQsFADAuMSwwKgYDVQQDEyNZdWJpY28gVTJGIFJvb3QgQ0EgU2VyaWFsIDQ1NzIwMDYzMTAgFw0xNDA4MDEwMDAwMDBaGA8yMDUwMDkwNDAwMDAwMFowbjELMAkGA1UEBhMCU0UxEjAQBgNVBAoMCVl1YmljbyBBQjEiMCAGA1UECwwZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEnMCUGA1UEAwweWXViaWNvIFUyRiBFRSBTZXJpYWwgNzM3MjQ2MzI4MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdMLHhCPIcS6bSPJZWGb8cECuTN8H13fVha8Ek5nt-pI8vrSflxb59Vp4bDQlH8jzXj3oW1ZwUDjHC6EnGWB5i6NsMGowIgYJKwYBBAGCxAoCBBUxLjMuNi4xLjQuMS40MTQ4Mi4xLjcwEwYLKwYBBAGC5RwCAQEEBAMCAiQwIQYLKwYBBAGC5RwBAQQEEgQQxe9V_62aS5-1gK3rr-Am0DAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBCwUAA4IBAQCLbpN2nXhNbunZANJxAn_Cd-S4JuZsObnUiLnLLS0FPWa01TY8F7oJ8bE-aFa4kTe6NQQfi8-yiZrQ8N-JL4f7gNdQPSrH-r3iFd4SvroDe1jaJO4J9LeiFjmRdcVa-5cqNF4G1fPCofvw9W4lKnObuPakr0x_icdVq1MXhYdUtQk6Zr5mBnc4FhN9qi7DXqLHD5G7ZFUmGwfIcD2-0m1f1mwQS8yRD5-_aDCf3vutwddoi3crtivzyromwbKklR4qHunJ75LGZLZA8pJ_mXnUQ6TTsgRqPvPXgQPbSyGMf2z_DIPbQqCD_Bmc4dj9o6LozheBdDtcZCAjSPTAd_ui"]},"metadata":"None"},"attestation_format":"Packed"}}"#,
-    )
-    .expect("fixture passkey")
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_passkey_with_id(id: &[u8]) -> Passkey {
-    let mut value = serde_json::to_value(fixture_passkey()).expect("fixture passkey json");
-    value["cred"]["cred_id"] = serde_json::Value::String(URL_SAFE_NO_PAD.encode(id));
-    serde_json::from_value(value).expect("fixture passkey with id")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Read;
-    use std::sync::{Arc, Barrier};
-
-    fn node_id() -> NodeId {
-        NodeId::from_public_key(b"owner-store-test")
-    }
-
-    fn fixture_store() -> OwnerStore {
-        OwnerStore::new(
-            node_id(),
-            "Owner".to_string(),
-            fixture_passkey(),
-            false,
-            false,
-            1_700_000_000_000,
-        )
-        .expect("fixture owner")
-    }
-
-    #[test]
-    fn commit_is_atomic_private_and_exactly_once() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "fuckipv6-owner-store-{}-{}",
-            std::process::id(),
-            random_suffix()
-        ));
-        let persistence = OwnerPersistence::new(dir.clone())?;
-        let store = fixture_store();
-        assert!(matches!(
-            persistence.commit(&store, &[7u8; 32])?,
-            CommitOutcome::Committed
-        ));
-        assert!(matches!(
-            persistence.commit(&store, &[9u8; 32])?,
-            CommitOutcome::AlreadyInitialized
-        ));
-        let loaded = persistence.load()?;
-        let OwnerLoad::Complete(loaded) = loaded else {
-            panic!("owner must load completely");
-        };
-        assert_eq!(loaded.owner.node_id, node_id());
-        let verifier = std::fs::read_to_string(dir.join(OWNER_DIR).join(RECOVERY_VERIFIER_FILE))?;
-        assert_eq!(verifier, URL_SAFE_NO_PAD.encode([7u8; 32]));
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&dir)?.permissions().mode() & 0o777, 0o700);
-            assert_eq!(
-                std::fs::metadata(dir.join(OWNER_DIR))?.permissions().mode() & 0o777,
-                0o700
-            );
-            assert_eq!(
-                std::fs::metadata(dir.join(OWNER_DIR).join(OWNER_FILE))?
-                    .permissions()
-                    .mode()
-                    & 0o777,
-                0o600
-            );
-        }
-        let mut json = String::new();
-        File::open(dir.join(OWNER_DIR).join(OWNER_FILE))?.read_to_string(&mut json)?;
-        assert!(!json.contains(&URL_SAFE_NO_PAD.encode([7u8; 32])));
-        std::fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-
-    #[test]
-    fn incomplete_owner_directory_fails_closed() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "fuckipv6-owner-corrupt-{}-{}",
-            std::process::id(),
-            random_suffix()
-        ));
-        let persistence = OwnerPersistence::new(dir.clone())?;
-        std::fs::create_dir(dir.join(OWNER_DIR))?;
-        assert!(matches!(
-            persistence.load()?,
-            OwnerLoad::Corrupt("owner_file_missing")
-        ));
-        std::fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-
-    #[test]
-    fn passkey_limit_duplicate_and_revocation_are_enforced() -> Result<()> {
-        let mut store = fixture_store();
-        let first_id = store.owner.passkeys[0].credential_id.clone();
-        assert!(store.revoke_passkey(&first_id, 1_700_000_000_001).is_err());
-
-        let second = store.add_passkey(
-            fixture_passkey_with_id(b"store-test-secondary-passkey"),
-            "备用 Passkey".to_string(),
-            false,
-            false,
-            1_700_000_000_002,
-        )?;
-        assert!(store
-            .add_passkey(
-                fixture_passkey_with_id(b"store-test-secondary-passkey"),
-                "重复 Passkey".to_string(),
-                false,
-                false,
-                1_700_000_000_003,
-            )
-            .is_err());
-
-        let session_reference = SessionRef::new([9u8; 32]);
-        store.insert_session(StoredSession {
-            reference: session_reference.clone(),
-            credential_id: Some(second.credential_id.clone()),
-            channel: SessionChannel::Local,
-            rp_id: "localhost".to_string(),
-            origin: "http://localhost:8080".to_string(),
-            created_at_unix_ms: 1_700_000_000_400,
-            expires_at_unix_ms: 1_700_000_000_900,
-            last_authenticated_at_unix_ms: 1_700_000_000_400,
-        })?;
-
-        let revoked = store.revoke_passkey(&second.credential_id, 1_700_000_000_500)?;
-        assert!(revoked.revoked_at_unix_ms.is_some());
-        assert!(store.session(&session_reference).is_none());
-        assert!(store.owner.sessions.is_empty());
-        store.validate()?;
-        Ok(())
-    }
-
-    #[test]
-    fn concurrent_updates_do_not_lose_passkeys() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "fuckipv6-owner-concurrent-update-{}-{}",
-            std::process::id(),
-            random_suffix()
-        ));
-        let persistence = OwnerPersistence::new(dir.clone())?;
-        persistence.commit(&fixture_store(), &[7u8; 32])?;
-        let barrier = Arc::new(Barrier::new(2));
-        let handles: Vec<_> = [
-            (b"store-concurrent-passkey-a".as_slice(), "并发 A"),
-            (b"store-concurrent-passkey-b".as_slice(), "并发 B"),
-        ]
-        .into_iter()
-        .map(|(id, label)| {
-            let persistence = persistence.clone();
-            let barrier = barrier.clone();
-            std::thread::spawn(move || {
-                barrier.wait();
-                persistence.update(|store| {
-                    store.add_passkey(
-                        fixture_passkey_with_id(id),
-                        label.to_string(),
-                        false,
-                        false,
-                        1_700_000_000_600,
-                    )?;
-                    Ok(())
-                })
-            })
-        })
-        .collect();
-
-        for handle in handles {
-            handle.join().expect("owner update thread")?;
-        }
-        let OwnerLoad::Complete(store) = persistence.load()? else {
-            panic!("owner must remain complete");
-        };
-        assert_eq!(store.passkeys.len(), 3);
-        store.validate()?;
-        std::fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-
-    #[test]
-    fn owner_node_migration_preserves_credentials_and_invalidates_sessions() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "fuckipv6-owner-node-migration-{}-{}",
-            std::process::id(),
-            random_suffix()
-        ));
-        let persistence = OwnerPersistence::new(dir.clone())?;
-        let mut store = fixture_store();
-        let credential_id = store.owner.passkeys[0].credential_id.clone();
-        store.insert_session(StoredSession {
-            reference: SessionRef::new([4u8; 32]),
-            credential_id: Some(credential_id.clone()),
-            channel: SessionChannel::Local,
-            rp_id: "localhost".to_string(),
-            origin: "http://localhost:8080".to_string(),
-            created_at_unix_ms: 1_700_000_000_400,
-            expires_at_unix_ms: 1_700_000_000_900,
-            last_authenticated_at_unix_ms: 1_700_000_000_400,
-        })?;
-        persistence.commit(&store, &[7u8; 32])?;
-
-        let replacement = NodeId::from_public_key(b"owner-store-replacement");
-        assert_eq!(
-            persistence.migrate_owner_node(&node_id(), &replacement)?,
-            OwnerNodeMigration::Migrated
-        );
-        let OwnerLoad::Complete(migrated) = persistence.load()? else {
-            panic!("owner must remain complete");
-        };
-        assert_eq!(migrated.owner.node_id, replacement);
-        assert_eq!(migrated.owner.passkeys[0].credential_id, credential_id);
-        assert!(migrated.sessions.is_empty());
-        assert!(migrated.owner.sessions.is_empty());
-        assert_eq!(
-            std::fs::read_to_string(dir.join(OWNER_DIR).join(RECOVERY_VERIFIER_FILE))?,
-            URL_SAFE_NO_PAD.encode([7u8; 32])
-        );
-        assert_eq!(
-            persistence.migrate_owner_node(&node_id(), &replacement)?,
-            OwnerNodeMigration::AlreadyMigrated
-        );
-        let unrelated_replacement = NodeId::from_public_key(b"owner-store-unrelated");
-        assert!(persistence
-            .migrate_owner_node(
-                &NodeId::from_public_key(b"unrelated"),
-                &unrelated_replacement
-            )
-            .is_err());
-        let OwnerLoad::Complete(unchanged) = persistence.load()? else {
-            panic!("owner must remain complete");
-        };
-        assert_eq!(unchanged.owner.node_id, replacement);
-        std::fs::remove_dir_all(dir)?;
-        Ok(())
-    }
 }

@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -44,8 +43,7 @@ fun BlacklistContent(
     var clientId by remember { mutableStateOf("") }
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("blacklist"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -58,27 +56,23 @@ fun BlacklistContent(
             )
             if (blacklist == null) {
                 Text(
-                    modifier = Modifier.testTag("blacklist-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    modifier = Modifier.testTag("blacklist-count"),
                     text = blacklist.clients.size.toString(),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 blacklist.clients.forEach { client ->
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("blacklist-client-$client"),
+                            .fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(client, style = MaterialTheme.typography.bodySmall)
                         TextButton(
-                            modifier = Modifier.testTag("blacklist-unban-$client"),
                             enabled = onUnban != null,
                             onClick = { onUnban?.invoke(client) },
                         ) {
@@ -92,14 +86,12 @@ fun BlacklistContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
-                    modifier = Modifier.testTag("blacklist-input"),
                     value = clientId,
                     onValueChange = { clientId = it },
                     label = { Text(contracts.i18n.translate(locale, "blacklist.input.label")) },
                     singleLine = true,
                 )
                 TextButton(
-                    modifier = Modifier.testTag("blacklist-ban"),
                     enabled = onBan != null && clientId.isNotBlank(),
                     onClick = {
                         val target = clientId.trim()
@@ -110,7 +102,6 @@ fun BlacklistContent(
                     Text(contracts.i18n.translate(locale, "blacklist.action.ban"))
                 }
                 TextButton(
-                    modifier = Modifier.testTag("blacklist-refresh"),
                     onClick = onRefresh,
                 ) {
                     Text(contracts.i18n.translate(locale, "file.page.refresh"))

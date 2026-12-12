@@ -107,6 +107,5 @@ fi
 
 echo
 echo "下一步操作:"
-echo "  测试: sudo ./scripts/test-network.sh"
 echo "  安装节点: sudo ./scripts/install-node.sh"
 echo

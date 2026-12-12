@@ -19,7 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -46,8 +45,7 @@ fun NetworksContent(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("networks"),
+                .fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -60,13 +58,11 @@ fun NetworksContent(
                 )
                 when {
                     networks == null -> Text(
-                        modifier = Modifier.testTag("networks-unobserved"),
                         text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     networks.isEmpty() -> Text(
-                        modifier = Modifier.testTag("networks-empty"),
                         text = contracts.i18n.translate(locale, "common.no_data"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -74,8 +70,7 @@ fun NetworksContent(
                     else -> networks.forEach { network ->
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("network-${network.name}"),
+                                .fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(network.name, style = MaterialTheme.typography.bodyLarge)
@@ -100,8 +95,7 @@ fun NetworksContent(
                     if (onCreateNetwork != null) {
                         OutlinedTextField(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("networks-create-name"),
+                                .fillMaxWidth(),
                             value = newNetworkName,
                             onValueChange = { newNetworkName = it },
                             label = { Text(contracts.i18n.translate(locale, "android.networks.create")) },
@@ -109,8 +103,7 @@ fun NetworksContent(
                         )
                         Button(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("networks-create-submit"),
+                                .heightIn(min = 48.dp),
                             onClick = {
                                 val trimmed = newNetworkName.trim()
                                 if (trimmed.isNotEmpty()) {
@@ -125,8 +118,7 @@ fun NetworksContent(
                     if (onJoinNetwork != null) {
                         OutlinedTextField(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("networks-join-ticket"),
+                                .fillMaxWidth(),
                             value = joinTicket,
                             onValueChange = { joinTicket = it },
                             label = { Text(contracts.i18n.translate(locale, "android.networks.join")) },
@@ -134,8 +126,7 @@ fun NetworksContent(
                         )
                         OutlinedTextField(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("networks-join-alias"),
+                                .fillMaxWidth(),
                             value = joinAlias,
                             onValueChange = { joinAlias = it },
                             label = { Text(contracts.i18n.translate(locale, "nav.networks")) },
@@ -144,8 +135,7 @@ fun NetworksContent(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("networks-join-submit"),
+                                    .heightIn(min = 48.dp),
                                 onClick = {
                                     val ticket = joinTicket.trim()
                                     if (ticket.isNotEmpty()) {
@@ -160,8 +150,7 @@ fun NetworksContent(
                             if (onRefreshDiscovery != null) {
                                 OutlinedButton(
                                     modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("networks-discover-refresh"),
+                                        .heightIn(min = 48.dp),
                                     onClick = onRefreshDiscovery,
                                 ) {
                                     Text(contracts.i18n.translate(locale, "android.networks.discover"))

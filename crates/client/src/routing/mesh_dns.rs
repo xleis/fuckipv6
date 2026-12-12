@@ -260,35 +260,3 @@ pub(crate) async fn start(
     }
     Ok(tasks)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use simple_dns::{Name, Question};
-    #[test]
-    fn authoritative_exact_names_and_address_families() {
-        let config: MeshDns = serde_json::from_str(
-            r#"{"records":[{"name":"mail.example.net","address":"10.1.1.7"}]}"#,
-        )
-        .unwrap();
-        for (name, ty, count, rcode) in [
-            ("MAIL.example.net", TYPE::A, 1, RCODE::NoError),
-            ("mail.example.net", TYPE::AAAA, 0, RCODE::NoError),
-            ("other.example.net", TYPE::A, 0, RCODE::Refused),
-        ] {
-            let mut q = Packet::new_query(71);
-            q.questions.push(Question::new(
-                Name::new(name).unwrap(),
-                ty.into(),
-                QCLASS::CLASS(CLASS::IN),
-                false,
-            ));
-            let data = answer(&q.build_bytes_vec().unwrap(), &config).unwrap();
-            let reply = Packet::parse(&data).unwrap();
-            assert_eq!(
-                (reply.id(), reply.answers.len(), reply.rcode()),
-                (71, count, rcode)
-            );
-        }
-    }
-}

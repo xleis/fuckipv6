@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -45,8 +44,7 @@ fun OnboardingPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp)
-            .testTag("onboarding"),
+            .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
@@ -55,7 +53,6 @@ fun OnboardingPage(
             style = MaterialTheme.typography.headlineSmall,
         )
         Text(
-            modifier = Modifier.testTag("onboarding-detail"),
             text = contracts.i18n.translate(
                 locale,
                 state.messageKey ?: "onboarding.configure.detail",
@@ -65,8 +62,7 @@ fun OnboardingPage(
         )
         OutlinedTextField(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("onboarding-url"),
+                .fillMaxWidth(),
             value = url,
             onValueChange = { url = it },
             label = { Text(contracts.i18n.translate(locale, "settings.node_api.url_label")) },
@@ -74,8 +70,7 @@ fun OnboardingPage(
         )
         OutlinedTextField(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("onboarding-token"),
+                .fillMaxWidth(),
             value = token,
             onValueChange = { token = it },
             label = {
@@ -90,14 +85,12 @@ fun OnboardingPage(
         )
         errorKey?.let { key ->
             Text(
-                modifier = Modifier.testTag("onboarding-error"),
                 text = contracts.i18n.translate(locale, key),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
         }
         Button(
-            modifier = Modifier.testTag("onboarding-connect"),
             onClick = {
                 val validation = SettingsValidation.of(url, token)
                 errorKey = validation.errorKey
@@ -110,7 +103,6 @@ fun OnboardingPage(
         }
         if (onStartEmbeddedNode != null) {
             Button(
-                modifier = Modifier.testTag("onboarding-start-embedded"),
                 onClick = onStartEmbeddedNode,
             ) {
                 Text(contracts.i18n.translate(locale, "android.embedded.start"))

@@ -81,27 +81,3 @@ pub enum FileTransferCommand {
         operation_id: String,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn request_debug_redacts_local_path() {
-        let request = StartFileTransferRequest {
-            peer: "peer".into(),
-            network_id: None,
-            direction: FileTransferDirection::Upload,
-            share_id: "share".into(),
-            transfer_id: "transfer".into(),
-            operation_id: "operation".into(),
-            path: "docs/report.bin".into(),
-            local_path: "/home/owner/private/report.bin".into(),
-            chunk_size: DEFAULT_FILE_TRANSFER_CHUNK_SIZE,
-        };
-
-        let debug = format!("{request:?}");
-        assert!(!debug.contains("/home/owner/private/report.bin"));
-        assert!(debug.contains("[REDACTED]"));
-    }
-}

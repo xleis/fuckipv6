@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -44,8 +43,7 @@ fun InvitationListContent(
     var pendingRevoke by remember { mutableStateOf<InvitationView?>(null) }
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("invitations"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -62,7 +60,6 @@ fun InvitationListContent(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 TextButton(
-                    modifier = Modifier.testTag("invitation-create"),
                     enabled = onCreate != null,
                     onClick = { onCreate?.invoke() },
                 ) {
@@ -76,7 +73,6 @@ fun InvitationListContent(
             )
             issuedCode?.let { code ->
                 Text(
-                    modifier = Modifier.testTag("invitation-issued-code"),
                     text = contracts.i18n.translate(locale, "invitation.code.title") + "\n" + code,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
@@ -84,13 +80,11 @@ fun InvitationListContent(
             }
             when {
                 invitations == null -> Text(
-                    modifier = Modifier.testTag("invitation-unobserved"),
                     text = contracts.i18n.translate(locale, "invitation.error.unobserved"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 invitations.isEmpty() -> Text(
-                    modifier = Modifier.testTag("invitation-empty"),
                     text = contracts.i18n.translate(locale, "common.no_data"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -98,8 +92,7 @@ fun InvitationListContent(
                 else -> invitations.forEach { invitation ->
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("invitation-${invitation.invitationId}"),
+                            .fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -120,7 +113,6 @@ fun InvitationListContent(
                             )
                         }
                         TextButton(
-                            modifier = Modifier.testTag("invitation-revoke-${invitation.invitationId}"),
                             enabled = onRevoke != null && invitation.revokedAtUnixMs == null,
                             onClick = { pendingRevoke = invitation },
                         ) {
@@ -146,7 +138,6 @@ fun InvitationListContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("invitation-confirm-revoke-${invitation.invitationId}"),
                     onClick = {
                         pendingRevoke = null
                         onRevoke?.invoke(invitation)

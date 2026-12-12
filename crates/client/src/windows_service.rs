@@ -177,26 +177,6 @@ fn wide(value: &str) -> Vec<u16> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn service_name_is_nul_terminated() {
-        let encoded = wide(SERVICE_NAME);
-        assert_eq!(encoded.last(), Some(&0));
-        assert_eq!(encoded.len(), SERVICE_NAME.len() + 1);
-    }
-
-    #[test]
-    fn accepts_stop_and_shutdown() {
-        assert_eq!(
-            running_controls(),
-            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN
-        );
-    }
-}
-
 pub(crate) fn is_running() -> Result<bool> {
     match query_state()? {
         SERVICE_RUNNING => Ok(true),

@@ -20,7 +20,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -86,7 +85,6 @@ fun AdminRecoveryPageContent(
                 )
                 if (!data.backendAvailable) {
                     Text(
-                        modifier = Modifier.testTag("admin-recovery-unavailable"),
                         text = contracts.i18n.translate(
                             locale,
                             "admin_recovery.error.unavailable",
@@ -99,7 +97,7 @@ fun AdminRecoveryPageContent(
                     TechnicalDetails(
                         contracts = contracts,
                         locale = locale,
-                        testTagPrefix = "admin-recovery-network-details",
+                        expansionKey = "admin-recovery-network-details",
                     ) {
                         TechValue(
                             label = contracts.i18n.translate(
@@ -133,7 +131,7 @@ fun AdminRecoveryPageContent(
             locale = locale,
             titleKey = "admin_recovery.advanced_title",
             hintKey = "admin_recovery.advanced_hint",
-            testTagPrefix = "admin-recovery-advanced",
+            expansionKey = "admin-recovery-advanced",
         ) {
 
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -153,8 +151,7 @@ fun AdminRecoveryPageContent(
                     )
                     OutlinedTextField(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin-recovery-request-json"),
+                            .fillMaxWidth(),
                         value = requestJson,
                         onValueChange = {
                             requestJson = it
@@ -181,8 +178,7 @@ fun AdminRecoveryPageContent(
                     )
                     Button(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin-recovery-submit"),
+                            .fillMaxWidth(),
                         enabled = data.backendAvailable &&
                             data.onSubmit != null &&
                             requestJson.isNotBlank(),
@@ -214,8 +210,7 @@ fun AdminRecoveryPageContent(
                     )
                     OutlinedTextField(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin-recovery-request-id"),
+                            .fillMaxWidth(),
                         value = requestId,
                         onValueChange = {
                             requestId = it
@@ -248,8 +243,7 @@ fun AdminRecoveryPageContent(
                     ) {
                         Button(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin-recovery-status"),
+                                .weight(1f),
                             enabled = data.backendAvailable &&
                                 data.onGetStatus != null &&
                                 normalizedRequestId.isNotEmpty(),
@@ -276,8 +270,7 @@ fun AdminRecoveryPageContent(
                         }
                         Button(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin-recovery-list"),
+                                .weight(1f),
                             enabled = data.backendAvailable && data.onList != null,
                             onClick = {
                                 validationKey = null
@@ -297,8 +290,7 @@ fun AdminRecoveryPageContent(
 
                     Button(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin-recovery-execute-preflight"),
+                            .fillMaxWidth(),
                         enabled = data.backendAvailable &&
                             data.onGetStatus != null &&
                             normalizedRequestId.isNotEmpty(),
@@ -327,7 +319,6 @@ fun AdminRecoveryPageContent(
                     }
                     if (pendingExecuteId != null && freshExecuteStatus == null) {
                         Text(
-                            modifier = Modifier.testTag("admin-recovery-execute-waiting"),
                             text = contracts.i18n.translate(
                                 locale,
                                 "admin_recovery.execution_preflight_waiting",
@@ -338,7 +329,6 @@ fun AdminRecoveryPageContent(
                     }
                     if (freshExecuteStatus != null && executeBlockedKey != null) {
                         Text(
-                            modifier = Modifier.testTag("admin-recovery-execute-blocked"),
                             text = contracts.i18n.translate(locale, executeBlockedKey),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
@@ -355,8 +345,7 @@ fun AdminRecoveryPageContent(
                         )
                         Button(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admin-recovery-execute-confirm"),
+                                .fillMaxWidth(),
                             enabled = data.onExecute != null,
                             onClick = {
                                 val request = pendingExecuteId ?: return@Button
@@ -400,8 +389,7 @@ fun AdminRecoveryPageContent(
                     )
                     OutlinedTextField(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin-recovery-revoke-reason"),
+                            .fillMaxWidth(),
                         value = revocationReason,
                         onValueChange = {
                             revocationReason = it
@@ -443,8 +431,7 @@ fun AdminRecoveryPageContent(
                     )
                     Button(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin-recovery-revoke"),
+                            .fillMaxWidth(),
                         enabled = data.backendAvailable &&
                             data.onRevoke != null &&
                             normalizedRequestId.isNotEmpty() &&
@@ -473,7 +460,6 @@ fun AdminRecoveryPageContent(
 
             validationKey?.let { key ->
                 Text(
-                    modifier = Modifier.testTag("admin-recovery-validation-error"),
                     text = contracts.i18n.translate(locale, key),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
@@ -514,7 +500,6 @@ fun AdminRecoveryPageContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("admin-recovery-submit-confirm"),
                     onClick = {
                         pendingSubmit = null
                         data.onSubmit?.invoke(
@@ -564,7 +549,6 @@ fun AdminRecoveryPageContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("admin-recovery-revoke-confirm"),
                     onClick = {
                         showRevokeConfirmation = false
                         data.onRevoke?.invoke(
@@ -641,7 +625,6 @@ private fun AdminRecoveryListCard(
             }
             if (data.recoveries.isEmpty()) {
                 Text(
-                    modifier = Modifier.testTag("admin-recovery-list-empty"),
                     text = contracts.i18n.translate(locale, "admin_recovery.empty"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -674,8 +657,7 @@ private fun AdminRecoveryStatusCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
-                .padding(16.dp)
-                .testTag("admin-recovery-status-card"),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
@@ -796,7 +778,7 @@ private fun AdminRecoveryStatusCard(
             TechnicalDetails(
                 contracts = contracts,
                 locale = locale,
-                testTagPrefix = "admin-recovery-status-details",
+                expansionKey = "admin-recovery-status-details",
             ) {
                 TechValue(
                     label = contracts.i18n.translate(

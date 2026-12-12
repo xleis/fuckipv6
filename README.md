@@ -71,12 +71,6 @@ sudo ./target/release/fuckipv6 join "fk://..." \
 ping6 fd00::1002
 ```
 
-本机 Linux 端到端验证可使用 network namespace 脚本启动 1 个托管节点和 3 个隔离成员节点，覆盖互 ping、路由和接近 MTU 的大包 ping：
-
-```bash
-sudo ./scripts/test-netns.sh
-```
-
 **详细文档**:
 - [快速开始指南](docs/QUICKSTART.md)
 - [架构说明](ARCHITECTURE.md)
@@ -312,35 +306,9 @@ sudo ./target/release/fuckipv6 lxt-rescue client \
 | 内存占用 | <100MB | <50MB |
 | CPU占用 | <20% | <5% (空闲) |
 
-2026-10-30 的同机端到端基线尚未达标：单流 TCP 约 `0.055 Gbit/s`，内核 WireGuard 为 `1.479 Gbit/s`；受控 1420 字节 UDP 为 `0.040 Gbit/s`，WireGuard 为 `0.050 Gbit/s`。当前结果是高负载环境中的噪声较大的基线，不是超越 WireGuard 的证明。原始数据、限制和复现命令见 [`benchmarks/data/2026-10-30-dataplane-baseline`](benchmarks/data/2026-10-30-dataplane-baseline/README.md)。
-
-CPU profiling 可使用 `PROFILE_SECONDS=10 ./scripts/profile-cpu.sh` 对协议/relay 基准采样；脚本优先生成 flamegraph，未安装 `cargo-flamegraph` 时降级输出 `target/profiling/*.perf-report.txt`。
-
-## ✅ 发布门禁
-
-发布门禁要求工作区干净，并依次执行格式检查、辅助脚本测试、workspace check/Clippy/test、release build、平台交叉编译检查和 Criterion quick 快速基准。Linux 默认额外检查 `x86_64-unknown-linux-musl` 与 `x86_64-pc-windows-gnu`。若显式提供匹配硬件的 Criterion 基线，门禁还会按回退阈值、噪声余量、标准误和最小样本数拒绝相对性能回退。
-
-```bash
-# 先查看解析后的命令计划，不执行编译
-python3 scripts/release-gate.py run --platform linux --print-plan
-
-# 正式门禁；结果写入 target/release-gate/linux.json，日志写入同级 artifacts 目录
-python3 scripts/release-gate.py run --platform linux --toolchain stable
-
-# 保存匹配硬件的 full 基线，并在后续 full 门禁中启用回归判定
-python3 scripts/bench-compare.py snapshot \
-  --criterion target/criterion \
-  --output benchmarks/baselines/linux-host-criterion.json
-python3 scripts/release-gate.py run --platform linux --toolchain stable \
-  --benchmark full \
-  --benchmark-baseline benchmarks/baselines/linux-host-criterion.json
-```
-
-基线必须来自同一平台和可比较的硬件/负载条件；`--quick` 默认只有 2 个 Criterion 样本，低于比较器默认的 10 样本门槛，正式回归判定应使用 `--benchmark full`。未提供 `--benchmark-baseline` 时报告明确记录比较状态为 `not_run`，不会把缺少基线算作通过。诊断脏工作区时可使用 `--allow-dirty`，但报告的 `release_ready` 必定为 `false`。CI 会用 `verify.yml` 汇总 Linux、Windows、macOS 报告，只有三平台同 commit、干净且至少一个平台产生机器可读基准结果时才允许发布。门禁只证明工程检查可执行和同机基准未无声回退，不证明已达到 WireGuard 性能对等，也不替代真实跨平台网络测试、协议审查或独立密码学审计。
-
 ## 🤝 贡献
 
-欢迎贡献！请查看 [CONTRIBUTING.md](CONTRIBUTING.md)。
+只写功能代码，不添加测试代码、自动化 E2E 脚本或基线。完成构建后，在真实节点和客户端上手动验收受影响的端到端流程，记录实际结果与未验证项。详见 [AGENTS.md](AGENTS.md) 和 [贡献指南](CONTRIBUTING.md)。
 
 ## ⚠️ 注意事项
 

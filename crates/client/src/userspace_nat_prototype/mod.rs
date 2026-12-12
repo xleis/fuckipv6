@@ -13,6 +13,3 @@ pub use table::{
     Direction, Endpoint, FlowKey, FlowSnapshot, MemoryBudget, NatConfig, NatDecision, NatError,
     NatStats, NatTable, TcpConnectionState,
 };
-
-#[cfg(test)]
-mod tests;

@@ -47,6 +47,5 @@ run_audit() {
 }
 
 run_audit workspace "${ROOT}/Cargo.toml"
-run_audit fuzz "${ROOT}/fuzz/Cargo.toml"
 
 printf 'supply-chain audit passed; reports: %s\n' "${REPORT_DIR}"

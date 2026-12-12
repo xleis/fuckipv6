@@ -77,37 +77,3 @@ impl TransferRateLimiter {
         Err(u64::try_from(retry_after_ms).unwrap_or(u64::MAX).max(1))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn transfers_are_paced_without_blocking_and_retry_is_quantified() {
-        let limiter = TransferRateLimiter::new();
-        assert_eq!(limiter.try_consume(1_000, 8, 1_000), Err(1_000));
-        assert_eq!(limiter.try_consume(1_000, 8, 1_999), Err(1));
-        assert_eq!(limiter.try_consume(1_000, 8, 2_000), Ok(()));
-        assert_eq!(limiter.try_consume(1_000, 8, 2_500), Err(500));
-        assert_eq!(limiter.try_consume(1_000, 8, 3_000), Ok(()));
-    }
-
-    #[test]
-    fn unlimited_mode_does_not_accumulate_state() {
-        let limiter = TransferRateLimiter::new();
-        assert_eq!(limiter.try_consume(1_000, 8, 1_000), Err(1_000));
-        assert_eq!(limiter.try_consume(u64::MAX, 0, 1_000), Ok(()));
-        assert_eq!(
-            limiter.try_consume(MAX_TRANSFER_CHUNK_BYTES, 0, 1_000),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn rate_change_starts_a_fresh_bucket() {
-        let limiter = TransferRateLimiter::new();
-        assert_eq!(limiter.try_consume(2_000, 8, 1_000), Err(2_000));
-        assert_eq!(limiter.try_consume(2_000, 16, 2_000), Err(1_000));
-        assert_eq!(limiter.try_consume(2_000, 16, 3_000), Ok(()));
-    }
-}

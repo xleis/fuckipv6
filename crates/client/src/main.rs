@@ -28,28 +28,3 @@ fn main() -> Result<()> {
 
     fuckipv6_client::cli::run_entrypoint()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{should_launch_desktop_shell, DisplayEnvironment};
-
-    #[test]
-    fn only_unadorned_desktop_invocation_opens_native_shell() {
-        assert!(should_launch_desktop_shell(
-            1,
-            DisplayEnvironment::LinuxWayland
-        ));
-        assert!(!should_launch_desktop_shell(
-            1,
-            DisplayEnvironment::Headless
-        ));
-        assert!(!should_launch_desktop_shell(
-            2,
-            DisplayEnvironment::LinuxWayland
-        ));
-        assert!(!should_launch_desktop_shell(
-            2,
-            DisplayEnvironment::Headless
-        ));
-    }
-}

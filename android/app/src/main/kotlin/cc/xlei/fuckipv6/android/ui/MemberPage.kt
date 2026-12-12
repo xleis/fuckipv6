@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -46,8 +45,7 @@ fun MemberListContent(
     var pendingAction by remember { mutableStateOf<Pair<String, MemberView>?>(null) }
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("member-directory"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -64,7 +62,6 @@ fun MemberListContent(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 TextButton(
-                    modifier = Modifier.testTag("member-refresh"),
                     onClick = onRefresh,
                 ) {
                     Text(contracts.i18n.translate(locale, "file.page.refresh"))
@@ -77,14 +74,12 @@ fun MemberListContent(
             )
             if (directory == null) {
                 Text(
-                    modifier = Modifier.testTag("member-unobserved"),
                     text = contracts.i18n.translate(locale, "member.error.unobserved"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else if (directory.members.isEmpty()) {
                 Text(
-                    modifier = Modifier.testTag("member-empty"),
                     text = contracts.i18n.translate(locale, "common.no_data"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -121,7 +116,6 @@ fun MemberListContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("member-confirm-${member.nodeId}-$action"),
                     onClick = {
                         pendingAction = null
                         onLifecycleAction?.invoke(action, member)
@@ -149,8 +143,7 @@ private fun MemberRow(
     val label = member.displayName ?: member.nodeId
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("member-${member.nodeId}"),
+            .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyLarge)
@@ -172,7 +165,6 @@ private fun MemberRow(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 actions.forEach { action ->
                     TextButton(
-                        modifier = Modifier.testTag("member-action-${member.nodeId}-$action"),
                         onClick = { onLifecycleAction(action) },
                     ) {
                         Text(

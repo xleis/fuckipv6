@@ -23,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,14 +45,13 @@ fun TechnicalDetails(
     modifier: Modifier = Modifier,
     titleKey: String = "common.tech_details",
     hintKey: String? = "common.tech_details_hint",
-    testTagPrefix: String = "tech-details",
+    expansionKey: String = "tech-details",
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var expanded by rememberSaveable(testTagPrefix) { mutableStateOf(false) }
+    var expanded by rememberSaveable(expansionKey) { mutableStateOf(false) }
     Surface(
         modifier = modifier
-            .fillMaxWidth()
-            .testTag(testTagPrefix),
+            .fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
     ) {
@@ -61,7 +59,6 @@ fun TechnicalDetails(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("$testTagPrefix-toggle")
                     .clickable { expanded = !expanded }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,

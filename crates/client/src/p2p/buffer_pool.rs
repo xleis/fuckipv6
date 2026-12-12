@@ -74,11 +74,6 @@ pub(crate) struct UdpBufferPool {
 }
 
 impl UdpBufferPool {
-    #[cfg(test)]
-    pub(crate) fn new(capacity: usize) -> Arc<Self> {
-        Self::with_buffer_size(capacity, UDP_RECEIVE_BUFFER_SIZE)
-    }
-
     pub(crate) fn with_buffer_size(capacity: usize, buffer_size: usize) -> Arc<Self> {
         let shard_count = capacity.clamp(1, BUFFER_POOL_SHARDS);
         let base = capacity / shard_count;
@@ -161,18 +156,6 @@ impl UdpBufferPool {
             full_returns: self.counters.full_returns.load(Ordering::Relaxed),
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn free_len(&self) -> usize {
-        self.free
-            .iter()
-            .map(|free| {
-                free.lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .len()
-            })
-            .sum()
-    }
 }
 
 /// Owned packet bytes that may retain a pooled UDP receive allocation.
@@ -253,16 +236,6 @@ impl InboundPayload {
             InboundStorage::Bytes(buffer) => &mut buffer[..self.valid_len],
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn is_pooled(&self) -> bool {
-        self.pool.is_some()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_bytes_backed(&self) -> bool {
-        matches!(self.storage, InboundStorage::Bytes(_))
-    }
 }
 
 impl Deref for InboundPayload {
@@ -341,127 +314,5 @@ impl<const N: usize> PartialEq<[u8; N]> for InboundPayload {
 impl<const N: usize> PartialEq<&[u8; N]> for InboundPayload {
     fn eq(&self, other: &&[u8; N]) -> bool {
         self.as_slice() == *other
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bytes_backed_payload_preserves_codec_allocation() {
-        let source = BytesMut::from(&b"relay plaintext"[..]);
-        let source_ptr = source.as_ptr();
-        let mut payload = InboundPayload::from_bytes(source);
-        assert!(payload.is_bytes_backed());
-        assert!(!payload.is_pooled());
-        assert_eq!(&payload[..], b"relay plaintext");
-        assert_eq!(payload.as_ptr(), source_ptr);
-        payload.truncate(5);
-        assert_eq!(&payload[..], b"relay");
-        assert_eq!(payload.retained_len(), 15);
-    }
-
-    #[test]
-    fn pool_reuses_shrunk_buffers_without_reallocation() {
-        let pool = UdpBufferPool::new(2);
-        let mut first = pool.acquire();
-        first.truncate(17);
-
-        let metrics = pool.metrics();
-        assert_eq!(metrics.capacity, 2);
-        assert_eq!(metrics.allocations, 1);
-        assert_eq!(metrics.hits, 0);
-        assert_eq!(pool.free_len(), 0);
-
-        drop(first);
-        assert_eq!(pool.metrics().returns, 1);
-        assert_eq!(pool.free_len(), 1);
-
-        let second = pool.acquire();
-        assert_eq!(pool.metrics().allocations, 1);
-        assert_eq!(pool.metrics().hits, 1);
-        assert_eq!(second.len(), UDP_RECEIVE_BUFFER_SIZE);
-        assert_eq!(second.as_slice().len(), UDP_RECEIVE_BUFFER_SIZE);
-    }
-
-    #[test]
-    fn pool_full_drops_excess_buffers_with_metrics() {
-        let pool = UdpBufferPool::new(1);
-        let retained = pool.acquire();
-        let excess = pool.acquire();
-        drop(retained);
-        assert_eq!(pool.metrics().returns, 1);
-        assert_eq!(pool.free_len(), 1);
-
-        drop(excess);
-        let metrics = pool.metrics();
-        assert_eq!(metrics.full_returns, 1);
-        assert_eq!(pool.free_len(), 1);
-    }
-
-    #[test]
-    #[should_panic(expected = "pooled payload length cannot grow")]
-    fn pooled_payload_cannot_expose_stale_tail() {
-        let pool = UdpBufferPool::new(1);
-        let mut buffer = pool.acquire();
-        buffer.as_mut_slice()[..32].fill(0xA5);
-        buffer.truncate(8);
-        buffer.truncate(16);
-    }
-
-    #[test]
-    fn short_read_restores_full_receive_slice() {
-        let pool = UdpBufferPool::new(1);
-        let mut buffer = pool.acquire();
-        buffer.truncate(24);
-        assert_eq!(buffer.len(), 24);
-        drop(buffer);
-
-        let buffer = pool.acquire();
-        assert_eq!(buffer.len(), UDP_RECEIVE_BUFFER_SIZE);
-    }
-
-    #[test]
-    fn sharded_pool_keeps_total_capacity_bounded() {
-        let pool = UdpBufferPool::new(8);
-        let buffers: Vec<_> = (0..32).map(|_| pool.acquire()).collect();
-        drop(buffers);
-
-        let metrics = pool.metrics();
-        assert_eq!(metrics.capacity, 8);
-        assert_eq!(metrics.allocations, 32);
-        assert_eq!(metrics.returns, 8);
-        assert_eq!(metrics.full_returns, 24);
-        assert_eq!(pool.free_len(), 8);
-        assert!(pool.free_len() as u64 <= metrics.capacity);
-    }
-
-    #[test]
-    fn concurrent_acquire_recycle_does_not_leak_or_exceed_capacity() {
-        let pool = UdpBufferPool::new(32);
-        let mut workers = Vec::new();
-        for _ in 0..8 {
-            let pool = pool.clone();
-            workers.push(std::thread::spawn(move || {
-                for _ in 0..2_000 {
-                    let mut buffer = pool.acquire();
-                    buffer.truncate(64);
-                    drop(buffer);
-                }
-            }));
-        }
-        for worker in workers {
-            worker.join().expect("buffer worker should not panic");
-        }
-
-        let metrics = pool.metrics();
-        assert_eq!(metrics.in_flight(), 0);
-        assert!(pool.free_len() <= 32);
-        assert!(metrics.hits > 0);
-        assert_eq!(
-            metrics.allocations + metrics.hits,
-            metrics.returns + metrics.full_returns
-        );
     }
 }

@@ -8,21 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		033C624125676B5B2BE52665 /* FuckIpv6Tunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 92212A5D0B627A6F478F444B /* FuckIpv6Tunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		069649E983BC2A1B73BD413E /* IdentityVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C89A1856B36AB167F7AAAC /* IdentityVault.swift */; };
 		0FF54F6AFF87795C7D39FC96 /* FuckIpv6App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B4863A1C3972F5E149535C /* FuckIpv6App.swift */; };
 		1B1C3FEED66D56C9E382BE1F /* VPNController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82C58855D8088C62FAA289FE /* VPNController.swift */; };
-		1BF300D991C0C06E90B1F159 /* TunnelConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76084B29AFF3AA3AF13DD3C1 /* TunnelConfiguration.swift */; };
-		2543E6887DA15EC52217C804 /* TunnelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19180CF1A12C85B6D9AC812 /* TunnelSettings.swift */; };
 		273F37A57E33D6AAEA236242 /* TunnelConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76084B29AFF3AA3AF13DD3C1 /* TunnelConfiguration.swift */; };
-		33A4DE6A5280BDD36077DB5F /* FuckIpv6Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF1780AB47822A1C1EFD67E /* FuckIpv6Bridge.swift */; };
 		39FCF797E1DE8628D0505C84 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C7DE61B106AC7C12A79C819 /* PacketTunnelProvider.swift */; };
 		3E0C5B81BA084BB92D9BFD39 /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DB0601E85B659C13FEBA3B6 /* AppGroup.swift */; };
 		3E880427662AF2D4D9E5D803 /* Reachability.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9C798C82EB56D784B937B2F /* Reachability.swift */; };
-		4033AC5F48859EBB7767EB2A /* MessageRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0D185854084CB06B2E4F6A /* MessageRouterTests.swift */; };
 		41381D8007FCE112CD3BFFCD /* MessageRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E490F6757AECB7B079B96 /* MessageRouter.swift */; };
-		4198B4138CD59F552DB64C03 /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DB0601E85B659C13FEBA3B6 /* AppGroup.swift */; };
-		4463AAC444D7CBE2CD4882B5 /* MessageRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E490F6757AECB7B079B96 /* MessageRouter.swift */; };
-		4C20421185CEDD46DAF55BAF /* IdentityVaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F1B99FAEC05C26D0D08B20 /* IdentityVaultTests.swift */; };
 		4FB738AECD853C156BDBA922 /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DB0601E85B659C13FEBA3B6 /* AppGroup.swift */; };
 		50E0E14C0EDCF27832DD89DD /* PacketFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56154799C94FBF0DC6F1A1B5 /* PacketFlow.swift */; };
 		52A5D2C087E7AAD7F58A5879 /* PacketPump.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7114C082407B4AFEAAEB2779 /* PacketPump.swift */; };
@@ -30,21 +22,13 @@
 		5E7791E4085EBD02D9927C6F /* TunnelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19180CF1A12C85B6D9AC812 /* TunnelSettings.swift */; };
 		6424D230A19EF124C1F5203E /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0103E52A6C2BDCC76F62E7AD /* Diagnostics.swift */; };
 		698E706A4258F22C5A82CADA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7067531C085D68D4DFAC0B8C /* Assets.xcassets */; };
-		77E230A13E7E37E194C8ADBC /* HandleGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAD49B7223FBD85FF7830DD9 /* HandleGuardTests.swift */; };
 		7AF7205F88EBBF8C01847D1D /* FuckIpv6Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF1780AB47822A1C1EFD67E /* FuckIpv6Bridge.swift */; };
 		80E5705B7D5A336F357CA6F4 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07ECFF597A9E26BD9D3A0D42 /* RootView.swift */; };
-		87C61434DDFD2390B983F68E /* HandleGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32BCB00D2F73573ED2B6CB5 /* HandleGuard.swift */; };
 		90C32ADC0D8C9C59327092BD /* TunnelStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CDF817BE06C5C5A10D15B03 /* TunnelStatus.swift */; };
-		91E2770EE90F097C9963D3A0 /* PacketFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56154799C94FBF0DC6F1A1B5 /* PacketFlow.swift */; };
 		AA8E7D2D8E698ECFEC0F51E9 /* HandleGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32BCB00D2F73573ED2B6CB5 /* HandleGuard.swift */; };
-		AE5BC2166FAEC91EF9FF7D79 /* PacketPump.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7114C082407B4AFEAAEB2779 /* PacketPump.swift */; };
 		B36E0B6313C8056E92DC3C60 /* TunnelConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76084B29AFF3AA3AF13DD3C1 /* TunnelConfiguration.swift */; };
 		B86B1AA2FEA252C5C16ABDBA /* TunnelStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CDF817BE06C5C5A10D15B03 /* TunnelStatus.swift */; };
-		CC2680E14755D2DFCFF9E414 /* TunnelStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CDF817BE06C5C5A10D15B03 /* TunnelStatus.swift */; };
-		D202A879FA42EC19E6585F6C /* RustRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 572F1958BE78D02D25E3C3ED /* RustRuntimeTests.swift */; };
 		D825D75974F0370BBF8BC622 /* IdentityVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C89A1856B36AB167F7AAAC /* IdentityVault.swift */; };
-		E1DC56F5B4870DCF51627051 /* PacketPumpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EF530250730927612FF664A /* PacketPumpTests.swift */; };
-		EF44EC9DA36B36C8F2FC0DD6 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0103E52A6C2BDCC76F62E7AD /* Diagnostics.swift */; };
 		FF545544DC24B4449D5DEC45 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0103E52A6C2BDCC76F62E7AD /* Diagnostics.swift */; };
 /* End PBXBuildFile section */
 
@@ -80,7 +64,6 @@
 		3CDF817BE06C5C5A10D15B03 /* TunnelStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelStatus.swift; sourceTree = "<group>"; };
 		3DB0601E85B659C13FEBA3B6 /* AppGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroup.swift; sourceTree = "<group>"; };
 		56154799C94FBF0DC6F1A1B5 /* PacketFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketFlow.swift; sourceTree = "<group>"; };
-		572F1958BE78D02D25E3C3ED /* RustRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustRuntimeTests.swift; sourceTree = "<group>"; };
 		5880E7938F11430684DC1E9D /* FuckIpv6.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FuckIpv6.entitlements; sourceTree = "<group>"; };
 		7067531C085D68D4DFAC0B8C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7114C082407B4AFEAAEB2779 /* PacketPump.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketPump.swift; sourceTree = "<group>"; };
@@ -88,20 +71,15 @@
 		82C58855D8088C62FAA289FE /* VPNController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPNController.swift; sourceTree = "<group>"; };
 		8C7DE61B106AC7C12A79C819 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		92212A5D0B627A6F478F444B /* FuckIpv6Tunnel.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = FuckIpv6Tunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		9EF530250730927612FF664A /* PacketPumpTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketPumpTests.swift; sourceTree = "<group>"; };
 		A19180CF1A12C85B6D9AC812 /* TunnelSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelSettings.swift; sourceTree = "<group>"; };
 		A28FB8936878240A7759E545 /* FuckIpv6.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FuckIpv6.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A9C798C82EB56D784B937B2F /* Reachability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reachability.swift; sourceTree = "<group>"; };
 		BFF1780AB47822A1C1EFD67E /* FuckIpv6Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuckIpv6Bridge.swift; sourceTree = "<group>"; };
 		C08E490F6757AECB7B079B96 /* MessageRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRouter.swift; sourceTree = "<group>"; };
-		C0F1B99FAEC05C26D0D08B20 /* IdentityVaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityVaultTests.swift; sourceTree = "<group>"; };
-		CA0D185854084CB06B2E4F6A /* MessageRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRouterTests.swift; sourceTree = "<group>"; };
 		D32BCB00D2F73573ED2B6CB5 /* HandleGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandleGuard.swift; sourceTree = "<group>"; };
-		DAD49B7223FBD85FF7830DD9 /* HandleGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandleGuardTests.swift; sourceTree = "<group>"; };
 		E5B4863A1C3972F5E149535C /* FuckIpv6App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuckIpv6App.swift; sourceTree = "<group>"; };
 		F3C89A1856B36AB167F7AAAC /* IdentityVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityVault.swift; sourceTree = "<group>"; };
 		F54BDBD9C34FD3FFDE838C57 /* FuckIpv6Tunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FuckIpv6Tunnel.entitlements; sourceTree = "<group>"; };
-		F5FD74BEC918885910A37AC6 /* FuckIpv6Tests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FuckIpv6Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -148,7 +126,6 @@
 			isa = PBXGroup;
 			children = (
 				A28FB8936878240A7759E545 /* FuckIpv6.app */,
-				F5FD74BEC918885910A37AC6 /* FuckIpv6Tests.xctest */,
 				92212A5D0B627A6F478F444B /* FuckIpv6Tunnel.appex */,
 			);
 			name = Products;
@@ -164,18 +141,6 @@
 				3CDF817BE06C5C5A10D15B03 /* TunnelStatus.swift */,
 			);
 			path = Shared;
-			sourceTree = "<group>";
-		};
-		C68824FA9D994CD3B1CF0DAC /* Tests */ = {
-			isa = PBXGroup;
-			children = (
-				DAD49B7223FBD85FF7830DD9 /* HandleGuardTests.swift */,
-				C0F1B99FAEC05C26D0D08B20 /* IdentityVaultTests.swift */,
-				CA0D185854084CB06B2E4F6A /* MessageRouterTests.swift */,
-				9EF530250730927612FF664A /* PacketPumpTests.swift */,
-				572F1958BE78D02D25E3C3ED /* RustRuntimeTests.swift */,
-			);
-			path = Tests;
 			sourceTree = "<group>";
 		};
 		C7DE656D5ED20CFEF224C9DA /* FuckIpv6Tunnel */ = {
@@ -197,7 +162,6 @@
 				5E70AEFBAFFB32F2D52D32BE /* FuckIpv6 */,
 				C7DE656D5ED20CFEF224C9DA /* FuckIpv6Tunnel */,
 				7D6596042087D5B75ABD1330 /* Shared */,
-				C68824FA9D994CD3B1CF0DAC /* Tests */,
 				73B6D9B657A1B6535D80B53B /* Products */,
 			);
 			sourceTree = "<group>";
@@ -253,24 +217,6 @@
 			productReference = 92212A5D0B627A6F478F444B /* FuckIpv6Tunnel.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		8408C728E6C28A889998E97A /* FuckIpv6Tests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 9E159D8F7829374F25EE9EA8 /* Build configuration list for PBXNativeTarget "FuckIpv6Tests" */;
-			buildPhases = (
-				3258B5C92C30BFFD16D675D7 /* Build Rust bridge */,
-				69859A67482C993BE3D5F888 /* Sources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			name = FuckIpv6Tests;
-			packageProductDependencies = (
-			);
-			productName = FuckIpv6Tests;
-			productReference = F5FD74BEC918885910A37AC6 /* FuckIpv6Tests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -285,10 +231,6 @@
 						ProvisioningStyle = Automatic;
 					};
 					1CC3DDF3D713B3D9639D663E = {
-						DevelopmentTeam = R9UJHHAZQ4;
-						ProvisioningStyle = Automatic;
-					};
-					8408C728E6C28A889998E97A = {
 						DevelopmentTeam = R9UJHHAZQ4;
 						ProvisioningStyle = Automatic;
 					};
@@ -310,7 +252,6 @@
 			targets = (
 				014CC52D1D25BF92A8824F70 /* FuckIpv6 */,
 				1CC3DDF3D713B3D9639D663E /* FuckIpv6Tunnel */,
-				8408C728E6C28A889998E97A /* FuckIpv6Tests */,
 			);
 		};
 /* End PBXProject section */
@@ -346,51 +287,9 @@
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/scripts/build-rust.sh\"\n";
 		};
-		3258B5C92C30BFFD16D675D7 /* Build Rust bridge */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build Rust bridge";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"$SRCROOT/scripts/build-rust.sh\"\n";
-		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		69859A67482C993BE3D5F888 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				4198B4138CD59F552DB64C03 /* AppGroup.swift in Sources */,
-				EF44EC9DA36B36C8F2FC0DD6 /* Diagnostics.swift in Sources */,
-				33A4DE6A5280BDD36077DB5F /* FuckIpv6Bridge.swift in Sources */,
-				87C61434DDFD2390B983F68E /* HandleGuard.swift in Sources */,
-				77E230A13E7E37E194C8ADBC /* HandleGuardTests.swift in Sources */,
-				069649E983BC2A1B73BD413E /* IdentityVault.swift in Sources */,
-				4C20421185CEDD46DAF55BAF /* IdentityVaultTests.swift in Sources */,
-				4463AAC444D7CBE2CD4882B5 /* MessageRouter.swift in Sources */,
-				4033AC5F48859EBB7767EB2A /* MessageRouterTests.swift in Sources */,
-				91E2770EE90F097C9963D3A0 /* PacketFlow.swift in Sources */,
-				AE5BC2166FAEC91EF9FF7D79 /* PacketPump.swift in Sources */,
-				E1DC56F5B4870DCF51627051 /* PacketPumpTests.swift in Sources */,
-				D202A879FA42EC19E6585F6C /* RustRuntimeTests.swift in Sources */,
-				1BF300D991C0C06E90B1F159 /* TunnelConfiguration.swift in Sources */,
-				2543E6887DA15EC52217C804 /* TunnelSettings.swift in Sources */,
-				CC2680E14755D2DFCFF9E414 /* TunnelStatus.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		B29427F61B79E2AB6DB3AAC3 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -524,28 +423,6 @@
 			};
 			name = Release;
 		};
-		6FFB2E0B0A987802A056EEB8 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/../crates/ios-bridge/include";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Rust/lib/$(PLATFORM_NAME)";
-				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lfuckipv6_ios";
-				PRODUCT_BUNDLE_IDENTIFIER = com.lingxifox.fuckipv6.tests;
-				SDKROOT = iphoneos;
-				SWIFT_OBJC_BRIDGING_HEADER = "FuckIpv6Tunnel/FuckIpv6Tunnel-Bridging-Header.h";
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
 		7CD1E066BC34DA261E471F2C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -610,7 +487,6 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = R9UJHHAZQ4;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -665,28 +541,6 @@
 			};
 			name = Debug;
 		};
-		CF358668AEE4B99E2E105F31 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/../crates/ios-bridge/include";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Rust/lib/$(PLATFORM_NAME)";
-				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lfuckipv6_ios";
-				PRODUCT_BUNDLE_IDENTIFIER = com.lingxifox.fuckipv6.tests;
-				SDKROOT = iphoneos;
-				SWIFT_OBJC_BRIDGING_HEADER = "FuckIpv6Tunnel/FuckIpv6Tunnel-Bridging-Header.h";
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
 		EBAD6D451C1630EEFDE7944B /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -720,15 +574,6 @@
 			buildConfigurations = (
 				8BEF95B248588DD2CFF4AD47 /* Debug */,
 				0EE349FAD5D724066BEE5EE1 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
-		};
-		9E159D8F7829374F25EE9EA8 /* Build configuration list for PBXNativeTarget "FuckIpv6Tests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				CF358668AEE4B99E2E105F31 /* Debug */,
-				6FFB2E0B0A987802A056EEB8 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

@@ -186,15 +186,7 @@ ping6 fd00::1002
 
 `peers` 输出中的 Path、RTT、Loss、Probe 成功率和带宽估计可用于判断当前是直连还是中继。Path 显示 Relay 时，说明 P2P 尚未验证或质量低于阈值，但 fallback 可用。
 
-## 本机端到端验证
-
-Linux 开发机可使用 network namespace 脚本启动 1 个托管节点和 3 个隔离成员节点：
-
-```bash
-sudo ./scripts/test-netns.sh
-```
-
-脚本覆盖双向 ping、路由和接近 MTU 的大包 ping。它需要 root、`ip`、`ping`、TUN 内核模块和 network namespace 支持。
+在另一台已授权的真实节点上反向检查连通性，并核对两端看到的节点身份、虚拟地址和路径。
 
 ## 安装为系统服务
 

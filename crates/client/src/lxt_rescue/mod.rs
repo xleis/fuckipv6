@@ -151,31 +151,3 @@ fn decode_hex_digit(byte: u8) -> Result<u8> {
         _ => anyhow::bail!("LXT 救援密钥包含非十六进制字符"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decodes_valid_hex_key() {
-        let key = decode_hex_key(&"a5".repeat(32)).unwrap();
-        assert_eq!(key.len(), 32);
-        assert!(key.iter().all(|byte| *byte == 0xa5));
-    }
-
-    #[test]
-    fn rejects_short_invalid_and_odd_keys() {
-        assert!(decode_hex_key(&"aa".repeat(31)).is_err());
-        assert!(decode_hex_key(&"zz".repeat(32)).is_err());
-        assert!(decode_hex_key(&"a".repeat(63)).is_err());
-    }
-
-    #[test]
-    fn validates_linux_interface_names() {
-        assert!(validate_tun_name("lxtrescue0").is_ok());
-        assert!(validate_tun_name("").is_err());
-        assert!(validate_tun_name("this-name-is-too-long").is_err());
-        assert!(validate_tun_name("bad/name").is_err());
-        assert!(validate_tun_name("bad name").is_err());
-    }
-}

@@ -19,7 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -46,8 +45,7 @@ fun TopologyContent(
 
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("topology"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -60,7 +58,6 @@ fun TopologyContent(
             )
             if (topology == null) {
                 Text(
-                    modifier = Modifier.testTag("topology-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -82,14 +79,12 @@ fun TopologyContent(
                 }
                 Text(
                     modifier = Modifier
-                        .testTag("topology-summary")
                         .semantics { contentDescription = summaryText },
                     text = summaryText,
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (topology.nodeTruncated) {
                     Text(
-                        modifier = Modifier.testTag("topology-truncated"),
                         text = contracts.i18n.translate(locale, "file.page.directory.truncated"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -97,8 +92,7 @@ fun TopologyContent(
                 }
                 OutlinedTextField(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("topology-filter"),
+                        .fillMaxWidth(),
                     value = query,
                     onValueChange = { query = it },
                     label = {
@@ -109,8 +103,7 @@ fun TopologyContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("topology-tab-nodes"),
+                            .heightIn(min = 48.dp),
                         selected = !showLinks,
                         onClick = { showLinks = false },
                         label = {
@@ -121,8 +114,7 @@ fun TopologyContent(
                     )
                     FilterChip(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("topology-tab-links"),
+                            .heightIn(min = 48.dp),
                         selected = showLinks,
                         onClick = { showLinks = true },
                         label = {
@@ -160,8 +152,7 @@ fun TopologyContent(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 420.dp)
-                        .testTag("topology-virtual-list"),
+                        .heightIn(min = 120.dp, max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (!showLinks) {
@@ -181,7 +172,6 @@ fun TopologyContent(
                                 text = line,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("topology-node-${node.nodeId}")
                                     .semantics { contentDescription = line },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -197,7 +187,6 @@ fun TopologyContent(
                                 text = line,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("topology-link-${link.from}-${link.to}")
                                     .semantics { contentDescription = line },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

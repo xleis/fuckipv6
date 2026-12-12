@@ -6,9 +6,6 @@ import org.json.JSONObject
 /**
  * Authoritative network lifecycle, creation, discovery, join and coordinator
  * candidate command builders (W16-05).
- *
- * Every command literal here matches `contracts/typescript/fixtures/node-manifest.json`
- * and is verified automatically by `scripts/android-capability-matrix.py`.
  */
 object NetworkWorkflowSurface {
     fun createNetworkCommand(

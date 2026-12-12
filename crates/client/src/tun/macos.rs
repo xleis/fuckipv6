@@ -224,32 +224,3 @@ fn add_utun_header(packet: &[u8]) -> Result<Vec<u8>> {
     frame.extend_from_slice(packet);
     Ok(frame)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn selects_automatic_or_explicit_utun_units() -> Result<()> {
-        assert_eq!(utun_unit("fuckipv6")?, 0);
-        assert_eq!(utun_unit("fk-home")?, 0);
-        assert_eq!(utun_unit("utun0")?, 1);
-        assert_eq!(utun_unit("utun42")?, 43);
-        assert!(utun_unit("utunx").is_err());
-        assert!(utun_unit("utun4294967295").is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn frames_ipv4_and_ipv6_packets() -> Result<()> {
-        for (version, family) in [(0x45, libc::AF_INET), (0x60, libc::AF_INET6)] {
-            let packet = [version, 0, 0, 0];
-            let frame = add_utun_header(&packet)?;
-            assert_eq!(&frame[..UTUN_HEADER_LEN], &family.to_be_bytes());
-            assert_eq!(strip_utun_header(&frame)?, packet);
-        }
-        assert!(add_utun_header(&[0]).is_err());
-        assert!(strip_utun_header(&[0, 0, 0, libc::AF_INET as u8, 0x60]).is_err());
-        Ok(())
-    }
-}

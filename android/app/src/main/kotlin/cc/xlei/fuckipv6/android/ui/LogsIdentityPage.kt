@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -33,8 +32,7 @@ fun LogsContent(
 ) {
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("logs"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -47,20 +45,17 @@ fun LogsContent(
             )
             when {
                 feed == null -> Text(
-                    modifier = Modifier.testTag("logs-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 !feed.hasLines -> Text(
-                    modifier = Modifier.testTag("logs-unavailable"),
                     text = contracts.i18n.translate(locale, "logs.unavailable.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 else -> feed.lines.forEachIndexed { index, line ->
                     Text(
-                        modifier = Modifier.testTag("log-line-$index"),
                         text = "${line.level.uppercase()} ${line.target} · ${line.message}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -85,8 +80,7 @@ fun IdentityContent(
 ) {
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("identity"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -99,26 +93,22 @@ fun IdentityContent(
             )
             if (identity == null) {
                 Text(
-                    modifier = Modifier.testTag("identity-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    modifier = Modifier.testTag("identity-node-id"),
                     text = identity.nodeId,
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    modifier = Modifier.testTag("identity-display-name"),
                     text = identity.displayName
                         ?: contracts.i18n.translate(locale, "identity.hidden"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    modifier = Modifier.testTag("identity-fingerprint"),
                     text = identity.fingerprint
                         ?: contracts.i18n.translate(locale, "identity.hidden"),
                     style = MaterialTheme.typography.bodySmall,

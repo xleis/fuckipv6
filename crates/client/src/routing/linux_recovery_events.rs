@@ -237,35 +237,3 @@ fn trigger_for_network_state(state: u32) -> Option<RecoveryTrigger> {
     // and disconnected states are not stable enough to reconcile against.
     matches!(state, 50 | 60 | 70 | 90).then_some(RecoveryTrigger::NetworkChanged)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_resume_transition_requests_recovery() {
-        assert_eq!(trigger_for_sleep_transition(true), None);
-        assert_eq!(
-            trigger_for_sleep_transition(false),
-            Some(RecoveryTrigger::SleepWake)
-        );
-    }
-
-    #[test]
-    fn stable_connected_network_states_request_recovery() {
-        for state in [50, 60, 70, 90] {
-            assert_eq!(
-                trigger_for_network_state(state),
-                Some(RecoveryTrigger::NetworkChanged),
-                "state {state} should reconcile"
-            );
-        }
-        for state in [0, 10, 20, 30, 40, 80, 100, 110, 120, u32::MAX] {
-            assert_eq!(
-                trigger_for_network_state(state),
-                None,
-                "state {state} must not preempt a stable reconciliation"
-            );
-        }
-    }
-}

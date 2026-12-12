@@ -25,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -86,8 +85,7 @@ fun RoutingContent(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("routing-summaries"),
+                .fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -100,13 +98,11 @@ fun RoutingContent(
                 )
                 when {
                     summaries == null -> Text(
-                        modifier = Modifier.testTag("routing-unobserved"),
                         text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     summaries.isEmpty() -> Text(
-                        modifier = Modifier.testTag("routing-empty"),
                         text = contracts.i18n.translate(locale, "common.no_data"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -114,8 +110,7 @@ fun RoutingContent(
                     else -> summaries.forEach { summary ->
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("routing-${summary.networkName}"),
+                                .fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(summary.networkName, style = MaterialTheme.typography.bodyLarge)
@@ -145,8 +140,7 @@ fun RoutingContent(
                         for (mode in cc.xlei.fuckipv6.android.bridge.RoutingSurface.MODES) {
                             FilterChip(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("routing-mode-$mode"),
+                                    .heightIn(min = 48.dp),
                                 selected = mode == selectedMode,
                                 onClick = { selectedMode = mode },
                                 label = {
@@ -157,8 +151,7 @@ fun RoutingContent(
                     }
                     OutlinedTextField(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("routing-exit-input"),
+                            .fillMaxWidth(),
                         value = exitNode,
                         onValueChange = { exitNode = it },
                         label = { Text(contracts.i18n.translate(locale, "nav.exit_node")) },
@@ -170,15 +163,13 @@ fun RoutingContent(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Switch(
-                            modifier = Modifier.testTag("routing-is-exit"),
                             checked = isExitNode,
                             onCheckedChange = { isExitNode = it },
                         )
                     }
                     TextButton(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("routing-submit"),
+                            .heightIn(min = 48.dp),
                         onClick = { confirm = true },
                     ) {
                         Text(contracts.i18n.translate(locale, "action.update_routing"))
@@ -191,8 +182,7 @@ fun RoutingContent(
         if (onLoadTrafficPolicy != null || trafficPolicy != null) {
             Card(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("traffic-policy-card"),
+                    .fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -206,8 +196,7 @@ fun RoutingContent(
                     if (onLoadTrafficPolicy != null) {
                         OutlinedButton(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("traffic-policy-load"),
+                                .heightIn(min = 48.dp),
                             onClick = onLoadTrafficPolicy,
                         ) {
                             Text(contracts.i18n.translate(locale, "android.traffic_policy.load"))
@@ -218,8 +207,7 @@ fun RoutingContent(
                         for (kind in TrafficPolicySurface.ACTION_KINDS) {
                             FilterChip(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("traffic-policy-default-$kind"),
+                                    .heightIn(min = 48.dp),
                                 selected = draftDefaultKind == kind,
                                 onClick = { draftDefaultKind = kind },
                                 label = { Text(kind) },
@@ -229,8 +217,7 @@ fun RoutingContent(
                     if (draftDefaultKind == "exit" || draftDefaultKind == "network") {
                         OutlinedTextField(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("traffic-policy-default-target"),
+                                .fillMaxWidth(),
                             value = draftDefaultTarget,
                             onValueChange = { draftDefaultTarget = it },
                             label = { Text(contracts.i18n.translate(locale, "nav.exit_node")) },
@@ -241,8 +228,7 @@ fun RoutingContent(
                     draftRules.forEachIndexed { index, rule ->
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("traffic-policy-rule-${rule.id}"),
+                                .fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -259,7 +245,6 @@ fun RoutingContent(
                             Row {
                                 if (index > 0) {
                                     TextButton(
-                                        modifier = Modifier.testTag("rule-up-${rule.id}"),
                                         onClick = {
                                             val copy = draftRules.toMutableList()
                                             val item = copy.removeAt(index)
@@ -269,7 +254,6 @@ fun RoutingContent(
                                     ) { Text("↑") }
                                 }
                                 TextButton(
-                                    modifier = Modifier.testTag("rule-remove-${rule.id}"),
                                     onClick = { draftRules = draftRules.filterNot { it.id == rule.id } },
                                 ) { Text("✕") }
                             }
@@ -279,8 +263,7 @@ fun RoutingContent(
                     HorizontalDivider()
                     OutlinedTextField(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("traffic-policy-new-domain"),
+                            .fillMaxWidth(),
                         value = newRuleDomain,
                         onValueChange = { newRuleDomain = it },
                         label = { Text("domain / CIDR") },
@@ -299,8 +282,7 @@ fun RoutingContent(
                     if (newRuleAction == "exit") {
                         OutlinedTextField(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("traffic-policy-new-target"),
+                                .fillMaxWidth(),
                             value = newRuleTarget,
                             onValueChange = { newRuleTarget = it },
                             label = { Text(contracts.i18n.translate(locale, "nav.exit_node")) },
@@ -313,8 +295,7 @@ fun RoutingContent(
                     ) {
                         OutlinedButton(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("traffic-policy-add-rule"),
+                                .heightIn(min = 48.dp),
                             onClick = {
                                 val matcher = newRuleDomain.trim()
                                 if (matcher.isNotEmpty()) {
@@ -339,8 +320,7 @@ fun RoutingContent(
                         if (onPreviewTrafficPolicy != null) {
                             OutlinedButton(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("traffic-policy-preview"),
+                                    .heightIn(min = 48.dp),
                                 onClick = {
                                     onPreviewTrafficPolicy(
                                         draftDefaultKind,
@@ -355,8 +335,7 @@ fun RoutingContent(
                         if (onApplyTrafficPolicy != null) {
                             Button(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("traffic-policy-apply"),
+                                    .heightIn(min = 48.dp),
                                 onClick = { confirmApplyPolicy = true },
                             ) {
                                 Text(contracts.i18n.translate(locale, "android.traffic_policy.apply"))
@@ -366,7 +345,6 @@ fun RoutingContent(
 
                     trafficPolicyPreview?.let { preview ->
                         Text(
-                            modifier = Modifier.testTag("traffic-policy-preview-result"),
                             text = "rev ${preview.currentRevision} → ${preview.candidateRevision} · changes=${preview.changeCount}${preview.riskSummary?.let { " · risk: $it" }.orEmpty()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
@@ -376,8 +354,7 @@ fun RoutingContent(
                     HorizontalDivider()
                     OutlinedTextField(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("traffic-policy-test-input"),
+                            .fillMaxWidth(),
                         value = testDestination,
                         onValueChange = { testDestination = it },
                         label = { Text(contracts.i18n.translate(locale, "android.traffic_policy.test")) },
@@ -386,8 +363,7 @@ fun RoutingContent(
                     if (onTestTrafficPolicy != null) {
                         OutlinedButton(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("traffic-policy-test-submit"),
+                                .heightIn(min = 48.dp),
                             onClick = {
                                 onTestTrafficPolicy(
                                     testDestination,
@@ -402,7 +378,6 @@ fun RoutingContent(
                     }
                     trafficPolicyTest?.let { result ->
                         Text(
-                            modifier = Modifier.testTag("traffic-policy-test-result"),
                             text = "current=${result.currentAction} → candidate=${result.candidateAction}${result.matchedRuleId?.let { " · rule=$it" }.orEmpty()}",
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -421,7 +396,6 @@ fun RoutingContent(
                             ) {
                                 Text("rev ${rev.revision} (${rev.action})", style = MaterialTheme.typography.bodySmall)
                                 TextButton(
-                                    modifier = Modifier.testTag("traffic-policy-rollback-${rev.revision}"),
                                     onClick = { onRollbackTrafficPolicy(rev.revision) },
                                 ) {
                                     Text(contracts.i18n.translate(locale, "android.traffic_policy.rollback"))
@@ -448,7 +422,6 @@ fun RoutingContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("routing-confirm"),
                     onClick = {
                         confirm = false
                         onUpdateRouting?.invoke(
@@ -483,7 +456,6 @@ fun RoutingContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("traffic-policy-apply-confirm"),
                     onClick = {
                         confirmApplyPolicy = false
                         onApplyTrafficPolicy?.invoke(

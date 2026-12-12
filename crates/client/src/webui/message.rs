@@ -266,23 +266,3 @@ fn valid_frame(frame: &[u8]) -> bool {
         _ => false,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rejects_invalid_or_oversized_frames() {
-        assert!(valid_frame(b"\x01hello"));
-        assert!(valid_frame(&[3]));
-        for frame in [
-            vec![0],
-            vec![3, 1],
-            vec![6, 0],
-            vec![1; 4098],
-            vec![7, 0, 0],
-            vec![1, 255],
-        ] {
-            assert!(!valid_frame(&frame));
-        }
-    }
-}

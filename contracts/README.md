@@ -4,7 +4,7 @@
 with JSON Schema draft 2020-12. Do not edit schema or consumer bindings by hand.
 
 - Rust source: `crates/client/src/node`
-- Schema generator: `cargo test -p fuckipv6-client --lib node::contract`
+- Schema generator: `cargo run --locked -p fuckipv6-client --no-default-features --example export-contracts`
 - Consumer generator: `scripts/generate_contract_bindings.py`
 - Full regeneration: `scripts/generate-contracts.sh`
 - Full binding/drift check: `scripts/check-contracts.sh`
@@ -45,12 +45,4 @@ npm ci --ignore-scripts --prefix contracts/typescript
 ./scripts/check-contracts.sh
 ```
 
-That gate:
-
-- verifies Rust-generated schemas and every checked-in artifact are current;
-- compiles the TypeScript binding in strict mode and compares its exported
-  command/action constants against the schemas at runtime;
-- exercises the TypeScript HTTP client's schema-version and request-ID
-  fail-closed paths;
-- compiles and runs the Java binding tests for unknown values, bootstrap-command
-  rejection, contract-version rejection, and request-ID validation.
+This checks generated bindings against the schemas and compiles TypeScript and Java. To check Rust schema drift, regenerate the artifacts and inspect `git diff -- contracts`.

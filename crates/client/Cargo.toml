@@ -71,9 +71,6 @@ base64 = "0.22"
 subtle = "2"
 simple-dns = "0.13.1"
 
-[dev-dependencies]
-rcgen = { workspace = true }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }

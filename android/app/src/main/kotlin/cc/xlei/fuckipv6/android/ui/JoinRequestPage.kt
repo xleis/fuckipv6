@@ -18,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -48,8 +47,7 @@ fun JoinRequestListContent(
     var confirmBatch by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("join-requests"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -67,13 +65,11 @@ fun JoinRequestListContent(
             )
             when {
                 requests == null -> Text(
-                    modifier = Modifier.testTag("join-unobserved"),
                     text = contracts.i18n.translate(locale, "join.error.unobserved"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 requests.isEmpty() -> Text(
-                    modifier = Modifier.testTag("join-empty"),
                     text = contracts.i18n.translate(locale, "common.no_data"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -81,14 +77,12 @@ fun JoinRequestListContent(
                 else -> requests.forEach { request ->
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("join-${request.requestId}"),
+                            .fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         if (onBatchApprove != null && request.isPending) {
                             Checkbox(
-                                modifier = Modifier.testTag("join-select-${request.requestId}"),
                                 checked = request.requestId in selectedIds,
                                 onCheckedChange = { checked ->
                                     selectedIds = if (checked) {
@@ -109,7 +103,6 @@ fun JoinRequestListContent(
                             ReviewButton(
                                 contracts = contracts,
                                 locale = locale,
-                                tag = "join-approve-${request.requestId}",
                                 labelKey = "choice.member_lifecycle.approve",
                                 enabled = onReview != null && request.isPending,
                                 onClick = { pendingReview = "approve" to request },
@@ -117,7 +110,6 @@ fun JoinRequestListContent(
                             ReviewButton(
                                 contracts = contracts,
                                 locale = locale,
-                                tag = "join-reject-${request.requestId}",
                                 labelKey = "choice.member_lifecycle.reject",
                                 enabled = onReview != null && request.isPending,
                                 onClick = { pendingReview = "reject" to request },
@@ -125,7 +117,6 @@ fun JoinRequestListContent(
                             ReviewButton(
                                 contracts = contracts,
                                 locale = locale,
-                                tag = "join-info-${request.requestId}",
                                 labelKey = "join.action.request_information",
                                 enabled = onReview != null && request.isPending,
                                 onClick = { pendingReview = "request_information" to request },
@@ -137,7 +128,6 @@ fun JoinRequestListContent(
             if (onBatchApprove != null && !requests.isNullOrEmpty()) {
                 val selected = requests.filter { it.requestId in selectedIds && it.isPending }
                 TextButton(
-                    modifier = Modifier.testTag("join-batch-approve"),
                     enabled = selected.isNotEmpty(),
                     onClick = { confirmBatch = true },
                 ) {
@@ -171,7 +161,6 @@ fun JoinRequestListContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("join-batch-confirm"),
                     onClick = {
                         confirmBatch = false
                         selectedIds = emptySet()
@@ -207,7 +196,6 @@ fun JoinRequestListContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("join-confirm-${request.requestId}-$action"),
                     onClick = {
                         pendingReview = null
                         onReview?.invoke(action, request)
@@ -231,13 +219,11 @@ fun JoinRequestListContent(
 private fun ReviewButton(
     contracts: SharedContracts,
     locale: Locale,
-    tag: String,
     labelKey: String,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
     TextButton(
-        modifier = Modifier.testTag(tag),
         enabled = enabled,
         onClick = onClick,
     ) {

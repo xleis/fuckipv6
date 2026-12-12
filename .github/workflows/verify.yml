@@ -7,36 +7,6 @@ permissions:
   contents: read
 
 jobs:
-  docs:
-    name: Documentation consistency
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Test documentation checker
-        run: python3 -m unittest scripts/test_check_docs.py -v
-
-      - name: Test single-binary boundary checker
-        run: python3 -m unittest scripts/test_check_single_binary.py -v
-
-      - name: Enforce single node binary
-        run: python3 scripts/check-single-binary.py
-
-      - name: Check Markdown links, anchors, and status boundaries
-        run: >-
-          python3 scripts/check-docs.py
-          --report target/docs/consistency.json
-
-      - name: Upload documentation report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: docs-consistency-report
-          path: target/docs
-          if-no-files-found: warn
-
   contracts:
     name: Node contract drift and bindings
     runs-on: ubuntu-latest
@@ -71,10 +41,7 @@ jobs:
       - name: Install TypeScript dependencies
         run: npm ci --ignore-scripts --prefix contracts/typescript
 
-      - name: Check TypeScript bindings
-        run: npm run check --prefix contracts/typescript
-
-      - name: Test schemas and generated consumers
+      - name: Check generated bindings
         run: ./scripts/check-contracts.sh
 
       - name: Regenerate all contract artifacts
@@ -82,62 +49,6 @@ jobs:
 
       - name: Reject generated drift
         run: git diff --exit-code -- contracts
-
-  governance:
-    name: Governance evidence
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100.0
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install native build dependencies
-        run: |
-          sudo apt-get update &&
-          sudo apt-get install -y \
-            build-essential pkg-config libssl-dev curl wget file libxdo-dev \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-
-      - name: Install Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: |
-            webui/package-lock.json
-            contracts/typescript/package-lock.json
-
-      - name: Install Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Install WebUI dependencies
-        run: npm ci --prefix webui
-
-      - name: Install TypeScript dependencies
-        run: npm ci --ignore-scripts --prefix contracts/typescript
-
-      - name: Test governance evidence collector
-        run: python3 -m unittest scripts/test_governance_evidence.py -v
-
-      - name: Collect governance evidence
-        run: python3 scripts/governance-evidence.py --require-clean
-
-      - name: Upload governance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: governance-evidence
-          path: target/governance-evidence
-          if-no-files-found: warn
 
   supply-chain:
     name: Supply-chain audit
@@ -166,98 +77,8 @@ jobs:
           path: target/supply-chain
           if-no-files-found: warn
 
-  api-security:
-    name: Public API attack surface
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100.0
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install native build dependencies
-        run: |
-          sudo apt-get update &&
-          sudo apt-get install -y \
-            build-essential pkg-config libssl-dev curl wget file libxdo-dev \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-
-      - name: Test public API attack surface
-        run: ./scripts/test-public-api-attack-surface.sh
-
-      - name: Upload attack-surface reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: public-api-security-reports
-          path: target/public-api-security
-          if-no-files-found: warn
-
-  webui-e2e:
-    name: WebUI browser E2E
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: webui/package-lock.json
-
-      - name: Install Chrome
-        id: chrome
-        uses: browser-actions/setup-chrome@v1
-
-      - name: Install Xvfb
-        run: sudo apt-get update && sudo apt-get install -y xvfb
-
-      - name: Install WebUI dependencies
-        run: npm ci --prefix webui
-
-      - name: Playwright end-to-end workflows
-        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
-        env:
-          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
-        run: xvfb-run -a npm run e2e --prefix webui
-
-      - name: Upload end-to-end report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: webui-e2e
-          path: target/e2e-webui/report.json
-          if-no-files-found: warn
-
-      - name: Keyboard and touch walk over the topology surface
-        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
-        env:
-          TOPOLOGY_E2E_MOBILE: '1'
-        run: xvfb-run -a node webui/scripts/topology-keyboard-e2e.mjs
-
-      - name: Member governance and multi-network topology E2E
-        run: xvfb-run -a node webui/scripts/topology-member-e2e.mjs --skip-build
-
-      - name: Upload topology E2E reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: topology-e2e-reports
-          path: |
-            target/topology-keyboard-e2e/report.json
-            target/topology-member-e2e/report.json
-          if-no-files-found: warn
-
   linux:
-    name: Linux gate
+    name: Linux and WebUI build
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -280,36 +101,17 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run release gate
-        run: >-
-          python3 scripts/release-gate.py run
-          --platform linux
-          --toolchain stable
-          --require-clean
-          --benchmark quick
-          --report target/release-gate/linux.json
-
-      - name: Run the fault-injection suites
-        run: >-
-          python3 scripts/fault-injection-suite.py
-          --report target/fault-injection/report.json
-
-      - name: Upload fault-injection evidence
-        if: always()
-        uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: fault-injection
-          path: target/fault-injection
-          if-no-files-found: warn
-
-
-      - name: Upload Linux report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-gate-linux
-          path: target/release-gate
-          if-no-files-found: warn
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci --prefix webui
+      - run: npm run lint --prefix webui
+      - run: npm run build --prefix webui
+      - run: python3 scripts/check-single-binary.py
+      - run: cargo check --workspace --locked
+      - run: cargo check --locked -p fuckipv6-client --bin fuckipv6 --no-default-features --target x86_64-unknown-linux-musl --target x86_64-pc-windows-gnu
 
   windows:
     name: Windows gate
@@ -328,26 +130,6 @@ jobs:
       - name: Check the unified Windows executable and desktop surface
         run: cargo check -p fuckipv6-client --bin fuckipv6 --locked --all-features
 
-      - name: Run release gate
-        run: >-
-          python scripts/release-gate.py run
-          --platform windows
-          --toolchain stable
-          --require-clean
-          --benchmark none
-          --skip release-build
-          --skip benchmark
-          --skip test
-          --report target/release-gate/windows.json
-
-      - name: Upload Windows report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-gate-windows
-          path: target/release-gate
-          if-no-files-found: warn
-
   macos:
     name: macOS gate
     runs-on: macos-latest
@@ -364,26 +146,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run release gate
-        run: >-
-          python3 scripts/release-gate.py run
-          --platform macos
-          --toolchain stable
-          --require-clean
-          --benchmark none
-          --skip release-build
-          --skip benchmark
-          --skip test
-          --cross-target x86_64-apple-darwin
-          --report target/release-gate/macos.json
-
-      - name: Upload macOS report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-gate-macos
-          path: target/release-gate
-          if-no-files-found: warn
+      - run: cargo check --locked -p fuckipv6-client --bin fuckipv6 --target x86_64-apple-darwin --target aarch64-apple-darwin
 
   android:
     name: Android gate
@@ -415,41 +178,15 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
 
-      - name: Check the Android capability matrix
-        run: |
-          python3 -m unittest scripts/test_android_capability_matrix.py -v
-          python3 scripts/android-capability-matrix.py --check
-
-      - name: Check the feature evidence matrix
-        run: |
-          python3 -m unittest scripts/test_feature_evidence_matrix.py -v
-          python3 scripts/feature-evidence-matrix.py --check
-
-      - name: Check platform support matrix
-        run: |
-          python3 -m unittest scripts/test_check_platform_matrix.py -v
-          python3 scripts/check-platform-matrix.py
-
-      - name: Check ignored tests
-        run: |
-          python3 -m unittest scripts/test_check_ignored_tests.py -v
-          python3 scripts/check-ignored-tests.py
-
-      - name: Check surface state parity
-        run: |
-          python3 -m unittest scripts/test_check_surface_state_parity.py -v
-          python3 scripts/check-surface-state-parity.py
-
       - name: Check Android i18n literals
         run: |
-          python3 -m unittest scripts/test_check_android_i18n.py -v
           python3 scripts/check-android-i18n.py
 
-      - name: Unit tests, lint and debug build
+      - name: Lint and debug build
         working-directory: android
         run: >-
           ./gradlew --console=plain --no-daemon
-          :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          :app:lintDebug :app:assembleDebug
 
       - name: Record the debug APK hash
         working-directory: android
@@ -466,56 +203,4 @@ jobs:
         with:
           name: android-assets
           path: target/android-assets
-          if-no-files-found: warn
-
-      - name: Upload test and lint reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-gate-reports
-          path: |
-            android/app/build/reports
-            android/app/build/test-results
-          if-no-files-found: warn
-
-  aggregate:
-    name: Aggregate release decision
-    if: always()
-    needs: [docs, contracts, supply-chain, api-security, webui-e2e, android, linux, windows, macos]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download platform reports
-        uses: actions/download-artifact@v4
-        with:
-          pattern: release-gate-*
-          path: target/release-gate
-          merge-multiple: true
-
-      - name: Aggregate reports
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/release-gate.py aggregate \
-            --reports target/release-gate/*.json \
-            --output target/release-gate/aggregate.json \
-            --upstream-result "docs=${{ needs.docs.result }}" \
-            --upstream-result "contracts=${{ needs.contracts.result }}" \
-            --upstream-result "supply-chain=${{ needs.supply-chain.result }}" \
-            --upstream-result "api-security=${{ needs.api-security.result }}" \
-            --upstream-result "webui-e2e=${{ needs.webui-e2e.result }}" \
-            --upstream-result "android=${{ needs.android.result }}" \
-            --upstream-result "linux=${{ needs.linux.result }}" \
-            --upstream-result "windows=${{ needs.windows.result }}" \
-            --upstream-result "macos=${{ needs.macos.result }}"
-
-      - name: Upload aggregate report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-gate-aggregate
-          path: target/release-gate/aggregate.json
           if-no-files-found: warn

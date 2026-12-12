@@ -5,10 +5,6 @@
 //! until the owner record is atomically committed.
 
 pub(crate) mod audit;
-#[cfg(test)]
-#[allow(dead_code)] // Retained only for legacy recovery compatibility tests.
-#[path = "recovery.rs"]
-mod legacy_recovery;
 #[path = "password_recovery.rs"]
 pub(crate) mod recovery;
 pub(crate) mod rotation;

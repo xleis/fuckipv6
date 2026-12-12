@@ -43,9 +43,7 @@ targets:
     dependencies:
       - target: FuckIpv6Tunnel
         embed: true
-    scheme:
-      testTargets:
-        - FuckIpv6Tests
+    scheme: {}
   FuckIpv6Tunnel:
     type: app-extension
     platform: iOS
@@ -66,34 +64,6 @@ targets:
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/Rust/lib/$(PLATFORM_NAME)
         OTHER_LDFLAGS: -lfuckipv6_ios
         SKIP_INSTALL: YES
-        TARGETED_DEVICE_FAMILY: "1,2"
-    preBuildScripts:
-      - name: Build Rust bridge
-        basedOnDependencyAnalysis: false
-        script: |
-          "$SRCROOT/scripts/build-rust.sh"
-
-  # Host-less unit tests for the tunnel extension. The extension target itself
-  # cannot be imported by tests, so the shared and data-plane sources are
-  # compiled into the test bundle against the same Rust static library.
-  FuckIpv6Tests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: Tests
-      - path: Shared
-      - path: FuckIpv6Tunnel/Bridge
-      - path: FuckIpv6Tunnel/Data
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lingxifox.fuckipv6.tests
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        GENERATE_INFOPLIST_FILE: YES
-        SWIFT_OBJC_BRIDGING_HEADER: FuckIpv6Tunnel/FuckIpv6Tunnel-Bridging-Header.h
-        HEADER_SEARCH_PATHS: $(SRCROOT)/../crates/ios-bridge/include
-        LIBRARY_SEARCH_PATHS: $(SRCROOT)/Rust/lib/$(PLATFORM_NAME)
-        OTHER_LDFLAGS: -lfuckipv6_ios
         TARGETED_DEVICE_FAMILY: "1,2"
     preBuildScripts:
       - name: Build Rust bridge

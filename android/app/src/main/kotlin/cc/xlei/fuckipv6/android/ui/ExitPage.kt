@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -44,8 +43,7 @@ fun ExitContent(
     var pendingEnable by remember { mutableStateOf<Boolean?>(null) }
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("exit-node"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -58,14 +56,12 @@ fun ExitContent(
             )
             if (local == null) {
                 Text(
-                    modifier = Modifier.testTag("exit-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    modifier = Modifier.testTag("exit-consents"),
                     text = buildString {
                         append("owner=")
                         append(if (local.ownerExitEnabled) "on" else "off")
@@ -77,14 +73,12 @@ fun ExitContent(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    modifier = Modifier.testTag("exit-clients"),
                     text = "${local.activeClients}/${local.totalClients}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (onSetLocalExit != null) {
                     TextButton(
-                        modifier = Modifier.testTag("exit-toggle"),
                         onClick = { pendingEnable = !local.ownerExitEnabled },
                     ) {
                         Text(
@@ -97,7 +91,6 @@ fun ExitContent(
                 }
                 local.problemCode?.let { code ->
                     Text(
-                        modifier = Modifier.testTag("exit-problem"),
                         text = code,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
@@ -107,7 +100,6 @@ fun ExitContent(
             if (selections != null) {
                 selections.forEach { selection ->
                     Text(
-                        modifier = Modifier.testTag("exit-selection-${selection.networkId}"),
                         text = buildString {
                             append(selection.networkId)
                             append(" · ")
@@ -138,7 +130,6 @@ fun ExitContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("exit-toggle-confirm"),
                     onClick = {
                         pendingEnable = null
                         onSetLocalExit?.invoke(enabled)

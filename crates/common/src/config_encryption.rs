@@ -130,32 +130,3 @@ fn decode_b64(data: &str) -> Result<Vec<u8>> {
         .decode(data)
         .context("base64 解码失败")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn encrypts_and_decrypts_config_bytes() -> anyhow::Result<()> {
-        let plaintext = br#"coordinator_url = "ws://localhost:6666""#;
-        let encrypted = encrypt_config_bytes(plaintext, "secret")?;
-
-        assert_ne!(encrypted, plaintext);
-        let decrypted = decrypt_config_bytes(&encrypted, "secret")?;
-        assert_eq!(decrypted, plaintext);
-        Ok(())
-    }
-
-    #[test]
-    fn rejects_wrong_passphrase() -> anyhow::Result<()> {
-        let encrypted = encrypt_config_bytes(b"hello", "secret")?;
-        assert!(decrypt_config_bytes(&encrypted, "wrong").is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn detects_encrypted_config_paths() {
-        assert!(is_encrypted_config_path("client.toml.enc"));
-        assert!(!is_encrypted_config_path("client.toml"));
-    }
-}

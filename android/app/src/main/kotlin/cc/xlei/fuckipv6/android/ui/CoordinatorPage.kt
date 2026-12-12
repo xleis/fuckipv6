@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -71,7 +70,6 @@ fun CoordinatorPageContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                modifier = Modifier.testTag("coordinator-current-leader"),
                 text = "${contracts.i18n.translate(locale, "runtime.coordinator.leader")}: " +
                     (currentLeader ?: contracts.i18n.translate(
                         locale,
@@ -80,7 +78,6 @@ fun CoordinatorPageContent(
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                modifier = Modifier.testTag("coordinator-latest-term"),
                 text = data.latestTerm?.let { term ->
                     listOf(
                         contracts.i18n.translate(locale, "runtime.coordinator.latest_term"),
@@ -97,7 +94,6 @@ fun CoordinatorPageContent(
             )
             if (data.candidates.isEmpty()) {
                 Text(
-                    modifier = Modifier.testTag("coordinator-candidates-empty"),
                     text = contracts.i18n.translate(locale, "runtime.coordinator.candidates.none"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -106,8 +102,7 @@ fun CoordinatorPageContent(
                 data.candidates.forEach { candidate ->
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("coordinator-candidate-${candidate.nodeId}"),
+                            .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
@@ -139,7 +134,7 @@ fun CoordinatorPageContent(
             TechnicalDetails(
                 contracts = contracts,
                 locale = locale,
-                testTagPrefix = "coordinator-tech-details",
+                expansionKey = "coordinator-tech-details",
             ) {
                 TechValue(
                     label = contracts.i18n.translate(locale, "runtime.coordinator.reason"),

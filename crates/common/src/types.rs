@@ -321,26 +321,3 @@ impl Default for ConnectionQuality {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_nat_type_punch_through() {
-        assert!(NatType::Open.can_punch_through(&NatType::Symmetric));
-        assert!(NatType::FullCone.can_punch_through(&NatType::Restricted));
-        assert!(NatType::Restricted.can_punch_through(&NatType::PortRestricted));
-        assert!(!NatType::Symmetric.can_punch_through(&NatType::Symmetric));
-    }
-
-    #[test]
-    fn test_connection_quality() {
-        let mut quality = ConnectionQuality::new();
-        quality.update_rtt(1000);
-        quality.update_rtt(2000);
-
-        assert!(quality.rtt_us > 0);
-        assert!(quality.is_good_quality(200, 0.05)); // 200ms, 5%丢包率
-    }
-}

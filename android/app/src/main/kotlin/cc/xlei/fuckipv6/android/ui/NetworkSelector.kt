@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import cc.xlei.fuckipv6.android.bridge.NetworkLabel
 import cc.xlei.fuckipv6.android.contract.SharedContracts
@@ -44,8 +43,7 @@ fun NetworkSelector(
     if (available.size <= 1) return
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("network-selector"),
+            .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
@@ -56,7 +54,6 @@ fun NetworkSelector(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             available.forEach { network ->
                 FilterChip(
-                    modifier = Modifier.testTag("network-option-${network.networkId}"),
                     selected = network.networkName == selectedName,
                     onClick = { onSelect(network.networkName) },
                     label = { Text(network.networkName) },

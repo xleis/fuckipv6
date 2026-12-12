@@ -19,7 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -63,8 +62,7 @@ fun OverviewContent(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("overview"),
+                .fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -76,12 +74,10 @@ fun OverviewContent(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    modifier = Modifier.testTag("overview-state"),
                     text = contracts.i18n.translate(locale, state.status.let { "state.${it.wireName}.title" }),
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    modifier = Modifier.testTag("overview-networks"),
                     text = buildString {
                         append("networks ")
                         append(networks?.size?.toString() ?: contracts.i18n.translate(locale, "peers.unobserved.detail"))
@@ -90,7 +86,6 @@ fun OverviewContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    modifier = Modifier.testTag("overview-peers"),
                     text = buildString {
                         append("peers ")
                         append(
@@ -102,7 +97,6 @@ fun OverviewContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    modifier = Modifier.testTag("overview-files"),
                     text = buildString {
                         append("files ")
                         append(
@@ -115,7 +109,6 @@ fun OverviewContent(
                 )
                 if (tunnelControl != null) {
                     Text(
-                        modifier = Modifier.testTag("overview-tunnel"),
                         text = buildString {
                             append("tunnel ")
                             append(
@@ -146,8 +139,7 @@ fun OverviewContent(
                             TunnelControl.REQUEST_CONSENT -> {
                                 Button(
                                     modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("overview-tunnel-action"),
+                                        .heightIn(min = 48.dp),
                                     onClick = { showVpnConsentExplain = true },
                                 ) {
                                     Text(contracts.i18n.translate(locale, "tunnel.action.start"))
@@ -156,8 +148,7 @@ fun OverviewContent(
                             TunnelControl.START, TunnelControl.STOP -> {
                                 TextButton(
                                     modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("overview-tunnel-action"),
+                                        .heightIn(min = 48.dp),
                                     onClick = { onTunnelControl?.invoke(tunnelControl) },
                                 ) {
                                     Text(
@@ -177,8 +168,7 @@ fun OverviewContent(
                         if (tunnelControl == TunnelControl.STOP && onStopDataPlaneOnly != null) {
                             OutlinedButton(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("overview-stop-data-only"),
+                                    .heightIn(min = 48.dp),
                                 onClick = onStopDataPlaneOnly,
                             ) {
                                 Text(contracts.i18n.translate(locale, "android.vpn.stop_data_only"))
@@ -188,7 +178,6 @@ fun OverviewContent(
                 }
                 selectedNetworkName?.let { name ->
                     Text(
-                        modifier = Modifier.testTag("overview-network"),
                         text = name,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -201,8 +190,7 @@ fun OverviewContent(
         if (embeddedEndpoint != null || onStartEmbeddedNode != null) {
             Card(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("overview-embedded-node"),
+                    .fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -214,7 +202,6 @@ fun OverviewContent(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        modifier = Modifier.testTag("overview-embedded-status"),
                         text = contracts.i18n.translate(
                             locale,
                             if (embeddedEndpoint != null) "android.embedded.running" else "android.embedded.stopped",
@@ -223,7 +210,6 @@ fun OverviewContent(
                     )
                     embeddedEndpoint?.let { ep ->
                         Text(
-                            modifier = Modifier.testTag("overview-embedded-nodeid"),
                             text = "node=${ep.nodeId.take(18)} · ${ep.apiUrl}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -231,7 +217,6 @@ fun OverviewContent(
                     }
                     nativeTelemetry?.let { t ->
                         Text(
-                            modifier = Modifier.testTag("overview-embedded-telemetry"),
                             text = "uptime=${t.uptimeSecs}s · tunnels=${t.activeTunnelSessions} · RX ${t.rxPackets}pkts/${t.rxBytes}B · TX ${t.txPackets}pkts/${t.txBytes}B",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -240,8 +225,7 @@ fun OverviewContent(
                     if (embeddedEndpoint == null && onStartEmbeddedNode != null) {
                         Button(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("overview-start-embedded"),
+                                .heightIn(min = 48.dp),
                             onClick = onStartEmbeddedNode,
                         ) {
                             Text(contracts.i18n.translate(locale, "android.embedded.start"))
@@ -255,8 +239,7 @@ fun OverviewContent(
         if (deviceEnv != null && devicePolicy != null) {
             Card(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("overview-device-health"),
+                    .fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -268,7 +251,6 @@ fun OverviewContent(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        modifier = Modifier.testTag("device-battery-opt-status"),
                         text = contracts.i18n.translate(
                             locale,
                             if (deviceEnv.ignoringBatteryOptimizations) {
@@ -285,14 +267,12 @@ fun OverviewContent(
                         },
                     )
                     Text(
-                        modifier = Modifier.testTag("device-env-summary"),
                         text = "${deviceEnv.manufacturer} API ${deviceEnv.androidSdk} · net=${deviceEnv.transportKind}${if (deviceEnv.isMetered) " (metered)" else ""} · bat=${deviceEnv.batteryPercent}% · mode=${devicePolicy.degradation.name}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (deviceEnv.isMetered || deviceEnv.isRoaming) {
                         Text(
-                            modifier = Modifier.testTag("device-metered-guard"),
                             text = contracts.i18n.translate(locale, "android.device.metered_guard"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.tertiary,
@@ -306,8 +286,7 @@ fun OverviewContent(
                     if (!deviceEnv.ignoringBatteryOptimizations && onOpenBatterySettings != null) {
                         OutlinedButton(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("device-open-battery-settings"),
+                                .heightIn(min = 48.dp),
                             onClick = onOpenBatterySettings,
                         ) {
                             Text(contracts.i18n.translate(locale, "android.device.open_battery_settings"))
@@ -332,7 +311,6 @@ fun OverviewContent(
             },
             confirmButton = {
                 TextButton(
-                    modifier = Modifier.testTag("vpn-consent-confirm"),
                     onClick = {
                         showVpnConsentExplain = false
                         onTunnelControl?.invoke(TunnelControl.REQUEST_CONSENT)

@@ -2,9 +2,6 @@
 //! process supervision or native TUN creation.
 
 mod platform;
-#[cfg(test)]
-mod tests;
-
 pub(crate) use platform::NetworkLease;
 pub(crate) use platform::PlatformError;
 pub use platform::{

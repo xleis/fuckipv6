@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -34,8 +33,7 @@ fun PeersContent(
 ) {
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("peers"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -53,7 +51,6 @@ fun PeersContent(
                 )
                 peers?.let { snapshot ->
                     Text(
-                        modifier = Modifier.testTag("peers-online-count"),
                         text = "${snapshot.onlineCount}/${snapshot.peers.size}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -62,13 +59,11 @@ fun PeersContent(
             }
             when {
                 peers == null -> Text(
-                    modifier = Modifier.testTag("peers-unobserved"),
                     text = contracts.i18n.translate(locale, "peers.unobserved.detail"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 peers.peers.isEmpty() -> Text(
-                    modifier = Modifier.testTag("peers-empty"),
                     text = contracts.i18n.translate(locale, "common.no_data"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -76,8 +71,7 @@ fun PeersContent(
                 else -> peers.peers.forEach { peer ->
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("peer-${peer.peerId}"),
+                            .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(peer.peerId, style = MaterialTheme.typography.bodyLarge)

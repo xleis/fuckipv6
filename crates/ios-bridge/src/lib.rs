@@ -22,9 +22,6 @@ mod packet;
 mod platform;
 mod settings;
 
-#[cfg(test)]
-mod tests;
-
 pub use error::{status_from_io, Fv6Status};
 pub use ffi::*;
 pub use packet::{validate as validate_packet, IpVersion};

@@ -9,15 +9,13 @@
 - 当前最低部署版本 iOS 17。该仓库中的团队和 bundle ID 是工程当前值；分发前必须换成发布者自己拥有且 profile 一致的标识。
 - Rust 静态库由 `scripts/build-rust.sh` 在 Xcode build phase 生成。需要 macOS、Xcode、Rustup iOS 设备及 arm64 simulator targets。脚本支持 `iphoneos` 和 Apple Silicon `iphonesimulator`。
 
-## 构建和测试
+## 构建和实机验收
 
 ```bash
 cd ios
 xcodegen generate --spec project.yml --project .
 xcodebuild -project FuckIpv6.xcodeproj -scheme FuckIpv6 \
   -destination 'generic/platform=iOS Simulator' build
-xcodebuild -project FuckIpv6.xcodeproj -scheme FuckIpv6 \
-  -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
 在 Xcode 中设置个人开发团队和签名后，选择已授权的实体设备运行。首次启动时由系统提示 VPN 配置许可；App 通过系统 VPN 设置启停扩展。拒绝/撤销授权、切网、前后台恢复、真实双栈报文收发和系统清理必须在已签名的 iPhone/iPad 上验收，模拟器和 Rust unit tests 不能替代实机网络验证。

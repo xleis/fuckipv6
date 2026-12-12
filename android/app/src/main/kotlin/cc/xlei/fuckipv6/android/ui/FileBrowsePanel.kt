@@ -12,7 +12,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -57,8 +56,7 @@ fun FileBrowseContent(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("file-browse-targets"),
+                .fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -81,7 +79,6 @@ fun FileBrowseContent(
                             it.peer == target.peer && it.shareId == target.shareId
                         } == true
                         TextButton(
-                            modifier = Modifier.testTag("file-target-${target.peer}-${target.shareId}"),
                             onClick = { onSelectTarget(target) },
                         ) {
                             Text(
@@ -98,13 +95,11 @@ fun FileBrowseContent(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
-                        modifier = Modifier.testTag("file-browse-refresh"),
                         onClick = onRefresh,
                     ) {
                         Text(contracts.i18n.translate(locale, "file.page.refresh"))
                     }
                     TextButton(
-                        modifier = Modifier.testTag("file-browse-upload"),
                         enabled = state.selected != null && !state.loading,
                         onClick = actions.requestUpload,
                     ) {
@@ -116,8 +111,7 @@ fun FileBrowseContent(
 
         Card(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("file-browse-directory"),
+                .fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -133,7 +127,6 @@ fun FileBrowseContent(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     TextButton(
-                        modifier = Modifier.testTag("file-browse-up"),
                         enabled = state.canGoUp,
                         onClick = onUp,
                     ) {
@@ -141,7 +134,6 @@ fun FileBrowseContent(
                     }
                 }
                 Text(
-                    modifier = Modifier.testTag("file-browse-path"),
                     text = if (SharedPathNav.isRoot(state.path)) {
                         contracts.i18n.translate(locale, "file.page.root")
                     } else {
@@ -156,7 +148,6 @@ fun FileBrowseContent(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     state.errorKey != null -> Text(
-                        modifier = Modifier.testTag("file-browse-error"),
                         text = contracts.i18n.translate(locale, state.errorKey),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
@@ -172,7 +163,6 @@ fun FileBrowseContent(
                 state.entries.forEach { entry ->
                     val name = entry.path.substringAfterLast('/')
                     TextButton(
-                        modifier = Modifier.testTag("file-entry-${entry.path}"),
                         onClick = {
                             if (entry.isDirectory) onOpenEntry(entry) else actions.downloadFile(entry)
                         },
@@ -195,7 +185,6 @@ fun FileBrowseContent(
                 }
                 if (state.canLoadMore) {
                     TextButton(
-                        modifier = Modifier.testTag("file-browse-load-more"),
                         onClick = onLoadMore,
                     ) {
                         Text(contracts.i18n.translate(locale, "file.page.load_more"))
@@ -217,8 +206,7 @@ fun FileTransferSummary(
 ) {
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("file-transfers"),
+            .fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -238,7 +226,6 @@ fun FileTransferSummary(
             }
             state.transfers.forEach { transfer ->
                 Text(
-                    modifier = Modifier.testTag("file-transfer-${transfer.transferId}"),
                     text = buildString {
                         append(transfer.direction ?: "transfer")
                         append(" · ")
@@ -252,7 +239,6 @@ fun FileTransferSummary(
             }
             state.errorKey?.let { key ->
                 Text(
-                    modifier = Modifier.testTag("file-transfers-error"),
                     text = contracts.i18n.translate(locale, key),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,

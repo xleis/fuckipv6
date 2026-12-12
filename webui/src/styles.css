@@ -32,7 +32,11 @@ button, input, select, textarea, fieldset {
   background: none;
   border: 0;
 }
-option, .table-shell th { background: var(--background); }
+/* The coordinator's shared stylesheet also supplies defaults for tables and topology. */
+option, #root thead th { background: var(--background); }
+#root thead th, #root tbody td { border: 0; letter-spacing: normal; }
+#root tbody tr:hover td { background: transparent; }
+#root .topology-stage, #root .topology-toolbar { border: 0; background: none; }
 input, textarea, select { accent-color: var(--accent); }
 button { cursor: pointer; }
 
@@ -7968,8 +7972,6 @@ button:disabled {
   padding: 4px;
   border-radius: 11px;
   background: var(--background);
-  box-shadow: 0 10px 30px color-mix(in srgb, black 18%, transparent);
-  backdrop-filter: blur(14px);
 }
 
 .topology-floating-toolbar {
@@ -8352,34 +8354,22 @@ button:disabled {
 }
 
 .topology-node-card {
-  fill: color-mix(in srgb, var(--surface-raised) 91%, #0a1017);
-  stroke-width: 1.4;
-  filter: drop-shadow(0 10px 18px rgb(0 0 0 / 28%));
+  fill: var(--background);
+  stroke-width: 0;
   transition:
     fill var(--motion-duration-fast) var(--motion-ease-standard),
     stroke-width var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.topology-node.self .topology-node-card {
-  fill: color-mix(in srgb, var(--success-soft) 42%, var(--surface-raised));
-  stroke-width: 1.8;
-}
-
 .topology-node:hover .topology-node-card,
 .topology-node:focus-visible .topology-node-card {
-  fill: color-mix(in srgb, var(--surface-hover) 88%, var(--background-deep));
-  stroke-width: 2.2;
-  filter:
-    drop-shadow(0 12px 22px rgb(0 0 0 / 34%))
-    drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 20%, transparent));
+  fill: var(--surface-hover);
+  stroke-width: 1.5;
 }
 
 .topology-node.selected .topology-node-card {
   stroke: var(--accent);
-  stroke-width: 2.4;
-  filter:
-    drop-shadow(0 12px 22px rgb(0 0 0 / 34%))
-    drop-shadow(0 0 9px color-mix(in srgb, var(--accent) 40%, transparent));
+  stroke-width: 2;
 }
 
 .topology-node:focus-visible {

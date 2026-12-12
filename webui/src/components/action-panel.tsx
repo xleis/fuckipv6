@@ -857,7 +857,6 @@ function NetworkProfileResultCard({
   return (
     <section
       className="network-profile-result"
-      data-testid="network-profile-result"
       aria-live="polite"
     >
       <div className="network-profile-result-heading">
@@ -1182,7 +1181,6 @@ function InvitationCodeCard({
   return (
     <section
       className="network-profile-result invitation-code-result"
-      data-testid="invitation-created"
       aria-live="polite"
     >
       <div className="network-profile-result-heading">
@@ -1201,7 +1199,6 @@ function InvitationCodeCard({
             type="text"
             value={invitationLink}
             readOnly
-            data-testid="invitation-link"
             aria-label={label(locale, "invitations.link")}
           />
         </label>
@@ -1295,7 +1292,6 @@ function InvitationStatusCard({
   return (
     <section
       className="network-profile-result"
-      data-testid="invitation-status"
       aria-live="polite"
     >
       <div className="network-profile-result-heading">
@@ -1416,7 +1412,6 @@ function ExitContributionDisclosure({
   return (
     <section
       className={`exit-contribution-disclosure ${required ? "required" : ""}`}
-      data-testid="exit-contribution-disclosure"
     >
       <h4>{label(locale, "join.exit_contribution")}</h4>
       <p>
@@ -1488,7 +1483,6 @@ function JoinPreviewCard({
   return (
     <section
       className="network-profile-result join-preview-result"
-      data-testid="network-join-preview"
       aria-live="polite"
     >
       <div className="network-profile-result-heading">
@@ -1752,7 +1746,6 @@ function InvitationListCard({
     <>
       <section
         className="network-profile-result"
-        data-testid="invitation-list"
         aria-live="polite"
       >
         <div className="network-profile-result-heading">
@@ -1786,7 +1779,7 @@ function InvitationListCard({
           </div>
         ) : null}
         {invitations.length === 0 ? (
-          <p className="profile-muted" data-testid="invitation-empty">
+          <p className="profile-muted">
             {label(locale, "invitations.empty")}
           </p>
         ) : (
@@ -1846,7 +1839,6 @@ function InvitationListCard({
           <Dialog.Overlay className="dialog-overlay" />
           <Dialog.Content
             className="dialog-content confirm-dialog"
-            data-testid="action-confirmation"
           >
             <div className="dialog-heading">
               <div className="dialog-icon danger">
@@ -1956,7 +1948,6 @@ function InvitationPreviewCard({
     return (
       <section
         className="network-profile-result join-preview-result"
-        data-testid="invitation-preview"
         aria-live="polite"
       >
         <div className="network-profile-result-heading">
@@ -1999,7 +1990,6 @@ function InvitationPreviewCard({
   return (
     <section
       className="network-profile-result join-preview-result"
-      data-testid="invitation-preview"
       aria-live="polite"
     >
       <div className="network-profile-result-heading">
@@ -2176,7 +2166,7 @@ export function OperationStatusCard({
       (operationStateIsTerminal(operation.state) && operation.error?.retryable === true));
 
   return (
-    <section className="operation-status" data-testid="operation-status">
+    <section className="operation-status">
       <div className="operation-status-heading">
         <div>
           <span>{label(locale, "operation.title")}</span>
@@ -2264,7 +2254,7 @@ function JoinRequestRisk({
           .join(" · ")
       : label(locale, "common.none");
   return (
-    <section className="join-request-risk" data-testid="join-request-risk">
+    <section className="join-request-risk">
       <div className="join-request-risk-heading">
         <ShieldAlert size={15} />
         <strong>{label(locale, "join_requests.risk")}</strong>
@@ -2462,7 +2452,6 @@ function JoinRequestListCard({
     <>
       <section
         className="join-request-list"
-        data-testid="join-request-list"
         aria-label={label(locale, "join_requests.title")}
       >
         <div className="join-request-list-heading">
@@ -2493,7 +2482,6 @@ function JoinRequestListCard({
         {reviewableRequests.length > 1 && reviewAction && batchReviewAction ? (
           <div
             className="join-request-selection-bar"
-            data-testid="join-request-selection-bar"
           >
             <label className="join-request-select-all">
               <input
@@ -2538,7 +2526,7 @@ function JoinRequestListCard({
           </div>
         ) : null}
         {result.requests.length === 0 ? (
-          <p className="join-request-empty" data-testid="join-request-empty">
+          <p className="join-request-empty">
             {label(locale, "join_requests.empty")}
           </p>
         ) : (
@@ -2550,7 +2538,6 @@ function JoinRequestListCard({
               return (
                 <article
                   className="join-request-item"
-                  data-testid="join-request-item"
                   key={request.request_id}
                 >
                   <header className="join-request-item-heading">
@@ -2681,7 +2668,6 @@ function JoinRequestListCard({
           <Dialog.Overlay className="dialog-overlay" />
           <Dialog.Content
             className="dialog-content join-request-review-dialog"
-            data-testid="join-request-review-dialog"
           >
             <Dialog.Title>
               {dialog?.batch
@@ -2732,7 +2718,6 @@ function JoinRequestListCard({
                 {dialog.requests.map((request) => (
                   <div
                     className="join-request-review-grant"
-                    data-testid="join-request-review-grant"
                     key={request.request_id}
                   >
                     <strong>
@@ -2875,7 +2860,6 @@ function AdminRecoveryStatusCard({
   return (
     <section
       className="network-profile-result"
-      data-testid="admin-recovery-status"
       aria-live="polite"
     >
       <div className="network-profile-result-heading">
@@ -3030,7 +3014,6 @@ function AdminRecoveryListCard({
   return (
     <section
       className="network-profile-result"
-      data-testid="admin-recovery-list"
       aria-live="polite"
     >
       <div className="network-profile-result-heading">
@@ -3101,7 +3084,6 @@ function ActionConfirmation({
             returnFocus();
           }}
           className="dialog-content confirm-dialog"
-          data-testid="action-confirmation"
         >
           <div className="dialog-heading">
             <div
@@ -4101,7 +4083,6 @@ function ActionCard({
 
   return (
     <article
-      data-testid={`action-card-${action.id}`}
       className={
         action.backend_status === "unavailable"
           ? "action-card unavailable"
@@ -4397,7 +4378,7 @@ export function ActionPanel(props: ActionPanelProps) {
     <div
       className="inline-notice danger"
       role="status"
-      data-testid="coordinator-governance-frozen"
+      data-governance="frozen"
     >
       <ShieldAlert size={15} />
       <div>
@@ -4796,7 +4777,6 @@ export function ActionPanel(props: ActionPanelProps) {
       className="page-command-surface"
       ref={commandSurfaceRef}
       aria-label={label(locale, "common.actions_panel_title")}
-      data-testid="page-command-surface"
     >
       {props.showToolbar !== false && renderedActions.length > 0 ? (
         <div className="page-command-toolbar" role="toolbar">

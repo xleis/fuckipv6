@@ -1,3 +1,4 @@
+import { knownNetworkNames } from "./network-workspace";
 import type {
   NodeSnapshot,
   NodeUiPageState,
@@ -202,6 +203,7 @@ export function pageHasContent(
 ): boolean {
   switch (pageId) {
     case "networks":
+      return knownNetworkNames(snapshot).length > 0;
     case "traffic":
       return snapshot.networks.length > 0;
     case "topology":

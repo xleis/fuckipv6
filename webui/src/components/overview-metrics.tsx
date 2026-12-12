@@ -107,6 +107,7 @@ function TrafficGraph({ points, peak, measured, number, locale }: {
           : measured ? <span className="overview-graph-zero">{reading(0, "bps", axisNumber)}</span> : null}
       </div>
       <div className="overview-graph-plot" {...interaction}>
+        {!measured && <span className="overview-graph-empty">{label(locale, "overview.metric.unmeasured")}</span>}
         <svg className="overview-graph-series" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true">
           <defs>
             {DIRECTIONS.map(([direction]) => (
@@ -151,7 +152,7 @@ function TrafficGraph({ points, peak, measured, number, locale }: {
       </div>
       <div className="overview-graph-inspection" aria-hidden="true">
         {showInspection ? (
-          <span data-testid="overview-graph-inspection">
+          <span>
             <time dateTime={new Date(selected.at).toISOString()}>{time}</time>
             {currentReadings.map(({ direction, Icon, reading }) => <span key={direction} className={`overview-series-${direction}`}><Icon size={12} />{reading}</span>)}
           </span>
@@ -193,7 +194,7 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
   const graphState = peak > 0 ? "history" : measured ? "idle" : "unmeasured";
 
   return (
-    <div className="overview-dashboard" data-testid="overview-metrics">
+    <div className="overview-dashboard">
       <section className="overview-bandwidth" aria-labelledby="overview-bandwidth-heading">
         <div className="overview-section-heading">
           <h3 id="overview-bandwidth-heading">{label(locale, "overview.graph.title")}</h3>
@@ -210,7 +211,7 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
             );
           })}
         </dl>
-        <div className="overview-plot-area" data-testid="overview-traffic-graph" data-state={graphState}>
+        <div className="overview-plot-area" data-state={graphState}>
           <TrafficGraph points={points} peak={peak} measured={measured} number={number} locale={locale} />
         </div>
         <div className="overview-volume">
@@ -243,15 +244,15 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
             <dd title={latest?.loss == null ? unknown : undefined}>{latest?.loss == null ? "—" : <>{number.format(latest.loss)}<small>%</small></>}</dd>
           </div>
         </dl>
-        <details className="overview-quality-details">
+        <details className="overview-quality-details" open>
           <summary>{label(locale, "overview.quality.details")}<ChevronDown size={15} aria-hidden="true" /></summary>
-          <dl data-testid="overview-quality-details">
+          <dl>
             <div><dt title={label(locale, "overview.metric.variation.scope")}>{label(locale, "overview.metric.variation")}</dt><dd>{reading(latest?.variation ?? null, "ms", number)}</dd></div>
             <div><dt>{label(locale, duration.length <= 1 ? "overview.metric.uptime" : "overview.metric.longest_uptime")}</dt><dd>{uptime >= 0 && sampledAt !== null ? formatDuration(uptime) : "—"}</dd></div>
             <div><dt>{label(locale, "overview.metric.last_disconnected")}</dt><dd>{disconnected && !unavailable ? formatTimestamp(disconnected) : "—"}</dd></div>
           </dl>
         </details>
-        <div className="overview-exit" data-testid="overview-traffic-session">
+        <div className="overview-exit">
           <button type="button" className="overview-exit-link" onClick={onExitDetails}>
             <span className={`overview-exit-icon ${unavailable ? "neutral" : exitStatus.tone}`}><Globe2 size={20} aria-hidden="true" /></span>
             <span className="overview-exit-copy">

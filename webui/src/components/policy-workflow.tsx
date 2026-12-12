@@ -911,7 +911,6 @@ function RelayLimitsEditor({
   return (
     <div
       className="policy-context-grid policy-metadata-grid"
-      data-testid={idPrefix}
     >
       {RELAY_LIMIT_FIELDS.map(({ draft, field, presets }) => {
         const id = `${idPrefix}-${field.replaceAll("_", "-")}`;

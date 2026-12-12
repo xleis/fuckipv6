@@ -151,7 +151,7 @@ import {
 } from "../discovery";
 import { t, tr } from "../i18n";
 import { resolveNetworkMembershipId } from "../members";
-import { isNetworkDetailPage, knownNetworkNames, networkActionTarget, networkActionVisible, networkContext, NETWORK_DETAIL, scopedNetworkSnapshot } from "../network-workspace";
+import { isNetworkDetailPage, knownNetworkNames, networkActionTarget, networkActionVisible, networkContext, networkInventory, NETWORK_DETAIL, scopedNetworkSnapshot } from "../network-workspace";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
@@ -198,6 +198,7 @@ export type PageContentProps = {
   overviewSampledAt?: number | null;
   overviewUnavailable?: boolean;
   canViewActivity?: boolean;
+  canManageExit?: boolean;
   topologySignals?: TopologyPresentationSignals;
   activitySignals?: ActivityPresentationSignals;
   onExportRelayAudit?: (
@@ -631,7 +632,7 @@ function MembershipExitConsent({
   const submit = onSubmitAction;
 
   return (
-    <article className="membership-policy-card" data-testid={`membership-policy-${membership.network_id}`}>
+    <article className="membership-policy-card">
       <strong>{membership.network_name}</strong>
       <p>{label(locale, "membership.policy.exit_required")}</p>
       {failure ? <p className="form-error" role="alert">{failure}</p> : null}
@@ -752,7 +753,6 @@ function TrafficSessionDetails({ snapshot, locale }: Pick<PageContentProps, "sna
   return (
         <section
           className={`surface-card traffic-session-card ${traffic.tone}`}
-          data-testid="runtime-traffic-session"
         >
         <div className="card-heading">
           <div>
@@ -913,7 +913,7 @@ function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snaps
     return ipv6 && ipv6 !== "::" ? <small>IPv6 · {ipv6}</small> : null;
   };
   return (
-    <section className="overview-activity overview-connections" data-testid="overview-connections">
+    <section className="overview-activity overview-connections">
       <div className="overview-section-heading"><h3>{label(locale, "overview.connections.title")}</h3></div>
       {connections.length ? <div className="connection-table-wrap"><table className="connection-table">
         <thead><tr>{["source", "destination", "protocol", "latency", "bytes", "lan_candidates", "public_candidates"].map((key) => <th key={key}>{label(locale, `overview.connections.${key}`)}</th>)}</tr></thead>
@@ -946,13 +946,15 @@ function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snaps
 function Overview({
   snapshot,
   locale,
+  canViewActivity,
+  canManageExit,
   overviewSampledAt = null,
   overviewUnavailable = false,
   onNavigate,
   onRequestAction,
 }: Pick<
   PageContentProps,
-  "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "canViewActivity" | "onNavigate" | "onRequestAction"
+  "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "canViewActivity" | "canManageExit" | "onNavigate" | "onRequestAction"
 >) {
   const status = primaryStatus(snapshot, locale);
   const issues = overviewIssues(snapshot, locale);
@@ -963,10 +965,12 @@ function Overview({
   const localIps = interfaceIps.filter((address) => addressKind(address) === "lan");
   const publicIps = interfaceIps.filter((address) => addressKind(address) === "public");
   const paths = observedPaths(snapshot.peers);
-  const hasNetworks = snapshot.networks.length > 0;
+  const networks = networkInventory(snapshot);
+  const hasNetworks = networks.length > 0;
+  const recent = orderedActivityEntries(snapshot.recent_activity).slice(0, 3);
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const shortcutButtons = (
-    <div className="overview-shortcuts" data-testid="overview-shortcuts">
+    <div className="overview-shortcuts">
       {OVERVIEW_SHORTCUTS.map(([id, key, Icon]) => (
         <button className="overview-shortcut" type="button" key={id}
           onClick={() => id === "network_discovery" ? onNavigate(id) : onRequestAction(id)}>
@@ -980,18 +984,18 @@ function Overview({
   return (
     <div className="page-stack overview-stack">
       <header className="overview-header">
-        <h1 id="page-title">{label(locale, "page.overview")}</h1>
-        <p>{nodeName}{status.id !== "running" && issues.length === 0 ? ` · ${status.detail}` : null}</p>
-        {localIps.length > 0 ? (
-          <p className="overview-node-addresses">{label(locale, "overview.local_ips")} · {localIps.join(", ")}</p>
-        ) : null}
-        {publicIps.length > 0 ? (
-          <p className="overview-node-addresses">{label(locale, "overview.public_ips")} · {publicIps.join(", ")}</p>
-        ) : null}
+        <div>
+          <h1 id="page-title">{label(locale, "page.overview")}</h1>
+          <p><Server size={15} aria-hidden="true" />{nodeName}{status.id !== "running" && issues.length === 0 ? ` · ${status.detail}` : null}</p>
+        </div>
+        {localIps.length + publicIps.length > 0 && <dl className="overview-node-addresses">
+          {localIps.length > 0 && <><dt>{label(locale, "overview.local_ips")}</dt><dd>{localIps.join(", ")}</dd></>}
+          {publicIps.length > 0 && <><dt>{label(locale, "overview.public_ips")}</dt><dd>{publicIps.join(", ")}</dd></>}
+        </dl>}
       </header>
 
       {issues.length > 0 ? (
-        <section className="overview-issues" data-testid="overview-issues">
+        <section className="overview-issues">
           <div className="overview-section-heading"><h3>{label(locale, "overview.need_attention")}</h3><AlertTriangle size={17} aria-hidden="true" /></div>
           {issues.map((issue) => (
             <p className="issue-row" key={issue}><span>{issue}</span></p>
@@ -1004,14 +1008,14 @@ function Overview({
         sampledAt={overviewSampledAt}
         unavailable={overviewUnavailable}
         locale={locale}
-        onExitDetails={() => onNavigate("routing")}
+        onExitDetails={() => onNavigate(canManageExit ? "exit_node" : "node_runtime")}
         formatDuration={(seconds) => formatDuration(locale, seconds)}
         formatTimestamp={(ms) => formatTimestamp(locale, ms)}
       />
 
-      <section className="overview-networks" data-testid="overview-networks">
+      <section className="overview-networks">
         <div className="overview-section-heading">
-          <h3>{label(locale, "overview.networks_title")}{hasNetworks ? <span className="overview-network-count">{number.format(snapshot.networks.length)}</span> : null}</h3>
+          <h3>{label(locale, "overview.networks_title")}{hasNetworks ? <span className="overview-network-count">{number.format(networks.length)}</span> : null}</h3>
           {shortcutButtons}
         </div>
         {hasNetworks ? <div className="overview-network-columns" aria-hidden="true">
@@ -1020,12 +1024,12 @@ function Overview({
           <span>{label(locale, "overview.columns.paths")}</span>
           <span>{label(locale, "overview.columns.status")}</span>
         </div> : null}
-        {hasNetworks ? snapshot.networks.map((network) => {
-          const deviceCounts = network.devices;
-          const seen = isMeasuringNetwork(network.status) ? paths.get(network.name) : null;
+        {hasNetworks ? networks.map(({ name, network, status }) => {
+          const deviceCounts = network?.devices;
+          const seen = network && isMeasuringNetwork(network.status) ? paths.get(name) : null;
           const measured = seen ? seen.direct + seen.relay : 0;
           // A positive count is evidence; zero only means none when every local peer has a path observation.
-          const hasCoverage = measured > 0 && measured === network.peer_count && measured === seen?.observed;
+          const hasCoverage = measured > 0 && measured === network?.peer_count && measured === seen?.observed;
           const displayPath = (count = 0) => count > 0 || hasCoverage ? number.format(count) : "—";
           const online = deviceCounts && (deviceCounts.online > 0 || deviceCounts.unknown === 0)
             ? `${deviceCounts.unknown ? "≥" : ""}${number.format(deviceCounts.online)}` : "—";
@@ -1033,12 +1037,12 @@ function Overview({
             <button
               className="overview-list-row overview-network-row"
               type="button"
-              key={network.name}
-              onClick={() => onNavigate(NETWORK_DETAIL, network.name)}
+              key={name}
+              onClick={() => onNavigate(NETWORK_DETAIL, name)}
             >
               <span className="overview-list-label overview-network-label">
                 <Network size={16} aria-hidden="true" />
-                <strong title={network.name}>{network.name}</strong>
+                <strong title={name}>{name}</strong>
               </span>
               <span className="overview-network-devices" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>
                 <Users size={14} aria-hidden="true" />
@@ -1051,19 +1055,36 @@ function Overview({
                 <span className="overview-path-divider" aria-hidden="true">/</span>
                 <span><RadioTower size={14} aria-hidden="true" />{displayPath(seen?.relay)}</span>
               </span>
-              <span className={`status-pill overview-network-status ${statusTone(network.status)}`}>
-                {label(locale, `status.network.${network.status}`)}
+              <span className={`status-pill overview-network-status ${statusTone(status ?? "unknown")}`}>
+                {label(locale, status ? `status.network.${status}` : "common.unknown")}
               </span>
               <ChevronRight className="overview-network-arrow" size={15} aria-hidden="true" />
             </button>
           );
         }) : (
-          <p className="overview-list-row overview-onboarding" data-testid="overview-onboarding">
+          <p className="overview-list-row overview-onboarding">
             <span className="overview-list-label"><Network size={16} aria-hidden="true" />{label(locale, "overview.onboarding.title")}</span>
           </p>
         )}
       </section>
 
+      {canViewActivity ? (
+        <section className="overview-activity">
+          <div className="overview-section-heading">
+            <h3>{label(locale, "overview.activity_title")}</h3>
+            <button className="overview-more" type="button" onClick={() => onNavigate("activity")}>
+              {label(locale, "overview.activity.view_all")}<ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </div>
+          {recent.length ? recent.map((entry) => (
+            <div key={entry.audit_id} className={`overview-list-row overview-activity-row severity-${activitySeverity(entry)}`}>
+              <span className="overview-list-label"><Activity size={16} aria-hidden="true" /><strong>{activityActionLabel(entry, locale)}</strong></span>
+              <small>{tr(locale, "overview.activity.detail", { outcome: label(locale, `activity.outcome.${entry.outcome}`), resource: entry.resource })}</small>
+              <time dateTime={new Date(entry.occurred_at_unix_ms).toISOString()}>{formatTimestamp(locale, entry.occurred_at_unix_ms)}</time>
+            </div>
+          )) : <p className="connection-empty">{label(locale, "overview.activity.empty")}</p>}
+        </section>
+      ) : null}
       <OverviewConnections snapshot={snapshot} locale={locale} />
     </div>
   );
@@ -1190,7 +1211,7 @@ function DiagnosticsPanel({
 
   if (!diagnostics) {
     return (
-      <section className="surface-card" data-testid="runtime-diagnostics">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "diagnostic.title")}</h3>
         </div>
@@ -1237,7 +1258,7 @@ function DiagnosticsPanel({
         });
 
   return (
-    <section className="surface-card" data-testid="runtime-diagnostics">
+    <section className="surface-card">
       <div className="card-heading">
         <h3>{label(locale, "diagnostic.title")}</h3>
       </div>
@@ -1362,7 +1383,6 @@ function DiagnosticsPanel({
       {exitHealth && exitHealthAssessment && (exitHealthEvidence.length > 0 || exitHealthAssessment.observed_at_unix_ms) ? (
       <section
         className="diagnostic-exit-health"
-        data-testid="diagnostic-exit-health"
         data-exit-health-state={exitHealthAssessment.state}
         data-exit-health-default-candidate={
           exitHealthAssessment.default_candidate ? "true" : "false"
@@ -1521,7 +1541,6 @@ function DiagnosticsPanel({
       {leak && (leak.generated_at_unix_ms ?? 0) > 0 && leakAssessment ? (
       <section
         className="diagnostic-leak-detection"
-        data-testid="diagnostic-leak-detection"
         data-leak-detection-state={leakAssessment.state}
         data-leak-detection-fail-closed={
           leakAssessment.fail_closed_required ? "true" : "false"
@@ -1845,7 +1864,6 @@ function NodeRuntime({
     <div className="page-stack runtime-stack">
       <section
         className={`hero-status ${statusTone(status.id)}`}
-        data-testid="runtime-status"
       >
         <div className="hero-status-icon">
           {status.id === "running" ? (
@@ -1892,7 +1910,7 @@ function NodeRuntime({
       />
       <TrafficSessionDetails snapshot={snapshot} locale={locale} />
 
-      <section className="surface-card" data-testid="runtime-state">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.state")}</h3>
           <Server size={17} />
@@ -1927,7 +1945,7 @@ function NodeRuntime({
         </dl>
       </section>
 
-      <section className="surface-card" data-testid="runtime-tun">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.tun")}</h3>
           <ShieldCheck size={17} />
@@ -1942,7 +1960,6 @@ function NodeRuntime({
               {tunCapabilities && tunCapabilities.platform !== "linux" ? (
                 <small
                   className="tun-unverified-platform"
-                  data-testid="tun-unverified-platform"
                 >
                   {label(locale, "runtime.value.tun_unverified_platform")}
                 </small>
@@ -1964,7 +1981,7 @@ function NodeRuntime({
         </dl>
       </section>
 
-      <section className="surface-card" data-testid="runtime-networks">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.networks")}</h3>
           <span>{snapshot.networks.length}</span>
@@ -1990,7 +2007,7 @@ function NodeRuntime({
             ))}
       </section>
 
-      <section className="surface-card" data-testid="runtime-interfaces">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.interfaces")}</h3>
           <span>{interfaces.length}</span>
@@ -2047,7 +2064,7 @@ function NodeRuntime({
             })}
       </section>
 
-      <section className="surface-card" data-testid="runtime-routing">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.routing")}</h3>
           <span>{routingSummaries.length}</span>
@@ -2122,7 +2139,6 @@ function NodeRuntime({
       {interfaceProblems.length > 0 ? (
         <section
           className="surface-card"
-          data-testid="runtime-interface-problems"
         >
           <div className="card-heading">
             <h3>{label(locale, "runtime.section.interface_problems")}</h3>
@@ -2148,7 +2164,7 @@ function NodeRuntime({
         </section>
       ) : null}
 
-      <section className="surface-card" data-testid="runtime-services">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.services")}</h3>
           <span>{embeddedServices.length}</span>
@@ -2184,7 +2200,7 @@ function NodeRuntime({
 
 function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServices: NonNullable<NodeSnapshot["embedded_services"]>; locale: Locale; identity: NodeSnapshot["identity"] }) {
   return (
-      <section className="surface-card" data-testid="runtime-control-plane">
+      <section className="surface-card">
         <div className="card-heading">
           <h3>{label(locale, "runtime.section.control_plane")}</h3>
           <ShieldCheck size={17} />
@@ -2245,7 +2261,6 @@ function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServ
                   data-governance-writable={writable ? "true" : "false"}
                   data-latest-fencing-token={latestTerm?.fencing_token ?? "none"}
                   data-latest-term={latestTerm?.term ?? "none"}
-                  data-testid={`runtime-control-plane-${service.network_name}`}
                   key={service.network_name}
                 >
                   <Server size={15} />
@@ -2260,7 +2275,7 @@ function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServ
                       <small>
                         {label(locale, "runtime.control_plane.votes")} {controlPlane.quorum.received_votes}/{controlPlane.quorum.required_votes} · {label(locale, "runtime.control_plane.participants")} {controlPlane.quorum.participant_count} · <code>{controlPlane.reason_code}</code>
                       </small>
-                    <small data-testid={`runtime-coordinator-leader-${service.network_name}`}>
+                    <small>
                       {label(locale, "runtime.coordinator.leader")}{" "}
                       {currentLeader ? (
                         <code>{currentLeader}</code>
@@ -2268,7 +2283,7 @@ function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServ
                         label(locale, "runtime.coordinator.leader.none")
                       )}
                     </small>
-                    <small data-testid={`runtime-coordinator-term-${service.network_name}`}>
+                    <small>
                       {label(locale, "runtime.coordinator.latest_term")}{" "}
                       {latestTerm ? (
                         <>
@@ -2287,7 +2302,7 @@ function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServ
                       )}
                     </small>
                     {candidates.length === 0 ? (
-                      <small data-testid={`runtime-coordinator-candidates-${service.network_name}`}>
+                      <small>
                         {label(locale, "runtime.coordinator.candidates")}{" "}
                         {label(locale, "runtime.coordinator.candidates.none")}
                       </small>
@@ -2298,7 +2313,6 @@ function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServ
                             candidate.eligible_for_election ? "true" : "false"
                           }
                           data-candidate-health={candidate.health}
-                          data-testid={`runtime-coordinator-candidate-${service.network_name}-${candidate.node_id}`}
                           key={candidate.node_id}
                         >
                           {label(locale, "runtime.coordinator.candidates")}{" "}
@@ -2321,7 +2335,6 @@ function CoordinatorState({ embeddedServices, locale, identity }: { embeddedServ
                     )}
                     {emergencyLeader ? (
                       <small
-                        data-testid={`runtime-emergency-${service.network_name}`}
                       >
                         <strong>{emergencyLabel}</strong> ·{" "}
                         {label(locale, "runtime.emergency.leader")}{" "}
@@ -2419,7 +2432,6 @@ function DiscoveryResultCard({
   return (
     <article
       className={`discovery-result-card${result.stale ? " stale" : ""}`}
-      data-testid="discovery-result"
       data-discovery-network-id={result.networkId}
     >
       <div className="discovery-result-heading">
@@ -2525,37 +2537,39 @@ function JoinedNetworks(props: PageContentProps) {
   const pendingConsents = (snapshot.memberships ?? []).filter((membership) =>
     membership.policy_confirmation_required && membership.current_terms?.exit_contribution_scope === "all_members",
   );
-  const configuredOnly = knownNetworkNames(snapshot).filter((name) => !snapshot.networks.some((entry) => entry.name === name));
+  const inventory = networkInventory(snapshot);
   const readFailures = (snapshot.source_read_failures ?? []).filter(({ source }) => source === "profiles" || source === "memberships");
 
   return (
     <div className="network-page-stack">
       <section
         className="surface-card discovery-section"
-        data-testid="joined-networks-section"
       >
         <div className="card-heading">
           <h3>{label(locale, "discovery.section.joined")}</h3>
-          <span>{snapshot.networks.length + configuredOnly.length}</span>
+          <span>{inventory.length}</span>
         </div>
         {readFailures.map((failure) => <SourceReadNotice key={failure.source} failure={failure} locale={locale} />)}
-        {snapshot.networks.length === 0 && configuredOnly.length === 0 ? (
+        {inventory.length === 0 ? (
           readFailures.length === 0 && empty(label(locale, "discovery.empty.joined"))
         ) : (
           <div className="network-grid">
-            {snapshot.networks.map((network) => {
+            {inventory.map(({ name, network, status }) => {
+              if (!network) return (
+                <button className="compact-row settings-link" key={name} type="button" onClick={() => onNavigate(NETWORK_DETAIL, name)}>
+                  <Network size={18} aria-hidden="true" />
+                  <span>{name}</span>
+                  <span className={`status-pill ${statusTone(status ?? "unknown")}`}>
+                    {label(locale, status ? `status.network.${status}` : "common.unknown")}
+                  </span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              );
               const context = networkContext(snapshot, network.name);
               return <NetworkContextMenu key={network.name} network={network}
                 networkId={context.id ?? null} hasExit={context.capabilities.has("exit")}
                 locale={locale} onNavigate={onNavigate} onRequestAction={onRequestAction} />;
             })}
-            {configuredOnly.map((name) => (
-              <button className="compact-row settings-link" key={name} type="button" onClick={() => onNavigate("network_details", name)}>
-                <Network size={18} aria-hidden="true" />
-                <span>{name}</span>
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            ))}
           </div>
         )}
       </section>
@@ -2596,7 +2610,6 @@ function NetworkDiscovery({ snapshot, locale, onRequestAction }: PageContentProp
     <div className="network-page-stack">
       <section
         className="surface-card discovery-section"
-        data-testid="discovery-results-section"
       >
         <div className="card-heading discovery-section-heading">
           <div>
@@ -2724,7 +2737,6 @@ function NetworkDiscovery({ snapshot, locale, onRequestAction }: PageContentProp
               <div
                 className={`discovery-state-notice ${projection.state}`}
                 role={projection.state === "failed" ? "alert" : "status"}
-                data-testid="discovery-state"
               >
                 <span>{discoveryStateMessage(locale, projection)}</span>
                 {projection.errorCategory ? (
@@ -2747,7 +2759,6 @@ function NetworkDiscovery({ snapshot, locale, onRequestAction }: PageContentProp
             {projection.partial ? (
               <span
                 className="status-pill warn"
-                data-testid="discovery-partial"
               >
                 {projection.rejectedRecordCount > 0
                   ? tr(locale, "discovery.state.rejected", {
@@ -2757,7 +2768,7 @@ function NetworkDiscovery({ snapshot, locale, onRequestAction }: PageContentProp
               </span>
             ) : null}
             {staleResults ? (
-              <span className="status-pill warn" data-testid="discovery-stale">
+              <span className="status-pill warn">
                 {label(locale, "discovery.state.stale")}
               </span>
             ) : null}
@@ -2769,19 +2780,19 @@ function NetworkDiscovery({ snapshot, locale, onRequestAction }: PageContentProp
               </small>
             ) : null}
             {projection.lastAttemptUnixMs != null ? (
-              <small data-testid="discovery-last-attempt">
+              <small>
                 {tr(locale, "discovery.last_attempt", {
                   time: formatTimestamp(locale, projection.lastAttemptUnixMs),
                 })}
               </small>
             ) : null}
-            <small data-testid="discovery-source">
+            <small>
               {tr(locale, "discovery.source.detail", {
                 source: label(locale, `discovery.source.${projection.source}`),
               })}
             </small>
             {projection.metrics.request_attempts > 0 ? (
-              <small data-testid="discovery-metrics">
+              <small>
                 {tr(locale, "discovery.metrics.summary", {
                   attempts: String(projection.metrics.request_attempts),
                   succeeded: String(projection.metrics.requests_succeeded),
@@ -2910,7 +2921,7 @@ function Peers({
   if ((snapshot.peers ?? []).length === 0)
     return empty(label(locale, "common.no_data"));
   return (
-    <div className="table-shell" data-testid="network-peer-paths">
+    <div className="table-shell">
       <table>
         <thead>
           {table.getHeaderGroups().map((group) => (
@@ -3103,7 +3114,7 @@ function ActivityPage({
   };
 
   return (
-    <div className="page-stack activity-page" data-testid="activity-page">
+    <div className="page-stack activity-page">
       <section
         className="activity-intro"
         aria-label={label(locale, "activity.filters")}
@@ -3305,7 +3316,6 @@ function ActivityPage({
       {notices.map((notice) => (
         <div
           className={`activity-sync-notice ${notice.tone}`}
-          data-testid={`activity-sync-${notice.kind}`}
           key={notice.kind}
           role={notice.tone === "danger" ? "alert" : "status"}
         >
@@ -3329,18 +3339,17 @@ function ActivityPage({
         </div>
         <div
           className="activity-timeline"
-          data-testid="activity-timeline"
           ref={timelineRef}
           onScroll={(event) => {
             scrollTopRef.current = event.currentTarget.scrollTop;
           }}
         >
           {entries.length === 0 ? (
-            <div className="empty-state" data-testid="activity-empty">
+            <div className="empty-state">
               {label(locale, "surface.empty.activity")}
             </div>
           ) : filteredEntries.length === 0 ? (
-            <div className="empty-state" data-testid="activity-no-matches">
+            <div className="empty-state">
               {label(locale, "activity.empty.no_matches")}
             </div>
           ) : (
@@ -3362,7 +3371,6 @@ function ActivityPage({
                 <article
                   className={`activity-entry severity-${severity}`}
                   data-audit-id={entry.audit_id}
-                  data-testid={`activity-entry-${entry.audit_id}`}
                   key={entry.audit_id}
                 >
                   <div className="activity-entry-heading">
@@ -3427,7 +3435,6 @@ function ActivityPage({
                     <button
                       className="activity-object-link secondary-button"
                       type="button"
-                      data-testid={`activity-object-link-${entry.audit_id}`}
                       aria-label={`${label(locale, "activity.link.open_object")}: ${object}`}
                       onClick={() => {
                         onNavigate(target.pageId, target.networkName);
@@ -3520,7 +3527,8 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
     const name = snapshot.topology?.nodes.find((node) => node.node_id === id)?.display_name;
     return [{ peer, name: name || peer.virtual_ipv4 || peer.virtual_ipv6 }];
   });
-  const currentExit = options.find(({peer}) => [peer.peer_id, peer.virtual_ipv4, peer.virtual_ipv6].includes(config?.exit_node));
+  const currentExit = config?.exit_node && options.find(({peer}) =>
+    [peer.peer_id, `node_${peer.peer_id}`, peer.virtual_ipv4, peer.virtual_ipv6].includes(config.exit_node));
   const [modeDraft, setModeDraft] = useState<NodeRoutingMode | null>(null);
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
@@ -3529,11 +3537,12 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
   const pending = isActionPending?.(action, { network_name: selectedNetwork });
   const submit = onSubmitAction;
   const mode = modeDraft ?? config.routing_mode;
-  const target = targetDraft ?? currentExit?.peer.peer_id ?? options[0]?.peer.peer_id ?? "";
+  const currentId = currentExit ? currentExit.peer.peer_id : "";
+  const target = targetDraft ?? (config.exit_node || config.routing_mode !== "mesh_only" ? currentId : options[0]?.peer.peer_id ?? "");
   const blocked = interactionBlocked ? label(locale, pageStateDefinition(interactionBlocked).titleKey)
     : blockReasonText(executionBlockReason(action, snapshot, selectedNetwork), locale);
   const canSelectExit = options.some(({peer}) => peer.peer_id === target);
-  const changed = mode !== config.routing_mode || (mode !== "mesh_only" && target !== (currentExit?.peer.peer_id ?? ""));
+  const changed = mode !== config.routing_mode || (mode !== "mesh_only" && target !== currentId);
 
   async function apply(event: FormEvent) {
     event.preventDefault();
@@ -3573,8 +3582,9 @@ function InternetExit({ page, snapshot, selectedNetwork, locale, interactionBloc
       {options.length > 0 ? (
         <div className="preference-row">
           <label htmlFor="internet-exit-device">{label(locale, "network.exit.provider")}</label>
-          <select id="internet-exit-device" value={target} disabled={Boolean(blocked || pending || mode === "mesh_only")}
+          <select id="internet-exit-device" value={canSelectExit ? target : ""} disabled={Boolean(blocked || pending || mode === "mesh_only")}
             onChange={(event) => { setTargetDraft(event.target.value); setFailure(""); setSaved(false); }}>
+            {!canSelectExit && <option value="" disabled>{label(locale, "form.choose")}</option>}
             {options.map(({peer, name}) => <option key={peer.peer_id} value={peer.peer_id}>{name}</option>)}
           </select>
         </div>
@@ -3601,7 +3611,7 @@ function Routing(props: PageContentProps) {
     ...config.proxy_cidrs.map((cidr) => ({ cidr, kind: "proxy" as const })),
   ];
   return (
-    <div className="routing-workspace" data-testid="routing-workspace">
+    <div className="routing-workspace">
       <header className="routing-workspace-header">
         <div>
           <p>{label(locale, "routing.workspace.description")}</p>
@@ -3640,19 +3650,18 @@ function Routing(props: PageContentProps) {
 
 function MeshNetworkPage(props: PageContentProps) {
   const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
-  const networkNames = knownNetworkNames(snapshot);
+  const inventory = networkInventory(snapshot);
+  const networkNames = inventory.map(({ name }) => name);
   const networkName = networkNames.includes(selectedNetwork) ? selectedNetwork : networkNames[0] ?? "";
   if (!networkName) return empty(label(locale, "common.no_data"));
 
-  const network = snapshot.networks.find(({ name }) => name === networkName);
+  const { network, status } = inventory.find(({ name }) => name === networkName) ?? {};
   const config = snapshot.configuration?.networks.find(({ network_name }) => network_name === networkName);
   const peers = snapshot.peers.filter(({ network_name }) => network_name === networkName);
-  const tone = network?.status === "online" ? "good"
-    : network?.status === "failed" ? "bad"
-      : network?.status === "connecting" || network?.status === "degraded" ? "warn" : "neutral";
+  const tone = statusTone(status ?? "unknown");
 
   return (
-    <div className="page-stack mesh-network-workspace" data-testid="mesh-network-workspace">
+    <div className="page-stack mesh-network-workspace">
       <header className="mesh-network-toolbar">
         <div>
           <strong>{label(locale, "mesh_network.local_link")}</strong>
@@ -3673,7 +3682,7 @@ function MeshNetworkPage(props: PageContentProps) {
             <h2 id="mesh-network-summary-title">{networkName}</h2>
           </div>
           <span className={`status-pill ${tone}`}>
-            {label(locale, `status.network.${network?.status ?? "offline"}`)}
+            {label(locale, status ? `status.network.${status}` : "common.unknown")}
           </span>
         </div>
         <dl className="detail-list">
@@ -3708,7 +3717,6 @@ function ExitGovernanceCard({
   return (
     <section
       className="surface-card"
-      data-testid="exit-governance"
       aria-labelledby="exit-governance-title"
     >
       <div className="card-heading">
@@ -3734,7 +3742,6 @@ function ExitGovernanceCard({
             return (
               <article
                 className="exit-governance-network"
-                data-testid={`exit-governance-${selection.network_id}`}
                 key={selection.network_id}
               >
                 <div className="card-heading">
@@ -3835,7 +3842,6 @@ function ExitGovernanceCard({
                 {selection.reason_code ? (
                   <div
                     className="state-notice warn"
-                    data-testid="exit-governance-reason"
                     role="status"
                   >
                     <AlertTriangle size={17} aria-hidden="true" />
@@ -3871,7 +3877,6 @@ function ExitGovernanceCard({
                             className={`exit-governance-candidate ${
                               candidate.selectable ? "good" : "bad"
                             }`}
-                            data-testid={`exit-candidate-${selection.network_id}-${candidate.exit}`}
                             key={candidate.exit}
                           >
                             <div className="exit-governance-candidate-heading">
@@ -3973,7 +3978,7 @@ function NetworkExitPage(props: PageContentProps) {
   const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
   const names = snapshot.configuration?.networks.map(({ network_name }) => network_name) ?? [];
   return (
-    <div className="page-stack" data-testid="network-exit-workspace">
+    <div className="page-stack">
       <section className="surface-card network-exit-choice">
         <div className="card-heading">
           <div><h2>{label(locale, "network.exit.title")}</h2><p>{label(locale, "routing.workspace.policy_description")}</p></div>
@@ -4038,7 +4043,6 @@ function ExitConnectionSummary({
   return (
     <section
       className="surface-card"
-      data-testid="exit-connection-summary"
       aria-labelledby="exit-connection-summary-title"
     >
       <div className="card-heading">
@@ -4050,7 +4054,6 @@ function ExitConnectionSummary({
       <p className="muted-copy">{label(locale, "exit_summary.hint")}</p>
       <dl
         className="detail-list"
-        data-testid="exit-global-traffic-session"
         data-traffic-state={traffic.id}
       >
         <div>
@@ -4102,7 +4105,6 @@ function ExitConnectionSummary({
             return (
               <article
                 className="exit-governance-network"
-                data-testid={`exit-connection-${config.network_name}`}
                 key={config.network_name}
               >
                 <div className="card-heading">
@@ -4209,7 +4211,6 @@ function ExitQualityCard({
   return (
     <section
       className="surface-card"
-      data-testid="exit-quality"
       aria-labelledby="exit-quality-title"
     >
       <div className="card-heading">
@@ -4223,12 +4224,12 @@ function ExitQualityCard({
         </button>
       </div>
       {!diagnostics ? (
-        <div className="empty-state" data-testid="exit-quality-not-run">
+        <div className="empty-state">
           <strong>{label(locale, "exit_quality.not_run")}</strong>
           <span>{label(locale, "exit_quality.not_run_detail")}</span>
         </div>
       ) : (
-        <dl className="detail-list" data-testid="exit-quality-diagnostics">
+        <dl className="detail-list">
           <div>
             <dt>{label(locale, "exit_quality.completed_at")}</dt>
             <dd>{formatTimestamp(locale, diagnostics.completed_at_unix_ms)}</dd>
@@ -4259,7 +4260,6 @@ function ExitQualityCard({
               className={`exit-governance-candidate ${
                 peer.online && peer.p2p_healthy ? "good" : "bad"
               }`}
-              data-testid={`exit-quality-peer-${peer.peer_id}`}
               key={`${peer.network_name}:${peer.peer_id}`}
             >
               <div className="exit-governance-candidate-heading">
@@ -4380,7 +4380,6 @@ function ExitActivityTimeline({
   return (
     <section
       className="surface-card"
-      data-testid="exit-activity"
       aria-labelledby="exit-activity-title"
     >
       <div className="card-heading">
@@ -4538,7 +4537,6 @@ function RelayHealthDetails({
     <>
       <section
         className="surface-card"
-        data-testid="relay-health"
         data-network={networkName}
         data-relay-health={health.status}
       >
@@ -4611,7 +4609,7 @@ function RelayHealthDetails({
           </div>
         </dl>
         {health.issues.length > 0 ? (
-          <div className="state-notice warn" data-testid="relay-issues">
+          <div className="state-notice warn">
             <AlertTriangle size={17} aria-hidden="true" />
             <div>
               <strong>{label(locale, "surface.section.relay_issues")}</strong>
@@ -4631,7 +4629,6 @@ function RelayHealthDetails({
       />
       <section
         className="surface-card"
-        data-testid="relay-usage"
         data-network={networkName}
       >
         <div className="card-heading">
@@ -4799,7 +4796,6 @@ function RelayAuthorizationDecision({
       data-provider-layer={decision.provider.layer ?? "none"}
       data-provider-reauth={decision.provider.reauthentication_satisfied}
       data-provider-reason={decision.provider.reason}
-      data-testid="relay-authorization-decision"
     >
       <div className="relay-governance-event-heading">
         <strong>{decision.node_id}</strong>
@@ -4848,7 +4844,6 @@ function RelayAuthorizationDetails({
     <section
       className="surface-card"
       data-network={networkName}
-      data-testid="relay-authorization"
     >
       <div className="card-heading">
         <h3>{label(locale, "surface.section.relay_authorization")}</h3>
@@ -4871,7 +4866,6 @@ function RelayAuthorizationDetails({
       {audit.truncated ? (
         <p
           className="state-notice warn"
-          data-testid="relay-authorization-truncated"
         >
           {label(locale, "relay.authorization.truncated")}
         </p>
@@ -4963,14 +4957,12 @@ function RelayGovernanceDetails({
   return (
     <section
       className="surface-card"
-      data-testid="relay-governance"
       data-network={networkName}
     >
       <div className="card-heading">
         <h3>{label(locale, "surface.section.relay_governance")}</h3>
         <span
           className="status-pill neutral"
-          data-testid="relay-governance-count"
         >
           {formatInteger(locale, filteredEvents.length)}
         </span>
@@ -4987,7 +4979,6 @@ function RelayGovernanceDetails({
               "relay.governance.node_filter.placeholder",
             )}
             onChange={(event) => setNodeFilter(event.currentTarget.value)}
-            data-testid="relay-governance-node-filter"
           />
         </label>
         <button
@@ -4995,13 +4986,12 @@ function RelayGovernanceDetails({
           className="secondary-button"
           onClick={() => setNodeFilter("")}
           disabled={nodeFilter.length === 0}
-          data-testid="relay-governance-clear-node-filter"
         >
           {label(locale, "relay.governance.node_filter.clear")}
         </button>
       </div>
       {normalizedNodeFilter ? (
-        <p className="muted-copy" data-testid="relay-governance-filter-count">
+        <p className="muted-copy">
           {tr(locale, "relay.governance.node_filter.matches", {
             node_id: normalizedNodeFilter,
             matched: formatInteger(locale, filteredEvents.length),
@@ -5009,14 +4999,14 @@ function RelayGovernanceDetails({
         </p>
       ) : null}
       {audit.dropped_events > 0 ? (
-        <p className="state-notice warn" data-testid="relay-governance-dropped">
+        <p className="state-notice warn">
           {tr(locale, "relay.governance.dropped", {
             dropped: formatInteger(locale, audit.dropped_events),
           })}
         </p>
       ) : null}
       {filteredEvents.length > visibleEvents.length ? (
-        <p className="muted-copy" data-testid="relay-governance-bounded">
+        <p className="muted-copy">
           {tr(locale, "relay.governance.bounded", {
             shown: formatInteger(locale, visibleEvents.length),
             total: formatInteger(locale, filteredEvents.length),
@@ -5024,7 +5014,7 @@ function RelayGovernanceDetails({
         </p>
       ) : null}
       {visibleEvents.length === 0 ? (
-        <p className="empty-copy" data-testid="relay-governance-filter-empty">
+        <p className="empty-copy">
           {normalizedNodeFilter
             ? tr(locale, "relay.governance.node_filter.empty", {
                 node_id: normalizedNodeFilter,
@@ -5039,7 +5029,6 @@ function RelayGovernanceDetails({
               data-action={event.action}
               data-node-id={event.node_id ?? ""}
               data-occurred-at={event.occurred_at_unix_ms}
-              data-testid="relay-governance-event"
               key={`${event.occurred_at_unix_ms}-${event.action}-${index}`}
             >
               <div className="relay-governance-event-heading">
@@ -5133,7 +5122,6 @@ function RelayDurableAuditDetails({
   return (
     <section
       className="surface-card"
-      data-testid="relay-durable-audit"
       data-network={networkName}
       aria-busy={pending}
     >
@@ -5144,7 +5132,7 @@ function RelayDurableAuditDetails({
         </span>
       </div>
       <p className="muted-copy">{label(locale, "relay.durable_audit.hint")}</p>
-      <p className="muted-copy" data-testid="relay-durable-audit-scope">
+      <p className="muted-copy">
         {networkId
           ? tr(locale, "relay.durable_audit.scope", {
               network_id: networkId,
@@ -5178,7 +5166,6 @@ function RelayDurableAuditDetails({
           <p
             className="form-error"
             role="alert"
-            data-testid="relay-durable-audit-error"
           >
             {exportFailure}
           </p>
@@ -5187,7 +5174,6 @@ function RelayDurableAuditDetails({
           className="primary-button"
           type="submit"
           disabled={!networkId || !onExport || !confirmed || pending}
-          data-testid="relay-durable-audit-export"
         >
           {pending
             ? label(locale, "relay.durable_audit.exporting")
@@ -5196,7 +5182,6 @@ function RelayDurableAuditDetails({
         {!networkId || !onExport ? (
           <p
             className="state-notice warn"
-            data-testid="relay-durable-audit-unavailable"
           >
             {unavailableReason}
           </p>
@@ -5205,7 +5190,6 @@ function RelayDurableAuditDetails({
           <div
             className="form-success"
             role="status"
-            data-testid="relay-durable-audit-success"
           >
             {receipt.record_count === 0 ? (
               <p>{label(locale, "relay.durable_audit.empty_success")}</p>
@@ -5216,7 +5200,7 @@ function RelayDurableAuditDetails({
                 })}
               </p>
             )}
-            <code data-testid="relay-durable-audit-filename">
+            <code>
               {receipt.filename}
             </code>
           </div>
@@ -5240,7 +5224,7 @@ function RelayCapabilityDetails({
   const services = snapshot.embedded_services ?? [];
   if (services.length === 0) {
     return (
-      <section className="surface-card" data-testid="relay-no-services">
+      <section className="surface-card">
         <p className="empty-copy">
           {label(locale, "surface.empty.embedded_services")}
         </p>
@@ -5260,7 +5244,6 @@ function RelayCapabilityDetails({
           ) : (
             <section
               className="surface-card"
-              data-testid="relay-health-missing"
               data-network={service.network_name}
             >
               <div className="card-heading">
@@ -5346,7 +5329,6 @@ function CapabilityPage({
       {kind === "exit" && localExit ? (
         <section
           className="surface-card"
-          data-testid="local-exit-status"
           aria-labelledby="local-exit-status-title"
         >
           <div className="card-heading">
@@ -5424,7 +5406,6 @@ function CapabilityPage({
           {localExit.problem ? (
             <div
               className="state-notice danger"
-              data-testid="local-exit-problem"
               role="alert"
             >
               <AlertTriangle size={17} aria-hidden="true" />
@@ -5780,7 +5761,7 @@ function NetworkDetails(props: PageContentProps) {
   const { snapshot, page, locale, selectedNetwork, isActionPending, interactionBlocked, onRequestAction } = props;
   const context = networkContext(snapshot, selectedNetwork);
   const { id, network, profile, membership, capabilities } = context;
-  const runtime = network?.status ?? (context.config ? "offline" : null);
+  const runtime = networkInventory(snapshot).find(({ name }) => name === selectedNetwork)?.status;
   const running = runtime === "online" || runtime === "degraded" || runtime === "connecting";
   const lifecycleAction = running ? "stop_networks" : "start_networks";
   const target = (actionId: string) => page.actions.find((action) => action.id === actionId && networkActionVisible(action, context));
@@ -5799,7 +5780,7 @@ function NetworkDetails(props: PageContentProps) {
   }
   return (
     <div className="page-stack">
-      <section className="surface-card management-network" data-testid="network-overview">
+      <section className="surface-card management-network">
         <div className="card-heading">
           <h2>{label(locale, "network.tab.overview")}</h2>
           <span className={`status-pill ${statusTone(runtime ?? "unknown")}`}>

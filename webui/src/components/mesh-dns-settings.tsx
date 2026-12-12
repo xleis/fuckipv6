@@ -79,7 +79,7 @@ export function MeshDnsSettings({ networks, selectedNetwork, locale, disabled, d
     }
     onSave({ ...networks, [name]: { ...config, routing: { ...config.routing, mesh_dns: normalized } } });
   }
-  return <div className="dns-settings" data-testid="mesh-dns-settings">
+  return <div className="dns-settings">
     <section className="surface-card dns-editor" aria-labelledby="dns-records-title">
       <div className="card-heading"><h2 id="dns-records-title"><Globe2 size={20} aria-hidden="true" />{t("records")}</h2><span className="count-badge">{records.length}</span></div>
       <p className="muted-copy">{t("publish_help")}</p>

@@ -218,7 +218,7 @@ export function NetworkGroups({ networkId, networkName, actions, snapshot, local
   }
   const editorLocked = busy || blocked;
   return (
-    <section className="surface-card network-groups" data-testid="network-groups">
+    <section className="surface-card network-groups">
       <div className="card-heading">
         <h2>{label(locale, "groups.title")}</h2>
         <div className="group-buttons">{actionButton(read, label(locale, state ? "groups.refresh" : "action.list_network_groups"))}</div>

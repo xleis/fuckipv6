@@ -188,7 +188,6 @@ function TopologyNodeDetail({
         aria-modal="true"
         aria-labelledby="topology-detail-title"
         aria-live="polite"
-        data-testid="topology-node-detail"
       >
       <div className="topology-node-detail-heading">
         <div>
@@ -263,7 +262,6 @@ function TopologyNodeDetail({
                 member?.exit_availability,
                 generatedAtUnixMs,
               )}`}
-              data-testid="topology-member-exit-state"
             >
               {memberExitStateText(
                 locale,

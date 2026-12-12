@@ -143,7 +143,6 @@ function BatchResults({
     <section
       className="topology-governance topology-batch-results-panel"
       aria-labelledby="topology-batch-results-title"
-      data-testid="topology-batch-results"
     >
       <div className="topology-governance-heading">
         <div>
@@ -162,7 +161,6 @@ function BatchResults({
           <li
             key={result.nodeId}
             className={result.status}
-            data-testid={`topology-batch-result-${result.nodeId}`}
           >
             <div>
               <strong>{result.name}</strong>
@@ -581,7 +579,6 @@ export function TopologyGovernancePanel({
       id="topology-governance"
       className="topology-governance"
       aria-labelledby="topology-governance-title"
-      data-testid="topology-governance"
     >
       <div className="topology-governance-heading">
         <div>
@@ -740,7 +737,6 @@ export function TopologyGovernancePanel({
           role="dialog"
           aria-modal="true"
           aria-label={label(locale, "topology.batch.confirm_title")}
-          data-testid="topology-batch-dialog"
         >
           <h3>{label(locale, "topology.batch.confirm_title")}</h3>
           {previewStale ? <p role="status">{label(locale, "topology.batch.directory_stale")}</p> : null}

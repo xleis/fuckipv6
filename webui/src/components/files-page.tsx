@@ -916,7 +916,7 @@ export function FilesPage({
   );
 
   return (
-    <div className="page-content-stack files-page" data-testid="files-page">
+    <div className="page-content-stack files-page">
       <section className="surface-card files-local-state">
         <div className="card-heading">
           <h3>{label(locale, "file.page.local_state.title")}</h3>
@@ -952,7 +952,6 @@ export function FilesPage({
       {targetsState === "ready" && targets.length === 0 ? (
         <section
           className="surface-card files-empty"
-          data-testid="file-no-targets"
         >
           <Users size={22} />
           <div>
@@ -1173,7 +1172,6 @@ export function FilesPage({
           !directoryError ? (
             <div
               className="file-directory-empty"
-              data-testid="file-directory-empty"
             >
               <FolderOpen size={24} />
               <div>
@@ -1348,7 +1346,6 @@ export function FilesPage({
         !transfersError ? (
           <div
             className="file-directory-empty"
-            data-testid="file-transfers-empty"
           >
             <ArrowDownToLine size={24} />
             <div>

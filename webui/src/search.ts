@@ -4,7 +4,7 @@ import type {
 } from "../../contracts/typescript/node-contract-v1";
 import { t, tr } from "./i18n";
 import { navigationModuleForPage } from "./navigation";
-import { isNetworkDetailPage, NETWORK_DETAIL } from "./network-workspace";
+import { isNetworkDetailPage, networkInventory, NETWORK_DETAIL } from "./network-workspace";
 import { CONNECTION_FIELDS } from "./settings";
 
 export type SearchResultKind =
@@ -43,6 +43,9 @@ export function searchNodeSnapshot(
 ): SearchResult[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [];
+  const destinations = new Set(manifest.pages.map(({ id }) => id));
+  const networks = networkInventory(snapshot);
+  const names = new Set(networks.map(({ name }) => name));
 
   const matches: Array<{
     rank: number;
@@ -50,6 +53,7 @@ export function searchNodeSnapshot(
     result: SearchResult;
   }> = [];
   const push = (result: SearchResult, keywords: string): void => {
+    if (!destinations.has(result.pageId) || (result.networkName && !names.has(result.networkName))) return;
     const haystack = `${result.title} ${result.detail} ${result.id} ${keywords}`.toLowerCase();
     const rank = searchMatchRank(haystack, normalized);
     if (rank !== null) {
@@ -92,21 +96,21 @@ export function searchNodeSnapshot(
     );
   }
 
-  for (const network of snapshot.networks) {
+  for (const { name, network, status } of networks) {
     push(
       {
-        id: `network:${network.name}`,
+        id: `network:${name}`,
         kind: "network",
-        title: network.name,
-        detail: tr(locale, "search.network_detail", {
+        title: name,
+        detail: network ? tr(locale, "search.network_detail", {
           status: t(locale, `status.network.${network.status}`),
           tun: network.tun_name,
           peers: network.peer_count,
-        }),
+        }) : t(locale, status ? `status.network.${status}` : "common.unknown"),
         pageId: NETWORK_DETAIL,
-        networkName: network.name,
+        networkName: name,
       },
-      `${network.name} ${network.assigned_ipv4 ?? ""} ${network.assigned_ipv6 ?? ""} network`,
+      `${name} ${network?.assigned_ipv4 ?? ""} ${network?.assigned_ipv6 ?? ""} network`,
     );
   }
 

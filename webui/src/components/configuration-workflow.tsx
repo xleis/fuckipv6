@@ -610,7 +610,6 @@ export function ConfigurationWorkflow({
     <section
       className="configuration-workspace"
       aria-labelledby={titleId}
-      data-testid="configuration-workspace"
     >
       {connectionForm ? (
         <div className="configuration-heading-actions connection-toolbar">

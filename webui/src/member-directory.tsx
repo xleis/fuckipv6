@@ -171,7 +171,6 @@ function MemberDetail({
     <section
       className="member-detail"
       aria-live="polite"
-      data-testid="member-detail"
     >
       <div className="member-detail-heading">
         <div>
@@ -180,7 +179,6 @@ function MemberDetail({
         </div>
         <span
           className={`status-pill ${memberStatusClass(member)}`}
-          data-testid="member-detail-presence"
         >
           {memberPresenceText(locale, member)}
         </span>
@@ -243,7 +241,6 @@ function MemberDetail({
       <section
         className="member-exit-availability"
         aria-label={label(locale, "member_directory.exit.title")}
-        data-testid="member-exit-availability"
       >
         <div className="member-exit-availability-heading">
           <strong>{label(locale, "member_directory.exit.title")}</strong>
@@ -696,7 +693,6 @@ export function MemberDirectoryCard({
             className="member-list-viewport"
             role="listbox"
             aria-label={label(locale, "member_directory.member")}
-            data-testid="member-list"
           >
             {filteredMembers.length === 0 ? (
               <div className="empty-state member-list-empty">
@@ -760,7 +756,6 @@ export function MemberDirectoryCard({
                             member.exit_availability,
                             directory.generated_at_unix_ms,
                           )}`}
-                          data-testid="member-exit-badge"
                         >
                           {exitState}
                         </span>
@@ -784,7 +779,6 @@ export function MemberDirectoryCard({
         <section
           className="member-governance"
           aria-label={label(locale, "member_directory.governance.title")}
-          data-testid="member-governance"
         >
           <div className="member-governance-heading">
             <ShieldCheck size={16} />
@@ -799,7 +793,6 @@ export function MemberDirectoryCard({
             <div
               className="inline-notice danger"
               role="status"
-              data-testid="member-governance-frozen"
             >
               <ShieldAlert size={15} />
               <span>{governanceBlockedReason}</span>
@@ -812,7 +805,6 @@ export function MemberDirectoryCard({
                 type="button"
                 className="secondary-button"
                 disabled={governanceBusy || Boolean(governanceBlockedReason)}
-                data-testid={`member-governance-action-${lifecycleAction}`}
                 onClick={() =>
                   void beginLifecycle(selectedMember!, lifecycleAction)
                 }
@@ -822,7 +814,7 @@ export function MemberDirectoryCard({
             ))}
           </div>
           {governanceFeedback ? (
-            <p className="form-success" role="status" data-testid="member-governance-feedback">
+            <p className="form-success" role="status">
               <Check size={15} />
               <span>{governanceFeedback}</span>
             </p>
@@ -845,7 +837,6 @@ export function MemberDirectoryCard({
               ? "member_directory.governance.remove_title"
               : "member_directory.governance.confirm_title",
           )}
-          data-testid="member-governance-dialog"
         >
           <h4>
             {label(
@@ -867,7 +858,7 @@ export function MemberDirectoryCard({
                 <AlertTriangle size={15} />
                 <span>{label(locale, "member_removal.impact.title")}</span>
               </p>
-              <ul className="member-governance-impact" data-testid="member-removal-impact">
+              <ul className="member-governance-impact">
                 {dialog.preview.impact_keys.map((key) => (
                   <li key={key}>{label(locale, key)}</li>
                 ))}
@@ -904,7 +895,6 @@ export function MemberDirectoryCard({
             <button
               type="button"
               className="secondary-button"
-              data-testid="member-governance-cancel"
               onClick={() => {
                 setDialog(null);
                 setReason("");
@@ -916,7 +906,6 @@ export function MemberDirectoryCard({
             <button
               type="button"
               className="primary-button"
-              data-testid="member-governance-confirm"
               disabled={
                 governing ||
                 Boolean(governanceBlockedReason) ||

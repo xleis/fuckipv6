@@ -139,7 +139,6 @@ function TopologyPresentationNotices({
             <div
               className={`state-notice ${copy.tone}`}
               data-topology-state={condition}
-              data-testid={`topology-state-${condition}`}
               key={condition}
               role={copy.tone === "danger" ? "alert" : "status"}
             >
@@ -467,7 +466,6 @@ function NodeHoverCard({
     <section
       className="topology-node-hover"
       role="tooltip"
-      data-testid="topology-node-hover"
       style={{ left: x, top: y }}
     >
       <div className="topology-node-hover-heading">
@@ -565,7 +563,6 @@ function NodeActionMenu({
       aria-orientation="vertical"
       aria-label={tr(locale, "topology.menu.label", { name: nodeName(node) })}
       style={{ left: x, top: y }}
-      data-testid="topology-node-menu"
       tabIndex={-1}
       onKeyDown={handleMenuKey}
       onContextMenu={(event) => event.preventDefault()}
@@ -2626,7 +2623,6 @@ export function TopologyView({
             className="topology-zoom-status"
             role="status"
             aria-live="polite"
-            data-testid="topology-zoom-status"
           >
             {tr(locale, "topology.zoom.level", {
               percent: String(percentage),

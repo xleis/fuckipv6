@@ -25,6 +25,7 @@ import {
   ServerCog,
   Settings as SettingsIcon,
   Wifi,
+  Waypoints,
   X,
 } from "lucide-react";
 import {
@@ -506,11 +507,10 @@ function NavigationPanel({
     >
       <div className="brand-lockup">
         <div className="brand-mark">
-          <Wifi size={22} />
+          <Waypoints size={21} aria-hidden="true" />
         </div>
         <div>
           <span>fuckipv6</span>
-          <strong>{label(locale, "common.node_contract")}</strong>
         </div>
         {drawer ? (
           <button
@@ -926,9 +926,9 @@ function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
   const [failure, setFailure] = useState("");
 
   return (
-    <main className="auth-shell paper">
+    <main className="auth-shell">
       <section className="auth-card" aria-labelledby="auth-title">
-        <span className="eyebrow">fuckipv6</span>
+        <span className="auth-brand"><Waypoints size={22} aria-hidden="true" />fuckipv6</span>
         <h1 id="auth-title">{label(locale, "owner_auth.login.title")}</h1>
         {failure ? (
           <div className="inline-notice danger" role="alert">
@@ -984,7 +984,6 @@ function TopStatus({
     <div className="top-status-group">
       <div
         className={`top-status ${healthy ? "good" : status.id === "degraded" || status.id === "control_unavailable" ? "warn" : "bad"}`}
-        data-testid="top-lifecycle-status"
       >
         <span className="top-status-dot" aria-hidden="true" />
         <div>
@@ -994,7 +993,6 @@ function TopStatus({
       </div>
       <div
         className={`top-status traffic ${traffic.tone}`}
-        data-testid="top-traffic-status"
         aria-label={label(locale, "traffic.session.title")}
       >
         <span className="top-status-dot" aria-hidden="true" />
@@ -1119,7 +1117,8 @@ function AppShell({
     pages.find((page) => page.id === pageId) ?? initialPage;
   const activeModule = moduleForPage(activePage?.id ?? "overview", availableModules);
   const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
-  const selectedNetwork = scopedDetail ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
+  const selectedNetwork = scopedDetail || (activePage?.id === "mesh_network" && knownNetworkNames(snapshot).includes(selectedNetworkState))
+    ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
   const detailContext = useMemo(() => scopedDetail ? networkContext(snapshot, selectedNetwork) : null, [scopedDetail, selectedNetwork, snapshot]);
   const detailNetworkId = detailContext?.id;
   const detailScopeKey = detailContext?.id ?? detailContext?.name ?? null;
@@ -1539,7 +1538,11 @@ function AppShell({
         !actionIsReadOnly(action.id)) {
         void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { cancelRefetch: false });
       }
-      if (navigationRevision.current === submissionView &&
+      if (navigationRevision.current === submissionView && submission.outcome?.status === "network_left" &&
+          submission.outcome.data.left && submission.outcome.data.network_name === selectedNetwork) {
+        setSelectedNetworkState("");
+        navigate("networks");
+      } else if (navigationRevision.current === submissionView &&
           (submission.outcome?.status === "network_created" || submission.outcome?.status === "network_joined")) {
         setSelectedNetworkState(submission.outcome.status === "network_created"
           ? submission.outcome.data.network_name : submission.outcome.data.membership.network_name);
@@ -1605,6 +1608,8 @@ function AppShell({
     setRequestedAction(null);
     if (nextPage !== pageId || (networkName && networkName !== selectedNetwork)) {
       ++navigationRevision.current;
+      const workspace = document.getElementById("page-content");
+      if (workspace) workspace.scrollTop = 0;
     }
     setPageId(nextPage);
     setSearchQuery("");
@@ -1771,6 +1776,7 @@ function AppShell({
               type="button"
               disabled={manualRefreshPending}
               onClick={() => void refresh()}
+              title={label(locale, "common.refresh")}
               aria-label={label(locale, "common.refresh")}
             >
               <RefreshCw
@@ -1875,6 +1881,7 @@ function AppShell({
                   page={activePage}
                   snapshot={snapshot}
                   canViewActivity={pages.some((page) => page.id === "activity")}
+                  canManageExit={pages.some((page) => page.id === "exit_node")}
                   locale={locale}
                   selectedNetwork={selectedNetwork}
                   networkTabs={networkTabs}

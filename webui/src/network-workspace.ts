@@ -17,9 +17,23 @@ export function knownNetworkNames(snapshot: NodeSnapshot): string[] {
   return [...new Set([
     ...snapshot.networks.map(({ name }) => name),
     ...(snapshot.configuration?.networks ?? []).map(({ network_name }) => network_name),
+    ...snapshot.lifecycle.failed_networks,
     ...(snapshot.memberships ?? []).filter(({ state }) => ["accepted", "key_ready", "connecting", "active", "degraded", "suspended"].includes(state)).map(({ network_name }) => network_name),
     ...(snapshot.topology?.boundaries ?? []).map(({ name }) => name),
   ])];
+}
+
+// The runtime omits stopped networks. Keep them reachable without inventing
+// measurements for networks only known from configuration or membership.
+export function networkInventory(snapshot: NodeSnapshot) {
+  const runtime = new Map(snapshot.networks.map((network) => [network.name, network]));
+  const configured = new Set(snapshot.configuration?.networks.map(({ network_name }) => network_name));
+  const failed = new Set(snapshot.lifecycle.failed_networks);
+  return knownNetworkNames(snapshot).map((name) => {
+    const network = runtime.get(name);
+    const status = network?.status ?? (failed.has(name) ? "failed" : configured.has(name) ? "offline" : null);
+    return { name, network, status };
+  });
 }
 
 export function networkContext(snapshot: NodeSnapshot, name: string) {

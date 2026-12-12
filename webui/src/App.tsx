@@ -939,21 +939,21 @@ function AppShell({
         : "state.events.polling";
 
   useEffect(() => {
-    const closeDrawerOutsideCompact = () => {
-      if (currentNavigationLayout() !== "compact") {
+    const closeDrawerOnDesktop = () => {
+      if (currentNavigationLayout() === "desktop") {
         setNavigationDrawerOpen(false);
       }
     };
-    window.addEventListener("resize", closeDrawerOutsideCompact);
+    window.addEventListener("resize", closeDrawerOnDesktop);
     window.visualViewport?.addEventListener(
       "resize",
-      closeDrawerOutsideCompact,
+      closeDrawerOnDesktop,
     );
     return () => {
-      window.removeEventListener("resize", closeDrawerOutsideCompact);
+      window.removeEventListener("resize", closeDrawerOnDesktop);
       window.visualViewport?.removeEventListener(
         "resize",
-        closeDrawerOutsideCompact,
+        closeDrawerOnDesktop,
       );
     };
   }, []);

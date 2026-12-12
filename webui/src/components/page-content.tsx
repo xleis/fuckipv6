@@ -18,7 +18,6 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowUpFromLine,
-  Boxes,
   Check,
   CheckCircle2,
   CircleDot,
@@ -28,12 +27,9 @@ import {
   Database,
   DoorOpen,
   Ellipsis,
-  FolderOpen,
-  Gauge,
   Globe2,
   Inbox,
   KeyRound,
-  LayoutGrid,
   Link2,
   Network,
   Pencil,
@@ -48,7 +44,6 @@ import {
   Settings as SettingsIcon,
   UserPlus,
   Users,
-  Waypoints,
   Wifi,
   WifiOff,
   type LucideIcon,
@@ -5844,10 +5839,7 @@ function MyNetworks(props: PageContentProps) {
   return (
     <div className="page-stack">
       <header className="page-heading">
-        <div className="page-heading-copy">
-          <div className="page-heading-icon"><Network size={20} /></div>
-          <h1 id="page-title">{label(locale, page.title_key)}</h1>
-        </div>
+        <h1 id="page-title">{label(locale, page.title_key)}</h1>
         <div className="page-heading-actions">{headingActions}</div>
       </header>
       <nav className="network-tabs" aria-label={label(locale, "network.view.label")}>
@@ -5864,8 +5856,7 @@ function MyNetworks(props: PageContentProps) {
             const network = snapshot.topology?.boundaries.find((entry) => entry.network_id === id);
             if (network) onNavigate(NETWORK_DETAIL, network.name);
           }} />
-      ) : null}
-      <JoinedNetworks {...props} />
+      ) : <JoinedNetworks {...props} />}
     </div>
   );
 }
@@ -5976,28 +5967,6 @@ function NetworkDetailWorkspace(props: PageContentProps) {
   );
 }
 
-const PAGE_ICONS: Record<string, LucideIcon> = {
-  applications: LayoutGrid,
-  overview: Gauge,
-  networks: Network,
-  peers: Waypoints,
-  node_runtime: Server,
-  topology: Globe2,
-  traffic: Activity,
-  activity: Activity,
-  routing: Database,
-  exit_node: DoorOpen,
-  relay: RadioTower,
-  logs: Boxes,
-  files: FolderOpen,
-  identity: KeyRound,
-  settings: SettingsIcon,
-  configuration: Network,
-  network_details: Network,
-  mesh_network: Network,
-  network_discovery: Compass,
-};
-
 export function PageContent(props: PageContentProps) {
   const { page, snapshot, locale, selectedNetwork } = props;
   if (isNetworkDetailPage(page.id)) return <NetworkDetailWorkspace {...props} />;
@@ -6071,7 +6040,6 @@ export function PageContent(props: PageContentProps) {
     default:
       content = empty(label(locale, "common.unknown_page"));
   }
-  const Icon = PAGE_ICONS[page.id] ?? CircleDot;
   if (page.id === "networks") {
     return (
       <section
@@ -6097,14 +6065,7 @@ export function PageContent(props: PageContentProps) {
   return (
     <section className="page-content" aria-labelledby="page-title">
       <header className="page-heading">
-        <div className="page-heading-copy">
-          <div className="page-heading-icon">
-            <Icon size={20} />
-          </div>
-          <div>
-            <h1 id="page-title">{label(locale, page.title_key)}</h1>
-          </div>
-        </div>
+        <h1 id="page-title">{label(locale, page.title_key)}</h1>
         {props.headingActions || page.id === "network_discovery" ? (
           <div className="page-heading-actions">
             {page.id === "network_discovery" ? (

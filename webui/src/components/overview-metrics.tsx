@@ -117,8 +117,6 @@ function TrafficGraph({ points, peak, measured, number, locale }: {
               </linearGradient>
             ))}
           </defs>
-          {GRAPH_TICKS.map((tick) => <line key={tick} className={tick ? "overview-graph-guide" : "overview-graph-baseline"} x1="0" x2="600" y1={(1 - tick) * 160} y2={(1 - tick) * 160} vectorEffect="non-scaling-stroke" />)}
-          {TIME_TICKS.slice(1, -1).map((tick) => <line key={tick} className="overview-graph-guide" x1={(60 - tick) * 10} x2={(60 - tick) * 10} y1="0" y2="160" vectorEffect="non-scaling-stroke" />)}
           {DIRECTIONS.map(([direction]) => {
             const segments: { x: number; y: number }[][] = [];
             let segment: { x: number; y: number }[] | null = null;

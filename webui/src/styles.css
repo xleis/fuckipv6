@@ -9284,6 +9284,7 @@ button:disabled {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(265px, 1fr);
   grid-template-rows: auto auto 1fr auto;
+  column-gap: clamp(24px, 3.5cqi, 44px);
 }
 .overview-stack > :is(.overview-dashboard, .overview-networks, .overview-activity, .overview-issues) { min-width: 0; }
 .overview-issues { padding: 10px var(--overview-padding) 0; }
@@ -9314,7 +9315,14 @@ button:disabled {
   min-width: 0;
   padding-inline: var(--overview-padding);
 }
-.overview-dashboard .overview-section-heading { align-self: start; padding-block: 14px 10px; }
+/* One outline ties the live readings to their trace and session totals. */
+.overview-bandwidth {
+  --overview-padding: clamp(14px, 2cqi, 24px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding-block-end: 4px;
+}
+.overview-dashboard .overview-section-heading { align-self: start; padding-block: 18px 12px; }
 .overview-window {
   font-size: 11px;
   line-height: 1.2;
@@ -9327,6 +9335,18 @@ button:disabled {
   margin: 0 0 14px;
 }
 .overview-series-legend { width: min(100%, 340px); }
+.overview-quality-readings { column-gap: 0; }
+.overview-quality-readings > div + div {
+  position: relative;
+  padding-inline-start: clamp(16px, 2.5cqi, 32px);
+}
+.overview-quality-readings > div + div::before {
+  content: "";
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-start: 0;
+  border-inline-start: 1px solid var(--border);
+}
 .overview-series-legend > div, .overview-quality-readings > div { min-width: 0; }
 .overview-series-download { color: var(--info); }
 .overview-series-upload { color: var(--accent); }
@@ -9483,10 +9503,6 @@ button:disabled {
 .overview-stack .overview-shortcut:first-child, .overview-stack .overview-shortcut:hover { color: var(--accent); }
 .overview-shortcut > svg { flex: none; }
 .overview-network-row:hover, .overview-exit-link:hover { background: var(--bg-soft); }
-@container (min-width: 691px) {
-  .overview-quality { padding-left: 24px; }
-  .overview-bandwidth { padding-right: 24px; }
-}
 .overview-network-count { color: var(--text-secondary); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .overview-network-columns, .overview-list-row {
   display: grid;

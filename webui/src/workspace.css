@@ -33,27 +33,9 @@ input:not([type="checkbox"], [type="radio"]):focus-visible, select:focus-visible
   .global-bar, .workspace { padding-inline: clamp(24px, 3.5vw, 64px); }
 }
 
-/* Content only: separate adjacent groups, never frame a chart or the shell. */
-.workspace {
-  --content-rule: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
-}
-.workspace .overview-stack > :is(.overview-networks, .overview-activity) + .overview-activity {
-  margin-block-start: calc(var(--overview-gap) / -2);
-  padding-block-start: calc(var(--overview-gap) / 2);
-  border-block-start: var(--content-rule);
-}
-.workspace .settings-section + .settings-section,
-.workspace .application-list > li + li,
-.workspace .activity-timeline > .activity-entry + .activity-entry,
-.workspace .file-transfer-list > .file-transfer-card + .file-transfer-card,
-.workspace .discovery-result-list > .discovery-result-card + .discovery-result-card {
-  border-block-start: var(--content-rule);
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
-}
-.workspace .overview-network-columns,
+/* Keep a quiet header cue only on dense data tables, not on every list. */
 #root .workspace :is(.connection-table, .table-shell table) > thead > tr:last-child > th {
-  border-block-end: var(--content-rule);
+  border-block-end: 1px solid var(--border-soft);
 }
 
 .module-list {

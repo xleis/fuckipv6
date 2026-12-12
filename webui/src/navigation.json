@@ -1,5 +1,5 @@
 [
-  { "id": "networks", "label_key": "nav.network_workspace", "default_page_id": "networks", "page_ids": ["networks", "network_discovery", "mesh_network", "overview", "routing", "mesh_dns", "relay", "traffic", "activity"], "secondary_page_ids": ["network_details", "topology", "network_security", "network_activity", "network_relay", "network_coordinator"] },
-  { "id": "applications", "label_key": "nav.applications", "default_page_id": "applications", "page_ids": ["applications", "exit_node", "message", "files"], "secondary_page_ids": ["network_exit", "network_files"] },
-  { "id": "settings", "label_key": "nav.settings", "default_page_id": "settings", "page_ids": ["settings", "node_runtime", "identity", "logs", "configuration"] }
+  { "id": "networks", "label_key": "nav.network_workspace", "page_ids": ["overview", "networks", "network_discovery", "mesh_network", "routing", "mesh_dns", "relay", "traffic", "activity"], "secondary_page_ids": ["network_details", "topology", "network_security", "network_activity", "network_relay", "network_coordinator"] },
+  { "id": "applications", "label_key": "nav.applications", "page_ids": ["applications", "exit_node", "message", "files"], "secondary_page_ids": ["network_exit", "network_files"] },
+  { "id": "settings", "label_key": "nav.settings", "page_ids": ["settings", "node_runtime", "identity", "logs", "configuration"] }
 ]

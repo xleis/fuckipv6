@@ -8,7 +8,10 @@ import {
 import {
   AlertCircle,
   Activity,
-  DoorOpen,
+  ChartNoAxesColumn,
+  EthernetPort,
+  LayoutDashboard,
+  ListTree,
   FileText,
   FolderOpen,
   Globe2,
@@ -85,9 +88,7 @@ import {
 import { createCoalescedTask } from "./coalesced-task";
 import { isMeasuringNetwork, OVERVIEW_IDLE_REFRESH_MS } from "./overview-telemetry";
 import {
-  NAVIGATION_MODULES,
   availableNavigationModules,
-  navigationModuleForPage,
   desktopPages,
 } from "./navigation";
 import {
@@ -138,23 +139,8 @@ import {
   type SearchResult,
 } from "./search";
 
-type ModuleDefinition = {
-  id: string;
-  labelKey: string;
-  defaultPageId: string;
-  pages: string[];
-  secondaryPageIds: string[];
-  icon: typeof Globe2;
-};
-
-const MODULE_ICONS: Record<string, typeof Globe2> = {
-  networks: NetworkIcon,
-  applications: LayoutGrid,
-  settings: SettingsIcon,
-};
-
 const PAGE_ICONS: Record<string, typeof Globe2> = {
-  overview: Globe2,
+  overview: LayoutDashboard,
   networks: NetworkIcon,
   network_discovery: Compass,
   activity: Activity,
@@ -163,27 +149,16 @@ const PAGE_ICONS: Record<string, typeof Globe2> = {
   identity: KeyRound,
   logs: FileText,
   mesh_network: Waypoints,
-  exit_node: DoorOpen,
+  exit_node: Globe2,
   message: MessageCircle,
   files: FolderOpen,
   relay: RadioTower,
   routing: Route,
-  mesh_dns: ServerCog,
-  traffic: Activity,
+  mesh_dns: ListTree,
+  traffic: ChartNoAxesColumn,
   settings: SettingsIcon,
-  configuration: NetworkIcon,
+  configuration: EthernetPort,
 };
-
-const MODULES: ModuleDefinition[] = NAVIGATION_MODULES.map(
-  (module) => ({
-    id: module.id,
-    labelKey: module.labelKey,
-    defaultPageId: module.defaultPageId,
-    pages: module.pageIds,
-    secondaryPageIds: module.secondaryPageIds,
-    icon: MODULE_ICONS[module.id] ?? Globe2,
-  }),
-);
 
 const LANGUAGE_QUERY_KEY = ["language-preference"] as const;
 const MANIFEST_QUERY_KEY = ["node-manifest", 1] as const;
@@ -277,14 +252,6 @@ function nodeReadError(locale: Locale, error: unknown): string {
     return label(locale, "state.error.read_timeout");
   }
   return errorMessage(locale);
-}
-
-function moduleForPage(
-  pageId: string,
-  modules: readonly ModuleDefinition[] = MODULES,
-): ModuleDefinition {
-  const contract = navigationModuleForPage(pageId);
-  return modules.find((module) => module.id === contract.id) ?? modules[0] ?? MODULES[0];
 }
 
 function resolveLocale(preference: LanguagePreference | undefined): Locale {
@@ -473,249 +440,65 @@ function LoadingScreen({ locale }: { locale: Locale }): JSX.Element {
   );
 }
 
-function NavigationPanel({
-  locale,
-  activeModuleId,
-  activePageId,
-  pages = [],
-  onSelectPage,
-  modules = MODULES,
-  disabled = false,
-  drawer = false,
-  footer,
-  onSelect,
-  onClose,
-}: {
+type NavigationProps = {
   locale: Locale;
-  activeModuleId?: string;
-  activePageId?: string;
   pages?: readonly NodeUiPage[];
+  activePageId?: string;
   onSelectPage?(pageId: string): void;
-  modules?: readonly ModuleDefinition[];
-  disabled?: boolean;
-  drawer?: boolean;
-  footer?: JSX.Element;
-  onSelect?(module: ModuleDefinition): void;
+  footer: JSX.Element;
   onClose?(): void;
-}): JSX.Element {
+};
+
+function NavigationPanel({ locale, pages = [], activePageId, onSelectPage, footer, onClose }: NavigationProps): JSX.Element {
+  const groups = availableNavigationModules(pages);
+  const navigationLabel = label(locale, "common.main_navigation");
   return (
-    <aside
-      className={drawer ? "primary-nav drawer" : "primary-nav"}
-      data-ui-region="sidebar"
-      data-open={drawer ? "true" : undefined}
-      aria-label={label(locale, "common.main_navigation")}
-      role={drawer ? "dialog" : undefined}
-      aria-modal={drawer ? "true" : undefined}
-    >
+    <aside className={onClose ? "primary-nav drawer" : "primary-nav"} data-ui-region="sidebar" aria-label={navigationLabel}>
       <div className="brand-lockup">
-        <div className="brand-mark">
-          <Waypoints size={21} aria-hidden="true" />
-        </div>
-        <div>
-          <span>fuckipv6</span>
-        </div>
-        {drawer ? (
-          <button
-            className="icon-button nav-close-button"
-            type="button"
-            autoFocus
-            aria-label={label(locale, "common.close_drawer")}
-            onClick={onClose}
-          >
+        <Waypoints size={26} aria-hidden="true" />
+        <span>fuckipv6</span>
+        {onClose && (
+          <button className="icon-button nav-close-button" type="button" aria-label={label(locale, "common.close_drawer")} onClick={onClose}>
             <X size={17} />
           </button>
-        ) : null}
+        )}
       </div>
-      <nav
-        className="module-list"
-        aria-label={label(locale, "common.main_navigation")}
-      >
-        {modules.map((module) => {
-          const Icon = module.icon;
-          const selected = module.id === activeModuleId;
-          return (
-            <div className="module-group" key={module.id}>
-              <button
-                type="button"
-                className={selected ? "module-button selected" : "module-button"}
-                aria-label={label(locale, module.labelKey)}
-                aria-current={selected ? "true" : undefined}
-                disabled={disabled}
-                onClick={() => onSelect?.(module)}
-              >
-                <Icon size={19} />
-                <span>{label(locale, module.labelKey)}</span>
-              </button>
-              {selected && pages.length > 0 ? (
-                <div className="module-pages">
-                  {module.pages.map((id) => {
-                    const page = pages.find((candidate) => candidate.id === id);
-                    if (!page) return null;
-                    const PageIcon = PAGE_ICONS[id] ?? Globe2;
-                    const current = id === activePageId;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        className="module-page"
-                        aria-current={current ? "page" : undefined}
-                        disabled={disabled}
-                        onClick={() => { onSelectPage?.(id); onClose?.(); }}
-                      >
-                        <PageIcon size={15} aria-hidden="true" />
-                        <span>{label(locale, page.nav_label_key)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+      <nav className="module-list" aria-label={navigationLabel}>
+        {groups.map((group) => (
+          <section key={group.id} aria-labelledby={`nav-${group.id}`}>
+            <h2 id={`nav-${group.id}`}>{label(locale, group.labelKey)}</h2>
+            {group.pageIds.map((id) => {
+              const page = pages.find((item) => item.id === id);
+              if (!page) return null;
+              const Icon = PAGE_ICONS[id] ?? Globe2;
+              return (
+                <button key={id} className="module-page" type="button" data-page-id={id}
+                  aria-current={id === activePageId ? "page" : undefined}
+                  onClick={() => { onSelectPage?.(id); onClose?.(); }}>
+                  <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
+                  <span>{label(locale, page.nav_label_key)}</span>
+                </button>
+              );
+            })}
+          </section>
+        ))}
       </nav>
-      {footer ? <div className="nav-footer">{footer}</div> : null}
+      <div className="nav-footer">{footer}</div>
     </aside>
   );
 }
 
-function NavigationDrawer({
-  open,
-  locale,
-  activeModuleId,
-  activePageId,
-  pages = [],
-  onSelectPage,
-  modules = MODULES,
-  disabled = false,
-  footer,
-  onSelect,
-  onClose,
-}: {
-  open: boolean;
-  locale: Locale;
-  activeModuleId?: string;
-  activePageId?: string;
-  pages?: readonly NodeUiPage[];
-  onSelectPage?(pageId: string): void;
-  modules?: readonly ModuleDefinition[];
-  disabled?: boolean;
-  footer?: JSX.Element;
-  onSelect(module: ModuleDefinition): void;
-  onClose(): void;
-}): JSX.Element | null {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose, open]);
-
-  if (!open) return null;
+function NavigationDrawer({ open, onClose, ...props }: NavigationProps & { open: boolean; onClose(): void }): JSX.Element {
   return (
-    <>
-      <button
-        className="navigation-backdrop"
-        type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        onClick={onClose}
-      />
-      <NavigationPanel
-        locale={locale}
-        activeModuleId={activeModuleId}
-        activePageId={activePageId}
-        pages={pages}
-        onSelectPage={onSelectPage}
-        modules={modules}
-        disabled={disabled}
-        drawer
-        footer={footer}
-        onSelect={onSelect}
-        onClose={onClose}
-      />
-    </>
-  );
-}
-
-function PageSwitcher({
-  locale,
-  pages,
-  activePageId,
-  onSelect,
-}: {
-  locale: Locale;
-  pages: NodeUiPage[];
-  activePageId?: string;
-  onSelect(pageId: string): void;
-}): JSX.Element | null {
-  if (pages.length < 2) return null;
-  return (
-    <nav className="page-tabs" aria-label={label(locale, "common.navigation")}>
-      {pages.map((page) => {
-        const Icon = PAGE_ICONS[page.id] ?? Globe2;
-        const selected = page.id === activePageId;
-        return (
-          <button
-            key={page.id}
-            className={selected ? "page-tab selected" : "page-tab"}
-            type="button"
-            aria-label={label(locale, page.nav_label_key)}
-            data-page-id={page.id}
-            aria-current={selected ? "page" : undefined}
-            onClick={() => onSelect(page.id)}
-          >
-            <Icon size={16} aria-hidden="true" />
-            <span>{label(locale, page.nav_label_key)}</span>
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
-
-function BottomNavigation({
-  locale,
-  activeModuleId,
-  modules = MODULES,
-  disabled = false,
-  onSelect,
-}: {
-  locale: Locale;
-  activeModuleId?: string;
-  modules?: readonly ModuleDefinition[];
-  disabled?: boolean;
-  onSelect?(module: ModuleDefinition): void;
-}): JSX.Element {
-  return (
-    <nav
-      className="bottom-navigation"
-      data-ui-region="sidebar"
-      aria-label={label(locale, "common.main_navigation")}
-    >
-      {modules.map((module) => {
-        const Icon = module.icon;
-        const selected = module.id === activeModuleId;
-        return (
-          <button
-            key={module.id}
-            type="button"
-            className="bottom-navigation-item"
-            aria-current={selected ? "page" : undefined}
-            aria-label={label(locale, module.labelKey)}
-            disabled={disabled}
-            onClick={() => onSelect?.(module)}
-          >
-            <Icon size={20} />
-            <span>{label(locale, module.labelKey)}</span>
-          </button>
-        );
-      })}
-    </nav>
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="navigation-backdrop" />
+        <Dialog.Content className="navigation-dialog" aria-describedby={undefined}>
+          <Dialog.Title className="sr-only">{label(props.locale, "common.main_navigation")}</Dialog.Title>
+          <NavigationPanel {...props} onClose={onClose} />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -744,28 +527,22 @@ function AuthenticatedLoadingShell({ locale }: { locale: Locale }): JSX.Element 
       <a className="skip-link" href="#page-content">
         {label(locale, "common.skip_content")}
       </a>
-      {navigationLayout === "mobile" ? (
-        <BottomNavigation locale={locale} disabled />
-      ) : null}
       {navigationLayout === "desktop" ? (
         <NavigationPanel
           locale={locale}
-          disabled
           footer={navigationFooter}
         />
       ) : null}
       <NavigationDrawer
-        open={navigationLayout === "compact" && navigationDrawerOpen}
+        open={navigationLayout !== "desktop" && navigationDrawerOpen}
         locale={locale}
-        disabled
         footer={navigationFooter}
-        onSelect={() => undefined}
         onClose={closeNavigationDrawer}
       />
 
       <div className="app-main">
         <header className="global-bar" data-ui-region="topbar">
-          {navigationLayout === "compact" ? (
+          {navigationLayout !== "desktop" ? (
             <button
               className="icon-button navigation-drawer-trigger"
               type="button"
@@ -813,34 +590,7 @@ function AuthenticatedLoadingShell({ locale }: { locale: Locale }): JSX.Element 
           </div>
         </header>
 
-        <div className="secondary-shell">
-          <div className="local-toolbar">
-            <div
-              className="page-tabs"
-              role="tablist"
-              aria-label={label(locale, "common.page_sections")}
-            >
-              {MODULES.map((module) => (
-                <button
-                  key={module.id}
-                  className="page-tab"
-                  type="button"
-                  role="tab"
-                  aria-selected={false}
-                  disabled
-                >
-                  {label(locale, module.labelKey)}
-                </button>
-              ))}
-            </div>
-            <div className="local-toolbar-actions">
-              <span className="sync-badge" role="status">
-                {label(locale, "state.initial_loading.title")}
-              </span>
-            </div>
-          </div>
-        </div>
-
+        <div className="secondary-shell" />
         <main className="workspace" id="page-content" tabIndex={-1}>
           <section
             className="page-content authenticated-loading-content"
@@ -1031,23 +781,8 @@ function AppShell({
     );
   }), [manifest, messageSupport.data, snapshot.capabilities]);
   const availablePages = useMemo(() => new Set(pages.map(({ id }) => id)), [pages]);
-  const availableModules = useMemo(() => {
-    const available = new Map(
-      availableNavigationModules(pages).map((module) => [module.id, module]),
-    );
-    return MODULES.flatMap((module) => {
-      const navigation = available.get(module.id);
-      return navigation
-        ? [{
-            ...module,
-            pages: navigation.pageIds,
-            secondaryPageIds: navigation.secondaryPageIds,
-          }]
-        : [];
-    });
-  }, [pages]);
-  const initialPage = pages.find((page) => page.id === "networks") ?? pages[0];
-  const pageId = uiSession.pageId || (initialPage?.id ?? "networks");
+  const initialPage = pages.find((page) => page.id === "overview") ?? pages[0];
+  const pageId = uiSession.pageId || (initialPage?.id ?? "overview");
   const selectedNetworkState = uiSession.selectedNetwork;
   const searchQuery = uiSession.searchQuery;
   const requestedAction = uiSession.requestedAction;
@@ -1106,7 +841,6 @@ function AppShell({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const activePage =
     pages.find((page) => page.id === pageId) ?? initialPage;
-  const activeModule = moduleForPage(activePage?.id ?? "networks", availableModules);
   const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
   const selectedNetwork = scopedDetail || (activePage?.id === "mesh_network" && knownNetworkNames(snapshot).includes(selectedNetworkState))
     ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
@@ -1638,18 +1372,9 @@ function AppShell({
     setRequestedAction({ requestId: requestedActionSequence.current, actionId, values: initialValues });
   }
 
-  function selectModule(module: ModuleDefinition): void {
-    const availablePageIds = new Set(pages.map((page) => page.id));
-    const next = availablePageIds.has(module.defaultPageId)
-      ? module.defaultPageId
-      : [...module.pages, ...module.secondaryPageIds].find((id) => availablePageIds.has(id));
-    if (next) navigate(next);
-    setNavigationDrawerOpen(false);
-  }
-
-  const subpages = activeModule.pages
-    .map((id) => pages.find((page) => page.id === id))
-    .filter((page): page is NodeUiPage => Boolean(page));
+  const navigationPageId = scopedDetail
+    ? activePage?.id === "network_exit" ? "exit_node" : activePage?.id === "network_files" ? "files" : "networks"
+    : activePage?.id;
   const navigationFooter = (
     <>
       <span
@@ -1671,42 +1396,28 @@ function AppShell({
       <a className="skip-link" href="#page-content">
         {label(locale, "common.skip_content")}
       </a>
-      {navigationLayout === "mobile" ? (
-        <BottomNavigation
-          locale={locale}
-          activeModuleId={activeModule.id}
-          modules={availableModules}
-          onSelect={selectModule}
-        />
-      ) : null}
       {navigationLayout === "desktop" ? (
         <NavigationPanel
           locale={locale}
-          activeModuleId={activeModule.id}
-          activePageId={activePage?.id}
+          activePageId={navigationPageId}
           pages={pages}
           onSelectPage={navigate}
-          modules={availableModules}
           footer={navigationFooter}
-          onSelect={selectModule}
         />
       ) : null}
       <NavigationDrawer
-        open={navigationLayout === "compact" && navigationDrawerOpen}
+        open={navigationLayout !== "desktop" && navigationDrawerOpen}
         locale={locale}
-        activeModuleId={activeModule.id}
-        activePageId={activePage?.id}
+        activePageId={navigationPageId}
         pages={pages}
         onSelectPage={navigate}
-        modules={availableModules}
         footer={navigationFooter}
-        onSelect={selectModule}
         onClose={closeNavigationDrawer}
       />
 
       <div className="app-main" data-page={activePage?.id}>
         <header className="global-bar" data-ui-region="topbar">
-          {navigationLayout === "compact" ? (
+          {navigationLayout !== "desktop" ? (
             <button
               ref={navigationTriggerRef}
               className="icon-button navigation-drawer-trigger"
@@ -1722,7 +1433,7 @@ function AppShell({
               <Menu size={18} />
             </button>
           ) : null}
-          {activePage && activeModule.secondaryPageIds.includes(activePage.id) ? (
+          {activePage && scopedDetail ? (
             <span className="page-context-title">{label(locale, activePage.title_key)}</span>
           ) : null}
           <div className="global-search global-search-topbar">
@@ -1781,14 +1492,6 @@ function AppShell({
         </header>
 
         <div className="secondary-shell">
-          {activePage && navigationLayout === "mobile" && !activeModule.secondaryPageIds.includes(activePage.id) ? (
-            <PageSwitcher
-              locale={locale}
-              pages={subpages}
-              activePageId={activePage.id}
-              onSelect={navigate}
-            />
-          ) : null}
           {searchOpen ? (
             <div className="global-search-panel" id="global-search-results">
               {searchResults.length === 0 ? (

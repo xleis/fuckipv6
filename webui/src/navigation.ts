@@ -6,7 +6,6 @@ import navigation from "./navigation.json";
 export const NAVIGATION_MODULES = navigation.map((module) => ({
   id: module.id,
   labelKey: module.label_key,
-  defaultPageId: module.default_page_id,
   pageIds: module.page_ids,
   secondaryPageIds: module.secondary_page_ids ?? [],
 }));
@@ -19,7 +18,7 @@ export function availableNavigationModules(pages: readonly NodeUiPage[]) {
       pageIds: module.pageIds.filter((id) => availablePageIds.has(id)),
       secondaryPageIds: module.secondaryPageIds.filter((id) => availablePageIds.has(id)),
     }))
-    .filter((module) => module.pageIds.length > 0 || module.secondaryPageIds.length > 0);
+    .filter((module) => module.pageIds.length > 0);
 }
 
 const NETWORK_DISCOVERY_ACTIONS = new Set([
@@ -74,12 +73,12 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
         case "exit_node":
           return { ...original, actions: [...original.actions, ...actions("routing").filter((action) => action.id === "update_routing")] };
         case "settings":
-          return { ...original, title_key: "nav.settings", actions: original.actions.filter((action) => POLICY_ACTION_IDS.has(action.id)) };
+          return adjust(original, "nav.general", original.actions.filter((action) => POLICY_ACTION_IDS.has(action.id)));
         default:
           return original;
       }
     }),
-    scoped("applications", "nav.applications"),
+    scoped("applications", "nav.app_catalog"),
     ...(message ? [page("message", [])] : []),
     ...(available("networks") ? [
       scoped("mesh_network", "nav.connectivity"),

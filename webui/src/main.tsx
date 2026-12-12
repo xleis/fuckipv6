@@ -1,7 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { initAppearance } from "./appearance";
 import "./styles.css";
+import "./workspace.css";
+
+initAppearance();
 
 const queryClient = new QueryClient({
   defaultOptions: {

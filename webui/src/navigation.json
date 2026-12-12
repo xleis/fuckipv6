@@ -1,8 +1,5 @@
 [
-  { "id": "overview", "label_key": "nav.overview", "default_page_id": "overview", "page_ids": ["overview"], "secondary_page_ids": ["activity"] },
-  { "id": "networks", "label_key": "nav.networks", "default_page_id": "networks", "page_ids": ["networks"], "secondary_page_ids": ["network_discovery", "network_details", "topology", "network_security", "network_activity", "network_exit", "network_relay", "network_coordinator", "network_files"] },
-  { "id": "nodes", "label_key": "nav.nodes", "default_page_id": "node_runtime", "page_ids": ["node_runtime", "identity", "logs"] },
-  { "id": "features", "label_key": "nav.features", "default_page_id": "mesh_network", "page_ids": ["mesh_network", "exit_node", "message", "files", "relay"] },
-  { "id": "routing", "label_key": "nav.routing", "default_page_id": "routing", "page_ids": ["routing", "mesh_dns", "traffic"] },
-  { "id": "settings", "label_key": "nav.settings", "default_page_id": "settings", "page_ids": ["settings", "configuration"] }
+  { "id": "networks", "label_key": "nav.network_workspace", "default_page_id": "networks", "page_ids": ["networks", "network_discovery", "mesh_network", "overview", "routing", "mesh_dns", "relay", "traffic", "activity"], "secondary_page_ids": ["network_details", "topology", "network_security", "network_activity", "network_relay", "network_coordinator"] },
+  { "id": "applications", "label_key": "nav.applications", "default_page_id": "applications", "page_ids": ["applications", "exit_node", "message", "files"], "secondary_page_ids": ["network_exit", "network_files"] },
+  { "id": "settings", "label_key": "nav.settings", "default_page_id": "settings", "page_ids": ["settings", "node_runtime", "identity", "logs", "configuration"] }
 ]

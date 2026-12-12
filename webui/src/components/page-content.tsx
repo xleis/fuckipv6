@@ -1,3 +1,5 @@
+import { setAppearance, useAppearance, type Appearance } from "../appearance";
+import { ApplicationsPage } from "./applications-page";
 import { DhcpDnsPage } from "./dhcp-dns-page";
 import { MessagePage } from "./message-page";
 import * as ContextMenu from "@radix-ui/react-context-menu";
@@ -31,6 +33,7 @@ import {
   Globe2,
   Inbox,
   KeyRound,
+  LayoutGrid,
   Link2,
   Network,
   Pencil,
@@ -168,6 +171,8 @@ const TOPOLOGY_ACTION_IDS = new Set([
 ]);
 
 export type PageContentProps = {
+  availablePages: ReadonlySet<string>;
+  checkingMessages: boolean;
   ownerPasswordConfigured?: boolean;
   languageSettings?: {
     preference: LanguagePreference;
@@ -5699,9 +5704,18 @@ function Settings({
   logoutPending,
   logoutFailed,
 }: PageContentProps) {
+  const appearance = useAppearance();
   return (
     <div className="settings-content">
       <SettingsSection group="general" title={label(locale, "settings.general")} icon={SettingsIcon}>
+        <label className="preference-row">
+          <span>{label(locale, "settings.appearance")}</span>
+          <select value={appearance} onChange={(event) => setAppearance(event.target.value as Appearance)}>
+            <option value="system">{label(locale, "lang.system")}</option>
+            <option value="light">{label(locale, "settings.appearance.light")}</option>
+            <option value="dark">{label(locale, "settings.appearance.dark")}</option>
+          </select>
+        </label>
         {languageSettings ? (
           <label className="preference-row">
             <span>{label(locale, "common.language")}</span>
@@ -5814,7 +5828,7 @@ function NetworkDetails(props: PageContentProps) {
 
 function MyNetworks(props: PageContentProps) {
   const { page, snapshot, locale, onNavigate, onRequestAction } = props;
-  const [view, setView] = useState<"topology" | "list">("topology");
+  const [view, setView] = useState<"topology" | "list">("list");
   const headingActions = (
     <>
       {props.headingActions}
@@ -5963,6 +5977,7 @@ function NetworkDetailWorkspace(props: PageContentProps) {
 }
 
 const PAGE_ICONS: Record<string, LucideIcon> = {
+  applications: LayoutGrid,
   overview: Gauge,
   networks: Network,
   peers: Waypoints,
@@ -5988,6 +6003,10 @@ export function PageContent(props: PageContentProps) {
   if (isNetworkDetailPage(page.id)) return <NetworkDetailWorkspace {...props} />;
   let content: JSX.Element;
   switch (page.id) {
+    case "applications":
+      content = <ApplicationsPage locale={locale} availablePages={props.availablePages}
+        checkingMessages={props.checkingMessages} onOpen={props.onNavigate} />;
+      break;
     case "overview":
       content = <Overview {...props} />;
       break;

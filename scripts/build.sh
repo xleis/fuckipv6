@@ -76,6 +76,14 @@ else
     echo -e "${BLUE}[3/4]${NC} 跳过清理（使用 --clean 参数以清理）"
 fi
 
+# 从源码重新生成 WebUI；发布环境留存实际嵌入的提交标识。
+if ! command -v npm >/dev/null 2>&1; then
+    echo "错误: 构建内嵌 WebUI 需要 Node.js 和 npm" >&2
+    exit 1
+fi
+npm ci --prefix webui
+FUCKIPV6_BUILD_COMMIT="${FUCKIPV6_BUILD_COMMIT:-$(git rev-parse HEAD)}" npm run build --prefix webui
+
 # 编译
 echo -e "${BLUE}[4/4]${NC} 开始编译..."
 echo

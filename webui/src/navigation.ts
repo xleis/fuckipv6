@@ -79,9 +79,10 @@ export function desktopPages(manifest: NodeUiManifest, message = false): NodeUiP
           return original;
       }
     }),
+    scoped("applications", "nav.applications"),
     ...(message ? [page("message", [])] : []),
     ...(available("networks") ? [
-      scoped("mesh_network", "nav.mesh_network"),
+      scoped("mesh_network", "nav.connectivity"),
       scoped("network_discovery", "network.tab.discover", networks.filter((action) => NETWORK_DISCOVERY_ACTIONS.has(action.id))),
       scoped("network_details", "network.tab.overview", [
         ...networks.filter(({id}) => id !== "create_network" && !NETWORK_DISCOVERY_ACTIONS.has(id) && !MEMBER_ACTIONS.has(id) && !isCoordinatorAction(id)),

@@ -13,6 +13,7 @@ import {
   FolderOpen,
   Globe2,
   KeyRound,
+  Compass,
   LoaderCircle,
   Menu,
   Network as NetworkIcon,
@@ -24,7 +25,7 @@ import {
   Search as SearchIcon,
   ServerCog,
   Settings as SettingsIcon,
-  Wifi,
+  LayoutGrid,
   Waypoints,
   X,
 } from "lucide-react";
@@ -147,20 +148,21 @@ type ModuleDefinition = {
 };
 
 const MODULE_ICONS: Record<string, typeof Globe2> = {
-  overview: Globe2,
-  nodes: ServerCog,
-  features: Wifi,
   networks: NetworkIcon,
-  routing: Route,
+  applications: LayoutGrid,
   settings: SettingsIcon,
 };
 
 const PAGE_ICONS: Record<string, typeof Globe2> = {
   overview: Globe2,
+  networks: NetworkIcon,
+  network_discovery: Compass,
+  activity: Activity,
+  applications: LayoutGrid,
   node_runtime: ServerCog,
   identity: KeyRound,
   logs: FileText,
-  mesh_network: NetworkIcon,
+  mesh_network: Waypoints,
   exit_node: DoorOpen,
   message: MessageCircle,
   files: FolderOpen,
@@ -529,41 +531,6 @@ function NavigationPanel({
         aria-label={label(locale, "common.main_navigation")}
       >
         {modules.map((module) => {
-          if (module.id === "features" && pages.length > 0) {
-            return (
-              <div className="module-group module-feature-group" key={module.id}>
-                <span className="module-group-label" id="network-features-label">
-                  {label(locale, module.labelKey)}
-                </span>
-                <div className="module-feature-list" role="group" aria-labelledby="network-features-label">
-                  {module.pages.map((id) => {
-                    const page = pages.find((candidate) => candidate.id === id);
-                    if (!page) return null;
-                    const Icon = PAGE_ICONS[id] ?? Globe2;
-                    const selected = id === activePageId;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        className={selected ? "module-button selected" : "module-button"}
-                        data-page-id={id}
-                        aria-label={label(locale, page.nav_label_key)}
-                        aria-current={selected ? "page" : undefined}
-                        disabled={disabled}
-                        onClick={() => {
-                          onSelectPage?.(id);
-                          onClose?.();
-                        }}
-                      >
-                        <Icon size={19} aria-hidden="true" />
-                        <span>{label(locale, page.nav_label_key)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          }
           const Icon = module.icon;
           const selected = module.id === activeModuleId;
           return (
@@ -572,13 +539,36 @@ function NavigationPanel({
                 type="button"
                 className={selected ? "module-button selected" : "module-button"}
                 aria-label={label(locale, module.labelKey)}
-                aria-current={selected ? "page" : undefined}
+                aria-current={selected ? "true" : undefined}
                 disabled={disabled}
                 onClick={() => onSelect?.(module)}
               >
                 <Icon size={19} />
                 <span>{label(locale, module.labelKey)}</span>
               </button>
+              {selected && pages.length > 0 ? (
+                <div className="module-pages">
+                  {module.pages.map((id) => {
+                    const page = pages.find((candidate) => candidate.id === id);
+                    if (!page) return null;
+                    const PageIcon = PAGE_ICONS[id] ?? Globe2;
+                    const current = id === activePageId;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className="module-page"
+                        aria-current={current ? "page" : undefined}
+                        disabled={disabled}
+                        onClick={() => { onSelectPage?.(id); onClose?.(); }}
+                      >
+                        <PageIcon size={15} aria-hidden="true" />
+                        <span>{label(locale, page.nav_label_key)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           );
         })}
@@ -1040,6 +1030,7 @@ function AppShell({
       capability.kind === kind && capability.state === "unsupported",
     );
   }), [manifest, messageSupport.data, snapshot.capabilities]);
+  const availablePages = useMemo(() => new Set(pages.map(({ id }) => id)), [pages]);
   const availableModules = useMemo(() => {
     const available = new Map(
       availableNavigationModules(pages).map((module) => [module.id, module]),
@@ -1055,8 +1046,8 @@ function AppShell({
         : [];
     });
   }, [pages]);
-  const initialPage = pages.find((page) => page.id === "overview") ?? pages[0];
-  const pageId = uiSession.pageId || (initialPage?.id ?? "overview");
+  const initialPage = pages.find((page) => page.id === "networks") ?? pages[0];
+  const pageId = uiSession.pageId || (initialPage?.id ?? "networks");
   const selectedNetworkState = uiSession.selectedNetwork;
   const searchQuery = uiSession.searchQuery;
   const requestedAction = uiSession.requestedAction;
@@ -1115,7 +1106,7 @@ function AppShell({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const activePage =
     pages.find((page) => page.id === pageId) ?? initialPage;
-  const activeModule = moduleForPage(activePage?.id ?? "overview", availableModules);
+  const activeModule = moduleForPage(activePage?.id ?? "networks", availableModules);
   const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
   const selectedNetwork = scopedDetail || (activePage?.id === "mesh_network" && knownNetworkNames(snapshot).includes(selectedNetworkState))
     ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
@@ -1790,8 +1781,7 @@ function AppShell({
         </header>
 
         <div className="secondary-shell">
-          {activePage && !activeModule.secondaryPageIds.includes(activePage.id) &&
-          (activeModule.id !== "features" || navigationLayout === "mobile") ? (
+          {activePage && navigationLayout === "mobile" && !activeModule.secondaryPageIds.includes(activePage.id) ? (
             <PageSwitcher
               locale={locale}
               pages={subpages}
@@ -1884,13 +1874,15 @@ function AppShell({
                   canManageExit={pages.some((page) => page.id === "exit_node")}
                   locale={locale}
                   selectedNetwork={selectedNetwork}
+                  availablePages={availablePages}
+                  checkingMessages={messageSupport.isPending}
                   networkTabs={networkTabs}
                   recentDiagnostics={recentDiagnostics}
                   lastSnapshotReceivedAt={lastAuthoritativeAt}
                   headingActions={
                     <ActionPanel
                       key={`${activePage.id}:${detailContext?.id ?? detailContext?.name ?? ""}`}
-                      showToolbar={!(["settings", "mesh_dns"].includes(activePage.id))}
+                      showToolbar={!(["applications", "settings", "mesh_dns"].includes(activePage.id))}
                       pageId={activePage.id}
                       actions={activeActions.filter((action) =>
                         !CONFIGURATION_ACTION_IDS.has(action.id) && !POLICY_ACTION_IDS.has(action.id) &&

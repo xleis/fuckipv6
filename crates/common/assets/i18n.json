@@ -3758,7 +3758,14 @@
       "activity.range.today": "今天",
       "activity.range.7d": "近 7 天",
       "activity.range.30d": "近 30 天",
-      "activity.range.custom": "自定义范围"
+      "activity.range.custom": "自定义范围",
+      "network.exit.switch_on": "开启",
+      "network.exit.switch_off": "关闭",
+      "network.exit.on_hint": "出站流量经出口节点转发，可在下方选择分流规则。",
+      "network.exit.off_hint": "关闭时全部流量走本机网络，不经过其他节点。",
+      "network.exit.rule_title": "分流规则",
+      "network.exit.rule.bypass_mainland": "大陆 IP 直连，其余流量走出口节点。",
+      "network.exit.rule.global_proxy": "全部流量走出口节点，含局域网以外的所有目标。"
     },
     "en": {
       "exit_quality.no_result_failed": "The exit check failed. Check the exit device and try again.",
@@ -7516,7 +7523,14 @@
       "activity.range.today": "Today",
       "activity.range.7d": "Last 7 days",
       "activity.range.30d": "Last 30 days",
-      "activity.range.custom": "Custom range"
+      "activity.range.custom": "Custom range",
+      "network.exit.switch_on": "On",
+      "network.exit.switch_off": "Off",
+      "network.exit.on_hint": "Outbound traffic is forwarded through an exit node; pick a split rule below.",
+      "network.exit.off_hint": "While off, all traffic leaves through this machine and never transits another node.",
+      "network.exit.rule_title": "Traffic rule",
+      "network.exit.rule.bypass_mainland": "Mainland China address ranges connect directly; everything else uses the exit node.",
+      "network.exit.rule.global_proxy": "Every non-local destination is forwarded through the exit node."
     }
   }
 }

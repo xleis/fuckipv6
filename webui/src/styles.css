@@ -9209,6 +9209,77 @@ button:disabled {
 .preference-row select {
   max-width: 55%;
 }
+
+.preference-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.preference-copy > span {
+  color: var(--text);
+}
+
+.preference-copy small {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.exit-mode-switch {
+  justify-self: end;
+}
+
+.exit-rule-picker {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.exit-rule-picker legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.exit-rule-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-soft);
+  cursor: pointer;
+}
+
+.exit-rule-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.exit-rule-option input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.exit-rule-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.exit-rule-copy strong {
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.exit-rule-copy > span {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
 .settings-links {
   display: grid;
   gap: var(--space-2);

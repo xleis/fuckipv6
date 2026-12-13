@@ -4394,6 +4394,7 @@ function InternetExit({
         locale,
       );
   const canSelectExit = options.some(({ peer }) => peer.peer_id === target);
+  const enabled = mode !== "mesh_only";
   const changed =
     mode !== config.routing_mode ||
     (mode !== "mesh_only" && target !== currentId);
@@ -4448,31 +4449,81 @@ function InternetExit({
   return (
     <form className="internet-exit-form" onSubmit={apply}>
       <div className="preference-row">
-        <label htmlFor="internet-exit-mode">
-          {label(locale, "network.exit.title")}
-        </label>
-        <select
-          id="internet-exit-mode"
-          value={mode}
-          disabled={Boolean(blocked || pending)}
-          onChange={(event) => {
-            setModeDraft(event.target.value as NodeRoutingMode);
-            setFailure("");
-            setSaved(false);
-          }}
+        <div className="preference-copy">
+          <span>{label(locale, "network.exit.title")}</span>
+          <small>
+            {enabled
+              ? label(locale, "network.exit.on_hint")
+              : label(locale, "network.exit.off_hint")}
+          </small>
+        </div>
+        <div
+          className="policy-mode-switch exit-mode-switch"
+          role="group"
+          aria-label={label(locale, "network.exit.title")}
         >
-          <option value="mesh_only">
-            {label(locale, "network.exit.local")}
-          </option>
-          <option value="global_proxy" disabled={options.length === 0}>
-            {label(locale, "network.exit.global")}
-          </option>
-          <option value="bypass_mainland" disabled={options.length === 0}>
-            {label(locale, "choice.routing.bypass_mainland")}
-          </option>
-        </select>
+          {(
+            [
+              ["off", "network.exit.switch_off"],
+              ["on", "network.exit.switch_on"],
+            ] as const
+          ).map(([value, key]) => {
+            const active = (value === "on") === enabled;
+            return (
+              <button
+                aria-pressed={active}
+                className={active ? "active" : ""}
+                disabled={
+                  Boolean(blocked || pending) ||
+                  active ||
+                  (value === "on" && options.length === 0)
+                }
+                key={value}
+                type="button"
+                onClick={() => {
+                  setModeDraft(
+                    value === "on"
+                      ? mode === "mesh_only"
+                        ? "bypass_mainland"
+                        : mode
+                      : "mesh_only",
+                  );
+                  setFailure("");
+                  setSaved(false);
+                }}
+              >
+                {label(locale, key)}
+              </button>
+            );
+          })}
+        </div>
       </div>
-      {options.length > 0 ? (
+      {enabled ? (
+        <fieldset className="exit-rule-picker">
+          <legend>{label(locale, "network.exit.rule_title")}</legend>
+          {(["bypass_mainland", "global_proxy"] as const).map((rule) => (
+            <label className="exit-rule-option" key={rule}>
+              <input
+                type="radio"
+                name="internet-exit-rule"
+                value={rule}
+                checked={mode === rule}
+                disabled={Boolean(blocked || pending)}
+                onChange={() => {
+                  setModeDraft(rule);
+                  setFailure("");
+                  setSaved(false);
+                }}
+              />
+              <span className="exit-rule-copy">
+                <strong>{label(locale, `choice.routing.${rule}`)}</strong>
+                <span>{label(locale, `network.exit.rule.${rule}`)}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {enabled && options.length > 0 ? (
         <div className="preference-row">
           <label htmlFor="internet-exit-device">
             {label(locale, "network.exit.provider")}
@@ -4480,7 +4531,7 @@ function InternetExit({
           <select
             id="internet-exit-device"
             value={canSelectExit ? target : ""}
-            disabled={Boolean(blocked || pending || mode === "mesh_only")}
+            disabled={Boolean(blocked || pending)}
             onChange={(event) => {
               setTargetDraft(event.target.value);
               setFailure("");
@@ -4499,11 +4550,12 @@ function InternetExit({
             ))}
           </select>
         </div>
-      ) : (
+      ) : null}
+      {enabled && options.length === 0 ? (
         <p className="muted-copy">
           {label(locale, "network.exit.unavailable")}
         </p>
-      )}
+      ) : null}
       {failure || blocked ? (
         <p className="form-error" role="alert">
           {failure || blocked}

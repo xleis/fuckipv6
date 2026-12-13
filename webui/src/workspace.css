@@ -68,6 +68,9 @@ html[data-theme="light"] body {
 #root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > :is(thead, tbody) > tr > :is(th, td):not(:last-child) {
   border-inline-end: 1px solid var(--border-soft);
 }
+#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > :is(thead, tbody) > tr > :is(th, td):first-child {
+  border-inline-start: 1px solid var(--border-soft);
+}
 
 .network-workbench {
   container-type: inline-size;

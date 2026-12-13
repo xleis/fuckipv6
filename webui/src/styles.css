@@ -9280,6 +9280,20 @@ button:disabled {
   color: var(--text-muted);
   font-size: var(--font-size-xs);
 }
+
+.traffic-chart-card {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.traffic-chart-card .overview-section-heading {
+  align-self: start;
+  padding-block: 0;
+}
+
+.traffic-conn-empty {
+  color: var(--text-muted);
+}
 .settings-links {
   display: grid;
   gap: var(--space-2);

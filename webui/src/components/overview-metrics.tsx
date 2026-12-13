@@ -37,7 +37,7 @@ function volume(value: number | undefined, number: Intl.NumberFormat) {
   return reading(value === undefined ? null : value / 1000 ** scale, VOLUME_UNITS[scale], number);
 }
 
-function TrafficGraph({ points, peak, measured, number, locale }: {
+export function TrafficGraph({ points, peak, measured, number, locale }: {
   points: TelemetryPoint[]; peak: number; measured: boolean; number: Intl.NumberFormat; locale: Locale;
 }) {
   const [selectedAt, setSelectedAt] = useState<number | null>(null);

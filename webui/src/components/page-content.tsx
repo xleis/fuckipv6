@@ -165,7 +165,14 @@ import type { TopologyPresentationSignals } from "../topology-presentation";
 import { FilesPage } from "./files-page";
 import { DateRangeFields } from "./form-options";
 import { OverviewMetrics } from "./overview-metrics";
-import { isMeasuringNetwork, observedPaths } from "../overview-telemetry";
+import {
+  connectionTotals,
+  EMPTY_TELEMETRY,
+  isMeasuringNetwork,
+  measureOverview,
+  observedPaths,
+} from "../overview-telemetry";
+import { TrafficGraph } from "./overview-metrics";
 import { TopologyPage } from "./topology-page";
 
 const TOPOLOGY_ACTION_IDS = new Set([
@@ -4271,13 +4278,73 @@ function ActivityPage({
   );
 }
 
+const TRAFFIC_RATE_UNITS = ["bps", "Kbps", "Mbps", "Gbps", "Tbps"];
+
+function formatRate(number: Intl.NumberFormat, bitsPerSecond: number | null) {
+  if (bitsPerSecond === null) return "—";
+  const scale = Math.min(
+    TRAFFIC_RATE_UNITS.length - 1,
+    Math.max(0, Math.floor(Math.log10(bitsPerSecond || 1) / 3)),
+  );
+  return `${number.format(bitsPerSecond / 1000 ** scale)} ${TRAFFIC_RATE_UNITS[scale]}`;
+}
+
+const TRAFFIC_PROTOCOL_LABELS: Record<number, string> = {
+  1: "ICMP",
+  6: "TCP",
+  17: "UDP",
+};
+
 function Traffic({
   snapshot,
   locale,
+  overviewSampledAt: sampledAt = null,
+  overviewUnavailable: unavailable = false,
 }: Omit<
   PageContentProps,
   "page" | "selectedNetwork" | "onSelectNetwork" | "onNavigate"
 >) {
+  const [telemetry, setTelemetry] = useState(() => ({
+    at: sampledAt,
+    points: measureOverview(EMPTY_TELEMETRY, snapshot, sampledAt).points,
+  }));
+  if (telemetry.at !== sampledAt) {
+    setTelemetry({
+      at: sampledAt,
+      points: measureOverview(
+        { sample: null, points: telemetry.points },
+        snapshot,
+        sampledAt,
+      ).points,
+    });
+  }
+  const points = telemetry.points;
+  const latest = points.at(-1);
+  const peak = Math.max(
+    0,
+    ...points.map((point) => Math.max(point.download ?? 0, point.upload ?? 0)),
+  );
+  const measured = points.some(
+    (point) => point.download !== null || point.upload !== null,
+  );
+  const graphState = peak > 0 ? "history" : measured ? "idle" : "unmeasured";
+  const trafficNumber = useMemo(
+    () => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }),
+    [locale],
+  );
+  const totals = sampledAt === null ? null : connectionTotals(snapshot.networks);
+  const connections = [...(snapshot.connections ?? [])].sort(
+    (a, b) => b.last_seen_unix_ms - a.last_seen_unix_ms,
+  );
+  const timeNumber = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+      }),
+    [locale],
+  );
   const total = snapshot.networks.reduce(
     (sum, network) => ({
       rx: sum.rx + network.traffic.tun_rx_bytes,
@@ -4305,30 +4372,150 @@ function Traffic({
           <strong>{formatInteger(locale, total.errors)}</strong>
         </div>
       </div>
-      <div className="table-shell">
-        <table>
-          <thead>
-            <tr>
-              <th>{label(locale, "field.network_name")}</th>
-              <th>RX</th>
-              <th>TX</th>
-              <th>P2P RX</th>
-              <th>P2P TX</th>
-            </tr>
-          </thead>
-          <tbody>
-            {snapshot.networks.map((network) => (
-              <tr key={network.name}>
-                <td>{network.name}</td>
-                <td>{formatBytes(locale, network.traffic.tun_rx_bytes)}</td>
-                <td>{formatBytes(locale, network.traffic.tun_tx_bytes)}</td>
-                <td>{formatBytes(locale, network.traffic.p2p_rx_bytes)}</td>
-                <td>{formatBytes(locale, network.traffic.p2p_tx_bytes)}</td>
+      <section className="surface-card traffic-chart-card">
+        <div className="overview-section-heading">
+          <h3>{label(locale, "traffic.chart.title")}</h3>
+          <span className="overview-window">
+            {label(locale, "overview.graph.window")}
+          </span>
+        </div>
+        <dl className="overview-series-legend">
+          <div className="overview-series-download">
+            <dt>
+              <ArrowDownToLine size={15} aria-hidden="true" />
+              {label(locale, "overview.metric.download")}
+            </dt>
+            <dd>
+              {unavailable
+                ? "—"
+                : formatRate(trafficNumber, latest?.download ?? null)}
+            </dd>
+          </div>
+          <div className="overview-series-upload">
+            <dt>
+              <ArrowUpFromLine size={15} aria-hidden="true" />
+              {label(locale, "overview.metric.upload")}
+            </dt>
+            <dd>
+              {unavailable
+                ? "—"
+                : formatRate(trafficNumber, latest?.upload ?? null)}
+            </dd>
+          </div>
+        </dl>
+        <div className="overview-plot-area" data-state={graphState}>
+          <TrafficGraph
+            points={points}
+            peak={peak}
+            measured={measured}
+            number={trafficNumber}
+            locale={locale}
+          />
+        </div>
+        <div className="overview-volume">
+          <span>{label(locale, "overview.metric.session_total")}</span>
+          <div>
+            <span>
+              <ArrowDownToLine
+                className="overview-series-download"
+                size={13}
+                aria-hidden="true"
+              />
+              <strong>{formatBytes(locale, totals?.download ?? 0)}</strong>
+            </span>
+            <span>
+              <ArrowUpFromLine
+                className="overview-series-upload"
+                size={13}
+                aria-hidden="true"
+              />
+              <strong>{formatBytes(locale, totals?.upload ?? 0)}</strong>
+            </span>
+          </div>
+        </div>
+      </section>
+      <section className="surface-card">
+        <div className="table-heading">
+          <h3>{label(locale, "traffic.table.networks")}</h3>
+          <span>{formatInteger(locale, snapshot.networks.length)}</span>
+        </div>
+        <div className="table-shell workspace-table">
+          <table>
+            <thead>
+              <tr>
+                <th>{label(locale, "field.network_name")}</th>
+                <th>{label(locale, "traffic.row.tun_rx")}</th>
+                <th>{label(locale, "traffic.row.tun_tx")}</th>
+                <th>{label(locale, "traffic.row.p2p_rx")}</th>
+                <th>{label(locale, "traffic.row.p2p_tx")}</th>
+                <th>{label(locale, "traffic.row.connections")}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {snapshot.networks.map((network) => (
+                <tr key={network.name}>
+                  <td>{network.name}</td>
+                  <td>{formatBytes(locale, network.traffic.tun_rx_bytes)}</td>
+                  <td>{formatBytes(locale, network.traffic.tun_tx_bytes)}</td>
+                  <td>{formatBytes(locale, network.traffic.p2p_rx_bytes)}</td>
+                  <td>{formatBytes(locale, network.traffic.p2p_tx_bytes)}</td>
+                  <td>
+                    {formatInteger(
+                      locale,
+                      connections.filter(
+                        (entry) => entry.network_name === network.name,
+                      ).length,
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="surface-card">
+        <div className="table-heading">
+          <h3>{label(locale, "traffic.table.connections")}</h3>
+          <span>{formatInteger(locale, connections.length)}</span>
+        </div>
+        <div className="table-shell workspace-table">
+          <table>
+            <thead>
+              <tr>
+                <th>{label(locale, "field.network_name")}</th>
+                <th>{label(locale, "traffic.conn.source")}</th>
+                <th>{label(locale, "traffic.conn.destination")}</th>
+                <th>{label(locale, "traffic.conn.protocol")}</th>
+                <th>{label(locale, "traffic.conn.bytes")}</th>
+                <th>{label(locale, "traffic.conn.last_seen")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {connections.length === 0 ? (
+                <tr>
+                  <td className="traffic-conn-empty" colSpan={6}>
+                    {label(locale, "traffic.conn.empty")}
+                  </td>
+                </tr>
+              ) : (
+                connections.map((entry, index) => (
+                  <tr key={`${entry.network_name}-${entry.source_ip}-${entry.destination_ip}-${entry.last_seen_unix_ms}-${index}`}>
+                    <td>{entry.network_name}</td>
+                    <td>{entry.source_ip}</td>
+                    <td>{entry.destination_ip}</td>
+                    <td>
+                      {TRAFFIC_PROTOCOL_LABELS[entry.protocol] ??
+                        `IP ${entry.protocol}`}
+                    </td>
+                    <td>{formatBytes(locale, entry.bytes)}</td>
+                    <td>{timeNumber.format(entry.last_seen_unix_ms)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

@@ -167,10 +167,9 @@ import { DateRangeFields } from "./form-options";
 import { OverviewMetrics } from "./overview-metrics";
 import {
   connectionTotals,
-  EMPTY_TELEMETRY,
   isMeasuringNetwork,
-  measureOverview,
   observedPaths,
+  useOverviewTelemetry,
 } from "../overview-telemetry";
 import { TrafficGraph } from "./overview-metrics";
 import { TopologyPage } from "./topology-page";
@@ -4304,21 +4303,7 @@ function Traffic({
   PageContentProps,
   "page" | "selectedNetwork" | "onSelectNetwork" | "onNavigate"
 >) {
-  const [telemetry, setTelemetry] = useState(() => ({
-    at: sampledAt,
-    points: measureOverview(EMPTY_TELEMETRY, snapshot, sampledAt).points,
-  }));
-  if (telemetry.at !== sampledAt) {
-    setTelemetry({
-      at: sampledAt,
-      points: measureOverview(
-        { sample: null, points: telemetry.points },
-        snapshot,
-        sampledAt,
-      ).points,
-    });
-  }
-  const points = telemetry.points;
+  const points = useOverviewTelemetry(snapshot, sampledAt).points;
   const latest = points.at(-1);
   const peak = Math.max(
     0,

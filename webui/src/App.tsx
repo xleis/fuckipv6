@@ -1109,12 +1109,12 @@ function AppShell({
   const overviewConnected =
     browserOnline && !stale && !maintenance && !pageSignals.permissionDenied;
   const overviewUnavailable = !overviewConnected || !!nodeReadFailure;
-  const measuringOverview =
-    activePage?.id === "overview" &&
+  // 带宽采样与当前页面无关：流量页也要延续概览攒下的曲线，切页不再清空历史。
+  const measuringTraffic =
     overviewConnected &&
     snapshot.networks.some((network) => isMeasuringNetwork(network.status));
   useEffect(() => {
-    if (!measuringOverview || !liveEvents) return;
+    if (!measuringTraffic || !liveEvents) return;
     // Runtime events already deliver new counters when traffic changes. A
     // quiet network may emit no events; revalidate only during those gaps so
     // the rate settles at zero instead of retaining a previous burst.
@@ -1133,7 +1133,7 @@ function AppShell({
       }
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [liveEvents, measuringOverview, queryClient]);
+  }, [liveEvents, measuringTraffic, queryClient]);
   const pageState = primaryPageState(pageSignals);
   const interactionBlocked = interactionBlockReason({
     ...pageSignals,
@@ -1980,7 +1980,7 @@ function AppShell({
                   onSubmitAction={submitAction}
                   onExportRelayAudit={exportRelayAudit}
                   overviewSampledAt={
-                    measuringOverview && !overviewUnavailable
+                    measuringTraffic && !overviewUnavailable
                       ? lastAuthoritativeAt
                       : null
                   }

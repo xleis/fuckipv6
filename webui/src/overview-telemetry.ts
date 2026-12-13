@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { NodeSnapshot } from "../../contracts/typescript/node-contract-v1";
 
 export function isMeasuringNetwork(status: NodeSnapshot["networks"][number]["status"]): boolean {
@@ -73,6 +74,34 @@ function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCo
     }
   }
   return { latency: median(rtts), variation: median(variations), loss: probes ? lost / probes * 100 : null };
+}
+
+let sharedTelemetry: OverviewTelemetry = EMPTY_TELEMETRY;
+let sharedSampledAt: number | null = null;
+
+// One bandwidth history per node session: the overview and the traffic page
+// share it so switching tabs never throws away the sampled window.
+export function useOverviewTelemetry(
+  snapshot: NodeSnapshot,
+  sampledAt: number | null,
+): OverviewTelemetry {
+  const [telemetry, setTelemetry] = useState(sharedTelemetry);
+  if (telemetry !== sharedTelemetry) setTelemetry(sharedTelemetry);
+  useEffect(() => {
+    if (sampledAt === null) {
+      if (sharedSampledAt !== null) {
+        sharedSampledAt = null;
+        sharedTelemetry = EMPTY_TELEMETRY;
+        setTelemetry(sharedTelemetry);
+      }
+      return;
+    }
+    if (sharedSampledAt === sampledAt) return;
+    sharedSampledAt = sampledAt;
+    sharedTelemetry = measureOverview(sharedTelemetry, snapshot, sampledAt);
+    setTelemetry(sharedTelemetry);
+  }, [sampledAt, snapshot]);
+  return telemetry;
 }
 
 export function measureOverview(

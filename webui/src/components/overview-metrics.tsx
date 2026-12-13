@@ -3,8 +3,8 @@ import { type HTMLAttributes, useId, useMemo, useState } from "react";
 import type { NodeSnapshot, TrafficProtectionState } from "../../../contracts/typescript/node-contract-v1";
 import { i18n, label, trafficProtectionStatus } from "../contract/invariants";
 import {
-  connectionTotals, EMPTY_TELEMETRY, isMeasuringNetwork, measureOverview,
-  OVERVIEW_GRAPH_MS, type TelemetryPoint,
+  connectionTotals, isMeasuringNetwork, OVERVIEW_GRAPH_MS,
+  type TelemetryPoint, useOverviewTelemetry,
 } from "../overview-telemetry";
 
 const DIRECTIONS = [["download", ArrowDown], ["upload", ArrowUp]] as const;
@@ -166,14 +166,7 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
   formatDuration: (seconds: number) => string;
   formatTimestamp: (ms: number) => string;
 }) {
-  const [readingState, setReading] = useState(() => ({
-    at: sampledAt,
-    telemetry: measureOverview(EMPTY_TELEMETRY, snapshot, sampledAt),
-  }));
-  if (readingState.at !== sampledAt) {
-    setReading({ at: sampledAt, telemetry: measureOverview(readingState.telemetry, snapshot, sampledAt) });
-  }
-  const points = readingState.telemetry.points;
+  const points = useOverviewTelemetry(snapshot, sampledAt).points;
   const latest = points.at(-1);
   const peak = Math.max(0, ...points.map((point) => Math.max(point.download ?? 0, point.upload ?? 0)));
   const number = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale]);

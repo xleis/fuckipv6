@@ -251,7 +251,7 @@ impl OwnerSecurityAudit {
     where
         F: FnOnce(u64, u64) -> Result<AuditEntry>,
     {
-        let now_unix_ms = self
+        let mut now_unix_ms = self
             .clock
             .now_unix_ms()
             .map_err(|error| AuditLedgerError::Clock(format!("{error:#}")))?;
@@ -271,12 +271,21 @@ impl OwnerSecurityAudit {
 
         if let Some(last_unix_ms) = state.last_occurred_at_unix_ms {
             if now_unix_ms.saturating_add(CLOCK_DRIFT_TOLERANCE_MS) < last_unix_ms {
+                // 时钟回拨（NTP 校正、RTC 故障、休眠恢复后系统时间被改小）不是篡改：账本的防篡改
+                // 依据是哈希链与严格递增的序号，与墙上时间无关。把条目时间冻结在上一条并记录告警后
+                // 继续写入；否则一次诚实的时钟校正会让控制面在真实时间追上之前完全锁死。
                 let error = AuditLedgerError::ClockDrift {
                     last_unix_ms,
                     current_unix_ms: now_unix_ms,
                 };
                 self.note_warning(&error, now_unix_ms);
-                return Err(error.into());
+                tracing::warn!(
+                    last_unix_ms,
+                    current_unix_ms = now_unix_ms,
+                    regression_ms = last_unix_ms.saturating_sub(now_unix_ms),
+                    "安全审计检测到系统时钟回退，已冻结条目时间戳并继续写入"
+                );
+                now_unix_ms = last_unix_ms;
             }
         }
 

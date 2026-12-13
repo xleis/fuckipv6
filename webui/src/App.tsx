@@ -1936,7 +1936,7 @@ export function App(): JSX.Element {
     return (
       <FatalScreen
         locale={locale}
-        title={label(locale, "owner_auth.session.auth_failed")}
+        title={label(locale, "owner_auth.session.control_unavailable")}
         detail={nodeReadError(locale, sessionQuery.error)}
         onRetry={() => void sessionQuery.refetch()}
       />

@@ -1045,50 +1045,57 @@ function Overview({
           <h3>{label(locale, "overview.networks_title")}{hasNetworks ? <span className="overview-network-count">{number.format(networks.length)}</span> : null}</h3>
           {shortcutButtons}
         </div>
-        {hasNetworks ? <div className="overview-network-columns" aria-hidden="true">
-          <span>{label(locale, "overview.columns.network")}</span>
-          <span>{label(locale, "overview.columns.devices")}</span>
-          <span>{label(locale, "overview.columns.paths")}</span>
-          <span>{label(locale, "overview.columns.status")}</span>
-        </div> : null}
-        {hasNetworks ? networks.map(({ name, network, status }) => {
-          const deviceCounts = network?.devices;
-          const seen = network && isMeasuringNetwork(network.status) ? paths.get(name) : null;
-          const measured = seen ? seen.direct + seen.relay : 0;
-          // A positive count is evidence; zero only means none when every local peer has a path observation.
-          const hasCoverage = measured > 0 && measured === network?.peer_count && measured === seen?.observed;
-          const displayPath = (count = 0) => count > 0 || hasCoverage ? number.format(count) : "—";
-          const online = deviceCounts && (deviceCounts.online > 0 || deviceCounts.unknown === 0)
-            ? `${deviceCounts.unknown ? "≥" : ""}${number.format(deviceCounts.online)}` : "—";
-          return (
-            <button
-              className="overview-list-row overview-network-row"
-              type="button"
-              key={name}
-              onClick={() => onNavigate(NETWORK_DETAIL, name)}
-            >
-              <span className="overview-list-label overview-network-label">
-                <Network size={16} aria-hidden="true" />
-                <strong title={name}>{name}</strong>
-              </span>
-              <span className="overview-network-devices" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>
-                <Users size={14} aria-hidden="true" />
-                <span className="sr-only">{label(locale, "overview.columns.devices")}: </span>
-                <span>{online} / {deviceCounts ? number.format(deviceCounts.total) : "—"}</span>
-              </span>
-              <span className="overview-network-paths" title={label(locale, "overview.paths.scope")}>
-                <span className="sr-only">{label(locale, "overview.columns.paths")}: </span>
-                <span><Link2 size={14} aria-hidden="true" />{displayPath(seen?.direct)}</span>
-                <span className="overview-path-divider" aria-hidden="true">/</span>
-                <span><RadioTower size={14} aria-hidden="true" />{displayPath(seen?.relay)}</span>
-              </span>
-              <span className={`status-pill overview-network-status ${statusTone(status ?? "unknown")}`}>
-                {label(locale, status ? `status.network.${status}` : "common.unknown")}
-              </span>
-              <ChevronRight className="overview-network-arrow" size={15} aria-hidden="true" />
-            </button>
-          );
-        }) : (
+        {hasNetworks ? (
+          <div className="overview-network-shell">
+            <table className="overview-network-table">
+              <thead>
+                <tr>
+                  <th scope="col">{label(locale, "overview.columns.network")}</th>
+                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.devices")}</th>
+                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.paths")}</th>
+                  <th scope="col">{label(locale, "overview.columns.status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {networks.map(({ name, network, status }) => {
+                  const deviceCounts = network?.devices;
+                  const seen = network && isMeasuringNetwork(network.status) ? paths.get(name) : null;
+                  const measured = seen ? seen.direct + seen.relay : 0;
+                  // A positive count is evidence; zero only means none when every local peer has a path observation.
+                  const hasCoverage = measured > 0 && measured === network?.peer_count && measured === seen?.observed;
+                  const displayPath = (count = 0) => count > 0 || hasCoverage ? number.format(count) : "—";
+                  const online = deviceCounts && (deviceCounts.online > 0 || deviceCounts.unknown === 0)
+                    ? `${deviceCounts.unknown ? "≥" : ""}${number.format(deviceCounts.online)}` : "—";
+                  return (
+                    <tr className="overview-network-row" key={name} onClick={() => onNavigate(NETWORK_DETAIL, name)}>
+                      <th scope="row" className="overview-network-cell-name">
+                        <span className="overview-network-label">
+                          <Network size={16} aria-hidden="true" />
+                          <button type="button" className="overview-network-name" title={name}
+                            onClick={(event) => { event.stopPropagation(); onNavigate(NETWORK_DETAIL, name); }}>{name}</button>
+                        </span>
+                      </th>
+                      <td className="overview-network-devices" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>
+                        <Users size={14} aria-hidden="true" />
+                        <span>{online} / {deviceCounts ? number.format(deviceCounts.total) : "—"}</span>
+                      </td>
+                      <td className="overview-network-paths" title={label(locale, "overview.paths.scope")}>
+                        <span><Link2 size={14} aria-hidden="true" />{displayPath(seen?.direct)}</span>
+                        <span className="overview-path-divider" aria-hidden="true">/</span>
+                        <span><RadioTower size={14} aria-hidden="true" />{displayPath(seen?.relay)}</span>
+                      </td>
+                      <td className="overview-network-status">
+                        <span className={`status-pill ${statusTone(status ?? "unknown")}`}>
+                          {label(locale, status ? `status.network.${status}` : "common.unknown")}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
           <p className="overview-list-row overview-onboarding">
             <span className="overview-list-label"><Network size={16} aria-hidden="true" />{label(locale, "overview.onboarding.title")}</span>
           </p>

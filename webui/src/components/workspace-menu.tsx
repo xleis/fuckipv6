@@ -80,7 +80,7 @@ function actionsFor(target: Element): Action[] {
     command(file.querySelector('[data-file-action="delete"]'), "file.page.delete", Trash2, true);
     return actions;
   }
-  const destination = target.closest<HTMLButtonElement>("button[data-page-id], .network-tabs button, button.application-row, button.overview-network-row, button.settings-link");
+  const destination = target.closest<HTMLButtonElement>("button[data-page-id], .network-tabs button, button.application-row, button.overview-network-name, button.settings-link");
   if (destination) {
     const name = destination.querySelector("strong") ?? destination;
     if (!destination.matches('[aria-current="page"], [aria-pressed="true"]')) command(destination, "menu.open", ArrowUpRight);

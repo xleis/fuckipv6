@@ -58,7 +58,7 @@ html[data-theme="light"] body {
 }
 
 /* Keep a quiet header cue only on dense data tables, not on every list. */
-#root .workspace :is(.connection-table, .network-table, .table-shell table) > thead > tr:last-child > th {
+#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > thead > tr:last-child > th {
   border-block-end: 1px solid var(--border-soft);
 }
 

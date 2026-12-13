@@ -18,6 +18,8 @@ import {
   Trash2,
   Upload,
   Users,
+  ArrowLeftRight,
+  X,
 } from "lucide-react";
 import {
   useCallback,
@@ -499,6 +501,8 @@ export function FilesPage({
   const [transfersError, setTransfersError] = useState<FileError | null>(null);
   const [transferRefresh, setTransferRefresh] = useState(0);
   const [controlBusy, setControlBusy] = useState<string | null>(null);
+  const [networkFilter, setNetworkFilter] = useState("");
+  const [transfersOpen, setTransfersOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
@@ -915,6 +919,28 @@ export function FilesPage({
     entryName(path).toLocaleLowerCase(locale).includes(filter),
   );
 
+  const networkNames = [...new Set(targets.map((target) => target.network_name))];
+  const activeNetwork =
+    networkFilter && networkNames.includes(networkFilter)
+      ? networkFilter
+      : networkNames[0] ?? "";
+  const visibleTargets = targets.filter(
+    (target) => target.network_name === activeNetwork,
+  );
+  const peerLabel = (target: FilePeerTarget) =>
+    snapshot.topology?.nodes.find(
+      (node) =>
+        node.node_id === target.peer ||
+        node.node_id === `node_${target.peer}`,
+    )?.display_name?.trim() ||
+    snapshot.peers.find((peer) => peer.peer_id === target.peer)?.virtual_ipv4 ||
+    snapshot.peers.find((peer) => peer.peer_id === target.peer)?.virtual_ipv6 ||
+    label(locale, "file.page.target.unknown_peer");
+  const shareLabel = (target: FilePeerTarget) =>
+    visibleTargets.filter((item) => item.peer === target.peer).length > 1
+      ? ` · ${label(locale, "file.page.target.share_short")} ${target.share_id.slice(0, 8)}`
+      : "";
+
   return (
     <div className="page-content-stack files-page">
       <section className="surface-card files-local-state">
@@ -965,39 +991,65 @@ export function FilesPage({
         <section className="surface-card file-target-card">
           <div className="card-heading">
             <h3>{label(locale, "file.page.target.title")}</h3>
-            <HardDrive size={18} />
+            <div className="file-target-tools">
+              <button
+                className="icon-button file-transfers-trigger"
+                type="button"
+                onClick={() => setTransfersOpen(true)}
+                aria-label={label(locale, "file.page.transfers.title")}
+                title={label(locale, "file.page.transfers.title")}
+              >
+                <ArrowLeftRight size={17} />
+                <span className="sr-only">
+                  {label(locale, "file.page.transfers.title")}
+                </span>
+                {activeTransfers > 0 ? (
+                  <span className="file-transfers-badge">{activeTransfers}</span>
+                ) : null}
+              </button>
+              <HardDrive size={18} />
+            </div>
           </div>
-          <label className="form-field">
-            <span>{label(locale, "file.page.target.label")}</span>
-            <select
-              value={selectedTargetKey}
-              onChange={(event) => selectTarget(event.target.value)}
-            >
-              {targets.map((target) => (
-                <option key={targetKey(target)} value={targetKey(target)}>
-                  {tr(locale, "file.page.target.option", {
-                    network: target.network_name,
-                    peer: target.peer.slice(0, 19), share: target.share_id.slice(0, 14),
-                  })}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="file-target-pickers">
+            <label className="form-field">
+              <span>{label(locale, "file.page.network.label")}</span>
+              <select
+                value={activeNetwork}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setNetworkFilter(next);
+                  const first = targets.find(
+                    (target) => target.network_name === next,
+                  );
+                  if (first) selectTarget(targetKey(first));
+                }}
+              >
+                {networkNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              <span>{label(locale, "file.page.target.label")}</span>
+              <select
+                value={selectedTargetKey}
+                onChange={(event) => selectTarget(event.target.value)}
+              >
+                {visibleTargets.map((target) => (
+                  <option key={targetKey(target)} value={targetKey(target)}>
+                    {peerLabel(target)}
+                    {shareLabel(target)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           {selectedTarget ? (
-            <dl className="file-target-meta">
-              <div>
-                <dt>{label(locale, "file.page.target.network_id")}</dt>
-                <dd>
-                  <code>{selectedTarget.network_id}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>{label(locale, "file.page.target.peer_id")}</dt>
-                <dd>
-                  <code>{selectedTarget.peer}</code>
-                </dd>
-              </div>
-            </dl>
+            <p className="file-target-summary">
+              {peerLabel(selectedTarget)} · {selectedTarget.network_name}
+            </p>
           ) : null}
         </section>
       ) : null}
@@ -1312,36 +1364,51 @@ export function FilesPage({
         </section>
       ) : null}
 
-      {!restricted ? <section
-        className="surface-card file-transfers"
-        aria-labelledby="file-transfers-title"
-      >
-        <div className="card-heading file-transfers-heading">
-          <div>
-            <h3 id="file-transfers-title">
-              {label(locale, "file.page.transfers.title")}
-            </h3>
-            <p>
-              {tr(locale, "file.page.transfers.detail", {
-                active: activeTransfers,
-              })}
-            </p>
-          </div>
-          <button
-            className="icon-button"
-            type="button"
-            onClick={refreshTransfers}
-            disabled={transfersState === "loading"}
-          >
-            <RefreshCw
-              className={transfersState === "loading" ? "spin" : ""}
-              size={16}
-            />
-            <span className="sr-only">
-              {label(locale, "file.page.refresh")}
-            </span>
-          </button>
-        </div>
+      {!restricted ? (
+        <Dialog.Root open={transfersOpen} onOpenChange={setTransfersOpen}>
+          {transfersOpen ? (
+            <Dialog.Portal>
+              <Dialog.Overlay className="dialog-overlay" />
+              <Dialog.Content className="dialog-content file-transfers-dialog">
+                <div className="card-heading file-transfers-heading">
+                  <div>
+                    <Dialog.Title asChild>
+                      <h3 id="file-transfers-title">
+                        {label(locale, "file.page.transfers.title")}
+                      </h3>
+                    </Dialog.Title>
+                    <p>
+                      {tr(locale, "file.page.transfers.detail", {
+                        active: activeTransfers,
+                      })}
+                    </p>
+                  </div>
+                  <div className="file-transfers-tools">
+                    <button
+                      className="icon-button"
+                      type="button"
+                      onClick={refreshTransfers}
+                      disabled={transfersState === "loading"}
+                    >
+                      <RefreshCw
+                        className={transfersState === "loading" ? "spin" : ""}
+                        size={16}
+                      />
+                      <span className="sr-only">
+                        {label(locale, "file.page.refresh")}
+                      </span>
+                    </button>
+                    <Dialog.Close asChild>
+                      <button
+                        className="icon-button"
+                        type="button"
+                        aria-label={label(locale, "file.page.transfers.close")}
+                      >
+                        <X size={17} />
+                      </button>
+                    </Dialog.Close>
+                  </div>
+                </div>
 
         {fileStatusMessage(locale, transfersState, transfersError)}
         {transfersState === "ready" &&
@@ -1476,9 +1543,13 @@ export function FilesPage({
                 </article>
               );
             })}
-          </div>
-        ) : null}
-      </section> : null}
+              </div>
+            ) : null}
+              </Dialog.Content>
+            </Dialog.Portal>
+          ) : null}
+        </Dialog.Root>
+      ) : null}
 
       <Dialog.Root
         open={operationDialog !== null}

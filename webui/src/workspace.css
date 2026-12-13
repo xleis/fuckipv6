@@ -57,15 +57,15 @@ html[data-theme="light"] body {
   }
 }
 
-/* Dense data tables: tinted header band, hairline row separators; no column rules, no rounding. */
+/* Dense data tables: tinted header band, closed hairline grid (outer frame + column + row rules), no rounding. */
 #root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > thead > tr:last-child > th {
   border-block-end: 1px solid var(--border-soft);
   background: var(--bg-soft);
 }
-#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > tbody > tr:not(:last-child) > :is(th, td) {
+#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > tbody > tr > :is(th, td) {
   border-block-end: 1px solid var(--border-soft);
 }
-#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > :is(thead, tbody) > tr > :is(th, td):not(:last-child) {
+#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > :is(thead, tbody) > tr > :is(th, td) {
   border-inline-end: 1px solid var(--border-soft);
 }
 #root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > :is(thead, tbody) > tr > :is(th, td):first-child {

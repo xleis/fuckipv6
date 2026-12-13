@@ -59,7 +59,7 @@
   border-color: transparent;
   background: var(--accent);
   color: var(--background-deep);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   box-shadow: var(--shadow-accent);
 }
 
@@ -123,7 +123,7 @@
   align-items: baseline;
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .ui-field-required {
@@ -431,13 +431,11 @@
   top: 0;
   z-index: 1;
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border);
+  border-block-end: 1px solid var(--border-soft);
   background: var(--panel-solid);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
 
@@ -631,7 +629,7 @@
 
 .ui-dialog-title {
   font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-lg);
 }
 
@@ -845,7 +843,7 @@
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--font-size-base);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .ui-state-description {
@@ -978,7 +976,7 @@
   overflow: hidden;
   color: var(--text);
   font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-lg);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1232,7 +1230,7 @@
 
 .ui-detail-title {
   font-size: var(--font-size-base);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .ui-detail-body {
@@ -1250,9 +1248,7 @@
   margin: 0;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: var(--font-weight-medium);
 }
 
 .ui-drawer-backdrop {

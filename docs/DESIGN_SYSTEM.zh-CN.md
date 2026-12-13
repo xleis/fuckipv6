@@ -20,14 +20,15 @@
 语义分工，不做装饰性圆角：
 
 - **方（0px）**：一切结构与控件 —— 容器、按钮、输入、选择框、对话框、菜单、抽屉、表格、标签。
-- **圆（`--radius-full`）**：只有天然圆的东西 —— 状态点、头像、开关滑块、进度条端帽、品牌徽标。
+- **圆（`--radius-full`）**：只有天然圆的东西 —— 状态点、头像、开关滑块、进度条端帽、品牌徽标，以及只装一个状态词的胶囊标签（`.routing-kind`、`.message-status`、`.traffic-chip` 一类，无底色、纯文字）。拓扑画布内 60×18 的节点标签同理。
 
 令牌即法律：`--radius-xs/sm/md/lg/xl` 全部为 0，`--radius-full` 为 9999。样式表禁止出现非 0 圆角字面量：结构一律写 `border-radius: 0`，天然圆的元素写 `var(--radius-full)`（`50%` 仅限状态点/头像）。拓扑画布内的 SVG 微字号（7–9px）是唯一允许脱离字号阶的地方。
 
 ## 3. 注意力管理
 
 - 每个页面最多一个焦点对象（如概览的实时流量图）与一个主行动（主按钮）。
-- 字重即层级：正文 400、分组标题 500、页面标题 700；禁止把 600+ 用在正文或次要信息上。
+- 字重即层级：正文 400、分组标题与标签 500、页面标题 700；`--font-weight-semibold`（600）在界面层已停用，只保留给拓扑 SVG。
+- 小标签不再靠大写与字距制造层级：`text-transform: uppercase` 与 `letter-spacing` 已从样式表清除，次要标签一律 `--font-size-xs` + `--text-muted`。
 - 状态色只渲染为"小点 + 文字"（`--font-size-xs`），不得做成大面积色块；选中态用 `--accent` 文字色，不铺底色。
 
 ## 4. 色彩
@@ -68,7 +69,9 @@ height: var(--control-sm-h);        /* 32px */
 
 按钮：主按钮 = `--accent` 文字 + `--accent` 1px 描边；次按钮 = `--text-secondary` 文字、悬停 `--surface-hover`；危险 = `--danger` 文字。全部方角。
 
-焦点：唯一配方 `outline: var(--focus-ring)`（2px `--accent`，offset 1px）；禁止 box-shadow 型焦点环。
+焦点：唯一配方 `outline: var(--focus-ring)`（2px `--accent`，offset 1px）；禁止 box-shadow 型焦点环，禁止逐处手写 `2px solid var(--accent)`。
+
+浮层内边距分三档，不再各写各的：菜单 `--space-1`、画布内面板 `--space-3`、对话框与抽屉 `--layer-pad`；遮罩统一 `background: var(--layer-scrim)`，禁止就地写 `color-mix`。层级用 `--z-canvas 70 / --z-nav-scrim 110 / --z-nav 120 / --z-modal-scrim 225 / --z-modal 230 / --z-modal-elevated 250 / --z-menu 1000 / --z-toast 1010`，样式表内禁止整数 `z-index`（画布内局部堆叠除外）。
 
 ## 6. 令牌清单（`crates/common/src/design_tokens.rs` 生成，两套主题各一份）
 
@@ -84,7 +87,8 @@ height: var(--control-sm-h);        /* 32px */
 | 编码色 | `--data-1..4`、`--cap-*` | 拓扑专用 |
 | 宽度 | `--content-measure` 760（表单/说明）、`--content-wide` 1600（数据画布） | 阅读宽度 vs 数据画布 |
 | 状态 | `--disabled-opacity` 0.55、`--focus-ring` | 唯一禁用/焦点配方 |
-| 层级 | `--z-nav` 120、`--z-modal` 230、`--z-menu` 1000、`--z-toast` 1010 | 菜单必须压过所有堆叠上下文 |
+| 层级 | `--z-canvas` 70、`--z-nav-scrim` 110、`--z-nav` 120、`--z-modal-scrim` 225、`--z-modal` 230、`--z-modal-elevated` 250、`--z-menu` 1000、`--z-toast` 1010 | 菜单必须压过所有堆叠上下文 |
+| 遮罩 | `--layer-scrim` | 对话框与抽屉共用同一遮罩 |
 
 样式表里出现新的字面量（颜色、圆角、字号、字重、控件高度、层级）即为违规，改为令牌；确需新令牌，先加到 `design_tokens.rs` 再引用。
 

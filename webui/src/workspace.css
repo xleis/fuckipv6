@@ -32,7 +32,7 @@ html[data-theme="light"] body {
 .topology-view-switch button[aria-pressed="true"],
 .topology-icon-button[aria-pressed="true"] {
   color: var(--accent);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 /* One menu separator: a single hairline, no double border. */
@@ -148,7 +148,7 @@ html[data-theme="light"] body {
 
 .module-page[aria-current="page"] {
   color: var(--accent);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .module-page[aria-current="page"] svg {

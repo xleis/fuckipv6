@@ -53,7 +53,7 @@ figure {
 h1,
 h2,
 h3 {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.01em;
   line-height: var(--line-height-lg);
 }
@@ -225,9 +225,7 @@ thead th {
   color: var(--text-faint);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
-  letter-spacing: 0.06em;
   text-align: start;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -257,7 +255,7 @@ td code {
 .page-heading h2 {
   overflow: hidden;
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.01em;
   line-height: var(--line-height-lg);
   text-overflow: ellipsis;
@@ -313,7 +311,7 @@ td code {
 .empty-state strong {
   color: var(--text-secondary);
   font-size: var(--font-size-base);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .empty-state span {

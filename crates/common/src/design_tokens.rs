@@ -584,8 +584,8 @@ impl ThemeTokens {
         css.push_str("px;\n  --focus-ring: 2px solid var(--accent);\n");
         // Emphasis accent (filled chips, active nav, stronger accent text) and
         // the only four stacking levels the product needs.
-        css.push_str("  --accent-strong: var(--accent-2);\n  --disabled-opacity: 0.55;\n  --content-measure: 760px;\n  --content-wide: 1600px;\n");
-        css.push_str("  --z-nav: 120;\n  --z-modal: 230;\n  --z-menu: 1000;\n  --z-toast: 1010;\n");
+        css.push_str("  --accent-strong: var(--accent-2);\n  --disabled-opacity: 0.55;\n  --layer-scrim: color-mix(in srgb, var(--bg-deep) 55%, transparent);\n  --content-measure: 760px;\n  --content-wide: 1600px;\n");
+        css.push_str("  --z-canvas: 70;\n  --z-nav-scrim: 110;\n  --z-nav: 120;\n  --z-modal-scrim: 225;\n  --z-modal: 230;\n  --z-modal-elevated: 250;\n  --z-menu: 1000;\n  --z-toast: 1010;\n");
         // Encoding palette for topology networks and capabilities. Deliberately
         // excludes the status hues (green / amber / red) so a hue never reads
         // as health; networks are always paired with a dash pattern and label.

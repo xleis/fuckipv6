@@ -56,6 +56,7 @@ pub enum NodeUiActionBlockReason {
     PermissionDenied,
     PlatformUnsupported,
     ExitNodeUnsupported,
+    RelayNotHosted,
     TunPlatformUnsupported,
     TunPermissionDenied,
     TunDeviceUnavailable,
@@ -64,7 +65,7 @@ pub enum NodeUiActionBlockReason {
     BackendUnavailable,
 }
 
-pub const NODE_UI_ACTION_BLOCK_REASONS: [NodeUiActionBlockReason; 13] = [
+pub const NODE_UI_ACTION_BLOCK_REASONS: [NodeUiActionBlockReason; 14] = [
     NodeUiActionBlockReason::NodeNotRunning,
     NodeUiActionBlockReason::NodeNotStopped,
     NodeUiActionBlockReason::NoOnlineNetwork,
@@ -72,6 +73,7 @@ pub const NODE_UI_ACTION_BLOCK_REASONS: [NodeUiActionBlockReason; 13] = [
     NodeUiActionBlockReason::PermissionDenied,
     NodeUiActionBlockReason::PlatformUnsupported,
     NodeUiActionBlockReason::ExitNodeUnsupported,
+    NodeUiActionBlockReason::RelayNotHosted,
     NodeUiActionBlockReason::TunPlatformUnsupported,
     NodeUiActionBlockReason::TunPermissionDenied,
     NodeUiActionBlockReason::TunDeviceUnavailable,
@@ -90,6 +92,7 @@ impl NodeUiActionBlockReason {
             Self::PermissionDenied => "blocked.permission_denied",
             Self::PlatformUnsupported => "blocked.platform_unsupported",
             Self::ExitNodeUnsupported => "blocked.exit_node_unsupported",
+            Self::RelayNotHosted => "blocked.relay_not_hosted",
             Self::TunPlatformUnsupported => "blocked.tun_platform_unsupported",
             Self::TunPermissionDenied => "blocked.tun_permission_denied",
             Self::TunDeviceUnavailable => "blocked.tun_device_unavailable",
@@ -2289,6 +2292,68 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                             false,
                         )),
                     ),
+                    // 中继角色是本机对外提供的能力，入口与本机节点功能放在一起；
+                    // 只有托管该网络内嵌服务的节点才能切换，其余情况由
+                    // blocked.relay_not_hosted 说明原因。
+                    action(
+                        "set_relay_role",
+                        "action.set_relay_role",
+                        NodeCommandKind::SetNetworkRole,
+                        NodeUiBackendStatus::Implemented,
+                        NodePermission::ManageRoles,
+                        NodeUiAvailability::NetworkSelected,
+                        vec![
+                            field(
+                                "network_name",
+                                "field.network_name",
+                                NodeUiInputKind::NetworkName,
+                                true,
+                                NodeUiValidation::NetworkName,
+                            ),
+                            field(
+                                "role",
+                                "field.role",
+                                NodeUiInputKind::Role,
+                                true,
+                                NodeUiValidation::Role,
+                            ),
+                            field(
+                                "enabled",
+                                "field.enabled",
+                                NodeUiInputKind::Boolean,
+                                true,
+                                NodeUiValidation::None,
+                            ),
+                        ],
+                        Some(confirmation(
+                            NodeCommandKind::SetNetworkRole,
+                            "confirm.set_relay_role.title",
+                            "confirm.set_relay_role.consequence",
+                            false,
+                        )),
+                    ),
+                    // 本机是否愿意对外共享上网同样是本机能力，入口与中继放在一起。
+                    action(
+                        "set_local_exit_capability",
+                        "action.set_local_exit_capability",
+                        NodeCommandKind::SetLocalExitCapability,
+                        NodeUiBackendStatus::Implemented,
+                        NodePermission::ManageNetworks,
+                        NodeUiAvailability::Always,
+                        vec![field(
+                            "enabled",
+                            "field.enabled",
+                            NodeUiInputKind::Boolean,
+                            true,
+                            NodeUiValidation::None,
+                        )],
+                        Some(confirmation(
+                            NodeCommandKind::SetLocalExitCapability,
+                            "confirm.set_local_exit_capability.title",
+                            "confirm.set_local_exit_capability.consequence",
+                            false,
+                        )),
+                    ),
                     action(
                         "submit_admin_recovery",
                         "action.submit_admin_recovery",
@@ -2664,9 +2729,11 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                 "nav.exit_node",
                 "page.exit_node",
                 vec![
+                    // 代理上网页需要一键开关：与“本机节点功能”的“本机对外能力”卡片使用
+                    // 同一条 SetLocalExitCapability 命令，只是入口不同（manifest 要求动作 id 全局唯一）。
                     action(
-                        "set_local_exit_capability",
-                        "action.set_local_exit_capability",
+                        "toggle_local_exit",
+                        "action.toggle_local_exit",
                         NodeCommandKind::SetLocalExitCapability,
                         NodeUiBackendStatus::Implemented,
                         NodePermission::ManageNetworks,
@@ -2728,43 +2795,9 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                 "relay",
                 "nav.relay",
                 "page.relay",
-                vec![action(
-                    "set_relay_role",
-                    "action.set_relay_role",
-                    NodeCommandKind::SetNetworkRole,
-                    NodeUiBackendStatus::Implemented,
-                    NodePermission::ManageRoles,
-                    NodeUiAvailability::NetworkSelected,
-                    vec![
-                        field(
-                            "network_name",
-                            "field.network_name",
-                            NodeUiInputKind::NetworkName,
-                            true,
-                            NodeUiValidation::NetworkName,
-                        ),
-                        field(
-                            "role",
-                            "field.role",
-                            NodeUiInputKind::Role,
-                            true,
-                            NodeUiValidation::Role,
-                        ),
-                        field(
-                            "enabled",
-                            "field.enabled",
-                            NodeUiInputKind::Boolean,
-                            true,
-                            NodeUiValidation::None,
-                        ),
-                    ],
-                    Some(confirmation(
-                        NodeCommandKind::SetNetworkRole,
-                        "confirm.set_relay_role.title",
-                        "confirm.set_relay_role.consequence",
-                        false,
-                    )),
-                )],
+                // 中继角色开关在“本机节点功能”的“本机对外能力”卡片：中继由托管该网络
+                // 内嵌服务的节点提供，属于本机对外能力，不作为中继页的独立表单。
+                vec![],
             ),
             page("logs", "nav.logs", "page.logs", vec![]),
             page("files", "nav.files", "page.files", vec![]),

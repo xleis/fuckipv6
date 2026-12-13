@@ -2735,6 +2735,7 @@ public final class NodeContractV1 {
         PERMISSION_DENIED("permission_denied"),
         PLATFORM_UNSUPPORTED("platform_unsupported"),
         EXIT_NODE_UNSUPPORTED("exit_node_unsupported"),
+        RELAY_NOT_HOSTED("relay_not_hosted"),
         TUN_PLATFORM_UNSUPPORTED("tun_platform_unsupported"),
         TUN_PERMISSION_DENIED("tun_permission_denied"),
         TUN_DEVICE_UNAVAILABLE("tun_device_unavailable"),

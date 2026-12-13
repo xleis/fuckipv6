@@ -156,6 +156,7 @@ const ACTION_BLOCK_REASONS = [
   "permission_denied",
   "platform_unsupported",
   "exit_node_unsupported",
+  "relay_not_hosted",
   "tun_platform_unsupported",
   "tun_permission_denied",
   "tun_device_unavailable",
@@ -229,6 +230,8 @@ const EXPECTED_ACTIONS: Record<string, string> = {
   update_routing: "update_routing",
   set_exit_node_role: "set_network_role",
   set_local_exit_capability: "set_local_exit_capability",
+  // 代理上网页的一键开关：同一条命令，入口不同 (crates/client/src/node/ui_manifest.rs)
+  toggle_local_exit: "set_local_exit_capability",
   set_relay_role: "set_network_role",
   set_node_display_name: "set_node_display_name",
   rotate_node_identity: "rotate_node_identity",
@@ -1065,6 +1068,23 @@ export function coordinatorGovernanceFreezeReason(
   return null;
 }
 
+// 中继角色只能由托管该网络内嵌服务的节点切换：后端 set_relay_role 在
+// owns_embedded_services=false 时直接返回 Unavailable
+// (crates/client/src/node/runtime_control.rs 的 set_relay_role)。这里提前判定，
+// 避免用户在页面上点了才看到“服务暂时不可用”。
+function hostsNetworkServices(
+  snapshot: NodeSnapshot,
+  selectedNetwork: string,
+): boolean {
+  const services = snapshot.embedded_services ?? [];
+  if (services.some((service) => service.network_name === selectedNetwork))
+    return true;
+  return services.some(
+    (service) =>
+      service.network_name === defaultNetworkName(snapshot, selectedNetwork),
+  );
+}
+
 export function executionBlockReason(
   action: NodeUiAction,
   snapshot: NodeSnapshot,
@@ -1072,7 +1092,7 @@ export function executionBlockReason(
 ): BlockReason | null {
   if (!snapshot.permissions?.permissions.includes(action.permission))
     return "permission_denied";
-  if (action.id === "set_exit_node_role") {
+  if (action.id === "set_exit_node_role" || action.id === "toggle_local_exit") {
     const exitCapability = snapshot.capabilities?.capabilities.find(
       (capability) => capability.kind === "exit",
     );
@@ -1086,6 +1106,9 @@ export function executionBlockReason(
   }
   if (action.id === "rebuild_tun" && !snapshot.tun_capabilities?.can_rebuild) {
     return tunBlockReason(snapshot.tun_capabilities);
+  }
+  if (action.id === "set_relay_role" && !hostsNetworkServices(snapshot, selectedNetwork)) {
+    return "relay_not_hosted";
   }
   const recoveringFailedNode = snapshot.lifecycle.phase === "failed" &&
     ["stop_node", "restart_node", "shutdown_node"].includes(action.id);

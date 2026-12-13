@@ -66,7 +66,7 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
           setDraft(current => current ?? value);
           setError(null);
           setSettled(name);
-        } else if (outcome?.status === "rejected" && outcome.data.code === "operation.not_found" && !hostsCoordinator) {
+        } else if (outcome?.status === "rejected" && outcome.data.code === "not_found" && !hostsCoordinator) {
           setLoaded(null);
           setDraft(null);
           setError(null);

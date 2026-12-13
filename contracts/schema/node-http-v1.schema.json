@@ -11973,6 +11973,7 @@
         "permission_denied",
         "platform_unsupported",
         "exit_node_unsupported",
+        "relay_not_hosted",
         "tun_platform_unsupported",
         "tun_permission_denied",
         "tun_device_unavailable",

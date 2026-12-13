@@ -2915,7 +2915,7 @@ export type NodeUiAction = {
   "permission": NodePermission;
 };
 
-export type NodeUiActionBlockReason = "node_not_running" | "node_not_stopped" | "no_online_network" | "no_network_selected" | "permission_denied" | "platform_unsupported" | "exit_node_unsupported" | "tun_platform_unsupported" | "tun_permission_denied" | "tun_device_unavailable" | "tun_tool_unavailable" | "tun_unavailable" | "backend_unavailable";
+export type NodeUiActionBlockReason = "node_not_running" | "node_not_stopped" | "no_online_network" | "no_network_selected" | "permission_denied" | "platform_unsupported" | "exit_node_unsupported" | "relay_not_hosted" | "tun_platform_unsupported" | "tun_permission_denied" | "tun_device_unavailable" | "tun_tool_unavailable" | "tun_unavailable" | "backend_unavailable";
 
 export type NodeUiActionGroup = "create_and_join" | "members_and_invitations" | "discovery" | "runtime" | "routing" | "security" | "configuration" | "inspect";
 
@@ -4357,7 +4357,7 @@ export const NODE_PROBLEM_CODE_VALUES = ["authentication_required", "invalid_req
 export const NODE_READ_SOURCE_VALUES = ["profiles", "memberships", "services", "runtime"] as const;
 export const NODE_ROUTING_MODE_VALUES = ["mesh_only", "bypass_mainland", "global_proxy"] as const;
 export const NODE_ROUTING_SUMMARY_STATUS_VALUES = ["current", "stale", "invalid", "apply_failed"] as const;
-export const NODE_UI_ACTION_BLOCK_REASON_VALUES = ["node_not_running", "node_not_stopped", "no_online_network", "no_network_selected", "permission_denied", "platform_unsupported", "exit_node_unsupported", "tun_platform_unsupported", "tun_permission_denied", "tun_device_unavailable", "tun_tool_unavailable", "tun_unavailable", "backend_unavailable"] as const;
+export const NODE_UI_ACTION_BLOCK_REASON_VALUES = ["node_not_running", "node_not_stopped", "no_online_network", "no_network_selected", "permission_denied", "platform_unsupported", "exit_node_unsupported", "relay_not_hosted", "tun_platform_unsupported", "tun_permission_denied", "tun_device_unavailable", "tun_tool_unavailable", "tun_unavailable", "backend_unavailable"] as const;
 export const NODE_UI_ACTION_GROUP_VALUES = ["create_and_join", "members_and_invitations", "discovery", "runtime", "routing", "security", "configuration", "inspect"] as const;
 export const NODE_UI_AUDIT_POLICY_VALUES = ["none", "record_outcome"] as const;
 export const NODE_UI_AVAILABILITY_VALUES = ["always", "node_running", "node_stopped", "network_online", "network_selected"] as const;

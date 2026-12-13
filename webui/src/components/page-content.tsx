@@ -131,6 +131,7 @@ import {
 import {
   blockReasonText,
   executionBlockReason,
+  i18n,
   label,
   primaryStatus,
   problemText,
@@ -3616,13 +3617,34 @@ function Peers({
   );
 }
 
+// label() 对缺失键返回“暂不可用”，会盖掉原始动作/对象名；这里直接查共享目录，
+// 缺键时退回后端原值，保证活动表能读懂。
+const activityTimeFormatters = new Map<Locale, Intl.DateTimeFormat>();
+
+function formatActivityTime(locale: Locale, unixMs: number): string {
+  let formatter = activityTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    activityTimeFormatters.set(locale, formatter);
+  }
+  return formatter.format(new Date(unixMs));
+}
+
 function activityLocalizedValue(
   locale: Locale,
   key: string,
   fallback: string,
 ): string {
-  const text = label(locale, key);
-  return text === key ? fallback : text;
+  const text = i18n().t(locale, key);
+  return text && text !== key ? text : fallback;
 }
 
 function activityActionLabel(entry: ActivityEntry, locale: Locale): string {
@@ -3659,6 +3681,60 @@ function activityNetworkName(
     snapshot.networks.find((network) => network.name === networkId)?.name ??
     networkId
   );
+}
+
+const ACTIVITY_CATEGORY_TONE: Record<string, string> = {
+  user_activity: "neutral",
+  system_event: "neutral",
+  security_event: "warn",
+  operation_failure: "bad",
+};
+
+const ACTIVITY_SEVERITY_TONE: Record<string, string> = {
+  info: "neutral",
+  notice: "neutral",
+  warning: "warn",
+  critical: "bad",
+};
+
+const ACTIVITY_OUTCOME_TONE: Record<string, string> = {
+  succeeded: "good",
+  failed: "bad",
+  denied: "warn",
+};
+
+function activityActorName(
+  snapshot: NodeSnapshot,
+  actor: string | null | undefined,
+  locale: Locale,
+): string {
+  const raw = actor?.trim();
+  if (!raw) return label(locale, "common.unknown");
+  const bare = raw.startsWith("node_") ? raw.slice(5) : raw;
+  const identity = snapshot.identity;
+  if (
+    identity?.node_id &&
+    [identity.node_id, `node_${identity.node_id}`].includes(raw)
+  ) {
+    return identity.display_name?.trim() || label(locale, "topology.list.self");
+  }
+  const node = (snapshot.topology?.nodes ?? []).find(
+    (item) =>
+      item.node_id === raw ||
+      item.node_id === bare ||
+      `node_${item.node_id}` === raw,
+  );
+  if (node?.display_name?.trim()) return node.display_name.trim();
+  const peer = (snapshot.peers ?? []).find(
+    (item) =>
+      item.peer_id === raw ||
+      item.peer_id === bare ||
+      `node_${item.peer_id}` === raw,
+  );
+  if (peer) {
+    return peer.virtual_ipv4 || peer.virtual_ipv6 || raw;
+  }
+  return raw;
 }
 
 function ActivityPage({
@@ -4009,7 +4085,7 @@ function ActivityPage({
           <Activity size={18} />
         </div>
         <div
-          className="activity-timeline"
+          className="table-shell activity-timeline"
           ref={timelineRef}
           onScroll={(event) => {
             scrollTopRef.current = event.currentTarget.scrollTop;
@@ -4024,99 +4100,130 @@ function ActivityPage({
               {label(locale, "activity.empty.no_matches")}
             </div>
           ) : (
-            filteredEntries.map((entry) => {
-              const category = activityCategory(entry);
-              const severity = activitySeverity(entry);
-              const objectKind = activityObjectKindLabel(
-                entry.object_kind ?? "",
-                locale,
-              );
-              const object = entry.object_id
-                ? tr(locale, "activity.object_value", {
-                    kind: objectKind,
-                    id: entry.object_id,
-                  })
-                : objectKind || label(locale, "common.none");
-              const target = activityObjectTarget(snapshot, entry);
-              return (
-                <article
-                  className={`activity-entry severity-${severity}`}
-                  data-audit-id={entry.audit_id}
-                  key={entry.audit_id}
-                >
-                  <div className="activity-entry-heading">
-                    <div>
-                      <strong>{activityActionLabel(entry, locale)}</strong>
-                      <span>
-                        {entry.actor}
-                        {entry.actor_role
-                          ? ` · ${activityActorRoleLabel(entry.actor_role, locale)}`
-                          : ""}
-                      </span>
-                    </div>
-                    <div className="activity-entry-badges">
-                      <span className={`status-pill category-${category}`}>
-                        {label(locale, `activity.category.${category}`)}
-                      </span>
-                      <span className={`status-pill severity-${severity}`}>
-                        {label(locale, `activity.severity.${severity}`)}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="activity-entry-summary">{entry.summary}</p>
-                  <dl className="activity-entry-fields">
-                    <div>
-                      <dt>{label(locale, "activity.field.object")}</dt>
-                      <dd>{object}</dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "activity.filter.outcome")}</dt>
-                      <dd>
-                        {label(locale, `activity.outcome.${entry.outcome}`)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "activity.field.reason")}</dt>
-                      <dd>
-                        {entry.reason
-                          ? activityReasonLabel(entry.reason, locale)
-                          : label(locale, "common.none")}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "activity.field.time")}</dt>
-                      <dd>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{label(locale, "activity.field.time")}</th>
+                  <th scope="col">{label(locale, "activity.field.action")}</th>
+                  <th scope="col">
+                    {label(locale, "activity.filter.category")}
+                  </th>
+                  <th scope="col">{label(locale, "activity.field.object")}</th>
+                  <th scope="col">{label(locale, "activity.field.actor")}</th>
+                  <th scope="col">
+                    {label(locale, "activity.filter.outcome")}
+                  </th>
+                  <th scope="col">
+                    <span className="sr-only">
+                      {label(locale, "activity.link.open_object")}
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredEntries.map((entry) => {
+                  const category = activityCategory(entry);
+                  const severity = activitySeverity(entry);
+                  const objectKind = activityObjectKindLabel(
+                    entry.object_kind ?? "",
+                    locale,
+                  );
+                  const object = entry.object_id
+                    ? `${objectKind || label(locale, "common.none")} ${entry.object_id}`
+                    : objectKind || label(locale, "common.none");
+                  const target = activityObjectTarget(snapshot, entry);
+                  return (
+                    <tr
+                      className="activity-row"
+                      data-audit-id={entry.audit_id}
+                      data-severity={severity}
+                      title={entry.audit_id}
+                      key={entry.audit_id}
+                    >
+                      <td className="activity-cell-time">
                         <time
                           dateTime={new Date(
                             entry.occurred_at_unix_ms,
                           ).toISOString()}
                         >
-                          {formatTimestamp(locale, entry.occurred_at_unix_ms)}
+                          {formatActivityTime(
+                            locale,
+                            entry.occurred_at_unix_ms,
+                          )}
                         </time>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "activity.field.audit_id")}</dt>
-                      <dd>
-                        <code>{entry.audit_id}</code>
-                      </dd>
-                    </div>
-                  </dl>
-                  {target ? (
-                    <button
-                      className="activity-object-link secondary-button"
-                      type="button"
-                      aria-label={`${label(locale, "activity.link.open_object")}: ${object}`}
-                      onClick={() => {
-                        onNavigate(target.pageId, target.networkName);
-                      }}
-                    >
-                      {label(locale, "activity.link.open_object")}
-                    </button>
-                  ) : null}
-                </article>
-              );
-            })
+                      </td>
+                      <td>
+                        <strong>{activityActionLabel(entry, locale)}</strong>
+                        {entry.summary &&
+                        entry.summary !== activityActionLabel(entry, locale) ? (
+                          <small className="activity-cell-detail">
+                            {entry.summary}
+                          </small>
+                        ) : null}
+                        {entry.reason && entry.outcome !== "succeeded" ? (
+                          <small className="activity-cell-detail">
+                            {label(locale, "activity.field.reason")}：
+                            {activityReasonLabel(entry.reason, locale)}
+                          </small>
+                        ) : null}
+                      </td>
+                      <td className="activity-cell-category">
+                        <span
+                          className={`status-pill ${ACTIVITY_CATEGORY_TONE[category] ?? "neutral"}`}
+                        >
+                          {label(locale, `activity.category.${category}`)}
+                        </span>
+                        {severity === "warning" || severity === "critical" ? (
+                          <span
+                            className={`status-pill ${ACTIVITY_SEVERITY_TONE[severity] ?? "neutral"}`}
+                          >
+                            {label(locale, `activity.severity.${severity}`)}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td
+                        className="activity-cell-object"
+                        title={entry.object_id ?? ""}
+                      >
+                        {object}
+                      </td>
+                      <td>
+                        <span className="activity-cell-actor">
+                          {activityActorName(snapshot, entry.actor, locale)}
+                        </span>
+                        {entry.actor_role ? (
+                          <small className="activity-cell-detail">
+                            {activityActorRoleLabel(entry.actor_role, locale)}
+                          </small>
+                        ) : null}
+                      </td>
+                      <td>
+                        <span
+                          className={`status-pill ${ACTIVITY_OUTCOME_TONE[entry.outcome] ?? "neutral"}`}
+                        >
+                          {label(locale, `activity.outcome.${entry.outcome}`)}
+                        </span>
+                      </td>
+                      <td className="activity-cell-link">
+                        {target ? (
+                          <button
+                            className="icon-button"
+                            type="button"
+                            aria-label={`${label(locale, "activity.link.open_object")}: ${object}`}
+                            title={entry.audit_id}
+                            onClick={() => {
+                              onNavigate(target.pageId, target.networkName);
+                            }}
+                          >
+                            <ChevronRight size={16} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
         </div>
       </section>

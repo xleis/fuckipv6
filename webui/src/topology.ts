@@ -33,31 +33,68 @@ export const CONNECTION_ORDER = [
 
 export type TopologyColorMode = "default" | "colorblind";
 
-/// Network colours never reuse capability colours. They are always paired with
-/// a distinct dash pattern and a text label, so no meaning depends on hue.
-const NETWORK_PALETTE_DEFAULT = [
-  "#4f6fd8",
-  "#c9721f",
-  "#2f8a5b",
-  "#9a55c4",
-  "#c04f68",
-  "#2b8b99",
-  "#7a6f24",
-  "#6c62c9",
-] as const;
+/// Encoding hues come from the shared design tokens (see
+/// docs/DESIGN_SYSTEM.zh-CN.md, 色相预算): four data hues that deliberately avoid
+/// the status colours, so a hue never reads as health. The literals below mirror
+/// the light-theme token values and are only used before the stylesheet resolves.
+const DATA_TOKENS = ["--data-1", "--data-2", "--data-3", "--data-4"] as const;
+const DATA_FALLBACK = ["#3f6fa8", "#2f8a86", "#7a5fb0", "#b0577f"] as const;
+const CAPABILITY_TOKENS: Record<CapabilityKind, string> = {
+  coordinator: "--cap-coordinator",
+  relay: "--cap-relay",
+  exit: "--cap-exit",
+  file: "--cap-file",
+};
+const CAPABILITY_FALLBACK: Record<CapabilityKind, string> = {
+  coordinator: "#7a5fb0",
+  relay: "#2f8a86",
+  exit: "#3f6fa8",
+  file: "#b0577f",
+};
+const NEUTRAL_FALLBACK = "#7d766c";
 
-/// Okabe-Ito palette: distinguishable for the common colour-vision
-/// deficiencies while remaining readable on light and dark backgrounds.
+let tokenCache: { theme: string; values: Record<string, string> } | null = null;
+
+/** Resolve the encoding tokens for the active theme (cached per theme flip). */
+export function designTokens(): Record<string, string> {
+  const root = typeof document === "undefined" ? null : document.documentElement;
+  const theme = root?.dataset.theme ?? "";
+  if (tokenCache && tokenCache.theme === theme) return tokenCache.values;
+  const values: Record<string, string> = {};
+  DATA_TOKENS.forEach((token, index) => {
+    values[token] = readToken(root, token, DATA_FALLBACK[index]);
+  });
+  (Object.keys(CAPABILITY_TOKENS) as CapabilityKind[]).forEach((kind) => {
+    values[CAPABILITY_TOKENS[kind]] = readToken(root, CAPABILITY_TOKENS[kind], CAPABILITY_FALLBACK[kind]);
+  });
+  values["--neutral"] = readToken(root, "--text-muted", NEUTRAL_FALLBACK);
+  tokenCache = { theme, values };
+  return values;
+}
+
+function readToken(root: HTMLElement | null, token: string, fallback: string): string {
+  if (!root) return fallback;
+  const value = getComputedStyle(root).getPropertyValue(token).trim();
+  return value || fallback;
+}
+
+/// Okabe-Ito subset for the colour-blind mode: an accessibility override that
+/// intentionally ships fixed hues so the pairing stays distinguishable in any
+/// theme. Network identity is still carried by the dash pattern and the label.
 const NETWORK_PALETTE_COLORBLIND = [
   "#0072b2",
-  "#e69f00",
-  "#009e73",
-  "#cc79a7",
-  "#d55e00",
   "#56b4e9",
-  "#6b6b00",
+  "#cc79a7",
   "#4a4a9c",
 ] as const;
+
+const CAPABILITY_COLORS_COLORBLIND: Record<CapabilityKind, string> = {
+  coordinator: "#4a4a9c",
+  relay: "#009e73",
+  exit: "#0072b2",
+  file: "#cc79a7",
+};
+
 
 const NETWORK_DASHES = [
   "7 4",
@@ -69,20 +106,6 @@ const NETWORK_DASHES = [
   "8 2 2 2 2 2",
   "5 5",
 ] as const;
-
-const CAPABILITY_COLORS_DEFAULT: Record<CapabilityKind, string> = {
-  coordinator: "#7c5cff",
-  relay: "#1f9d8b",
-  exit: "#d9822b",
-  file: "#3b82f6",
-};
-
-const CAPABILITY_COLORS_COLORBLIND: Record<CapabilityKind, string> = {
-  coordinator: "#cc79a7",
-  relay: "#009e73",
-  exit: "#e69f00",
-  file: "#56b4e9",
-};
 
 export type NetworkVisual = {
   networkId: string;
@@ -96,7 +119,7 @@ export function networkVisuals(
   mode: TopologyColorMode = "default",
 ): Map<string, NetworkVisual> {
   const palette =
-    mode === "colorblind" ? NETWORK_PALETTE_COLORBLIND : NETWORK_PALETTE_DEFAULT;
+    mode === "colorblind" ? NETWORK_PALETTE_COLORBLIND : DATA_TOKENS.map((token) => designTokens()[token]);
   const visuals = new Map<string, NetworkVisual>();
   snapshot.boundaries.forEach((boundary, index) => {
     visuals.set(boundary.network_id, {
@@ -112,9 +135,9 @@ export function capabilityColor(
   capability: CapabilityKind,
   mode: TopologyColorMode = "default",
 ): string {
-  return (mode === "colorblind" ? CAPABILITY_COLORS_COLORBLIND : CAPABILITY_COLORS_DEFAULT)[
-    capability
-  ];
+  return mode === "colorblind"
+    ? CAPABILITY_COLORS_COLORBLIND[capability]
+    : designTokens()[CAPABILITY_TOKENS[capability]];
 }
 
 export type CapabilitySegment = {
@@ -547,7 +570,7 @@ export function topologyListRows(
           index.boundariesById.get(network.network_id)?.name ??
           network.network_id,
         role: network.role,
-        color: visuals.get(network.network_id)?.color ?? "#6b7280",
+        color: visuals.get(network.network_id)?.color ?? designTokens()["--neutral"],
         dash: visuals.get(network.network_id)?.dash ?? "6 4",
       })),
       connections,

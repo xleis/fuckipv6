@@ -67,6 +67,7 @@ import {
   type TopologyIndex,
   type TopologyLayout,
   type TopologyPlacement,
+  designTokens,
 } from "../topology";
 import {
   applyFixedTopologyPositions,
@@ -1254,7 +1255,7 @@ const GraphView = memo(function GraphView({
                 y={placement.y}
                 mode={mode}
                 locale={locale}
-                networkColor={visual?.color ?? "#6b7280"}
+                networkColor={visual?.color ?? designTokens()["--neutral"]}
                 selected={selectedNodeIds.has(node.node_id)}
                 layoutPinned={fixedPositions.has(node.node_id)}
                 tabIndex={resolvedActiveNodeId === node.node_id ? 0 : -1}

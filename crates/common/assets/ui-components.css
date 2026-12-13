@@ -597,8 +597,6 @@
   place-items: center;
   padding: var(--space-6);
   background: color-mix(in srgb, var(--background-deep) 72%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
 }
 
 .ui-dialog-backdrop[hidden] {
@@ -967,8 +965,6 @@
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel-solid) 92%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 
 .ui-topbar-heading {
@@ -1267,8 +1263,6 @@
   padding: 0;
   border: 0;
   background: color-mix(in srgb, var(--background-deep) 70%, transparent);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
 }
 
 .ui-drawer-backdrop[data-open="true"] {
@@ -1288,8 +1282,6 @@
   padding: 0 var(--space-1) env(safe-area-inset-bottom, 0px);
   border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel-solid) 96%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 
 .ui-bottom-nav-item {

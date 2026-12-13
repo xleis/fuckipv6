@@ -173,9 +173,9 @@ pub const DARK_THEME: ThemeTokens = ThemeTokens {
         accent_soft: Color::rgb(0x283c30),
         accent_glow: Color::rgba(0x72c49200),
         accent_pressed: Color::rgb(0x66b987),
-        success: Color::rgb(0x8ecea1),
-        success_soft: Color::rgb(0x283b2f),
-        success_glow: Color::rgba(0x8ecea100),
+        success: Color::rgb(0x72c492),
+        success_soft: Color::rgb(0x283c30),
+        success_glow: Color::rgba(0x72c49200),
         warning: Color::rgb(0xe0b671),
         warning_soft: Color::rgb(0x3e3427),
         danger: Color::rgb(0xea9290),
@@ -183,8 +183,8 @@ pub const DARK_THEME: ThemeTokens = ThemeTokens {
         danger_text: Color::rgb(0xf0a5a0),
         info: Color::rgb(0x9abbd2),
         info_soft: Color::rgb(0x2a363e),
-        purple: Color::rgb(0xbfaadb),
-        purple_soft: Color::rgb(0x382f42),
+        purple: Color::rgb(0x9abbd2),
+        purple_soft: Color::rgb(0x2a363e),
         coordinator: CapabilityColor {
             solid: Color::rgb(0x9abbd2),
             soft: Color::rgb(0x2a363e),
@@ -234,9 +234,9 @@ pub const LIGHT_THEME: ThemeTokens = ThemeTokens {
         accent_soft: Color::rgb(0xe2ebe1),
         accent_glow: Color::rgba(0x1f1c1700),
         accent_pressed: Color::rgb(0x193e2a),
-        success: Color::rgb(0x2f5d3a),
-        success_soft: Color::rgba(0x2f5d3a14),
-        success_glow: Color::rgba(0x2f5d3a00),
+        success: Color::rgb(0x2c6043),
+        success_soft: Color::rgba(0x2c604314),
+        success_glow: Color::rgba(0x2c604300),
         warning: Color::rgb(0x8a6a1f),
         warning_soft: Color::rgba(0x8a6a1f14),
         danger: Color::rgb(0x8e2f22),
@@ -244,8 +244,8 @@ pub const LIGHT_THEME: ThemeTokens = ThemeTokens {
         danger_text: Color::rgb(0x6e241a),
         info: Color::rgb(0x2a4f6e),
         info_soft: Color::rgba(0x2a4f6e14),
-        purple: Color::rgb(0x4b3f63),
-        purple_soft: Color::rgba(0x4b3f6314),
+        purple: Color::rgb(0x2a4f6e),
+        purple_soft: Color::rgba(0x2a4f6e14),
         coordinator: CapabilityColor {
             solid: Color::rgb(0x2a4f6e),
             soft: Color::rgba(0x2a4f6e14),
@@ -559,7 +559,42 @@ impl ThemeTokens {
             css.push_str(");\n");
         }
 
-        css.push_str("\n  --radius-xs: 4px;\n  --radius-sm: 9px;\n  --radius-md: 12px;\n  --radius-lg: 16px;\n  --radius-xl: 20px;\n  --radius-full: 9999px;\n");
+        css.push_str("\n  --radius-xs: ");
+        css.push_str(&RADII.xs_px.to_string());
+        css.push_str("px;\n  --radius-sm: ");
+        css.push_str(&RADII.sm_px.to_string());
+        css.push_str("px;\n  --radius-md: ");
+        css.push_str(&RADII.md_px.to_string());
+        css.push_str("px;\n  --radius-lg: ");
+        css.push_str(&RADII.lg_px.to_string());
+        css.push_str("px;\n  --radius-xl: ");
+        css.push_str(&RADII.xl_px.to_string());
+        css.push_str("px;\n  --radius-full: ");
+        css.push_str(&RADII.full_px.to_string());
+        css.push_str("px;\n");
+        // One floating-layer recipe and one control recipe (see
+        // docs/DESIGN_SYSTEM.zh-CN.md): structure is square, only state marks
+        // and identity glyphs are round.
+        css.push_str("  --layer-bg: var(--panel-solid);\n  --layer-border: 1px solid var(--border);\n  --layer-radius: ");
+        css.push_str(&RADII.lg_px.to_string());
+        css.push_str("px;\n  --layer-shadow: var(--shadow-pop);\n  --layer-pad: ");
+        css.push_str(&SPACING_PX[5].to_string());
+        css.push_str("px;\n  --control-bg: var(--input-bg);\n  --control-border: 1px solid var(--border-soft);\n  --control-radius: ");
+        css.push_str(&RADII.sm_px.to_string());
+        css.push_str("px;\n  --focus-ring: 2px solid var(--accent);\n");
+        // Emphasis accent (filled chips, active nav, stronger accent text) and
+        // the only four stacking levels the product needs.
+        css.push_str("  --accent-strong: var(--accent-2);\n  --disabled-opacity: 0.55;\n  --content-measure: 760px;\n  --content-wide: 1600px;\n");
+        css.push_str("  --z-nav: 120;\n  --z-modal: 230;\n  --z-menu: 1000;\n  --z-toast: 1010;\n");
+        // Encoding palette for topology networks and capabilities. Deliberately
+        // excludes the status hues (green / amber / red) so a hue never reads
+        // as health; networks are always paired with a dash pattern and label.
+        css.push_str(if self.dark {
+            "  --data-1: #6f8ce0;\n  --data-2: #4fb0a6;\n  --data-3: #b184d4;\n  --data-4: #dd7ba6;\n"
+        } else {
+            "  --data-1: #3f6fa8;\n  --data-2: #2f8a86;\n  --data-3: #7a5fb0;\n  --data-4: #b0577f;\n"
+        });
+        css.push_str("  --cap-coordinator: var(--data-3);\n  --cap-relay: var(--data-2);\n  --cap-exit: var(--data-1);\n  --cap-file: var(--data-4);\n");
         css.push_str("  --shadow-panel: ");
         css.push_str(self.shadows.panel);
         css.push_str(";\n  --shadow-pop: ");

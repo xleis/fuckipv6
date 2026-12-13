@@ -86,11 +86,11 @@ import {
   type RelayAuditExportRequest,
 } from "./api/owner-audit";
 import { createCoalescedTask } from "./coalesced-task";
-import { isMeasuringNetwork, OVERVIEW_IDLE_REFRESH_MS } from "./overview-telemetry";
 import {
-  availableNavigationModules,
-  desktopPages,
-} from "./navigation";
+  isMeasuringNetwork,
+  OVERVIEW_IDLE_REFRESH_MS,
+} from "./overview-telemetry";
+import { availableNavigationModules, desktopPages } from "./navigation";
 import {
   ActionPanel,
   OperationStatusCard,
@@ -102,7 +102,17 @@ import {
 } from "./components/configuration-workflow";
 import { CONFIGURATION_ACTION_IDS } from "./settings";
 import { networkManagerActionVisible } from "./members";
-import { isNetworkDetailPage, knownNetworkNames, networkActionTarget, networkActionVisible, networkContext, networkDetailPages, NETWORK_DETAIL, pinNetworkLifecycleCommand, scopedNetworkSnapshot } from "./network-workspace";
+import {
+  isNetworkDetailPage,
+  knownNetworkNames,
+  networkActionTarget,
+  networkActionVisible,
+  networkContext,
+  networkDetailPages,
+  NETWORK_DETAIL,
+  pinNetworkLifecycleCommand,
+  scopedNetworkSnapshot,
+} from "./network-workspace";
 import { PageContent } from "./components/page-content";
 import {
   POLICY_ACTION_IDS,
@@ -165,22 +175,44 @@ const SNAPSHOT_QUERY_KEY = ["node-snapshot", 1] as const;
 const EVENT_FALLBACK_REFRESH_MS = 5_000;
 const INITIAL_READ_RETRY_DELAY_MS = 250;
 
-const NETWORK_LIFECYCLE = new Set(["start_networks", "stop_networks", "restart_networks"]);
+const NETWORK_LIFECYCLE = new Set([
+  "start_networks",
+  "stop_networks",
+  "restart_networks",
+]);
 
 function actionIsReadOnly(id: string): boolean {
-  return id !== "refresh_discovery_index" && id !== "retry_discovery_index" &&
-    /^(get|list|probe|refresh|test|preview|export)_/.test(id);
+  return (
+    id !== "refresh_discovery_index" &&
+    id !== "retry_discovery_index" &&
+    /^(get|list|probe|refresh|test|preview|export)_/.test(id)
+  );
 }
 
-function operationResourceKey(action: NodeUiAction, network: string | null): string {
+function operationResourceKey(
+  action: NodeUiAction,
+  network: string | null,
+): string {
   const id = action.id;
   if (actionIsReadOnly(id)) {
     return `read:${id}:${network ?? "local"}`;
   }
   if (POLICY_ACTION_IDS.has(id)) return `access:${network ?? "local"}`;
-  if (TRAFFIC_POLICY_ACTION_IDS.has(id) || id === "update_routing") return "traffic";
-  if (["rotate_node_identity", "set_node_display_name"].includes(id)) return "identity";
-  if (["start_node", "stop_node", "restart_node", "shutdown_node", "cleanup_node_residuals", "rebuild_tun"].includes(id)) return "runtime";
+  if (TRAFFIC_POLICY_ACTION_IDS.has(id) || id === "update_routing")
+    return "traffic";
+  if (["rotate_node_identity", "set_node_display_name"].includes(id))
+    return "identity";
+  if (
+    [
+      "start_node",
+      "stop_node",
+      "restart_node",
+      "shutdown_node",
+      "cleanup_node_residuals",
+      "rebuild_tun",
+    ].includes(id)
+  )
+    return "runtime";
   if (CONFIGURATION_ACTION_IDS.has(id)) return "configuration";
   if (network) return `network:${network}`;
   if (NETWORK_LIFECYCLE.has(id)) return "networks";
@@ -240,14 +272,19 @@ function isControlMaintenance(error: unknown): boolean {
 }
 
 function retryInitialNodeRead(attempt: number, error: unknown): boolean {
-  return attempt < 2 && (
-    error instanceof TypeError ||
-    (error instanceof HttpError && (error.status === 502 || error.status === 503))
+  return (
+    attempt < 2 &&
+    (error instanceof TypeError ||
+      (error instanceof HttpError &&
+        (error.status === 502 || error.status === 503)))
   );
 }
 
 function nodeReadError(locale: Locale, error: unknown): string {
-  if (error instanceof NodeReadTimeoutError || (error instanceof HttpError && error.status === 504)) {
+  if (
+    error instanceof NodeReadTimeoutError ||
+    (error instanceof HttpError && error.status === 504)
+  ) {
     return label(locale, "state.error.read_timeout");
   }
   return errorMessage(locale);
@@ -264,7 +301,10 @@ type NodeEventState = {
   interruptedAt: number | null;
 };
 
-const INITIAL_EVENT_STATE: NodeEventState = { live: false, interruptedAt: null };
+const INITIAL_EVENT_STATE: NodeEventState = {
+  live: false,
+  interruptedAt: null,
+};
 
 type ReauthenticationAttempt = {
   retry(): Promise<unknown>;
@@ -305,7 +345,8 @@ function useNodeEvents(
   queryClient: QueryClient,
 ): NodeEventState {
   const [state, setState] = useState(INITIAL_EVENT_STATE);
-  const [previousAuthentication, setPreviousAuthentication] = useState(authenticated);
+  const [previousAuthentication, setPreviousAuthentication] =
+    useState(authenticated);
   if (authenticated !== previousAuthentication) {
     setPreviousAuthentication(authenticated);
     setState(INITIAL_EVENT_STATE);
@@ -321,20 +362,33 @@ function useNodeEvents(
     let interrupted = false;
     let refreshing = false;
     const invalidateSnapshot = createCoalescedTask(() => {
-      const current = queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY);
-      if (refreshing || (!interrupted && current && current.revision >= wantedRevision)) return;
+      const current =
+        queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY);
+      if (
+        refreshing ||
+        (!interrupted && current && current.revision >= wantedRevision)
+      )
+        return;
       const requestedRevision = wantedRevision;
       interrupted = false;
       refreshing = true;
-      void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { cancelRefetch: false }).finally(() => {
-        refreshing = false;
-        if (interrupted || wantedRevision > requestedRevision) invalidateSnapshot.schedule();
-      });
+      void queryClient
+        .invalidateQueries(
+          { queryKey: SNAPSHOT_QUERY_KEY },
+          { cancelRefetch: false },
+        )
+        .finally(() => {
+          refreshing = false;
+          if (interrupted || wantedRevision > requestedRevision)
+            invalidateSnapshot.schedule();
+        });
     }, 150);
 
     const markLive = () => {
       const recoveredAt = interruptedAt;
-      setState((current) => current.live ? current : { live: true, interruptedAt: recoveredAt });
+      setState((current) =>
+        current.live ? current : { live: true, interruptedAt: recoveredAt },
+      );
       interruptedAt = null;
     };
 
@@ -355,7 +409,9 @@ function useNodeEvents(
       switch (message.type) {
         case "snapshot":
         case "resync": {
-          const snapshot = normalizeSnapshot(validateSnapshot(message.snapshot));
+          const snapshot = normalizeSnapshot(
+            validateSnapshot(message.snapshot),
+          );
           wantedRevision = snapshot.revision;
           interrupted = false;
           // Restore the query before publishing the live state so the
@@ -368,7 +424,11 @@ function useNodeEvents(
         case "event": {
           const { kind, snapshot_revision } = message.event;
           markLive();
-          if (kind.type === "command_completed" || kind.type === "operation_changed") break;
+          if (
+            kind.type === "command_completed" ||
+            kind.type === "operation_changed"
+          )
+            break;
           wantedRevision = Math.max(wantedRevision, snapshot_revision);
           invalidateSnapshot.schedule();
           break;
@@ -448,16 +508,32 @@ type NavigationProps = {
   onClose?(): void;
 };
 
-function NavigationPanel({ locale, pages = [], activePageId, onSelectPage, footer, onClose }: NavigationProps): JSX.Element {
+function NavigationPanel({
+  locale,
+  pages = [],
+  activePageId,
+  onSelectPage,
+  footer,
+  onClose,
+}: NavigationProps): JSX.Element {
   const groups = availableNavigationModules(pages);
   const navigationLabel = label(locale, "common.main_navigation");
   return (
-    <aside className={onClose ? "primary-nav drawer" : "primary-nav"} data-ui-region="sidebar" aria-label={navigationLabel}>
+    <aside
+      className={onClose ? "primary-nav drawer" : "primary-nav"}
+      data-ui-region="sidebar"
+      aria-label={navigationLabel}
+    >
       <div className="brand-lockup">
         <img src={brandMark} width={30} height={30} alt="" draggable={false} />
         <span>fuckipv6</span>
         {onClose && (
-          <button className="icon-button nav-close-button" type="button" aria-label={label(locale, "common.close_drawer")} onClick={onClose}>
+          <button
+            className="icon-button nav-close-button"
+            type="button"
+            aria-label={label(locale, "common.close_drawer")}
+            onClick={onClose}
+          >
             <X size={17} />
           </button>
         )}
@@ -471,9 +547,17 @@ function NavigationPanel({ locale, pages = [], activePageId, onSelectPage, foote
               if (!page) return null;
               const Icon = PAGE_ICONS[id] ?? Globe2;
               return (
-                <button key={id} className="module-page" type="button" data-page-id={id}
+                <button
+                  key={id}
+                  className="module-page"
+                  type="button"
+                  data-page-id={id}
                   aria-current={id === activePageId ? "page" : undefined}
-                  onClick={() => { onSelectPage?.(id); onClose?.(); }}>
+                  onClick={() => {
+                    onSelectPage?.(id);
+                    onClose?.();
+                  }}
+                >
                   <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
                   <span>{label(locale, page.nav_label_key)}</span>
                 </button>
@@ -487,13 +571,27 @@ function NavigationPanel({ locale, pages = [], activePageId, onSelectPage, foote
   );
 }
 
-function NavigationDrawer({ open, onClose, ...props }: NavigationProps & { open: boolean; onClose(): void }): JSX.Element {
+function NavigationDrawer({
+  open,
+  onClose,
+  ...props
+}: NavigationProps & { open: boolean; onClose(): void }): JSX.Element {
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Overlay className="navigation-backdrop" />
-        <Dialog.Content className="navigation-dialog" aria-describedby={undefined}>
-          <Dialog.Title className="sr-only">{label(props.locale, "common.main_navigation")}</Dialog.Title>
+        <Dialog.Content
+          className="navigation-dialog"
+          aria-describedby={undefined}
+        >
+          <Dialog.Title className="sr-only">
+            {label(props.locale, "common.main_navigation")}
+          </Dialog.Title>
           <NavigationPanel {...props} onClose={onClose} />
         </Dialog.Content>
       </Dialog.Portal>
@@ -501,7 +599,11 @@ function NavigationDrawer({ open, onClose, ...props }: NavigationProps & { open:
   );
 }
 
-function AuthenticatedLoadingShell({ locale }: { locale: Locale }): JSX.Element {
+function AuthenticatedLoadingShell({
+  locale,
+}: {
+  locale: Locale;
+}): JSX.Element {
   const navigationLayout = useNavigationLayout();
   const [navigationDrawerOpen, setNavigationDrawerOpen] = useState(false);
   const closeNavigationDrawer = useCallback(
@@ -527,10 +629,7 @@ function AuthenticatedLoadingShell({ locale }: { locale: Locale }): JSX.Element 
         {label(locale, "common.skip_content")}
       </a>
       {navigationLayout === "desktop" ? (
-        <NavigationPanel
-          locale={locale}
-          footer={navigationFooter}
-        />
+        <NavigationPanel locale={locale} footer={navigationFooter} />
       ) : null}
       <NavigationDrawer
         open={navigationLayout !== "desktop" && navigationDrawerOpen}
@@ -557,7 +656,6 @@ function AuthenticatedLoadingShell({ locale }: { locale: Locale }): JSX.Element 
               <LoaderCircle className="spin" size={17} />
               <div>
                 <strong>{label(locale, "state.initial_loading.title")}</strong>
-
               </div>
             </div>
           </div>
@@ -611,7 +709,6 @@ function AuthenticatedLoadingShell({ locale }: { locale: Locale }): JSX.Element 
                   <strong>
                     {label(locale, "state.initial_loading.title")}
                   </strong>
-
                 </div>
               </div>
               <div className="loading-skeleton" aria-hidden="true">
@@ -667,39 +764,62 @@ function LoginScreen({ locale }: { locale: Locale }): JSX.Element {
   return (
     <main className="auth-shell">
       <section className="auth-card" aria-labelledby="auth-title">
-        <span className="auth-brand"><img src={brandMark} width={30} height={30} alt="" draggable={false} />fuckipv6</span>
+        <span className="auth-brand">
+          <img
+            src={brandMark}
+            width={30}
+            height={30}
+            alt=""
+            draggable={false}
+          />
+          fuckipv6
+        </span>
         <h1 id="auth-title">{label(locale, "owner_auth.login.title")}</h1>
         {failure ? (
           <div className="inline-notice danger" role="alert">
             {failure}
           </div>
         ) : null}
-        <form onSubmit={async (event) => {
-          event.preventDefault();
-          if (pending) return;
-          setPending(true);
-          setFailure("");
-          try {
-            const result = await loginWithPassword(password);
-            queryClient.setQueryData(SESSION_QUERY_KEY, result);
-            await Promise.all([
-              queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
-              queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
-            ]);
-          } catch (error) {
-            setFailure(label(locale, ownerPasswordErrorKey(error)));
-            void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
-          } finally {
-            setPassword("");
-            setPending(false);
-          }
-        }}>
+        <form
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (pending) return;
+            setPending(true);
+            setFailure("");
+            try {
+              const result = await loginWithPassword(password);
+              queryClient.setQueryData(SESSION_QUERY_KEY, result);
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }),
+                queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }),
+              ]);
+            } catch (error) {
+              setFailure(label(locale, ownerPasswordErrorKey(error)));
+              void queryClient.invalidateQueries({
+                queryKey: SESSION_QUERY_KEY,
+              });
+            } finally {
+              setPassword("");
+              setPending(false);
+            }
+          }}
+        >
           <label className="form-field">
             <span>{label(locale, "owner_auth.password.label")}</span>
-            <input type="password" autoComplete="current-password" value={password}
-              onChange={(event) => setPassword(event.target.value)} required autoFocus />
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+              autoFocus
+            />
           </label>
-          <button className="primary-button auth-submit" type="submit" disabled={pending || !password}>
+          <button
+            className="primary-button auth-submit"
+            type="submit"
+            disabled={pending || !password}
+          >
             <KeyRound size={16} />
             {label(locale, "owner_auth.password.login")}
           </button>
@@ -771,23 +891,50 @@ function AppShell({
   onUiSessionChange(patch: Partial<UiSessionMemo>): void;
   queryClient: QueryClient;
 }): JSX.Element {
-  const messageSupport = useQuery({ queryKey: ["message-support"], staleTime: Infinity,
-    queryFn: async () => { const response = await fetch("/api/v1/message/support"); return response.ok && await response.json() === true; }, retry: false });
-  const pages = useMemo(() => desktopPages(manifest, messageSupport.data).filter((page) => {
-    const kind = ({ files: "file", exit_node: "exit", relay: "relay" } as Record<string, string>)[page.id];
-    return !kind || !snapshot.capabilities?.capabilities.some((capability) =>
-      capability.kind === kind && capability.state === "unsupported",
-    );
-  }), [manifest, messageSupport.data, snapshot.capabilities]);
-  const availablePages = useMemo(() => new Set(pages.map(({ id }) => id)), [pages]);
+  const messageSupport = useQuery({
+    queryKey: ["message-support"],
+    staleTime: Infinity,
+    queryFn: async () => {
+      const response = await fetch("/api/v1/message/support");
+      return response.ok && (await response.json()) === true;
+    },
+    retry: false,
+  });
+  const pages = useMemo(
+    () =>
+      desktopPages(manifest, messageSupport.data).filter((page) => {
+        const kind = (
+          { files: "file", exit_node: "exit", relay: "relay" } as Record<
+            string,
+            string
+          >
+        )[page.id];
+        return (
+          !kind ||
+          !snapshot.capabilities?.capabilities.some(
+            (capability) =>
+              capability.kind === kind && capability.state === "unsupported",
+          )
+        );
+      }),
+    [manifest, messageSupport.data, snapshot.capabilities],
+  );
+  const availablePages = useMemo(
+    () => new Set(pages.map(({ id }) => id)),
+    [pages],
+  );
   const initialPage = pages.find((page) => page.id === "overview") ?? pages[0];
   const pageId = uiSession.pageId || (initialPage?.id ?? "overview");
   const selectedNetworkState = uiSession.selectedNetwork;
   const searchQuery = uiSession.searchQuery;
   const requestedAction = uiSession.requestedAction;
-  const [pendingSubmissions, setPendingSubmissions] = useState<ReadonlySet<string>>(() => new Set());
+  const [pendingSubmissions, setPendingSubmissions] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const [activityNotSaved, setActivityNotSaved] = useState(false);
-  const [activeOperations, setActiveOperations] = useState<TrackedOperation[]>([]);
+  const [activeOperations, setActiveOperations] = useState<TrackedOperation[]>(
+    [],
+  );
   const [recentDiagnostics, setRecentDiagnostics] =
     useState<NodeDiagnosticsSnapshot | null>(null);
   const [localPolicyExpanded, setLocalPolicyExpanded] = useState(false);
@@ -799,17 +946,26 @@ function AppShell({
     setNavigationDrawerOpen(false);
     requestAnimationFrame(() => navigationTriggerRef.current?.focus());
   }, []);
-  const unconfirmedSubmissions = useRef(new Map<string, { fingerprint: string; key: string }>());
-  const operationWaits = useRef(new Map<string, { controller: AbortController; cancelled?: NodeOperationSnapshot }>());
+  const unconfirmedSubmissions = useRef(
+    new Map<string, { fingerprint: string; key: string }>(),
+  );
+  const operationWaits = useRef(
+    new Map<
+      string,
+      { controller: AbortController; cancelled?: NodeOperationSnapshot }
+    >(),
+  );
   const inFlightResources = useRef(new Set<string>());
   const reauthenticationAttempts = useRef<ReauthenticationAttempt[]>([]);
   const [reauthenticationOpen, setReauthenticationOpen] = useState(false);
   const [reauthenticationPending, setReauthenticationPending] = useState(false);
   const [reauthenticationFailure, setReauthenticationFailure] = useState("");
   const [reauthenticationPassword, setReauthenticationPassword] = useState("");
-  const ownerSession = queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY);
+  const ownerSession =
+    queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY);
   const desktopOsOwner = ownerSession?.desktop_os_owner === true;
-  const passwordConfigured = !desktopOsOwner && ownerSession?.password_configured !== false;
+  const passwordConfigured =
+    !desktopOsOwner && ownerSession?.password_configured !== false;
   const requestedActionSequence = useRef(0);
   const setPageId = (value: string) => onUiSessionChange({ pageId: value });
   const setSelectedNetworkState = (value: string) =>
@@ -838,42 +994,86 @@ function AppShell({
   );
   const navigationRevision = useRef(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const activePage =
-    pages.find((page) => page.id === pageId) ?? initialPage;
+  const activePage = pages.find((page) => page.id === pageId) ?? initialPage;
   const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
-  const selectedNetwork = scopedDetail || (activePage?.id === "mesh_network" && knownNetworkNames(snapshot).includes(selectedNetworkState))
-    ? selectedNetworkState : defaultNetworkName(snapshot, selectedNetworkState);
-  const detailContext = useMemo(() => scopedDetail ? networkContext(snapshot, selectedNetwork) : null, [scopedDetail, selectedNetwork, snapshot]);
+  const selectedNetwork =
+    scopedDetail ||
+    (activePage?.id === "mesh_network" &&
+      knownNetworkNames(snapshot).includes(selectedNetworkState))
+      ? selectedNetworkState
+      : defaultNetworkName(snapshot, selectedNetworkState);
+  const detailContext = useMemo(
+    () => (scopedDetail ? networkContext(snapshot, selectedNetwork) : null),
+    [scopedDetail, selectedNetwork, snapshot],
+  );
   const detailNetworkId = detailContext?.id;
   const detailScopeKey = detailContext?.id ?? detailContext?.name ?? null;
-  function targetNetwork(action: NodeUiAction, values: ActionValues = {}): string | null {
-    const name = typeof values.network_name === "string" ? values.network_name : null;
-    if (typeof values.network_id === "string" && values.network_id) return values.network_id;
+  function targetNetwork(
+    action: NodeUiAction,
+    values: ActionValues = {},
+  ): string | null {
+    const name =
+      typeof values.network_name === "string" ? values.network_name : null;
+    if (typeof values.network_id === "string" && values.network_id)
+      return values.network_id;
     if (name) {
       const context = networkContext(snapshot, name);
       return context.id ?? name;
     }
-    return NETWORK_LIFECYCLE.has(action.id) || action.fields.some(({ id }) => id === "network_id" || id === "network_name")
+    return NETWORK_LIFECYCLE.has(action.id) ||
+      action.fields.some(
+        ({ id }) => id === "network_id" || id === "network_name",
+      )
       ? detailScopeKey
       : null;
   }
-  const isActionPending = (action: NodeUiAction, values?: ActionValues): boolean =>
-    pendingSubmissions.has(operationResourceKey(action, targetNetwork(action, values)));
+  const isActionPending = (
+    action: NodeUiAction,
+    values?: ActionValues,
+  ): boolean =>
+    pendingSubmissions.has(
+      operationResourceKey(action, targetNetwork(action, values)),
+    );
   const pendingActionFor = (actionIds: ReadonlySet<string>): string | null =>
-    activePage?.actions.find((action) => actionIds.has(action.id) && isActionPending(action))?.id ?? null;
-  const visibleOperations = activeOperations.filter(({ scope }) => detailContext
-    ? scope.network === detailScopeKey
-    : scope.pageId === pageId);
-  const setNetworkPolicyDraft = useCallback((value: PolicyDraftMemo) => {
-    if (detailNetworkId) onUiSessionChange({ networkPolicyDraft: { id: detailNetworkId, value } });
-  }, [detailNetworkId, onUiSessionChange]);
-  const networkTabs = detailContext ? networkDetailPages(pages, detailContext) : undefined;
-  const detailVisible = Boolean(networkTabs?.some((tab) => tab.id === activePage?.id));
-  const actionSnapshot = useMemo(() => detailContext && detailVisible
-    ? scopedNetworkSnapshot(snapshot, detailContext) : snapshot, [detailContext, detailVisible, snapshot]);
-  const activeActions = activePage?.actions.filter((action) => detailContext
-    ? detailVisible && networkActionVisible(action, detailContext)
-    : networkManagerActionVisible(action.id, snapshot.memberships?.find((item) => item.network_name === selectedNetwork)?.role)) ?? [];
+    activePage?.actions.find(
+      (action) => actionIds.has(action.id) && isActionPending(action),
+    )?.id ?? null;
+  const visibleOperations = activeOperations.filter(({ scope }) =>
+    detailContext ? scope.network === detailScopeKey : scope.pageId === pageId,
+  );
+  const setNetworkPolicyDraft = useCallback(
+    (value: PolicyDraftMemo) => {
+      if (detailNetworkId)
+        onUiSessionChange({
+          networkPolicyDraft: { id: detailNetworkId, value },
+        });
+    },
+    [detailNetworkId, onUiSessionChange],
+  );
+  const networkTabs = detailContext
+    ? networkDetailPages(pages, detailContext)
+    : undefined;
+  const detailVisible = Boolean(
+    networkTabs?.some((tab) => tab.id === activePage?.id),
+  );
+  const actionSnapshot = useMemo(
+    () =>
+      detailContext && detailVisible
+        ? scopedNetworkSnapshot(snapshot, detailContext)
+        : snapshot,
+    [detailContext, detailVisible, snapshot],
+  );
+  const activeActions =
+    activePage?.actions.filter((action) =>
+      detailContext
+        ? detailVisible && networkActionVisible(action, detailContext)
+        : networkManagerActionVisible(
+            action.id,
+            snapshot.memberships?.find(
+              (item) => item.network_name === selectedNetwork,
+            )?.role,
+          ),
+    ) ?? [];
   const manifestActions = useMemo(
     () => [
       ...new Map(
@@ -885,14 +1085,17 @@ function AppShell({
     [manifest],
   );
   const searchResults = useMemo(
-    () => searchNodeSnapshot({ ...manifest, pages }, snapshot, searchQuery, locale),
+    () =>
+      searchNodeSnapshot({ ...manifest, pages }, snapshot, searchQuery, locale),
     [locale, manifest, pages, searchQuery, snapshot],
   );
   const searchOpen = searchQuery.trim().length > 0;
   // Background reads should not change the page layout or move an open form.
   const controlRefreshing = manualRefreshPending;
   const maintenance = isControlMaintenance(nodeReadFailure);
-  const pageErrorMessage = nodeReadFailure ? nodeReadError(locale, nodeReadFailure) : null;
+  const pageErrorMessage = nodeReadFailure
+    ? nodeReadError(locale, nodeReadFailure)
+    : null;
   const pageSignals = pageStateSignals(snapshot, activePage?.id ?? "overview", {
     browserOnline,
     refreshing: controlRefreshing,
@@ -903,10 +1106,12 @@ function AppShell({
     permissionDenied: !snapshot.permissions?.permissions.includes("view_state"),
     unsupported: pageUnsupported(snapshot, activePage?.id ?? ""),
   });
-  const overviewConnected = browserOnline && !stale && !maintenance && !pageSignals.permissionDenied;
+  const overviewConnected =
+    browserOnline && !stale && !maintenance && !pageSignals.permissionDenied;
   const overviewUnavailable = !overviewConnected || !!nodeReadFailure;
   const measuringOverview =
-    activePage?.id === "overview" && overviewConnected &&
+    activePage?.id === "overview" &&
+    overviewConnected &&
     snapshot.networks.some((network) => isMeasuringNetwork(network.status));
   useEffect(() => {
     if (!measuringOverview || !liveEvents) return;
@@ -916,7 +1121,10 @@ function AppShell({
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       const query = queryClient.getQueryState(SNAPSHOT_QUERY_KEY);
-      const settledAt = Math.max(query?.dataUpdatedAt ?? 0, query?.errorUpdatedAt ?? 0);
+      const settledAt = Math.max(
+        query?.dataUpdatedAt ?? 0,
+        query?.errorUpdatedAt ?? 0,
+      );
       if (Date.now() - settledAt >= OVERVIEW_IDLE_REFRESH_MS) {
         void queryClient.refetchQueries(
           { queryKey: SNAPSHOT_QUERY_KEY, type: "active" },
@@ -927,14 +1135,19 @@ function AppShell({
     return () => window.clearInterval(timer);
   }, [liveEvents, measuringOverview, queryClient]);
   const pageState = primaryPageState(pageSignals);
-  const interactionBlocked = interactionBlockReason({ ...pageSignals, error: null, stale: false });
-  const syncLabel = stale || nodeReadFailure
-    ? "state.stale.title"
-    : controlRefreshing
-      ? "state.refreshing.title"
-      : liveEvents
-        ? "common.live"
-        : "state.events.polling";
+  const interactionBlocked = interactionBlockReason({
+    ...pageSignals,
+    error: null,
+    stale: false,
+  });
+  const syncLabel =
+    stale || nodeReadFailure
+      ? "state.stale.title"
+      : controlRefreshing
+        ? "state.refreshing.title"
+        : liveEvents
+          ? "common.live"
+          : "state.events.polling";
 
   useEffect(() => {
     const closeDrawerOnDesktop = () => {
@@ -943,10 +1156,7 @@ function AppShell({
       }
     };
     window.addEventListener("resize", closeDrawerOnDesktop);
-    window.visualViewport?.addEventListener(
-      "resize",
-      closeDrawerOnDesktop,
-    );
+    window.visualViewport?.addEventListener("resize", closeDrawerOnDesktop);
     return () => {
       window.removeEventListener("resize", closeDrawerOnDesktop);
       window.visualViewport?.removeEventListener(
@@ -996,8 +1206,14 @@ function AppShell({
     setManualRefreshPending(true);
     try {
       await Promise.all([
-        queryClient.refetchQueries({ queryKey: SNAPSHOT_QUERY_KEY, type: "active" }, { cancelRefetch: false }),
-        queryClient.refetchQueries({ queryKey: MANIFEST_QUERY_KEY, type: "active" }, { cancelRefetch: false }),
+        queryClient.refetchQueries(
+          { queryKey: SNAPSHOT_QUERY_KEY, type: "active" },
+          { cancelRefetch: false },
+        ),
+        queryClient.refetchQueries(
+          { queryKey: MANIFEST_QUERY_KEY, type: "active" },
+          { cancelRefetch: false },
+        ),
       ]);
     } finally {
       setManualRefreshPending(false);
@@ -1011,7 +1227,8 @@ function AppShell({
     return () => {
       for (const { controller } of waits.values()) controller.abort();
       waits.clear();
-      for (const attempt of attempts.splice(0)) attempt.reject(new AuthenticationError());
+      for (const attempt of attempts.splice(0))
+        attempt.reject(new AuthenticationError());
       submissions.clear();
     };
   }, []);
@@ -1023,7 +1240,10 @@ function AppShell({
     onOperation(submitted);
     let operation = submitted;
     if (!operationStateIsTerminal(submitted.state)) {
-      const wait: { controller: AbortController; cancelled?: NodeOperationSnapshot } = { controller: new AbortController() };
+      const wait: {
+        controller: AbortController;
+        cancelled?: NodeOperationSnapshot;
+      } = { controller: new AbortController() };
       operationWaits.current.set(submitted.operation_id, wait);
       try {
         operation = await waitForOperation(submitted.operation_id, {
@@ -1058,11 +1278,17 @@ function AppShell({
       return await operation();
     } catch (error) {
       if (!(error instanceof ReauthenticationRequiredError)) throw error;
-      if (queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY)?.desktop_os_owner) {
+      if (
+        queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY)
+          ?.desktop_os_owner
+      ) {
         await refreshDesktopOwnerSession();
         return operation();
       }
-      if (queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY)?.passwordless_login) {
+      if (
+        queryClient.getQueryData<OwnerSession>(SESSION_QUERY_KEY)
+          ?.passwordless_login
+      ) {
         const session = await reauthenticateWithPassword();
         queryClient.setQueryData(SESSION_QUERY_KEY, session);
         return operation();
@@ -1101,7 +1327,9 @@ function AppShell({
     };
   }
 
-  function finishReauthentication(error?: AuthenticationError): ReauthenticationAttempt[] {
+  function finishReauthentication(
+    error?: AuthenticationError,
+  ): ReauthenticationAttempt[] {
     const attempts = reauthenticationAttempts.current.splice(0);
     setReauthenticationOpen(false);
     setReauthenticationFailure("");
@@ -1117,11 +1345,14 @@ function AppShell({
   }
 
   async function reauthenticateAndRetry(): Promise<void> {
-    if (!reauthenticationAttempts.current.length || reauthenticationPending) return;
+    if (!reauthenticationAttempts.current.length || reauthenticationPending)
+      return;
     setReauthenticationPending(true);
     setReauthenticationFailure("");
     try {
-      const session = await reauthenticateWithPassword(passwordConfigured ? reauthenticationPassword : undefined);
+      const session = await reauthenticateWithPassword(
+        passwordConfigured ? reauthenticationPassword : undefined,
+      );
       queryClient.setQueryData(SESSION_QUERY_KEY, session);
       for (const attempt of finishReauthentication()) {
         void attempt.retry().then(attempt.resolve, attempt.reject);
@@ -1155,7 +1386,10 @@ function AppShell({
     const scope = retryScope ?? {
       pageId,
       network: targetNetwork(action, values),
-      lifecycleNetwork: detailContext && NETWORK_LIFECYCLE.has(action.id) ? detailContext.name : null,
+      lifecycleNetwork:
+        detailContext && NETWORK_LIFECYCLE.has(action.id)
+          ? detailContext.name
+          : null,
     };
     const resourceKey = operationResourceKey(action, scope.network);
     if (inFlightResources.current.has(resourceKey)) {
@@ -1170,15 +1404,23 @@ function AppShell({
         .sort()
         .map((key) => [key, values[key]]),
     ]);
-    const previousOperation = activeOperations.find((entry) => entry.resourceKey === resourceKey && entry.followUpNeeded);
+    const previousOperation = activeOperations.find(
+      (entry) => entry.resourceKey === resourceKey && entry.followUpNeeded,
+    );
     const unconfirmed = unconfirmedSubmissions.current.get(resourceKey);
-    const idempotencyKey = unconfirmed?.fingerprint === fingerprint ? unconfirmed.key : newIdempotencyKey();
+    const idempotencyKey =
+      unconfirmed?.fingerprint === fingerprint
+        ? unconfirmed.key
+        : newIdempotencyKey();
     let operationId: string | undefined;
     const rememberOperation = (operation: NodeOperationSnapshot) => {
       operationId = operation.operation_id;
       setActiveOperations((current) => [
-        ...current.filter((entry) => entry.resourceKey !== resourceKey &&
-          entry.operation.operation_id !== operation.operation_id),
+        ...current.filter(
+          (entry) =>
+            entry.resourceKey !== resourceKey &&
+            entry.operation.operation_id !== operation.operation_id,
+        ),
         {
           scope,
           resourceKey,
@@ -1195,20 +1437,40 @@ function AppShell({
       let submission: ActionSubmission;
       let directResult: NodeApiCommandResponse["result"];
       if (previousOperation) {
-        if (previousOperation.fingerprint !== fingerprint) throw new Error(label(locale, "operation.check_again"));
-        submission = await resolveOperationOutcome(previousOperation.operation, rememberOperation);
+        if (previousOperation.fingerprint !== fingerprint)
+          throw new Error(label(locale, "operation.check_again"));
+        submission = await resolveOperationOutcome(
+          previousOperation.operation,
+          rememberOperation,
+        );
       } else {
-        const envelope = commandEnvelope(nextRequestId(), action, values, locale, idempotencyKey);
+        const envelope = commandEnvelope(
+          nextRequestId(),
+          action,
+          values,
+          locale,
+          idempotencyKey,
+        );
         if (scope.lifecycleNetwork) {
-          envelope.request.command = pinNetworkLifecycleCommand(envelope.request.command, scope.lifecycleNetwork);
+          envelope.request.command = pinNetworkLifecycleCommand(
+            envelope.request.command,
+            scope.lifecycleNetwork,
+          );
         }
         let response: NodeApiCommandResponse;
         try {
           response = await sendWithReauthentication(envelope);
         } catch (error) {
-          if (error instanceof TypeError || error instanceof NodeReadTimeoutError || error instanceof ContractError ||
-            (error instanceof HttpError && error.status >= 500)) {
-            unconfirmedSubmissions.current.set(resourceKey, { fingerprint, key: idempotencyKey });
+          if (
+            error instanceof TypeError ||
+            error instanceof NodeReadTimeoutError ||
+            error instanceof ContractError ||
+            (error instanceof HttpError && error.status >= 500)
+          ) {
+            unconfirmedSubmissions.current.set(resourceKey, {
+              fingerprint,
+              key: idempotencyKey,
+            });
           }
           throw error;
         }
@@ -1220,7 +1482,10 @@ function AppShell({
             operation: response.operation ?? undefined,
           };
         } else if (response.operation) {
-          submission = await resolveOperationOutcome(response.operation, rememberOperation);
+          submission = await resolveOperationOutcome(
+            response.operation,
+            rememberOperation,
+          );
         } else {
           throw new Error(label(locale, "common.operation_failed_generic"));
         }
@@ -1258,28 +1523,48 @@ function AppShell({
           SNAPSHOT_QUERY_KEY,
           submission.outcome.data.snapshot,
         );
-      } else if (submission.outcome && submission.outcome.status !== "rejected" &&
-        !actionIsReadOnly(action.id)) {
-        void queryClient.invalidateQueries({ queryKey: SNAPSHOT_QUERY_KEY }, { cancelRefetch: false });
+      } else if (
+        submission.outcome &&
+        submission.outcome.status !== "rejected" &&
+        !actionIsReadOnly(action.id)
+      ) {
+        void queryClient.invalidateQueries(
+          { queryKey: SNAPSHOT_QUERY_KEY },
+          { cancelRefetch: false },
+        );
       }
-      if (navigationRevision.current === submissionView && submission.outcome?.status === "network_left" &&
-          submission.outcome.data.left && submission.outcome.data.network_name === selectedNetwork) {
+      if (
+        navigationRevision.current === submissionView &&
+        submission.outcome?.status === "network_left" &&
+        submission.outcome.data.left &&
+        submission.outcome.data.network_name === selectedNetwork
+      ) {
         setSelectedNetworkState("");
         navigate("networks");
-      } else if (navigationRevision.current === submissionView &&
-          (submission.outcome?.status === "network_created" || submission.outcome?.status === "network_joined")) {
-        setSelectedNetworkState(submission.outcome.status === "network_created"
-          ? submission.outcome.data.network_name : submission.outcome.data.membership.network_name);
+      } else if (
+        navigationRevision.current === submissionView &&
+        (submission.outcome?.status === "network_created" ||
+          submission.outcome?.status === "network_joined")
+      ) {
+        setSelectedNetworkState(
+          submission.outcome.status === "network_created"
+            ? submission.outcome.data.network_name
+            : submission.outcome.data.membership.network_name,
+        );
         setRequestedAction(null);
         setPageId(NETWORK_DETAIL);
       }
       return submission;
     } catch (error) {
       if (operationId) {
-        setActiveOperations((current) => current.map((entry) =>
-          entry.operation.operation_id === operationId && !operationStateIsTerminal(entry.operation.state)
-            ? { ...entry, followUpNeeded: true } : entry,
-        ));
+        setActiveOperations((current) =>
+          current.map((entry) =>
+            entry.operation.operation_id === operationId &&
+            !operationStateIsTerminal(entry.operation.state)
+              ? { ...entry, followUpNeeded: true }
+              : entry,
+          ),
+        );
       }
       throw error;
     } finally {
@@ -1296,17 +1581,26 @@ function AppShell({
       wait.cancelled = operation;
       wait.controller.abort();
     }
-    setActiveOperations((current) => current.map((entry) =>
-      entry.operation.operation_id === operationId && !operationStateIsTerminal(entry.operation.state)
-        ? { ...entry, operation, followUpNeeded: !terminal && entry.followUpNeeded } : entry,
-    ));
+    setActiveOperations((current) =>
+      current.map((entry) =>
+        entry.operation.operation_id === operationId &&
+        !operationStateIsTerminal(entry.operation.state)
+          ? {
+              ...entry,
+              operation,
+              followUpNeeded: !terminal && entry.followUpNeeded,
+            }
+          : entry,
+      ),
+    );
   }
 
   async function retryActiveOperation(operationId: string): Promise<void> {
     const tracked = activeOperations.find(
       (entry) => entry.operation.operation_id === operationId,
     );
-    if (!tracked) throw new Error(label(locale, "common.operation_failed_generic"));
+    if (!tracked)
+      throw new Error(label(locale, "common.operation_failed_generic"));
     await submitAction(tracked.action, tracked.values, () => {}, tracked.scope);
   }
 
@@ -1322,15 +1616,22 @@ function AppShell({
   function navigate(nextPage: string, networkName?: string): void {
     if (!pages.some((page) => page.id === nextPage)) return;
     if (isNetworkDetailPage(nextPage)) {
-      const name = networkName || selectedNetwork || knownNetworkNames(snapshot)[0];
+      const name =
+        networkName || selectedNetwork || knownNetworkNames(snapshot)[0];
       if (!name) return;
       if (networkName && !knownNetworkNames(snapshot).includes(name)) return;
       setSelectedNetworkState(name);
-    } else if (networkName && knownNetworkNames(snapshot).includes(networkName)) {
+    } else if (
+      networkName &&
+      knownNetworkNames(snapshot).includes(networkName)
+    ) {
       setSelectedNetworkState(networkName);
     }
     setRequestedAction(null);
-    if (nextPage !== pageId || (networkName && networkName !== selectedNetwork)) {
+    if (
+      nextPage !== pageId ||
+      (networkName && networkName !== selectedNetwork)
+    ) {
       ++navigationRevision.current;
       const workspace = document.getElementById("page-content");
       if (workspace) workspace.scrollTop = 0;
@@ -1350,48 +1651,79 @@ function AppShell({
   }
 
   function requestAction(actionId: string, initialValues?: ActionValues): void {
-    const destination = activePage?.actions.some((action) => action.id === actionId)
-      ? activePage : pages.find((page) => page.actions.some((action) => action.id === actionId));
+    const destination = activePage?.actions.some(
+      (action) => action.id === actionId,
+    )
+      ? activePage
+      : pages.find((page) =>
+          page.actions.some((action) => action.id === actionId),
+        );
     if (!destination) return;
     if (isNetworkDetailPage(destination.id)) {
       const requestedId = initialValues?.network_id;
       const known = knownNetworkNames(snapshot);
-      const requestedName = typeof initialValues?.network_name === "string" ? initialValues.network_name
-        : typeof requestedId === "string" ? known.find((name) => networkContext(snapshot, name).id === requestedId) : selectedNetwork;
+      const requestedName =
+        typeof initialValues?.network_name === "string"
+          ? initialValues.network_name
+          : typeof requestedId === "string"
+            ? known.find(
+                (name) => networkContext(snapshot, name).id === requestedId,
+              )
+            : selectedNetwork;
       if (!requestedName || !known.includes(requestedName)) return;
       const context = networkContext(snapshot, requestedName);
       const action = destination.actions.find((entry) => entry.id === actionId);
-      if (!action || !networkActionVisible(action, context) || !networkDetailPages(pages, context).includes(destination)) return;
-      if (destination.id !== activePage?.id || requestedName !== selectedNetwork) navigate(destination.id, requestedName);
-      initialValues = { ...initialValues, ...networkActionTarget(action, context) };
+      if (
+        !action ||
+        !networkActionVisible(action, context) ||
+        !networkDetailPages(pages, context).includes(destination)
+      )
+        return;
+      if (
+        destination.id !== activePage?.id ||
+        requestedName !== selectedNetwork
+      )
+        navigate(destination.id, requestedName);
+      initialValues = {
+        ...initialValues,
+        ...networkActionTarget(action, context),
+      };
     } else if (destination.id !== activePage?.id) {
       navigate(destination.id);
     }
     requestedActionSequence.current += 1;
-    setRequestedAction({ requestId: requestedActionSequence.current, actionId, values: initialValues });
+    setRequestedAction({
+      requestId: requestedActionSequence.current,
+      actionId,
+      values: initialValues,
+    });
   }
 
   const navigationPageId = scopedDetail
-    ? activePage?.id === "network_exit" ? "exit_node" : activePage?.id === "network_files" ? "files" : "networks"
-    : activePage?.id === "network_discovery" ? "networks" : activePage?.id;
+    ? activePage?.id === "network_exit"
+      ? "exit_node"
+      : activePage?.id === "network_files"
+        ? "files"
+        : "networks"
+    : activePage?.id === "network_discovery"
+      ? "networks"
+      : activePage?.id;
   const navigationFooter = (
     <>
       <span
         className={
-          syncLabel === "common.live" ? "stale-indicator" : "stale-indicator active"
+          syncLabel === "common.live"
+            ? "stale-indicator"
+            : "stale-indicator active"
         }
       >
-        <span aria-hidden="true" />{" "}
-        {label(locale, syncLabel)}
+        <span aria-hidden="true" /> {label(locale, syncLabel)}
       </span>
     </>
   );
 
   return (
-    <div
-      className="app-shell"
-      data-navigation-mode={navigationLayout}
-    >
+    <div className="app-shell" data-navigation-mode={navigationLayout}>
       <a className="skip-link" href="#page-content">
         {label(locale, "common.skip_content")}
       </a>
@@ -1433,7 +1765,9 @@ function AppShell({
             </button>
           ) : null}
           {activePage && scopedDetail ? (
-            <span className="page-context-title">{label(locale, activePage.title_key)}</span>
+            <span className="page-context-title">
+              {label(locale, activePage.title_key)}
+            </span>
           ) : null}
           <div className="global-search global-search-topbar">
             <SearchIcon
@@ -1482,9 +1816,7 @@ function AppShell({
               aria-label={label(locale, "common.refresh")}
             >
               <RefreshCw
-                className={
-                  manualRefreshPending ? "spin" : undefined
-                }
+                className={manualRefreshPending ? "spin" : undefined}
                 size={17}
               />
             </button>
@@ -1554,19 +1886,26 @@ function AppShell({
                 <StateNotice
                   state={pageState}
                   locale={locale}
-                  lastAuthoritativeAt={
-                    lastAuthoritativeAt
-                  }
+                  lastAuthoritativeAt={lastAuthoritativeAt}
                 />
                 <PageContent
-                  ownerPasswordConfigured={desktopOsOwner ? undefined : ownerSession?.password_configured}
+                  ownerPasswordConfigured={
+                    desktopOsOwner
+                      ? undefined
+                      : ownerSession?.password_configured
+                  }
                   languageSettings={{
                     preference: languagePreference,
                     pending: languageMutation.isPending,
                     failed: languageMutation.isError,
-                    onChange: (preference) => languageMutation.mutate(preference),
+                    onChange: (preference) =>
+                      languageMutation.mutate(preference),
                   }}
-                  onLogout={!desktopOsOwner && passwordConfigured ? () => logoutMutation.mutate() : undefined}
+                  onLogout={
+                    !desktopOsOwner && passwordConfigured
+                      ? () => logoutMutation.mutate()
+                      : undefined
+                  }
                   logoutPending={logoutMutation.isPending}
                   logoutFailed={logoutMutation.isError}
                   isActionPending={isActionPending}
@@ -1584,16 +1923,29 @@ function AppShell({
                   headingActions={
                     <ActionPanel
                       key={`${activePage.id}:${detailContext?.id ?? detailContext?.name ?? ""}`}
-                      showToolbar={!(["applications", "settings", "mesh_dns"].includes(activePage.id))}
+                      showToolbar={
+                        !["settings", "mesh_dns"].includes(activePage.id)
+                      }
                       pageId={activePage.id}
-                      actions={activeActions.filter((action) =>
-                        !CONFIGURATION_ACTION_IDS.has(action.id) && !POLICY_ACTION_IDS.has(action.id) &&
-                        !TRAFFIC_POLICY_ACTION_IDS.has(action.id) && action.id !== "update_routing" &&
-                        !(activePage.id === "mesh_dns" && ["get_network_allocation", "update_network_allocation"].includes(action.id)),
+                      actions={activeActions.filter(
+                        (action) =>
+                          !CONFIGURATION_ACTION_IDS.has(action.id) &&
+                          !POLICY_ACTION_IDS.has(action.id) &&
+                          !TRAFFIC_POLICY_ACTION_IDS.has(action.id) &&
+                          action.id !== "update_routing" &&
+                          !(
+                            activePage.id === "mesh_dns" &&
+                            [
+                              "get_network_allocation",
+                              "update_network_allocation",
+                            ].includes(action.id)
+                          ),
                       )}
                       actionGroups={manifest.action_groups}
                       snapshot={actionSnapshot}
-                      networkTarget={detailContext && detailVisible ? detailContext : null}
+                      networkTarget={
+                        detailContext && detailVisible ? detailContext : null
+                      }
                       selectedNetwork={selectedNetwork}
                       locale={locale}
                       isActionPending={isActionPending}
@@ -1609,23 +1961,29 @@ function AppShell({
                   pageStatus={
                     visibleOperations.length ? (
                       <div className="page-operation-status">
-                        {visibleOperations                          .map((entry) => (
-                            <OperationStatusCard
-                              key={entry.operation.operation_id}
-                              operation={entry.operation}
-                              locale={locale}
-                              followUpNeeded={entry.followUpNeeded}
-                              onCancel={cancelActiveOperation}
-                              onRetry={() => retryActiveOperation(entry.operation.operation_id)}
-                            />
-                          ))}
+                        {visibleOperations.map((entry) => (
+                          <OperationStatusCard
+                            key={entry.operation.operation_id}
+                            operation={entry.operation}
+                            locale={locale}
+                            followUpNeeded={entry.followUpNeeded}
+                            onCancel={cancelActiveOperation}
+                            onRetry={() =>
+                              retryActiveOperation(entry.operation.operation_id)
+                            }
+                          />
+                        ))}
                       </div>
                     ) : null
                   }
                   manifestActions={manifestActions}
                   onSubmitAction={submitAction}
                   onExportRelayAudit={exportRelayAudit}
-                  overviewSampledAt={measuringOverview && !overviewUnavailable ? lastAuthoritativeAt : null}
+                  overviewSampledAt={
+                    measuringOverview && !overviewUnavailable
+                      ? lastAuthoritativeAt
+                      : null
+                  }
                   overviewUnavailable={overviewUnavailable}
                   topologySignals={{
                     refreshing: controlRefreshing,
@@ -1657,15 +2015,21 @@ function AppShell({
                           snapshot={snapshot}
                           selectedNetwork={selectedNetwork}
                           locale={locale}
-                          pendingAction={pendingActionFor(CONFIGURATION_ACTION_IDS)}
+                          pendingAction={pendingActionFor(
+                            CONFIGURATION_ACTION_IDS,
+                          )}
                           interactionBlocked={interactionBlocked}
                           draft={uiSession.configurationDraft}
                           onDraftChange={handleConfigurationDraftChange}
                           onSubmit={submitConfigurationAction}
                         />
                       ) : null}
-                      {activePage.id === "network_security" && detailContext && detailVisible ? (
-                        activeActions.some((action) => POLICY_ACTION_IDS.has(action.id)) && detailContext.id ? (
+                      {activePage.id === "network_security" &&
+                      detailContext &&
+                      detailVisible ? (
+                        activeActions.some((action) =>
+                          POLICY_ACTION_IDS.has(action.id),
+                        ) && detailContext.id ? (
                           <PolicyWorkflow
                             key={detailContext.id}
                             actions={activeActions}
@@ -1675,22 +2039,52 @@ function AppShell({
                             locale={locale}
                             pendingAction={pendingActionFor(POLICY_ACTION_IDS)}
                             interactionBlocked={interactionBlocked}
-                            draft={uiSession.networkPolicyDraft?.id === detailContext.id ? uiSession.networkPolicyDraft.value : null}
+                            draft={
+                              uiSession.networkPolicyDraft?.id ===
+                              detailContext.id
+                                ? uiSession.networkPolicyDraft.value
+                                : null
+                            }
                             onDraftChange={setNetworkPolicyDraft}
                             onSubmit={submitConfigurationAction}
                           />
-                        ) : <div className="empty-state">{label(locale, "network.security.read_only")}</div>
+                        ) : (
+                          <div className="empty-state">
+                            {label(locale, "network.security.read_only")}
+                          </div>
+                        )
                       ) : null}
-                      {activePage.id === "settings" && activePage.actions.some((action) => POLICY_ACTION_IDS.has(action.id)) ? (
-                        <details className="surface-card advanced-disclosure" open={localPolicyExpanded}
-                          onToggle={(event) => setLocalPolicyExpanded(event.currentTarget.open)}>
-                          <summary>{label(locale, "settings.policy_bundle")}</summary>
-                          {localPolicyExpanded ? <PolicyWorkflow
-                            actions={activePage.actions.filter((action) => POLICY_ACTION_IDS.has(action.id))}
-                            snapshot={snapshot} selectedNetwork={selectedNetwork} locale={locale}
-                            pendingAction={pendingActionFor(POLICY_ACTION_IDS)} interactionBlocked={interactionBlocked}
-                            draft={uiSession.policyDraft} onDraftChange={handlePolicyDraftChange} onSubmit={submitConfigurationAction}
-                          /> : null}
+                      {activePage.id === "settings" &&
+                      activePage.actions.some((action) =>
+                        POLICY_ACTION_IDS.has(action.id),
+                      ) ? (
+                        <details
+                          className="surface-card advanced-disclosure"
+                          open={localPolicyExpanded}
+                          onToggle={(event) =>
+                            setLocalPolicyExpanded(event.currentTarget.open)
+                          }
+                        >
+                          <summary>
+                            {label(locale, "settings.policy_bundle")}
+                          </summary>
+                          {localPolicyExpanded ? (
+                            <PolicyWorkflow
+                              actions={activePage.actions.filter((action) =>
+                                POLICY_ACTION_IDS.has(action.id),
+                              )}
+                              snapshot={snapshot}
+                              selectedNetwork={selectedNetwork}
+                              locale={locale}
+                              pendingAction={pendingActionFor(
+                                POLICY_ACTION_IDS,
+                              )}
+                              interactionBlocked={interactionBlocked}
+                              draft={uiSession.policyDraft}
+                              onDraftChange={handlePolicyDraftChange}
+                              onSubmit={submitConfigurationAction}
+                            />
+                          ) : null}
                         </details>
                       ) : null}
                       {activePage.actions.some((action) =>
@@ -1698,22 +2092,28 @@ function AppShell({
                       ) ? (
                         <section className="surface-card routing-rules-card">
                           <div className="card-heading">
-                            <div><h3>{label(locale, "routing.workspace.rules")}</h3></div>
+                            <div>
+                              <h3>
+                                {label(locale, "routing.workspace.rules")}
+                              </h3>
+                            </div>
                           </div>
-                        <TrafficRoutingWorkflow
-                          actions={activePage.actions.filter((action) =>
-                            TRAFFIC_POLICY_ACTION_IDS.has(action.id),
-                          )}
-                          snapshot={snapshot}
-                          selectedNetwork={selectedNetwork}
-                          locale={locale}
-                          pendingAction={pendingActionFor(TRAFFIC_POLICY_ACTION_IDS)}
-                          interactionBlocked={interactionBlocked}
-                          draft={uiSession.trafficPolicyDraft}
-                          onDraftChange={handleTrafficPolicyDraftChange}
-                          onSubmit={submitConfigurationAction}
-                          onNavigate={navigate}
-                        />
+                          <TrafficRoutingWorkflow
+                            actions={activePage.actions.filter((action) =>
+                              TRAFFIC_POLICY_ACTION_IDS.has(action.id),
+                            )}
+                            snapshot={snapshot}
+                            selectedNetwork={selectedNetwork}
+                            locale={locale}
+                            pendingAction={pendingActionFor(
+                              TRAFFIC_POLICY_ACTION_IDS,
+                            )}
+                            interactionBlocked={interactionBlocked}
+                            draft={uiSession.trafficPolicyDraft}
+                            onDraftChange={handleTrafficPolicyDraftChange}
+                            onSubmit={submitConfigurationAction}
+                            onNavigate={navigate}
+                          />
                         </section>
                       ) : null}
                     </>
@@ -1757,31 +2157,43 @@ function AppShell({
                   {reauthenticationFailure}
                 </p>
               ) : null}
-              <form onSubmit={(event) => { event.preventDefault(); void reauthenticateAndRetry(); }}>
-              {passwordConfigured && (
-                <label className="form-field">
-                  <span>{label(locale, "owner_auth.password.label")}</span>
-                  <input type="password" autoComplete="current-password" required
-                    value={reauthenticationPassword} onChange={(event) => setReauthenticationPassword(event.target.value)} />
-                </label>
-              )}
-              <div className="dialog-actions">
-                <button
-                  className="secondary-button"
-                  type="button"
-                  disabled={reauthenticationPending}
-                  onClick={cancelReauthentication}
-                >
-                  {label(locale, "common.cancel")}
-                </button>
-                <button
-                  className="primary-button"
-                  type="submit"
-                  disabled={reauthenticationPending}
-                >
-                  {label(locale, "owner_auth.password.confirm")}
-                </button>
-              </div>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void reauthenticateAndRetry();
+                }}
+              >
+                {passwordConfigured && (
+                  <label className="form-field">
+                    <span>{label(locale, "owner_auth.password.label")}</span>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={reauthenticationPassword}
+                      onChange={(event) =>
+                        setReauthenticationPassword(event.target.value)
+                      }
+                    />
+                  </label>
+                )}
+                <div className="dialog-actions">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={reauthenticationPending}
+                    onClick={cancelReauthentication}
+                  >
+                    {label(locale, "common.cancel")}
+                  </button>
+                  <button
+                    className="primary-button"
+                    type="submit"
+                    disabled={reauthenticationPending}
+                  >
+                    {label(locale, "owner_auth.password.confirm")}
+                  </button>
+                </div>
               </form>
               <Dialog.Close asChild>
                 <button
@@ -1814,8 +2226,13 @@ export function App(): JSX.Element {
   const authenticated = sessionQuery.data?.authenticated === true;
   const eventState = useNodeEvents(authenticated, queryClient);
   const needsRefresh = (dataUpdatedAt: number) =>
-    eventState.interruptedAt !== null && dataUpdatedAt <= eventState.interruptedAt;
-  const fallbackRefreshInterval = ({ state }: { state: { dataUpdatedAt: number; error: unknown } }) => {
+    eventState.interruptedAt !== null &&
+    dataUpdatedAt <= eventState.interruptedAt;
+  const fallbackRefreshInterval = ({
+    state,
+  }: {
+    state: { dataUpdatedAt: number; error: unknown };
+  }) => {
     if (state.error instanceof AuthenticationError) return false;
     return !eventState.live || needsRefresh(state.dataUpdatedAt) || state.error
       ? EVENT_FALLBACK_REFRESH_MS
@@ -1831,29 +2248,40 @@ export function App(): JSX.Element {
     queryKey: MANIFEST_QUERY_KEY,
     queryFn: loadManifest,
     enabled: authenticated,
-    refetchInterval: ({ state }) => state.error && !(state.error instanceof AuthenticationError)
-      ? EVENT_FALLBACK_REFRESH_MS : false,
+    refetchInterval: ({ state }) =>
+      state.error && !(state.error instanceof AuthenticationError)
+        ? EVENT_FALLBACK_REFRESH_MS
+        : false,
     retry: (attempt, error) =>
-      queryClient.getQueryData(MANIFEST_QUERY_KEY) === undefined && retryInitialNodeRead(attempt, error),
+      queryClient.getQueryData(MANIFEST_QUERY_KEY) === undefined &&
+      retryInitialNodeRead(attempt, error),
     retryDelay: INITIAL_READ_RETRY_DELAY_MS,
   });
   const snapshotQuery = useQuery({
     queryKey: SNAPSHOT_QUERY_KEY,
     queryFn: ({ signal }) =>
-      loadSnapshot(queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY), signal),
+      loadSnapshot(
+        queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY),
+        signal,
+      ),
     enabled: authenticated,
     refetchInterval: fallbackRefreshInterval,
     retry: (attempt, error) =>
-      queryClient.getQueryData(SNAPSHOT_QUERY_KEY) === undefined && retryInitialNodeRead(attempt, error),
+      queryClient.getQueryData(SNAPSHOT_QUERY_KEY) === undefined &&
+      retryInitialNodeRead(attempt, error),
     retryDelay: INITIAL_READ_RETRY_DELAY_MS,
     placeholderData: (previous) => previous,
   });
   const lastActionContext = useRef<string | null>(null);
-  const actionContext = snapshotQuery.data && JSON.stringify([
-    snapshotQuery.data.permissions?.access_model,
-    [...(snapshotQuery.data.permissions?.permissions ?? [])].sort(),
-    (snapshotQuery.data.capabilities?.capabilities ?? []).map(({ kind, state }) => `${kind}:${state}`).sort(),
-  ]);
+  const actionContext =
+    snapshotQuery.data &&
+    JSON.stringify([
+      snapshotQuery.data.permissions?.access_model,
+      [...(snapshotQuery.data.permissions?.permissions ?? [])].sort(),
+      (snapshotQuery.data.capabilities?.capabilities ?? [])
+        .map(({ kind, state }) => `${kind}:${state}`)
+        .sort(),
+    ]);
   useEffect(() => {
     if (!authenticated || actionContext === undefined) {
       lastActionContext.current = null;
@@ -1862,32 +2290,47 @@ export function App(): JSX.Element {
     const previous = lastActionContext.current;
     lastActionContext.current = actionContext;
     if (previous !== null && previous !== actionContext) {
-      void queryClient.invalidateQueries({ queryKey: MANIFEST_QUERY_KEY }, { cancelRefetch: false });
+      void queryClient.invalidateQueries(
+        { queryKey: MANIFEST_QUERY_KEY },
+        { cancelRefetch: false },
+      );
     }
   }, [authenticated, actionContext, queryClient]);
   const browserOnline = useBrowserOnline();
   const desktopOsOwner = sessionQuery.data?.desktop_os_owner === true;
-  const canRenewSession = desktopOsOwner || (authenticated && sessionQuery.data?.passwordless_login === true);
+  const canRenewSession =
+    desktopOsOwner ||
+    (authenticated && sessionQuery.data?.passwordless_login === true);
   const refetchOwnerSession = sessionQuery.refetch;
-  const hasRenewableAuthenticationError = canRenewSession && (
-    sessionQuery.error instanceof AuthenticationError ||
-    sessionQuery.data?.authenticated === false ||
-    manifestQuery.error instanceof AuthenticationError ||
-    snapshotQuery.error instanceof AuthenticationError
-  );
-  const [sessionRecoveryError, setSessionRecoveryError] = useState<unknown>(null);
+  const hasRenewableAuthenticationError =
+    canRenewSession &&
+    (sessionQuery.error instanceof AuthenticationError ||
+      sessionQuery.data?.authenticated === false ||
+      manifestQuery.error instanceof AuthenticationError ||
+      snapshotQuery.error instanceof AuthenticationError);
+  const [sessionRecoveryError, setSessionRecoveryError] =
+    useState<unknown>(null);
   const sessionRecoveryInFlight = useRef(false);
   const recoverOwnerSession = useCallback(async () => {
     const result = await refetchOwnerSession();
     if (result.error) throw result.error;
-    if (desktopOsOwner && (!result.data?.authenticated || !result.data.desktop_os_owner)) {
+    if (
+      desktopOsOwner &&
+      (!result.data?.authenticated || !result.data.desktop_os_owner)
+    ) {
       throw new AuthenticationError("desktop owner session is unavailable");
     }
     // A password may have been set on another client since the last read.
     if (!result.data?.authenticated) return;
     await Promise.all([
-      queryClient.refetchQueries({ queryKey: MANIFEST_QUERY_KEY, type: "active" }, { throwOnError: true }),
-      queryClient.refetchQueries({ queryKey: SNAPSHOT_QUERY_KEY, type: "active" }, { throwOnError: true }),
+      queryClient.refetchQueries(
+        { queryKey: MANIFEST_QUERY_KEY, type: "active" },
+        { throwOnError: true },
+      ),
+      queryClient.refetchQueries(
+        { queryKey: SNAPSHOT_QUERY_KEY, type: "active" },
+        { throwOnError: true },
+      ),
     ]);
   }, [desktopOsOwner, queryClient, refetchOwnerSession]);
   const startSessionRecovery = useCallback(() => {
@@ -1958,7 +2401,10 @@ export function App(): JSX.Element {
       <FatalScreen
         locale={locale}
         title={label(locale, "state.error.title")}
-        detail={nodeReadError(locale, manifestQuery.error ?? snapshotQuery.error)}
+        detail={nodeReadError(
+          locale,
+          manifestQuery.error ?? snapshotQuery.error,
+        )}
         onRetry={() => {
           void manifestQuery.refetch();
           void snapshotQuery.refetch();

@@ -1,5 +1,4 @@
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
-import { ApplicationsPage } from "./applications-page";
 import { DhcpDnsPage } from "./dhcp-dns-page";
 import { MessagePage } from "./message-page";
 import * as ContextMenu from "@radix-ui/react-context-menu";
@@ -7597,16 +7596,6 @@ export function PageContent(props: PageContentProps) {
     return <NetworkDetailWorkspace {...props} />;
   let content: JSX.Element;
   switch (page.id) {
-    case "applications":
-      content = (
-        <ApplicationsPage
-          locale={locale}
-          availablePages={props.availablePages}
-          checkingMessages={props.checkingMessages}
-          onOpen={props.onNavigate}
-        />
-      );
-      break;
     case "overview":
       content = <Overview {...props} />;
       break;

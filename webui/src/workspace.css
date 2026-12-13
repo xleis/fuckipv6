@@ -16,14 +16,8 @@ html[data-theme="light"] body {
   color: var(--text);
 }
 
-/* Hover feedback is colour, never an underline on a button. */
-.network-name-link:hover,
-.application-row:hover .application-copy strong {
+.network-name-link:hover {
   color: var(--accent);
-}
-
-.application-row:hover {
-  background: var(--surface-hover);
 }
 
 .member-row.selected,
@@ -51,7 +45,22 @@ html[data-theme="light"] body {
 
 /* Layout containers take focus programmatically (page switch, drawer mount). They
    must never paint a ring, or the whole page gets a stray accent frame. */
-:is(main, section, article, aside, div, form, details, ul, ol, li, table, tbody, p, span):focus-visible {
+:is(
+  main,
+  section,
+  article,
+  aside,
+  div,
+  form,
+  details,
+  ul,
+  ol,
+  li,
+  table,
+  tbody,
+  p,
+  span
+):focus-visible {
   outline: none;
 }
 
@@ -70,7 +79,13 @@ summary:focus-visible {
 }
 
 /* Bordered buttons: pull the ring inside the frame so focus reads as one edge, not two. */
-:is(.primary-button, .secondary-button, .danger-button, .toolbar-button, .page-command-primary):focus-visible {
+:is(
+  .primary-button,
+  .secondary-button,
+  .danger-button,
+  .toolbar-button,
+  .page-command-primary
+):focus-visible {
   outline-offset: -2px;
 }
 
@@ -89,17 +104,57 @@ summary:focus-visible {
 }
 
 /* Dense data tables: tinted header band, closed hairline grid (outer frame + column + row rules), no rounding. */
-#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > thead > tr:last-child > th {
+#root
+  .workspace
+  :is(
+    .connection-table,
+    .network-table,
+    .overview-network-table,
+    .table-shell table
+  )
+  > thead
+  > tr:last-child
+  > th {
   border-block-end: 1px solid var(--border-soft);
   background: var(--bg-soft);
 }
-#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > tbody > tr > :is(th, td) {
+#root
+  .workspace
+  :is(
+    .connection-table,
+    .network-table,
+    .overview-network-table,
+    .table-shell table
+  )
+  > tbody
+  > tr
+  > :is(th, td) {
   border-block-end: 1px solid var(--border-soft);
 }
-#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > :is(thead, tbody) > tr > :is(th, td) {
+#root
+  .workspace
+  :is(
+    .connection-table,
+    .network-table,
+    .overview-network-table,
+    .table-shell table
+  )
+  > :is(thead, tbody)
+  > tr
+  > :is(th, td) {
   border-inline-end: 1px solid var(--border-soft);
 }
-#root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > :is(thead, tbody) > tr > :is(th, td):first-child {
+#root
+  .workspace
+  :is(
+    .connection-table,
+    .network-table,
+    .overview-network-table,
+    .table-shell table
+  )
+  > :is(thead, tbody)
+  > tr
+  > :is(th, td):first-child {
   border-inline-start: 1px solid var(--border-soft);
 }
 
@@ -223,60 +278,6 @@ summary:focus-visible {
 .navigation-dialog .primary-nav {
   --tab-height: var(--control-lg-h);
   padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-.applications-workspace {
-  max-width: 860px;
-  margin-inline: auto;
-}
-
-.workspace-intro {
-  margin: 0 0 var(--space-5);
-  color: var(--text-secondary);
-}
-
-.application-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.application-row {
-  display: grid;
-  width: 100%;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-2);
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  text-align: start;
-}
-
-.application-icon {
-  display: grid;
-  width: var(--control-sm-h);
-  height: var(--control-sm-h);
-  place-items: center;
-  border-radius: 0;
-  color: var(--text-secondary);
-}
-
-.application-copy {
-  display: grid;
-  gap: var(--space-1);
-  overflow-wrap: anywhere;
-}
-
-.application-copy strong {
-  color: var(--text);
-  font-size: var(--font-size-base);
-}
-
-.application-availability {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
 }
 
 html {

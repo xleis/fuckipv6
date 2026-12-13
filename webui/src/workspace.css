@@ -58,7 +58,7 @@ html[data-theme="light"] body {
 }
 
 /* Keep a quiet header cue only on dense data tables, not on every list. */
-#root .workspace :is(.connection-table, .table-shell table) > thead > tr:last-child > th {
+#root .workspace :is(.connection-table, .network-table, .table-shell table) > thead > tr:last-child > th {
   border-block-end: 1px solid var(--border-soft);
 }
 
@@ -87,10 +87,6 @@ html[data-theme="light"] body {
   padding-block-start: 0;
 }
 
-.network-workbench-layout .network-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .network-workbench-topology .topology-stage:not(.topology-stage-empty) {
   height: max(380px, 52svh);
 }
@@ -101,7 +97,7 @@ html[data-theme="light"] body {
 
 @container (min-width: 900px) {
   .network-workbench-layout {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
 

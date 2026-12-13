@@ -475,8 +475,8 @@ function NetworkContextMenu({
       }}
     >
       <ContextMenu.Trigger asChild>
-        <article
-          className={`network-card ${statusTone(network.status)}`}
+        <tr
+          className={`network-row ${statusTone(network.status)}`}
           tabIndex={-1}
           onPointerDown={startLongPress}
           onPointerMove={moveLongPress}
@@ -485,16 +485,45 @@ function NetworkContextMenu({
           onPointerLeave={cancelLongPress}
           onClickCapture={blockClickAfterLongPress}
         >
-          <div className="network-card-head">
-            <div className="network-icon">
-              <Network size={18} />
-            </div>
-            <div className="network-name">
+          <th scope="row" className="network-cell-name">
+            <Network size={16} aria-hidden="true" />
+            <span className="network-name-stack">
               <button type="button" className="network-name-link" onClick={() => navigate(NETWORK_DETAIL)}>{network.name}</button>
-            </div>
-            <span className={`status-pill ${statusTone(network.status)}`}>
-              {t(locale, `status.network.${network.status}`)}
+              <span className="network-name-sub"
+                title={[formatDuration(locale, network.uptime_secs), network.assigned_ipv4, network.assigned_ipv6].filter(Boolean).join(" · ")}>
+                <span>{formatDuration(locale, network.uptime_secs)}</span>
+                {network.assigned_ipv4 ? (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <code>{network.assigned_ipv4}</code>
+                  </>
+                ) : null}
+                {network.assigned_ipv6 ? (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <code>{network.assigned_ipv6}</code>
+                  </>
+                ) : null}
+              </span>
             </span>
+          </th>
+          <td className="network-cell-status network-col-status">
+            <span className={`status-pill ${statusTone(network.status)}`}>
+              {label(locale, `status.network.${network.status}`)}
+            </span>
+          </td>
+          <td className="network-cell-num network-col-num">{network.peer_count}</td>
+          <td className="network-cell-roles network-col-roles">
+            {network.roles.map((role) => label(locale, `choice.role.${role}`)).join(" · ") || "—"}
+          </td>
+          <td className="network-cell-actions network-col-actions">
+            {copyNotice && <span className="network-copy-notice" role="status">{copyNotice}</span>}
+            {hasExit ? (
+              <button className="icon-button" type="button" onClick={() => navigate("network_exit")}
+                aria-label={`${label(locale, "network.exit.title")} · ${network.name}`}>
+                <DoorOpen size={16} aria-hidden="true" />
+              </button>
+            ) : null}
             <DropdownMenu.Root
               open={menuOpen}
               onOpenChange={handleMenuOpenChange}
@@ -559,33 +588,8 @@ function NetworkContextMenu({
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-          </div>
-          <div className="network-metrics">
-            <div>
-              <span>{label(locale, "topology.metric.nodes")}</span>
-              <strong>{network.peer_count}</strong>
-            </div>
-            <div>
-              <span>{formatDuration(locale, network.uptime_secs)}</span>
-              <strong>{network.roles.map((role) => label(locale, `choice.role.${role}`)).join(" · ") || "—"}</strong>
-            </div>
-          </div>
-          <div className="network-addresses">
-            <code>{network.assigned_ipv4 ?? "IPv4 —"}</code>
-            <code>{network.assigned_ipv6 ?? "IPv6 —"}</code>
-            {copyNotice && <span role="status">{copyNotice}</span>}
-          </div>
-          <div className="network-card-links">
-            <button className="secondary-button" type="button" onClick={() => navigate("network_details")}>
-              <SettingsIcon size={16} aria-hidden="true" /> {label(locale, "nav.network_details")}
-            </button>
-            {hasExit ? (
-              <button className="secondary-button" type="button" onClick={() => navigate("network_exit")}>
-                <DoorOpen size={16} aria-hidden="true" /> {label(locale, "network.exit.title")}
-              </button>
-            ) : null}
-          </div>
-        </article>
+          </td>
+        </tr>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className="context-menu network-actions-menu">
@@ -2559,23 +2563,42 @@ function JoinedNetworks(props: PageContentProps) {
         {inventory.length === 0 ? (
           readFailures.length === 0 && empty(label(locale, "discovery.empty.joined"))
         ) : (
-          <div className="network-grid">
-            {inventory.map(({ name, network, status }) => {
-              if (!network) return (
-                <button className="compact-row settings-link" key={name} type="button" onClick={() => onNavigate(NETWORK_DETAIL, name)}>
-                  <Network size={18} aria-hidden="true" />
-                  <span>{name}</span>
-                  <span className={`status-pill ${statusTone(status ?? "unknown")}`}>
-                    {label(locale, status ? `status.network.${status}` : "common.unknown")}
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              );
-              const context = networkContext(snapshot, network.name);
-              return <NetworkContextMenu key={network.name} network={network}
-                networkId={context.id ?? null} hasExit={context.capabilities.has("exit")}
-                locale={locale} onNavigate={onNavigate} onRequestAction={onRequestAction} />;
-            })}
+          <div className="network-table-shell">
+            <table className="network-table">
+              <thead>
+                <tr>
+                  <th scope="col">{label(locale, "overview.columns.network")}</th>
+                  <th scope="col" className="network-col-status">{label(locale, "overview.columns.status")}</th>
+                  <th scope="col" className="network-col-num">{label(locale, "topology.metric.nodes")}</th>
+                  <th scope="col" className="network-col-roles">{label(locale, "field.role")}</th>
+                  <th scope="col" className="network-col-actions">{label(locale, "menu.actions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {inventory.map(({ name, network, status }) => {
+                  if (!network) return (
+                    <tr className="network-row" key={name}>
+                      <th scope="row" className="network-cell-name">
+                        <Network size={16} aria-hidden="true" />
+                        <button className="network-name-link" type="button" onClick={() => onNavigate(NETWORK_DETAIL, name)}>{name}</button>
+                      </th>
+                      <td className="network-cell-status network-col-status">
+                        <span className={`status-pill ${statusTone(status ?? "unknown")}`}>
+                          {label(locale, status ? `status.network.${status}` : "common.unknown")}
+                        </span>
+                      </td>
+                      <td className="network-cell-num network-col-num">—</td>
+                      <td className="network-cell-roles network-col-roles">—</td>
+                      <td className="network-cell-actions network-col-actions" />
+                    </tr>
+                  );
+                  const context = networkContext(snapshot, network.name);
+                  return <NetworkContextMenu key={network.name} network={network}
+                    networkId={context.id ?? null} hasExit={context.capabilities.has("exit")}
+                    locale={locale} onNavigate={onNavigate} onRequestAction={onRequestAction} />;
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </section>

@@ -675,15 +675,14 @@ button:disabled {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-3);
 }
+
 .metric-card,
-.surface-card,
-.network-card {
+.surface-card {
   min-width: 0;
   border-radius: 0;
 }
 .surface-card {
   border: 0;
-  border-radius: 0;
 }
 .metric-card {
   padding: var(--space-4);
@@ -887,10 +886,28 @@ button:disabled {
   align-items: center;
   color: var(--success);
 }
-.network-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+.network-table-shell {
+  overflow-x: auto;
+}
+.network-table {
+  width: 100%;
+  min-width: 360px;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: var(--font-size-sm);
+}
+.network-table th,
+.network-table td {
+  padding: var(--space-2);
+  vertical-align: middle;
+}
+.network-table thead th {
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+.network-table tbody th {
+  font-weight: var(--font-weight-medium);
 }
 .network-page-stack {
   display: grid;
@@ -1114,23 +1131,68 @@ button:disabled {
   color: var(--success);
   font-size: var(--font-size-xs);
 }
-.network-card {
-  padding-block: var(--space-2);
+
+.network-row {
   touch-action: pan-y;
 }
-.network-card:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.network-row:hover {
+  background: var(--surface-hover);
 }
-.network-actions-trigger {
-  width: 30px;
-  height: 30px;
+.network-cell-name {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+}
+.network-cell-name svg {
   flex: 0 0 auto;
+  color: var(--accent);
 }
-.network-card-head {
+.network-name-stack {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.network-name-sub {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.network-name-sub code {
+  font-family: var(--font-mono);
+}
+.network-cell-num {
+  width: 1%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.network-cell-status,
+.network-cell-roles {
+  white-space: nowrap;
+}
+.network-cell-roles {
+  color: var(--text-secondary);
+}
+.network-cell-actions {
+  position: relative;
+  white-space: nowrap;
+  text-align: end;
+}
+.network-cell-actions .icon-button + .icon-button {
+  margin-inline-start: var(--space-1);
+}
+.network-copy-notice {
+  position: absolute;
+  inset: 0 var(--space-3);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: flex-end;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
 }
 .network-icon {
   display: grid;
@@ -1141,22 +1203,7 @@ button:disabled {
   border-radius: 0;
   color: var(--accent);
 }
-.network-name {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-}
-.network-name strong,
-.network-name span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.network-name span {
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-}
+
 .status-pill {
   display: inline-flex;
   gap: 5px;
@@ -1185,39 +1232,7 @@ button:disabled {
 .status-pill.neutral {
   color: var(--text-muted);
 }
-.network-metrics {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-.network-metrics div {
-  display: grid;
-  gap: 2px;
-}
-.network-metrics span {
-  color: var(--text-faint);
-  font-size: var(--font-size-xs);
-}
-.network-metrics strong {
-  overflow: hidden;
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.network-addresses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-.network-addresses code {
-  padding: 2px 6px;
-  border-radius: 0;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-}
+
 .compact-row {
   display: grid;
   width: 100%;
@@ -6359,9 +6374,6 @@ button:disabled {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .network-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .configuration-editor-grid {
     grid-template-columns: 1fr;
   }
@@ -6518,7 +6530,6 @@ button:disabled {
     padding-bottom: var(--space-3);
   }
   .metric-grid,
-  .network-grid,
   .discovery-filters,
   .capability-grid,
   .diagnostic-metadata,
@@ -9164,15 +9175,11 @@ button:disabled {
 .action-advanced-fields > summary {
   padding: var(--space-3) 0;
 }
-
-.network-card-links,
 .contextual-list-controls {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
-}
-.contextual-list-controls {
   margin-block: var(--space-3);
 }
 .password-settings > summary {
@@ -9547,7 +9554,7 @@ button:disabled {
   color: inherit;
   font: inherit;
   font-weight: var(--font-weight-medium);
-  padding: .15rem 0;
+  padding: 0;
   text-align: start;
   cursor: pointer;
 }

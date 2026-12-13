@@ -29,6 +29,7 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
   const [error, setError] = useState<PageError | null>(null);
   const [saved, setSaved] = useState("");
   const [retry, setRetry] = useState(0);
+  const [settled, setSettled] = useState("");
   const [confirming, setConfirming] = useState(false);
   const command = useRef({ read, onSubmitAction });
   const mounted = useRef(false);
@@ -43,6 +44,12 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
   const updateBlocked = reason(update);
 
   const canRead = Boolean(read && onSubmitAction && !readBlocked);
+  // The pool is owned by whichever node runs the coordinator service for this network.
+  // A member has no local coordinator, so the read answers "not found" — that is the
+  // expected shape, not a failure worth a red alert.
+  const hostsCoordinator = (snapshot.embedded_services ?? []).some(
+    service => service.network_name === name && service.status === "running",
+  );
   useEffect(() => {
     if (!canRead) return;
     let cancelled = false;
@@ -58,21 +65,31 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
           setLoaded(value);
           setDraft(current => current ?? value);
           setError(null);
+          setSettled(name);
+        } else if (outcome?.status === "rejected" && outcome.data.code === "operation.not_found" && !hostsCoordinator) {
+          setLoaded(null);
+          setDraft(null);
+          setError(null);
+          setSettled(name);
         } else {
           setError({ network: name, message: outcome?.status === "rejected"
             ? problemTextWithRecovery(outcome.data, locale) : label(locale, "common.operation_failed_generic") });
+          setSettled(name);
         }
       } catch {
-        if (!cancelled) setError({ network: name, message: label(locale, "common.operation_failed_generic") });
+        if (!cancelled) {
+          setError({ network: name, message: label(locale, "common.operation_failed_generic") });
+          setSettled(name);
+        }
       }
     }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [name, canRead, locale, retry]);
+  }, [name, canRead, hostsCoordinator, locale, retry]);
 
   const currentLoaded = loaded?.network === name ? loaded.value : null;
   const currentDraft = draft?.network === name ? draft.value : null;
   const currentError = error?.network === name ? error.message : "";
-  const loading = Boolean(name && read && !readBlocked && !currentLoaded && !currentError);
+  const loading = Boolean(name && read && !readBlocked && !currentLoaded && !currentError && settled !== name);
   const dirty = JSON.stringify(currentDraft) !== JSON.stringify(currentLoaded);
 
   async function save(event: FormEvent) {

@@ -9199,6 +9199,19 @@ button:disabled {
   width: min(55%, 260px);
 }
 
+/* Routing page owns the exit rules: keep the form on the readable measure so the
+   controls and the apply button stay together instead of drifting to the far edge. */
+.routing-exit-card .internet-exit-form {
+  max-width: var(--content-measure);
+}
+.routing-exit-card .internet-exit-form .dialog-actions {
+  justify-content: flex-start;
+  margin-top: var(--space-4);
+}
+.routing-rules-card > .card-heading {
+  margin-bottom: var(--space-4);
+}
+
 .app-main[data-page="overview"] .top-status.traffic { display: none; }
 
 .overview-stack {
@@ -9206,9 +9219,8 @@ button:disabled {
   --overview-gap: clamp(20px, 3.5vh, 36px);
   --overview-list-label-gap: 8px;
   width: 100%;
-  /* Start against the navigation rail; leftover width reads as right margin. */
-  max-width: min(100%, var(--content-wide));
-  margin-inline: 0 auto;
+  /* The centred workbench track owns the measure; the page fills it. */
+  margin-inline: auto;
   gap: var(--overview-gap);
   color: var(--text);
   container-type: inline-size;

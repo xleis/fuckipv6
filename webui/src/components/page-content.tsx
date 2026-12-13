@@ -3646,6 +3646,7 @@ function Routing(props: PageContentProps) {
     <div className="routing-workspace">
       <header className="routing-workspace-header">
         <div>
+          <h2>{label(locale, "routing.workspace.title")}</h2>
           <p>{label(locale, "routing.workspace.description")}</p>
         </div>
         <label className="form-field routing-network-picker">
@@ -3655,6 +3656,10 @@ function Routing(props: PageContentProps) {
           </select>
         </label>
       </header>
+      <section className="surface-card routing-exit-card" aria-labelledby="routing-exit-heading">
+        <div className="card-heading"><div><h3 id="routing-exit-heading">{label(locale, "routing.workspace.policy_eyebrow")}</h3><p>{label(locale, "routing.workspace.policy_description")}</p></div><Globe2 size={20} aria-hidden="true" /></div>
+        <InternetExit key={networkName} {...props} selectedNetwork={networkName} />
+      </section>
       <div className="routing-workspace-grid routing-workspace-grid-single">
         <section className="surface-card routing-details-card" aria-labelledby="routing-details-heading">
           <div className="card-heading"><div><h3 id="routing-details-heading">{label(locale, "routing.workspace.interface")}</h3></div><Network size={20} aria-hidden="true" /></div>
@@ -3676,6 +3681,7 @@ function Routing(props: PageContentProps) {
           <td><code>{cidr}</code></td><td><span className={`routing-kind routing-kind-${kind}`}>{label(locale, `routing.workspace.${kind}`)}</span></td>
         </tr>)}</tbody></table></div> : <p className="routing-empty-routes">{label(locale, "routing.workspace.no_custom_routes")}</p>}
       </section>
+      <p className="muted-copy">{label(locale, "routing.workspace.details_note")}</p>
     </div>
   );
 }
@@ -4007,29 +4013,17 @@ function ExitGovernanceCard({
 }
 
 function NetworkExitPage(props: PageContentProps) {
-  const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
-  const names = snapshot.configuration?.networks.map(({ network_name }) => network_name) ?? [];
+  const { snapshot, locale } = props;
   return (
     <div className="page-stack">
       <section className="surface-card network-exit-choice">
         <div className="card-heading">
-          <div><h2>{label(locale, "network.exit.title")}</h2><p>{label(locale, "routing.workspace.policy_description")}</p></div>
+          <div><h2>{label(locale, "network.exit.title")}</h2><p>{label(locale, "network.exit.provider_details")}</p></div>
           <DoorOpen size={20} aria-hidden="true" />
         </div>
-        {names.length ? <label className="form-field network-exit-network">
-          <span>{label(locale, "common.choose_network")}</span>
-          <select value={names.includes(selectedNetwork) ? selectedNetwork : names[0]} onChange={(event) => onSelectNetwork(event.target.value)}>
-            {names.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        </label> : null}
-        {names.length ? <InternetExit key={selectedNetwork} {...props} selectedNetwork={names.includes(selectedNetwork) ? selectedNetwork : names[0]!} />
-          : <p className="empty-copy">{label(locale, "common.no_data")}</p>}
-      </section>
-      <details className="surface-card network-exit-provider-details">
-        <summary>{label(locale, "network.exit.provider_details")}</summary>
         <CapabilityPage snapshot={snapshot} locale={locale} kind="exit" recentDiagnostics={props.recentDiagnostics}
           onRequestAction={props.onRequestAction} onExportRelayAudit={props.onExportRelayAudit} />
-      </details>
+      </section>
     </div>
   );
 }

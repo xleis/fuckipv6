@@ -43,17 +43,48 @@ html[data-theme="light"] body {
   background: var(--border-soft);
 }
 
-/* One focus recipe everywhere. */
+/* One focus recipe everywhere: a ring on real controls only. */
 :focus-visible {
   outline: var(--focus-ring);
   outline-offset: 1px;
 }
 
+/* Layout containers take focus programmatically (page switch, drawer mount). They
+   must never paint a ring, or the whole page gets a stray accent frame. */
+:is(main, section, article, aside, div, form, details, ul, ol, li, table, tbody, p, span):focus-visible {
+  outline: none;
+}
+
+/* Fields already carry a border: recolour it, don't stack a second box around it. */
+:is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* Disclosure headers show state by ink and surface, never by a full-width frame. */
+summary:focus-visible {
+  outline: none;
+  color: var(--accent);
+  background: var(--surface-hover);
+}
+
+/* Bordered buttons: pull the ring inside the frame so focus reads as one edge, not two. */
+:is(.primary-button, .secondary-button, .danger-button, .toolbar-button, .page-command-primary):focus-visible {
+  outline-offset: -2px;
+}
+
+/* One centred content track for the whole workbench: the topbar and every page
+   share it, so the free space is split evenly instead of pooling on the right. */
+:root {
+  --track-pad: clamp(24px, 2vw, 48px);
+  --track-inset: max(var(--track-pad), calc((100% - var(--content-wide)) / 2));
+}
+
 @media (min-width: 1024px) {
-  /* Content hugs the navigation rail; the extra room is reserved on the right. */
   .global-bar,
   .workspace {
-    padding-inline: clamp(20px, 1.8vw, 34px) clamp(30px, 3vw, 56px);
+    padding-inline: var(--track-inset);
   }
 }
 
@@ -196,6 +227,7 @@ html[data-theme="light"] body {
 
 .applications-workspace {
   max-width: 860px;
+  margin-inline: auto;
 }
 
 .workspace-intro {

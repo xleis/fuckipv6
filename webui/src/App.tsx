@@ -1696,8 +1696,10 @@ function AppShell({
                       {activePage.actions.some((action) =>
                         TRAFFIC_POLICY_ACTION_IDS.has(action.id),
                       ) ? (
-                        <details className="surface-card advanced-disclosure">
-                          <summary>{label(locale, "routing.workspace.rules")}</summary>
+                        <section className="surface-card routing-rules-card">
+                          <div className="card-heading">
+                            <div><h3>{label(locale, "routing.workspace.rules")}</h3></div>
+                          </div>
                         <TrafficRoutingWorkflow
                           actions={activePage.actions.filter((action) =>
                             TRAFFIC_POLICY_ACTION_IDS.has(action.id),
@@ -1712,7 +1714,7 @@ function AppShell({
                           onSubmit={submitConfigurationAction}
                           onNavigate={navigate}
                         />
-                        </details>
+                        </section>
                       ) : null}
                     </>
                   }

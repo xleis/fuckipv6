@@ -3758,7 +3758,14 @@
       "logs.level.info": "信息",
       "logs.level.warn": "警告",
       "logs.level.error": "错误",
-      "logs.stream_heading": "日志流"
+      "logs.stream_heading": "日志流",
+      "activity.filter.object": "对象",
+      "activity.filter.range": "时间范围",
+      "activity.range.all": "全部时间",
+      "activity.range.today": "今天",
+      "activity.range.7d": "近 7 天",
+      "activity.range.30d": "近 30 天",
+      "activity.range.custom": "自定义范围"
     },
     "en": {
       "exit_quality.no_result_failed": "The exit check failed. Check the exit device and try again.",
@@ -7516,7 +7523,14 @@
       "logs.level.info": "Info",
       "logs.level.warn": "Warn",
       "logs.level.error": "Error",
-      "logs.stream_heading": "Log stream"
+      "logs.stream_heading": "Log stream",
+      "activity.filter.object": "Object",
+      "activity.filter.range": "Time range",
+      "activity.range.all": "All time",
+      "activity.range.today": "Today",
+      "activity.range.7d": "Last 7 days",
+      "activity.range.30d": "Last 30 days",
+      "activity.range.custom": "Custom range"
     }
   }
 }

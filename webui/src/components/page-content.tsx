@@ -3712,6 +3712,15 @@ const ACTIVITY_OUTCOME_TONE: Record<string, string> = {
 
 /// 节点 ID 是内部技术细节：界面优先显示节点名称（本机显示名 → 拓扑显示名 →
 /// 对端地址），全部缺失时才退回原始标识。
+const ACTIVITY_RANGE_PRESETS = ["", "today", "7d", "30d", "custom"] as const;
+
+function activityDateInputValue(unixMs: number): string {
+  const date = new Date(unixMs);
+  const month = `${date.getMonth() + 1}`.padStart(2, "0");
+  const day = `${date.getDate()}`.padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
 function resolveNodeDisplayName(
   snapshot: NodeSnapshot,
   reference: string | null | undefined,
@@ -3765,6 +3774,7 @@ function ActivityPage({
   const [filters, setFilters] = useState<ActivityFilters>({
     ...EMPTY_ACTIVITY_FILTERS,
   });
+  const [rangePreset, setRangePreset] = useState("");
   const [fromValue, setFromValue] = useState("");
   const [toValue, setToValue] = useState("");
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -3800,7 +3810,7 @@ function ActivityPage({
   const signals = activitySignals ?? {};
   const hasFilters =
     Boolean(filters.networkId) ||
-    Boolean(filters.objectKind) ||
+    Boolean(rangePreset) ||
     Boolean(filters.objectId) ||
     Boolean(filters.actorRole) ||
     Boolean(filters.category) ||
@@ -3866,6 +3876,18 @@ function ActivityPage({
     setFilters({ ...EMPTY_ACTIVITY_FILTERS });
     setFromValue("");
     setToValue("");
+    setRangePreset("");
+  };
+
+  const applyRangePreset = (preset: string) => {
+    setRangePreset(preset);
+    if (!preset || preset === "custom") return;
+    const dayMs = 86_400_000;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const span = preset === "7d" ? 6 : 29;
+    setFromValue(activityDateInputValue(today.getTime() - span * dayMs));
+    setToValue("");
   };
 
   return (
@@ -3878,14 +3900,6 @@ function ActivityPage({
           <h2>{label(locale, "activity.filters")}</h2>
           <p>{label(locale, "activity.description")}</p>
         </div>
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={!hasFilters}
-          onClick={clearFilters}
-        >
-          {label(locale, "activity.filter.clear")}
-        </button>
       </section>
 
       <div className="metric-grid activity-metrics">
@@ -3934,29 +3948,9 @@ function ActivityPage({
             </select>
           </label>
           <label>
-            <span>{label(locale, "activity.filter.object_kind")}</span>
+            <span>{label(locale, "activity.filter.object")}</span>
             <select
-              aria-label={label(locale, "activity.filter.object_kind")}
-              value={filters.objectKind}
-              onChange={(event) =>
-                setFilters((current) => ({
-                  ...current,
-                  objectKind: event.target.value,
-                }))
-              }
-            >
-              <option value="">{label(locale, "activity.filter.all")}</option>
-              {options.objectKinds.map((kind) => (
-                <option key={kind} value={kind}>
-                  {activityObjectKindLabel(kind, locale)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>{label(locale, "activity.filter.object_id")}</span>
-            <select
-              aria-label={label(locale, "activity.filter.object_id")}
+              aria-label={label(locale, "activity.filter.object")}
               value={filters.objectId}
               onChange={(event) =>
                 setFilters((current) => ({
@@ -3968,7 +3962,7 @@ function ActivityPage({
               <option value="">{label(locale, "activity.filter.all")}</option>
               {options.objectIds.map((objectId) => (
                 <option key={objectId} value={objectId}>
-                  {objectId}
+                  {resolveNodeDisplayName(snapshot, objectId) ?? objectId}
                 </option>
               ))}
             </select>
@@ -4062,18 +4056,44 @@ function ActivityPage({
               ))}
             </select>
           </label>
-          <DateRangeFields
-            locale={locale}
-            from={fromValue}
-            to={toValue}
-            fromLabel={label(locale, "activity.filter.from")}
-            toLabel={label(locale, "activity.filter.to")}
-            onChange={(from, to) => {
-              setFromValue(from);
-              setToValue(to);
-            }}
-          />
+          <label>
+            <span>{label(locale, "activity.filter.range")}</span>
+            <select
+              aria-label={label(locale, "activity.filter.range")}
+              value={rangePreset}
+              onChange={(event) => applyRangePreset(event.target.value)}
+            >
+              {ACTIVITY_RANGE_PRESETS.map((preset) => (
+                <option key={preset || "all"} value={preset}>
+                  {label(locale, `activity.range.${preset || "all"}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="secondary-button activity-filter-clear"
+            type="button"
+            disabled={!hasFilters}
+            onClick={clearFilters}
+          >
+            {label(locale, "activity.filter.clear")}
+          </button>
         </div>
+        {rangePreset === "custom" ? (
+          <div className="activity-range-fields">
+            <DateRangeFields
+              locale={locale}
+              from={fromValue}
+              to={toValue}
+              fromLabel={label(locale, "activity.filter.from")}
+              toLabel={label(locale, "activity.filter.to")}
+              onChange={(from, to) => {
+                setFromValue(from);
+                setToValue(to);
+              }}
+            />
+          </div>
+        ) : null}
       </section>
 
       {notices.map((notice) => (

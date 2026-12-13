@@ -4306,7 +4306,7 @@ button:disabled {
   overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-normal);
+  font-weight: var(--font-weight-regular);
 }
 .profile-path-list {
   grid-template-columns: repeat(auto-fit, minmax(90px, max-content));
@@ -5513,7 +5513,7 @@ button:disabled {
 }
 
 .policy-decision-pill.allowed {
-  color: var(--success-text, var(--success));
+  color: var(--success);
 }
 
 .policy-decision-pill.denied {
@@ -6883,7 +6883,7 @@ button:disabled {
 }
 
 .traffic-state-success {
-  color: var(--success-text, var(--success));
+  color: var(--success);
 }
 
 .traffic-state-warning {
@@ -7539,7 +7539,7 @@ button:disabled {
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: 0;
-  color: var(--success-text, var(--success));
+  color: var(--success);
 }
 
 .traffic-applied > svg {
@@ -9859,7 +9859,7 @@ button:disabled {
 .message-bubble > span { color: var(--text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
 .message-bubble p { margin: 4px 0 0; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-shared-screen { margin: 0 20px 12px; }
-.message-shared-screen img { display: block; width: 100%; max-height: 360px; object-fit: contain; border-radius: 0; background: #111; }
+.message-shared-screen img { display: block; width: 100%; max-height: 360px; object-fit: contain; border-radius: 0; background: var(--bg-deep); }
 .message-shared-screen figcaption { margin-top: 4px; color: var(--text-muted); font-size: var(--font-size-xs); }
 .message-composer { display: grid; gap: 8px; padding: 12px 16px 14px; }
 .message-composer textarea { width: 100%; min-height: 64px; max-height: 160px; resize: vertical; padding: 10px 12px; border-radius: 0; color: var(--text-primary); font: inherit; line-height: 1.45; }

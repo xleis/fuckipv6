@@ -2750,6 +2750,7 @@ function NodeRuntime({
           embeddedServices={embeddedServices}
           locale={locale}
           identity={snapshot.identity}
+          nodeNames={(nodeId) => resolveNodeDisplayName(snapshot, nodeId)}
         />
       )}
     </div>
@@ -2760,10 +2761,12 @@ function CoordinatorState({
   embeddedServices,
   locale,
   identity,
+  nodeNames,
 }: {
   embeddedServices: NonNullable<NodeSnapshot["embedded_services"]>;
   locale: Locale;
   identity: NodeSnapshot["identity"];
+  nodeNames?: (nodeId: string) => string | null;
 }) {
   return (
     <section className="surface-card">
@@ -2886,7 +2889,11 @@ function CoordinatorState({
                             key={candidate.node_id}
                           >
                             {label(locale, "runtime.coordinator.candidates")}{" "}
-                            <code>{candidate.node_id}</code> ·{" "}
+                            <span title={candidate.node_id}>
+                              {nodeNames?.(candidate.node_id) ??
+                                candidate.node_id}
+                            </span>{" "}
+                            ·{" "}
                             {label(
                               locale,
                               `runtime.coordinator.health.${candidate.health}`,
@@ -3703,20 +3710,21 @@ const ACTIVITY_OUTCOME_TONE: Record<string, string> = {
   denied: "warn",
 };
 
-function activityActorName(
+/// 节点 ID 是内部技术细节：界面优先显示节点名称（本机显示名 → 拓扑显示名 →
+/// 对端地址），全部缺失时才退回原始标识。
+function resolveNodeDisplayName(
   snapshot: NodeSnapshot,
-  actor: string | null | undefined,
-  locale: Locale,
-): string {
-  const raw = actor?.trim();
-  if (!raw) return label(locale, "common.unknown");
+  reference: string | null | undefined,
+): string | null {
+  const raw = reference?.trim();
+  if (!raw) return null;
   const bare = raw.startsWith("node_") ? raw.slice(5) : raw;
   const identity = snapshot.identity;
   if (
     identity?.node_id &&
     [identity.node_id, `node_${identity.node_id}`].includes(raw)
   ) {
-    return identity.display_name?.trim() || label(locale, "topology.list.self");
+    return identity.display_name?.trim() || null;
   }
   const node = (snapshot.topology?.nodes ?? []).find(
     (item) =>
@@ -3731,10 +3739,18 @@ function activityActorName(
       item.peer_id === bare ||
       `node_${item.peer_id}` === raw,
   );
-  if (peer) {
-    return peer.virtual_ipv4 || peer.virtual_ipv6 || raw;
-  }
-  return raw;
+  if (peer) return peer.virtual_ipv4 || peer.virtual_ipv6 || null;
+  return null;
+}
+
+function activityActorName(
+  snapshot: NodeSnapshot,
+  actor: string | null | undefined,
+  locale: Locale,
+): string {
+  const raw = actor?.trim();
+  if (!raw) return label(locale, "common.unknown");
+  return resolveNodeDisplayName(snapshot, raw) ?? raw;
 }
 
 function ActivityPage({
@@ -4128,8 +4144,13 @@ function ActivityPage({
                     entry.object_kind ?? "",
                     locale,
                   );
+                  const objectName = entry.object_id
+                    ? resolveNodeDisplayName(snapshot, entry.object_id)
+                    : null;
                   const object = entry.object_id
-                    ? `${objectKind || label(locale, "common.none")} ${entry.object_id}`
+                    ? `${objectKind || label(locale, "common.none")} ${
+                        objectName ?? entry.object_id
+                      }`
                     : objectKind || label(locale, "common.none");
                   const target = activityObjectTarget(snapshot, entry);
                   return (
@@ -5813,9 +5834,11 @@ function relayAuthorizationSourceDetail(
 function RelayAuthorizationDecision({
   locale,
   decision,
+  nodeNames,
 }: {
   locale: Locale;
   decision: RelayAuthorizationDiagnostic;
+  nodeNames?: (nodeId: string) => string | null;
 }) {
   return (
     <li
@@ -5834,7 +5857,9 @@ function RelayAuthorizationDecision({
       data-provider-reason={decision.provider.reason}
     >
       <div className="relay-governance-event-heading">
-        <strong>{decision.node_id}</strong>
+        <strong title={decision.node_id}>
+          {nodeNames?.(decision.node_id) ?? decision.node_id}
+        </strong>
         <span
           className={`status-pill ${decision.allowed ? "success" : "danger"}`}
         >
@@ -5871,10 +5896,12 @@ function RelayAuthorizationDetails({
   locale,
   networkName,
   audit,
+  nodeNames,
 }: {
   locale: Locale;
   networkName: string;
   audit: RelayAuthorizationAuditSnapshot;
+  nodeNames?: (nodeId: string) => string | null;
 }) {
   return (
     <section className="surface-card" data-network={networkName}>
@@ -5912,6 +5939,7 @@ function RelayAuthorizationDetails({
               key={decision.node_id}
               locale={locale}
               decision={decision}
+              nodeNames={nodeNames}
             />
           ))}
         </ol>
@@ -6346,6 +6374,7 @@ function RelayCapabilityDetails({
               locale={locale}
               networkName={service.network_name}
               audit={service.relay_authorization}
+              nodeNames={(nodeId) => resolveNodeDisplayName(snapshot, nodeId)}
             />
           ) : null}
           {service.relay_governance ? (
@@ -6667,6 +6696,8 @@ function CapabilityPage({
   );
 }
 
+const NODE_LOG_LIMIT = 256; // 与 crates/client/src/node/runtime_metadata.rs 保持一致
+
 function Logs({
   snapshot,
   locale,
@@ -6675,38 +6706,74 @@ function Logs({
   "page" | "selectedNetwork" | "onSelectNetwork" | "onNavigate"
 >) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const entries = snapshot.logs;
   // TanStack Virtual uses the same intentional unstable-callback API as Table.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: snapshot.logs.length,
+    count: entries.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 44,
-    overscan: 10,
+    estimateSize: () => 38,
+    overscan: 12,
   });
-  if (snapshot.logs.length === 0) return empty(label(locale, "common.no_data"));
   return (
-    <div className="log-viewport" ref={parentRef}>
-      <div
-        className="log-virtual"
-        style={{ height: `${virtualizer.getTotalSize()}px` }}
-      >
-        {virtualizer.getVirtualItems().map((row) => {
-          const entry = snapshot.logs[row.index] as NodeLogEntry;
-          return (
-            <div
-              className="log-row"
-              key={row.key}
-              style={{ transform: `translateY(${row.start}px)` }}
-            >
-              <span className={`log-level ${entry.level}`}>{entry.level}</span>
-              <time>{formatTimestamp(locale, entry.unix_ms)}</time>
-              <code>{entry.target}</code>
-              <p>{entry.message}</p>
-            </div>
-          );
-        })}
+    <section className="surface-card log-card">
+      <div className="card-heading">
+        <div>
+          <h2>{label(locale, "logs.stream_heading")}</h2>
+          <p className="card-subtitle">
+            {tr(locale, "logs.count_hint", {
+              count: entries.length,
+              limit: NODE_LOG_LIMIT,
+            })}
+          </p>
+        </div>
       </div>
-    </div>
+      {entries.length === 0 ? (
+        empty(label(locale, "common.no_data"))
+      ) : (
+        <div className="log-table">
+          <div className="log-row log-row-head">
+            <span>{label(locale, "logs.column.level")}</span>
+            <span>{label(locale, "logs.column.time")}</span>
+            <span>{label(locale, "logs.column.target")}</span>
+            <span>{label(locale, "logs.column.message")}</span>
+          </div>
+          <div className="log-viewport" ref={parentRef}>
+            <div
+              className="log-virtual"
+              style={{ height: `${virtualizer.getTotalSize()}px` }}
+            >
+              {virtualizer.getVirtualItems().map((row) => {
+                const entry = snapshot.logs[row.index] as NodeLogEntry;
+                return (
+                  <div
+                    className="log-row"
+                    key={row.key}
+                    style={{ transform: `translateY(${row.start}px)` }}
+                  >
+                    <span className={`log-level ${entry.level}`}>
+                      {label(locale, `logs.level.${entry.level}`)}
+                    </span>
+                    <time
+                      className="log-time"
+                      dateTime={new Date(entry.unix_ms).toISOString()}
+                    >
+                      {formatActivityTime(locale, entry.unix_ms)}
+                    </time>
+                    <code className="log-target" title={entry.target}>
+                      {entry.target}
+                    </code>
+                    <p className="log-message" title={entry.message}>
+                      {entry.message}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -7410,6 +7477,7 @@ function NetworkDetailWorkspace(props: PageContentProps) {
                 embeddedServices={scoped.embedded_services ?? []}
                 locale={locale}
                 identity={scoped.identity}
+                nodeNames={(nodeId) => resolveNodeDisplayName(scoped, nodeId)}
               />
             )}
           </>

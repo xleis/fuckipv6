@@ -554,9 +554,21 @@ impl ConfigManager {
         Ok(())
     }
 
-    /// Load the optional display name from node-wide metadata.
+    /// Load the display name from node-wide metadata, generating a stable
+    /// default from the operating-system account when none was set.
+    ///
+    /// The generated name is written back once so later snapshots, topology
+    /// broadcasts and the identity page all agree on it. A write failure must
+    /// never break snapshot construction, so persistence is best-effort.
     pub(crate) fn node_display_name(&self) -> Result<Option<String>> {
-        normalize_display_name(self.load_node_metadata()?.display_name)
+        if let Some(name) = normalize_display_name(self.load_node_metadata()?.display_name)? {
+            return Ok(Some(name));
+        }
+        let generated = default_display_name();
+        if let Some(name) = generated.as_deref() {
+            let _ = self.set_node_display_name(Some(name));
+        }
+        Ok(generated)
     }
 
     /// Return the stable creation time for the current node identity.
@@ -1733,6 +1745,133 @@ fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&temporary_path);
     }
     write_result
+}
+
+/// Build the fallback node name from the host account and hostname so every
+/// node is identifiable by a readable name instead of a node id.
+fn default_display_name() -> Option<String> {
+    let account = os_username().filter(|name| !is_privileged_account(name));
+    let host = os_hostname();
+    let base = match (account, host) {
+        (Some(account), Some(host)) => format!("{account}-{host}"),
+        (Some(account), None) => account,
+        (None, Some(host)) => host,
+        (None, None) => return None,
+    };
+    let name = sanitize_display_name(&base);
+    (!name.is_empty()).then_some(name)
+}
+
+/// Read the signed-in account across platforms: POSIX/Windows environment
+/// hints first, then the home directory name, then the passwd database (this
+/// is the only reliable source on Android, where no user variable is set).
+fn os_username() -> Option<String> {
+    for key in ["USER", "USERNAME", "LOGNAME"] {
+        if let Some(value) = environment_value(key) {
+            return Some(value);
+        }
+    }
+    for key in ["HOME", "USERPROFILE"] {
+        if let Some(path) = environment_value(key) {
+            if let Some(name) = std::path::Path::new(&path)
+                .file_name()
+                .and_then(|name| name.to_str())
+            {
+                if let Some(name) = clean_text(name) {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        let mut storage: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut buffer = vec![0_u8; 4096];
+        let mut entry: *mut libc::passwd = std::ptr::null_mut();
+        let result = unsafe {
+            libc::getpwuid_r(
+                libc::getuid(),
+                &mut storage,
+                buffer.as_mut_ptr().cast::<libc::c_char>(),
+                buffer.len(),
+                &mut entry,
+            )
+        };
+        if result == 0 && !entry.is_null() {
+            let name = unsafe { std::ffi::CStr::from_ptr((*entry).pw_name) };
+            if let Some(name) = clean_text(name.to_string_lossy().as_ref()) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+/// Read a stable host label, preferring the environment because some mobile
+/// runtimes report a generic hostname through libc.
+fn os_hostname() -> Option<String> {
+    for key in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Some(value) = environment_value(key) {
+            return Some(value);
+        }
+    }
+    let host = hostname::get()
+        .ok()
+        .and_then(|value| value.into_string().ok())
+        .and_then(|value| clean_text(&value))?;
+    let host = host.trim_end_matches(".local").trim_end_matches('.');
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+fn environment_value(key: &str) -> Option<String> {
+    std::env::var(key).ok().and_then(|value| clean_text(&value))
+}
+
+/// Trim and reject values that cannot be shown as a name (control characters,
+/// path separators, or empty strings).
+fn clean_text(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().any(char::is_control) {
+        return None;
+    }
+    if value.contains('/') || value.contains('\\') {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+/// Service and built-in administrator accounts do not identify a person, so
+/// the host name alone is a better node label.
+fn is_privileged_account(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "root" | "admin" | "administrator" | "system" | "shell"
+    )
+}
+
+fn sanitize_display_name(value: &str) -> String {
+    let mut name = String::with_capacity(value.len());
+    let mut previous_was_space = false;
+    for ch in value.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !previous_was_space && !name.is_empty() {
+                name.push('-');
+            }
+            previous_was_space = true;
+            continue;
+        }
+        previous_was_space = false;
+        name.push(ch);
+    }
+    while name.chars().count() > 80 {
+        if name.pop().is_none() {
+            break;
+        }
+    }
+    name.trim_matches(|ch| ch == '-' || ch == '.').to_string()
 }
 
 fn normalize_display_name(display_name: Option<String>) -> Result<Option<String>> {

@@ -3747,7 +3747,18 @@
       "mesh_dns.tls_help": "按 TLS SNI 将连接转发到本机 HTTPS 服务。证书由上游服务提供。请选择空闲的虚拟网络端口。",
       "mesh_dns.listen": "虚拟网络监听端口",
       "mesh_dns.upstream": "本机 HTTPS 端口（127.0.0.1）",
-      "mesh_dns.add_tls": "添加 HTTPS 转发"
+      "mesh_dns.add_tls": "添加 HTTPS 转发",
+      "logs.count_hint": "显示最近 {count} 条，上限 {limit} 条。",
+      "logs.column.level": "级别",
+      "logs.column.time": "时间",
+      "logs.column.target": "来源",
+      "logs.column.message": "内容",
+      "logs.level.trace": "跟踪",
+      "logs.level.debug": "调试",
+      "logs.level.info": "信息",
+      "logs.level.warn": "警告",
+      "logs.level.error": "错误",
+      "logs.stream_heading": "日志流"
     },
     "en": {
       "exit_quality.no_result_failed": "The exit check failed. Check the exit device and try again.",
@@ -7494,7 +7505,18 @@
       "mesh_dns.tls_help": "Forward by TLS SNI to a local HTTPS service. The upstream presents its certificate. Choose an available mesh listen port.",
       "mesh_dns.listen": "Mesh listen port",
       "mesh_dns.upstream": "Local HTTPS port (127.0.0.1)",
-      "mesh_dns.add_tls": "Add HTTPS route"
+      "mesh_dns.add_tls": "Add HTTPS route",
+      "logs.count_hint": "Showing the last {count} of {limit} entries.",
+      "logs.column.level": "Level",
+      "logs.column.time": "Time",
+      "logs.column.target": "Source",
+      "logs.column.message": "Message",
+      "logs.level.trace": "Trace",
+      "logs.level.debug": "Debug",
+      "logs.level.info": "Info",
+      "logs.level.warn": "Warn",
+      "logs.level.error": "Error",
+      "logs.stream_heading": "Log stream"
     }
   }
 }

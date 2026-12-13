@@ -10669,6 +10669,7 @@ button:disabled {
   gap: 18px;
   padding: 20px;
   min-width: 0;
+  overflow: hidden;
 }
 .message-panel-heading {
   display: flex;
@@ -10686,12 +10687,86 @@ button:disabled {
 .message-contacts .form-field {
   margin: 0;
 }
-.message-peer-card {
-  display: flex;
+.message-switch {
+  display: inline-flex;
+  gap: 2px;
+  margin-block-start: 10px;
+  padding: 3px;
+  border: 1px solid var(--border-soft);
+}
+.message-switch button {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px;
-  border-radius: 0;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.message-switch button.active {
+  background: var(--surface-hover);
+  color: var(--accent-strong);
+}
+.message-members {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 4px;
+  align-content: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+}
+.message-member {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.message-member:hover {
+  background: var(--surface-hover);
+}
+.message-member.is-selected {
+  border-color: var(--accent);
+  background: var(--bg-soft);
+}
+.message-member .message-avatar {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+.message-member-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.message-member-copy strong {
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+.message-member-copy code {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+.message-member-state {
+  color: var(--text-faint);
+}
+.message-member-state.is-online {
+  color: var(--success);
 }
 .message-avatar {
   display: grid;
@@ -10702,17 +10777,7 @@ button:disabled {
   border-radius: var(--radius-full);
   color: var(--accent-strong);
 }
-.message-peer-card > div {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
-}
-.message-peer-card code,
-.message-peer-card span:last-child {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  overflow-wrap: anywhere;
-}
+
 .message-security-note {
   display: flex;
   align-items: flex-start;
@@ -10731,14 +10796,7 @@ button:disabled {
   font-size: var(--font-size-sm);
   line-height: 1.55;
 }
-.message-open-session,
-.message-close-session {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-}
+
 .message-chat {
   display: flex;
   flex-direction: column;
@@ -10785,29 +10843,6 @@ button:disabled {
   color: var(--danger);
 }
 .message-call-controls .is-selected {
-  color: var(--accent-strong);
-}
-.message-incoming {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-}
-.message-incoming > div {
-  flex: 1;
-  min-width: 0;
-}
-.message-incoming p {
-  margin: 3px 0 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-}
-.message-incoming-icon {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-full);
   color: var(--accent-strong);
 }
 .message-error {
@@ -10950,6 +10985,10 @@ button:disabled {
   }
   .message-contacts {
     gap: 12px;
+    overflow: visible;
+  }
+  .message-members {
+    max-height: 230px;
   }
   .message-security-note {
     margin-top: 0;

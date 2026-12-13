@@ -898,7 +898,7 @@ button:disabled {
 }
 .network-table th,
 .network-table td {
-  padding: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   vertical-align: middle;
 }
 .network-table thead th {
@@ -9465,12 +9465,12 @@ button:disabled {
   text-align: start;
 }
 .overview-network-table :is(th, td) {
-  padding: 7px 12px;
+  padding: var(--space-1) var(--space-2);
   vertical-align: middle;
   text-align: start;
 }
 .overview-network-table thead tr { height: var(--control-sm-h); }
-.overview-network-table tbody tr { height: var(--control-lg-h); }
+.overview-network-table tbody tr { height: var(--control-md-h); }
 .overview-network-table thead th {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
@@ -9675,7 +9675,7 @@ button:disabled {
 
 .connection-table-wrap { overflow-x: auto; }
 .connection-table { width: 100%; min-width: 960px; border-collapse: collapse; text-align: left; font-size: var(--font-size-sm); }
-.connection-table th, .connection-table td { padding: 9px 12px; vertical-align: top; overflow-wrap: anywhere; }
+.connection-table th, .connection-table td { padding: var(--space-1) var(--space-2); vertical-align: top; overflow-wrap: anywhere; }
 .connection-table th { color: var(--text-secondary); font-weight: var(--font-weight-medium); white-space: nowrap; }
 .connection-table td small { display: block; color: var(--text-secondary); }
 .connection-bar { width: 90px; height: 4px; background: var(--bg-soft); margin-top: var(--space-1); border-radius: var(--radius-full); }

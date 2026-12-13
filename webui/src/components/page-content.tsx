@@ -197,7 +197,6 @@ export type PageContentProps = {
   onSubmitAction?: TopologyActionSubmit;
   overviewSampledAt?: number | null;
   overviewUnavailable?: boolean;
-  canViewActivity?: boolean;
   canManageExit?: boolean;
   topologySignals?: TopologyPresentationSignals;
   activitySignals?: ActivityPresentationSignals;
@@ -972,7 +971,6 @@ function OverviewConnections({ snapshot, locale }: Pick<PageContentProps, "snaps
 function Overview({
   snapshot,
   locale,
-  canViewActivity,
   canManageExit,
   overviewSampledAt = null,
   overviewUnavailable = false,
@@ -980,7 +978,7 @@ function Overview({
   onRequestAction,
 }: Pick<
   PageContentProps,
-  "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "canViewActivity" | "canManageExit" | "onNavigate" | "onRequestAction"
+  "snapshot" | "locale" | "overviewSampledAt" | "overviewUnavailable" | "canManageExit" | "onNavigate" | "onRequestAction"
 >) {
   const status = primaryStatus(snapshot, locale);
   const issues = overviewIssues(snapshot, locale);
@@ -993,7 +991,6 @@ function Overview({
   const paths = observedPaths(snapshot.peers);
   const networks = networkInventory(snapshot);
   const hasNetworks = networks.length > 0;
-  const recent = orderedActivityEntries(snapshot.recent_activity).slice(0, 3);
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const shortcutButtons = (
     <div className="overview-shortcuts">
@@ -1094,23 +1091,6 @@ function Overview({
         )}
       </section>
 
-      {canViewActivity ? (
-        <section className="overview-activity">
-          <div className="overview-section-heading">
-            <h3>{label(locale, "overview.activity_title")}</h3>
-            <button className="overview-more" type="button" onClick={() => onNavigate("activity")}>
-              {label(locale, "overview.activity.view_all")}<ChevronRight size={16} aria-hidden="true" />
-            </button>
-          </div>
-          {recent.length ? recent.map((entry) => (
-            <div key={entry.audit_id} className={`overview-list-row overview-activity-row severity-${activitySeverity(entry)}`}>
-              <span className="overview-list-label"><Activity size={16} aria-hidden="true" /><strong>{activityActionLabel(entry, locale)}</strong></span>
-              <small>{tr(locale, "overview.activity.detail", { outcome: label(locale, `activity.outcome.${entry.outcome}`), resource: entry.resource })}</small>
-              <time dateTime={new Date(entry.occurred_at_unix_ms).toISOString()}>{formatTimestamp(locale, entry.occurred_at_unix_ms)}</time>
-            </div>
-          )) : <p className="connection-empty">{label(locale, "overview.activity.empty")}</p>}
-        </section>
-      ) : null}
       <OverviewConnections snapshot={snapshot} locale={locale} />
     </div>
   );

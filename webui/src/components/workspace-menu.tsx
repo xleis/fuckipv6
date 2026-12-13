@@ -86,7 +86,7 @@ function actionsFor(target: Element): Action[] {
     if (!destination.matches('[aria-current="page"], [aria-pressed="true"]')) command(destination, "menu.open", ArrowUpRight);
     copy(name.innerText.trim(), "menu.copy_name");
   } else {
-    const value = target.closest<HTMLElement>("code, pre, dd, td, .message-bubble p, .overview-activity-row, .log-row");
+    const value = target.closest<HTMLElement>("code, pre, dd, td, .message-bubble p, .log-row");
     if (value) copy(value.innerText.trim());
   }
   if (!target.closest('[role="dialog"], [role="alertdialog"]') && target.closest(".app-shell")) {

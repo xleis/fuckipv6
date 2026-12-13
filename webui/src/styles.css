@@ -9261,8 +9261,9 @@ button:disabled {
   --overview-list-label-gap: 8px;
   --overview-list-label-inset: calc(var(--overview-list-icon) + var(--overview-list-label-gap));
   width: 100%;
-  max-width: 1280px;
-  margin-inline: auto;
+  /* Start against the navigation rail; leftover width reads as right margin. */
+  max-width: min(100%, 1600px);
+  margin-inline: 0 auto;
   gap: var(--overview-gap);
   color: var(--text);
   container-type: inline-size;
@@ -9484,7 +9485,7 @@ button:disabled {
 
 .overview-networks > .overview-section-heading, .overview-activity > .overview-section-heading { min-height: 46px; padding: 7px var(--overview-padding); }
 .overview-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.overview-stack .overview-shortcut, .overview-more {
+.overview-stack .overview-shortcut {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -9496,9 +9497,6 @@ button:disabled {
   font-size: 12px;
   text-align: start;
 }
-.overview-more > svg { width: var(--overview-list-icon); }
-.overview-more { color: var(--accent); }
-.overview-more:hover { text-decoration: underline; }
 .overview-stack .overview-shortcut { border-radius: var(--radius-sm); padding-inline: 10px; font-size: 13px; }
 .overview-stack .overview-shortcut:first-child, .overview-stack .overview-shortcut:hover { color: var(--accent); }
 .overview-shortcut > svg { flex: none; }
@@ -9550,12 +9548,6 @@ button:disabled {
 .overview-stack .overview-network-status { justify-self: start; white-space: nowrap; font-size: 12px; }
 .overview-network-arrow { width: var(--overview-list-icon); }
 .overview-onboarding .overview-list-label { grid-column: 1 / -1; color: var(--text-secondary); }
-.overview-activity-empty { display: flex; color: var(--text-secondary); font-size: 12px; }
-.overview-activity-row > small { grid-column: 2 / 4; }
-.overview-activity-row > time { grid-column: 4 / -1; text-align: end; font-variant-numeric: tabular-nums; }
-.overview-activity-row.severity-warning .overview-list-label > svg { color: var(--warning); }
-.overview-activity-row.severity-critical .overview-list-label > svg { color: var(--danger); }
-.overview-activity-row > small, .overview-activity-row > time { color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
 
 @container (max-width: 690px) {
   .overview-dashboard { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
@@ -9578,9 +9570,6 @@ button:disabled {
   .overview-network-status { grid-area: status; }
   .overview-network-arrow { grid-area: arrow; }
   .overview-onboarding { grid-template-columns: minmax(0, 1fr); }
-  .overview-activity-row { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
-  .overview-activity-row > time { grid-row: 1; grid-column: 2; }
-  .overview-activity-row > small { grid-column: 1 / -1; padding-inline-start: var(--overview-list-label-inset); }
 }
 @container (max-width: 360px) {
   .overview-shortcuts { column-gap: 10px; }

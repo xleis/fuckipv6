@@ -30,7 +30,8 @@ input:not([type="checkbox"], [type="radio"]):focus-visible, select:focus-visible
   outline-offset: 1px;
 }
 @media (min-width: 1024px) {
-  .global-bar, .workspace { padding-inline: clamp(24px, 3.5vw, 64px); }
+  /* Content hugs the navigation rail; the extra room is reserved on the right. */
+  .global-bar, .workspace { padding-inline: clamp(20px, 1.8vw, 34px) clamp(30px, 3vw, 56px); }
 }
 
 /* Keep a quiet header cue only on dense data tables, not on every list. */

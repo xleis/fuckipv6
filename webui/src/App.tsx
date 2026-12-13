@@ -1573,7 +1573,6 @@ function AppShell({
                   interactionBlocked={interactionBlocked}
                   page={activePage}
                   snapshot={snapshot}
-                  canViewActivity={pages.some((page) => page.id === "activity")}
                   canManageExit={pages.some((page) => page.id === "exit_node")}
                   locale={locale}
                   selectedNetwork={selectedNetwork}

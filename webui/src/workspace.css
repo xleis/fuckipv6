@@ -57,8 +57,12 @@ html[data-theme="light"] body {
   }
 }
 
-/* Keep a quiet header cue only on dense data tables, not on every list. */
+/* Dense data tables: tinted header band, hairline row separators; no column rules, no rounding. */
 #root .workspace :is(.connection-table, .network-table, .overview-network-table, .table-shell table) > thead > tr:last-child > th {
+  border-block-end: 1px solid var(--border-soft);
+  background: var(--bg-soft);
+}
+#root .workspace :is(.connection-table, .network-table, .overview-network-table) > tbody > tr:not(:last-child) > :is(th, td) {
   border-block-end: 1px solid var(--border-soft);
 }
 

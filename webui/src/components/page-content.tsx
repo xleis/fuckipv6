@@ -43,7 +43,6 @@ import {
   ShieldCheck,
   Settings as SettingsIcon,
   UserPlus,
-  Users,
   Wifi,
   WifiOff,
   type LucideIcon,
@@ -1051,8 +1050,10 @@ function Overview({
               <thead>
                 <tr>
                   <th scope="col">{label(locale, "overview.columns.network")}</th>
-                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.devices")}</th>
-                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.paths")}</th>
+                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.online")}</th>
+                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.total")}</th>
+                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.direct")}</th>
+                  <th scope="col" className="overview-col-num">{label(locale, "overview.columns.relay")}</th>
                   <th scope="col">{label(locale, "overview.columns.status")}</th>
                 </tr>
               </thead>
@@ -1075,15 +1076,10 @@ function Overview({
                             onClick={(event) => { event.stopPropagation(); onNavigate(NETWORK_DETAIL, name); }}>{name}</button>
                         </span>
                       </th>
-                      <td className="overview-network-devices" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>
-                        <Users size={14} aria-hidden="true" />
-                        <span>{online} / {deviceCounts ? number.format(deviceCounts.total) : "—"}</span>
-                      </td>
-                      <td className="overview-network-paths" title={label(locale, "overview.paths.scope")}>
-                        <span><Link2 size={14} aria-hidden="true" />{displayPath(seen?.direct)}</span>
-                        <span className="overview-path-divider" aria-hidden="true">/</span>
-                        <span><RadioTower size={14} aria-hidden="true" />{displayPath(seen?.relay)}</span>
-                      </td>
+                      <td className="overview-network-value" title={deviceCounts?.unknown ? tr(locale, "overview.devices.unknown", { count: number.format(deviceCounts.unknown) }) : undefined}>{online}</td>
+                      <td className="overview-network-value">{deviceCounts ? number.format(deviceCounts.total) : "—"}</td>
+                      <td className="overview-network-value" title={label(locale, "overview.columns.direct")}>{displayPath(seen?.direct)}</td>
+                      <td className="overview-network-value" title={label(locale, "overview.columns.relay")}>{displayPath(seen?.relay)}</td>
                       <td className="overview-network-status">
                         <span className={`status-pill ${statusTone(status ?? "unknown")}`}>
                           {label(locale, status ? `status.network.${status}` : "common.unknown")}

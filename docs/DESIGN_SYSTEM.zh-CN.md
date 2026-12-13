@@ -12,7 +12,8 @@
 
 - 页面永远只有一个背景（`--bg`）。禁止在页面里再铺一层"前景板"：`.panel/.card` 一律退化为间距 + 小标题组织，不得自带底色、描边、阴影。
 - 一个元素不得同时拥有背景与描边（`div 不得嵌套背景和描边`）。例外白名单见 §5。
-- 允许细线的位置只有：密集数据表表头下沿（`--border-soft`）、浮层外沿（`--border`）、文本输入控件边框（`--border-soft`）、概览实时流量图组外沿、读数之间的短竖线。其余一律用间距。
+- 允许细线的位置只有：密集数据表（表头下沿 + 行分隔线，`--border-soft`）、浮层外沿（`--border`）、文本输入控件边框（`--border-soft`）、概览实时流量图组外沿、读数之间的短竖线。其余一律用间距。
+- 密集数据表配方（`.overview-network-table` / `.network-table` / `.connection-table` / `.table-shell table`，统一在 `webui/src/workspace.css:60`）：表头铺 `--bg-soft` 色带并压一条 `--border-soft` 下沿，行与行之间同样一条 `--border-soft`；不画竖线、不做圆角、不上斑马纹。一个单元格只放一个值（"在线 / 总数"要拆成两列，列头承担语义，格内不再塞图标），数字一律 `tabular-nums`，空值写 `—`。窄屏不折叠表头，交给 `overflow-x: auto` 横向滚动——折叠成卡片就不再是表格。
 - `box-shadow` 只允许出现在浮层（`--layer-shadow`）；常驻界面阴影一律 `none`。
 
 ## 2. 方圆有道

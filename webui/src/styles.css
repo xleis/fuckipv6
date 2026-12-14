@@ -6648,12 +6648,27 @@ button:disabled {
     padding: var(--space-3);
     padding-bottom: var(--space-3);
   }
-  .metric-grid,
   .discovery-filters,
   .capability-grid,
   .diagnostic-metadata,
   .diagnostic-check-meta {
     grid-template-columns: 1fr;
+  }
+
+  /* 窄屏指标卡改为两列紧凑排布，避免四张卡片把表格挤出首屏。 */
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  .metric-card {
+    padding: var(--space-3);
+  }
+  .metric-card > svg {
+    display: none;
+  }
+  .metric-card > strong {
+    margin-top: 2px;
+    font-size: var(--font-size-lg);
   }
   .topology-toolbar {
     align-items: stretch;

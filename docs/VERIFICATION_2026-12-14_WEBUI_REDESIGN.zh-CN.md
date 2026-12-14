@@ -79,13 +79,34 @@
   `/opt/fuckipv6/fuckipv6`（进程 187306，14:45 前启动，即 12-13 21:26）仍是昨天的构建，
   今天的改动尚未落到系统服务——沙箱内 `sudo` 依旧被 `no_new_privs` 拦住，部署待 root。
 
+## 2026-12-14 部署落地（root@xlei.cc）
+
+- 产物：`target/x86_64-unknown-linux-musl/release/fuckipv6`（静态 PIE，适配 CentOS Stream 9），
+  sha256 `5ff01d82537acf22f72e62785e8c13ccfbf02e75f3b9725f38d288a59d823a35`，构建于 613c286
+  同内容工作树（其后仅文档提交）。`root@xlei.cc` 密钥直连可用，无需 SSHPASS。
+- 远端真实机制：生效的 ExecStart 由
+  `/etc/systemd/system/fuckipv6-home.service.d/80-main-deploy.conf` 覆盖（主单元文件的
+  ExecStart 改动无效，已还原），二进制按完整提交号落在
+  `/opt/fuckipv6-managed/613c28601703a31b1f1af90827dddc000d9d9a17/fuckipv6`；旧 drop-in
+  备份为 `80-main-deploy.conf.pre-<sha>`，回滚 = 还原该文件 + `daemon-reload` + restart。
+  配置目录 `/root/fuckipv6-hk-share/config` 未改动，部署前打包留存于
+  `/opt/fuckipv6-home/deploy-613c286.sLChta/config-before.tar.gz`。
+- 验证：`is-active`/`is-enabled` 均 yes；`127.0.0.1:28991` 200；`/assets/app.css`
+  188,053 B 且含 `has-initials`、`activity-origin`（旧 21d8884 为 182,045 B 无标记）；
+  `https://xlei.cc:41868/` 200，1440×900 截图（`/tmp/public-entry.png`）呈现节点概览、
+  网络表格（home 2/2 已连接、hk-share）与连接情况表格新样式；journal 显示节点上线与
+  Secure Session v2 初始化，节点身份保留。
+- 本机仍未部署：`/opt/fuckipv6` 为 root 所有，会话内 `sudo` 被 `no_new_privs` 拦截；
+  已就绪产物 `target/release/fuckipv6`（12-14 11:58，动态链接）。本机现装二进制
+  sha256 `42cb399449be839569e7a6411c2b6c045c0038e4185f00e6eba0091eb9fe72df`
+  （12-13 21:18，21d8884 部署）。
+
 ## 遗留
 
-- 待 root 部署后复核：桌面壳里 15 页视觉（1440/2560/390 + 暗色）与带真数据的拓扑、成员、
-  文件页。部署命令（root）：
-  `/home/xlei/project/fuckipv6/target/release/fuckipv6 service upgrade --scope system
-  --webui-port 41868 --desktop-uid $(id -u xlei)`，随后 `systemctl restart fuckipv6.service`。
-- `xlei.cc` 侧仍需 `FUCKIPV6_DEPLOY_HOST`/`SSHPASS`（密钥认证被拒，且公网机是
-  `fuckipv6-home.service` 另一套单元）；musl 产物在 `15c87c9` 之后需再打一次才能带全部修复。
+- 本机待执行（root，一条命令，自带备份与失败回滚、配置不覆盖）：
+  `sudo /home/xlei/project/fuckipv6/target/release/fuckipv6 service upgrade --scope system`。
+  执行后即可在本机 Tauri/桌面壳复核 15 页视觉（1440/2560/390 + 暗色）与带真数据的拓扑、
+  成员、文件页。
+- `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
 - 内嵌 dist 的构建标签只在 WebUI 变更时重打（`fa55e32` 起无 UI 改动），纯 Rust 或文档提交不再触发重打，因此二进制自报标签会落后于 HEAD 一两个提交；核对界面版本以 `git log -- crates/client/src/webui/dist` 为准。

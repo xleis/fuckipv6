@@ -3652,31 +3652,38 @@ function formatActivityTime(locale: Locale, unixMs: number): string {
 
 function activityLocalizedValue(
   locale: Locale,
-  key: string,
+  keys: string[],
   fallback: string,
 ): string {
-  const text = i18n().t(locale, key);
-  return text && text !== key ? text : fallback;
+  for (const key of keys) {
+    const text = i18n().t(locale, key);
+    if (text && text !== key) return text;
+  }
+  return fallback;
 }
 
 function activityActionLabel(entry: ActivityEntry, locale: Locale): string {
+  // 远端节点可能记录协调侧的命令名，缺少专门文案时退回命令动作文案。
   return activityLocalizedValue(
     locale,
-    `activity.action.${entry.action}`,
+    [
+      `activity.action.${entry.action}`,
+      `action.${entry.action.replace(/\./g, "_")}`,
+    ],
     entry.action,
   );
 }
 
 function activityObjectKindLabel(kind: string, locale: Locale): string {
-  return activityLocalizedValue(locale, `activity.object_kind.${kind}`, kind);
+  return activityLocalizedValue(locale, [`activity.object_kind.${kind}`], kind);
 }
 
 function activityActorRoleLabel(role: string, locale: Locale): string {
-  return activityLocalizedValue(locale, `activity.role.${role}`, role);
+  return activityLocalizedValue(locale, [`activity.role.${role}`], role);
 }
 
 function activityReasonLabel(reason: string, locale: Locale): string {
-  return activityLocalizedValue(locale, `activity.reason.${reason}`, reason);
+  return activityLocalizedValue(locale, [`activity.reason.${reason}`], reason);
 }
 
 function activityNetworkName(

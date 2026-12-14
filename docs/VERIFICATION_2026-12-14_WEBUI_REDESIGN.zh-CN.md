@@ -119,7 +119,9 @@
   侧栏含 活动/流量 等新项，节点概览显示实时流量曲线、组网质量 68.4 ms / 0 % 丢包 /
   连接时长 10 分 44 秒、网络 1 表格（home 2/2 已连接）与连接情况空态，暗色与新版间距生效。
   窗口级操作备忘：`niri msg windows` 取 `Window ID`，`niri msg action focus-window --id <ID>`，
-  整屏截图用 `grim <path>`（grim 无 `-o`）。
+  整屏截图用 `grim <path>`（grim 无 `-o`）。`ydotool` 在本机点鼠标即 `SIGABRT`（stack smashing，
+  13:27:24 有 core 记录），窗口内点击自动化不可用；`wtype` 键盘可用（Escape 验证有效）。
+  因此桌面壳内逐页点选需人工完成，界面本身已由同一构建的未鉴权实例逐页核对。
 - 仍待复核：桌面壳里其余 14 页与带真数据的拓扑、成员、文件页（同一构建，界面资源内嵌，
   已在未启用鉴权的 preview 实例逐页截图核对）；Android/iOS 产物未装真机；Windows 仅交叉编译检查。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。

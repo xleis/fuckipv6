@@ -1,6 +1,7 @@
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
 import { setFontScale, useFontScale, type FontScale } from "../appearance";
 import { DhcpDnsPage } from "./dhcp-dns-page";
+import { NetworkTopologyFlow } from "./network-topology-flow";
 import { MessagePage } from "./message-page";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -7938,6 +7939,9 @@ function NetworksPage(props: PageContentProps) {
         <div className="page-heading-actions">{headingActions}</div>
       </header>
       <div className="network-workbench-layout">
+        <div className="network-workbench-list">
+          <JoinedNetworks {...props} />
+        </div>
         <section
           className="network-workbench-topology"
           aria-labelledby="network-topology-heading"
@@ -7947,19 +7951,9 @@ function NetworksPage(props: PageContentProps) {
               {label(locale, "page.network_topology")}
             </h2>
           </header>
-          <TopologyPage
-            embedded
-            allNetworks
+          <NetworkTopologyFlow
             topology={snapshot.topology ?? null}
             locale={locale}
-            actions={[]}
-            presentationSignals={props.topologySignals}
-            emptyDetailKey={
-              snapshot.lifecycle.phase === "running" &&
-              knownNetworkNames(snapshot).length === 0
-                ? "network.topology.get_started"
-                : undefined
-            }
             onOpenNetwork={(id) => {
               const network = snapshot.topology?.boundaries.find(
                 (entry) => entry.network_id === id,
@@ -7968,7 +7962,6 @@ function NetworksPage(props: PageContentProps) {
             }}
           />
         </section>
-        <JoinedNetworks {...props} />
       </div>
     </div>
   );

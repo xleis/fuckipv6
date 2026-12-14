@@ -735,27 +735,6 @@ export function TopologyPage({
     <div className="topology-page">
       {heading}
 
-      <section className="topology-state-band" aria-label={label(locale, "topology.hero.status")}>
-        <div className="topology-stat">
-          <span>{label(locale, "topology.metric.active_connections")}</span>
-          <strong>{activeConnections}</strong>
-        </div>
-        <div className="topology-stat">
-          <span>{label(locale, "topology.metric.nodes")}</span>
-          <strong>{allNetworks ? topology.nodes.length : networkNodes.length}</strong>
-          <small>
-            {tr(locale, "topology.metric.healthy", {
-              count: String(healthyNodes),
-            })}
-          </small>
-        </div>
-        <div className="topology-stat">
-          <span>{label(locale, "topology.metric.network")}</span>
-          <strong>{topology.boundaries.length}</strong>
-          <small>{allNetworks ? label(locale, "network.all") : currentNetwork?.name ?? label(locale, "common.none")}</small>
-        </div>
-      </section>
-
       <TopologyView
         topology={topology}
         locale={locale}
@@ -778,52 +757,6 @@ export function TopologyPage({
       />
 
       {afterStage}
-      <section className="topology-insight-card">
-        <div className="topology-insight-heading">
-          <h2>{label(locale, "topology.events.window")}</h2>
-          <Activity size={16} aria-hidden="true" />
-        </div>
-        {recentConnections.length > 0 ? (
-          <ul className="topology-event-list">
-            {recentConnections.map((connection) => (
-              <li key={connection.connection_id}>
-                <span className={`topology-event-dot ${connection.state}`} />
-                <span>
-                  <strong>
-                    {tr(locale, "topology.events.connection", {
-                      from:
-                        topology.nodes.find(
-                          (node) => node.node_id === connection.from,
-                        )?.display_name ?? connection.from,
-                      to:
-                        topology.nodes.find(
-                          (node) => node.node_id === connection.to,
-                        )?.display_name ?? connection.to,
-                      state: label(
-                        locale,
-                        `topology.connection.${connection.state}`,
-                      ),
-                    })}
-                  </strong>
-                  <small>
-                    {connection.observed_at_unix_ms
-                      ? i18n().formatTimestamp(
-                          locale,
-                          connection.observed_at_unix_ms,
-                        )
-                      : label(locale, "common.unknown")}
-                  </small>
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="topology-insight-empty">
-            {label(locale, "topology.events.empty")}
-          </p>
-        )}
-      </section>
-
       {!allNetworks ? <details className="topology-governance-disclosure">
         <summary>
           <SlidersHorizontal size={16} aria-hidden="true" />

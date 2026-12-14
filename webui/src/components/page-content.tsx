@@ -8097,6 +8097,7 @@ function NetworkDetails(props: PageContentProps) {
 
 function NetworksPage(props: PageContentProps) {
   const { page, snapshot, locale, onNavigate, onRequestAction } = props;
+  const topology = snapshot.topology ?? null;
   const headingActions = (
     <>
       {props.headingActions}
@@ -8119,6 +8120,48 @@ function NetworksPage(props: PageContentProps) {
       </button>
     </>
   );
+  const nodeNames = useMemo(() => {
+    const names = new Map<string, string>();
+    const selfName = snapshot.identity?.display_name?.trim();
+    if (selfName) names.set(snapshot.identity!.node_id, selfName);
+    snapshot.memberships?.forEach((membership) => {
+      const name = membership.display_name?.trim();
+      if (name) names.set(membership.node_id, name);
+    });
+    snapshot.peers?.forEach((peer) => {
+      const name = peer.display_name?.trim();
+      if (!name) return;
+      names.set(peer.peer_id, name);
+      names.set(`node_${peer.peer_id}`, name);
+    });
+    return names;
+  }, [snapshot.identity, snapshot.memberships, snapshot.peers]);
+  const openNetwork = useCallback(
+    (id: string) => {
+      const network = snapshot.topology?.boundaries.find(
+        (entry) => entry.network_id === id,
+      );
+      if (network) onNavigate(NETWORK_DETAIL, network.name);
+    },
+    [onNavigate, snapshot.topology?.boundaries],
+  );
+  const topologyCounts = useMemo(() => {
+    if (!topology) return null;
+    const boundaries = topology.boundaries ?? [];
+    const nodeIds = new Set<string>();
+    boundaries.forEach((boundary) => {
+      topology.nodes?.forEach((node) => {
+        if (
+          node.networks?.some(
+            (entry) => entry.network_id === boundary.network_id,
+          )
+        ) {
+          nodeIds.add(node.node_id);
+        }
+      });
+    });
+    return { networks: boundaries.length, nodes: nodeIds.size };
+  }, [topology]);
   return (
     <div className="page-stack network-workbench">
       <header className="page-heading">
@@ -8126,9 +8169,6 @@ function NetworksPage(props: PageContentProps) {
         <div className="page-heading-actions">{headingActions}</div>
       </header>
       <div className="network-workbench-layout">
-        <div className="network-workbench-list">
-          <JoinedNetworks {...props} />
-        </div>
         <section
           className="network-workbench-topology"
           aria-labelledby="network-topology-heading"
@@ -8137,18 +8177,22 @@ function NetworksPage(props: PageContentProps) {
             <h2 id="network-topology-heading">
               {label(locale, "page.network_topology")}
             </h2>
+            {topologyCounts && topologyCounts.networks > 0 ? (
+              <span className="network-workbench-count">
+                {tr(locale, "topology.hero.counts", topologyCounts)}
+              </span>
+            ) : null}
           </header>
           <NetworkTopologyFlow
-            topology={snapshot.topology ?? null}
+            topology={topology}
             locale={locale}
-            onOpenNetwork={(id) => {
-              const network = snapshot.topology?.boundaries.find(
-                (entry) => entry.network_id === id,
-              );
-              if (network) onNavigate(NETWORK_DETAIL, network.name);
-            }}
+            nodeNames={nodeNames}
+            onOpenNetwork={openNetwork}
           />
         </section>
+        <div className="network-workbench-list">
+          <JoinedNetworks {...props} />
+        </div>
       </div>
     </div>
   );

@@ -1,239 +1,238 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   BackgroundVariant,
-  Controls,
-  Handle,
-  MarkerType,
   MiniMap,
-  Position,
+  Panel,
   ReactFlow,
-  type Edge,
-  type Node,
-  type NodeProps,
+  ReactFlowProvider,
+  useReactFlow,
+  useViewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { LocateFixed, Minus, Plus } from "lucide-react";
 import { label } from "../contract/invariants";
+import { tr } from "../i18n";
 import type { TopologySnapshot } from "../../../contracts/typescript/node-contract-v1";
+import {
+  buildNetworkTopologyFlow,
+  networkTopologyLayoutForWidth,
+  type NetworkGroupNodeData,
+  type NetworkTopologySummary,
+} from "../network-topology-model";
+import { networkTopologyNodeTypes } from "./network-topology-nodes";
 
-type MemberData = {
-  name: string;
-  health: string;
-  role: string;
-  presence: string;
-  isSelf: boolean;
-  healthLabel: string;
-  roleLabel: string;
-  presenceLabel: string;
-  selfLabel: string;
-};
+const FIT_VIEW_OPTIONS = { padding: 0.16, maxZoom: 1.25 };
 
-type GroupData = {
-  name: string;
-  count: string;
-  countLabel: string;
-  width: number;
-  height: number;
-};
+function useElementWidth<T extends HTMLElement>() {
+  const [element, setElement] = useState<T | null>(null);
+  const [width, setWidth] = useState(0);
 
-const CARD_W = 190;
-const CARD_H = 74;
-const COL_GAP = 26;
-const GROUP_PAD = 22;
-const GROUP_HEADER = 52;
-const GROUP_GAP = 46;
+  useEffect(() => {
+    if (!element) return;
+    const update = () =>
+      setWidth(Math.round(element.getBoundingClientRect().width));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
 
-function netGroupWidth(members: number): number {
-  const cols = Math.min(Math.max(members, 1), 3);
-  return GROUP_PAD * 2 + cols * CARD_W + (cols - 1) * COL_GAP;
+  return [setElement, width] as const;
 }
 
-function MemberNode({ data }: NodeProps<Node<MemberData>>) {
+function TopologyToolbar({ locale }: { locale: Locale }) {
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoom } = useViewport();
+  const percent = Math.round(zoom * 100);
+  const zoomInLabel = label(locale, "topology.zoom.in");
+  const zoomOutLabel = label(locale, "topology.zoom.out");
+  const resetLabel = label(locale, "topology.zoom.reset");
   return (
-    <div
-      className={`topo-member-node health-${data.health}${data.isSelf ? " is-self" : ""}`}
-      title={`${data.name} · ${data.healthLabel} · ${data.roleLabel} · ${data.presenceLabel}`}
-    >
-      <Handle type="target" position={Position.Top} className="topo-handle" />
-      <div className="topo-member-head">
-        <span className={`topo-health-dot ${data.health}`} aria-hidden="true" />
-        <strong>{data.name}</strong>
-        {data.isSelf ? <em>{data.selfLabel}</em> : null}
-      </div>
-      <div className="topo-member-meta">
-        <span>{data.roleLabel}</span>
-        <span className="topo-member-sep">·</span>
-        <span>{data.presenceLabel}</span>
-      </div>
-      <Handle type="source" position={Position.Bottom} className="topo-handle" />
-    </div>
+    <Panel position="top-right" className="topo-toolbar">
+      <button
+        type="button"
+        className="topo-tool-button"
+        aria-label={zoomOutLabel}
+        title={zoomOutLabel}
+        onClick={() => void zoomOut({ duration: 120 })}
+      >
+        <Minus size={15} aria-hidden="true" />
+      </button>
+      <span className="topo-toolbar-zoom" aria-live="polite">
+        {percent}%
+      </span>
+      <button
+        type="button"
+        className="topo-tool-button"
+        aria-label={zoomInLabel}
+        title={zoomInLabel}
+        onClick={() => void zoomIn({ duration: 120 })}
+      >
+        <Plus size={15} aria-hidden="true" />
+      </button>
+      <span className="topo-toolbar-divider" aria-hidden="true" />
+      <button
+        type="button"
+        className="topo-tool-button"
+        aria-label={resetLabel}
+        title={resetLabel}
+        onClick={() => void fitView({ ...FIT_VIEW_OPTIONS, duration: 160 })}
+      >
+        <LocateFixed size={15} aria-hidden="true" />
+      </button>
+    </Panel>
   );
 }
 
-function GroupNode({ data }: NodeProps<Node<GroupData>>) {
+const HEALTH_ORDER = ["healthy", "degraded", "unreachable", "unknown"] as const;
+
+function TopologyStatus({
+  locale,
+  summary,
+}: {
+  locale: Locale;
+  summary: NetworkTopologySummary;
+}) {
+  const healthStates = HEALTH_ORDER.filter((state) => summary.health[state] > 0);
+  const connectionText =
+    summary.activeConnections > 0
+      ? tr(locale, "topology.connection.status.count", {
+          count: summary.activeConnections,
+        })
+      : label(locale, "topology.connection.status.empty");
   return (
-    <div
-      className="topo-group-node"
-      style={{ width: data.width, height: data.height }}
-    >
-      <header className="topo-group-head">
-        <span className="topo-group-name">{data.name}</span>
-        <span className="topo-group-count">
-          {data.count} {data.countLabel}
+    <Panel position="bottom-left" className="topo-status">
+      <span className="topo-status-item">
+        <i
+          className={`topo-status-dot${summary.activeConnections > 0 ? " is-active" : ""}`}
+          aria-hidden="true"
+        />
+        {connectionText}
+      </span>
+      {healthStates.map((state) => (
+        <span key={state} className="topo-status-item">
+          <i className={`topo-health-dot ${state}`} aria-hidden="true" />
+          {label(locale, `topology.health.${state}`)}
+          <b>{summary.health[state]}</b>
         </span>
-      </header>
-    </div>
+      ))}
+    </Panel>
   );
 }
 
-const nodeTypes = { group: GroupNode, member: MemberNode };
+function NetworkTopologyCanvas({
+  topology,
+  locale,
+  nodeNames,
+  onOpenNetwork,
+}: {
+  topology: TopologySnapshot;
+  locale: Locale;
+  nodeNames?: ReadonlyMap<string, string>;
+  onOpenNetwork?: (networkId: string) => void;
+}) {
+  const [containerRef, width] = useElementWidth<HTMLDivElement>();
+  const { fitView } = useReactFlow();
+  const layout = networkTopologyLayoutForWidth(width);
+  const model = useMemo(
+    () =>
+      buildNetworkTopologyFlow(
+        topology,
+        locale,
+        nodeNames,
+        layout,
+        onOpenNetwork,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [topology, locale, nodeNames, layout.maxColumns, layout.wrapWidth, onOpenNetwork],
+  );
+  const layoutKey = `${layout.maxColumns}:${layout.wrapWidth}:${model.nodes.length}`;
+  const fit = useCallback(() => {
+    void fitView(FIT_VIEW_OPTIONS);
+  }, [fitView]);
+
+  useEffect(() => {
+    if (width <= 0) return;
+    const frame = requestAnimationFrame(fit);
+    const timer = window.setTimeout(fit, 140);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [fit, layoutKey, width]);
+
+  const showMinimap = model.nodes.length > 8;
+
+  return (
+    <div ref={containerRef} className="network-topology-flow">
+      <ReactFlow
+        nodes={model.nodes}
+        edges={model.edges}
+        nodeTypes={networkTopologyNodeTypes}
+        fitView
+        fitViewOptions={FIT_VIEW_OPTIONS}
+        minZoom={0.2}
+        maxZoom={2}
+        onlyRenderVisibleElements={model.nodes.length > 24}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        elementsSelectable={false}
+        proOptions={{ hideAttribution: true }}
+        aria-label={label(locale, "page.network_topology")}
+        onInit={() => {
+          window.setTimeout(fit, 60);
+        }}
+        onNodeClick={(_, node) => {
+          if (node.type !== "group") return;
+          const data = node.data as NetworkGroupNodeData;
+          data.onOpen?.();
+        }}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+        <TopologyToolbar locale={locale} />
+        <TopologyStatus locale={locale} summary={model.summary} />
+        {showMinimap ? (
+          <MiniMap
+            pannable
+            zoomable
+            position="bottom-right"
+            className="network-topology-minimap"
+            style={{ width: 132, height: 88 }}
+          />
+        ) : null}
+      </ReactFlow>
+    </div>
+  );
+}
 
 export function NetworkTopologyFlow({
   topology,
   locale,
+  nodeNames,
   onOpenNetwork,
 }: {
   topology: TopologySnapshot | null;
   locale: Locale;
+  nodeNames?: ReadonlyMap<string, string>;
   onOpenNetwork?: (networkId: string) => void;
 }) {
-  const { nodes, edges } = useMemo(() => {
-    const flowNodes: Array<Node> = [];
-    const flowEdges: Array<Edge> = [];
-    if (!topology) return { nodes: flowNodes, edges: flowEdges };
-
-    const boundaries = topology.boundaries ?? [];
-    let cursorX = 0;
-    boundaries.forEach((boundary) => {
-      const members = topology.nodes.filter((node) =>
-        node.networks?.some((entry) => entry.network_id === boundary.network_id),
-      );
-      const cols = Math.min(Math.max(members.length, 1), 3);
-      const rows = Math.max(Math.ceil(members.length / cols), 1);
-      const width = netGroupWidth(members.length);
-      const height = GROUP_HEADER + GROUP_PAD + rows * CARD_H + (rows - 1) * 14 + GROUP_PAD;
-
-      const memberNodes: Node<MemberData>[] = members.map((node, index) => {
-        const entry = node.networks.find(
-          (candidate) => candidate.network_id === boundary.network_id,
-        )!;
-        const col = index % cols;
-        const row = Math.floor(index / cols);
-        return {
-          id: `${node.node_id}@${boundary.network_id}`,
-          type: "member",
-          parentId: `net:${boundary.network_id}`,
-          extent: "parent",
-          draggable: false,
-          position: {
-            x: GROUP_PAD + col * (CARD_W + COL_GAP),
-            y: GROUP_HEADER + row * (CARD_H + 14),
-          },
-          data: {
-            name: node.display_name?.trim() || node.node_id.slice(0, 12),
-            health: String(entry.health),
-            role: String(entry.role),
-            presence: String(entry.presence),
-            isSelf: node.is_self,
-            healthLabel: label(locale, `topology.health.${entry.health}`),
-            roleLabel: label(locale, `join_request.role.${entry.role}`),
-            presenceLabel: label(locale, `member_directory.presence.${entry.presence}`),
-            selfLabel: label(locale, "topology.list.self"),
-          },
-        };
-      });
-
-      flowNodes.push({
-        id: `net:${boundary.network_id}`,
-        type: "group",
-        draggable: false,
-        selectable: false,
-        position: { x: cursorX, y: 0 },
-        style: { width, height },
-        data: {
-          name: boundary.name,
-          count: String(boundary.visible_member_count ?? members.length),
-          countLabel: label(locale, "topology.metric.nodes"),
-          width,
-          height,
-        },
-      });
-      flowNodes.push(...memberNodes);
-      cursorX += width + GROUP_GAP;
-    });
-
-    const nodeIndex = new Map<string, number>();
-    boundaries.forEach((boundary, boundaryIndex) => {
-      topology.nodes
-        .filter((node) =>
-          node.networks?.some((entry) => entry.network_id === boundary.network_id),
-        )
-        .forEach((node) => nodeIndex.set(`${node.node_id}@${boundary.network_id}`, boundaryIndex));
-    });
-
-    (topology.connections ?? []).forEach((connection) => {
-      const sharedNetworks = boundaries.filter(
-        (boundary) =>
-          nodeIndex.has(`${connection.from}@${boundary.network_id}`) &&
-          nodeIndex.has(`${connection.to}@${boundary.network_id}`) &&
-          (!connection.networks?.length ||
-            connection.networks.includes(boundary.network_id)),
-      );
-      sharedNetworks.forEach((boundary) => {
-        flowEdges.push({
-          id: `${connection.connection_id}@${boundary.network_id}`,
-          source: `${connection.from}@${boundary.network_id}`,
-          target: `${connection.to}@${boundary.network_id}`,
-          type: "smoothstep",
-          animated: connection.state === "active",
-          className: `topo-edge ${connection.state}`,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
-        });
-      });
-    });
-
-    return { nodes: flowNodes, edges: flowEdges };
-  }, [locale, topology]);
-
-  if (!topology || nodes.length === 0) {
+  const hasBoundaries = (topology?.boundaries?.length ?? 0) > 0;
+  if (!topology || !hasBoundaries) {
     return (
       <div className="network-topology-empty">
         {label(locale, "empty.topology")}
       </div>
     );
   }
-
   return (
-    <div className="network-topology-flow">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 1.35 }}
-        minZoom={0.25}
-        maxZoom={1.8}
-        onlyRenderVisibleElements
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable
-        proOptions={{ hideAttribution: true }}
-        onInit={(instance) => {
-          const refit = () => instance.fitView({ padding: 0.2, maxZoom: 1.35 });
-          requestAnimationFrame(refit);
-          window.setTimeout(refit, 120);
-          window.setTimeout(refit, 420);
-        }}
-        onNodeClick={(_, node) => {
-          if (node.type === "group" && onOpenNetwork) {
-            onOpenNetwork(node.id.replace(/^net:/, ""));
-          }
-        }}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1} />
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeStrokeWidth={3} />
-      </ReactFlow>
-    </div>
+    <ReactFlowProvider>
+      <NetworkTopologyCanvas
+        topology={topology}
+        locale={locale}
+        nodeNames={nodeNames}
+        onOpenNetwork={onOpenNetwork}
+      />
+    </ReactFlowProvider>
   );
 }

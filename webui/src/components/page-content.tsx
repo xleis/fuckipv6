@@ -4846,7 +4846,7 @@ function InternetExit({
     <form id="internet-exit-form" className="internet-exit-form" onSubmit={apply}>
       <div className="preference-row">
         <div className="preference-copy">
-          <span>{label(locale, "network.exit.title")}</span>
+          <span>{label(locale, "network.exit.preference_title")}</span>
           <small>
             {enabled
               ? label(locale, "network.exit.on_hint")
@@ -5652,7 +5652,7 @@ function NetworkExitPage(props: PageContentProps) {
     <div className="routing-workspace">
       <header className="routing-workspace-header">
         <div>
-          <h2>{label(locale, "network.exit.title")}</h2>
+          <h2>{label(locale, "network.exit.page_heading")}</h2>
           <p>{label(locale, "network.exit.page_description")}</p>
         </div>
         <label className="form-field routing-network-picker">

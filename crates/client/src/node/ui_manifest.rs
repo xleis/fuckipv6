@@ -2752,43 +2752,6 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                             false,
                         )),
                     ),
-                    action(
-                        "set_exit_node_role",
-                        "action.set_exit_node_role",
-                        NodeCommandKind::SetNetworkRole,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageRoles,
-                        NodeUiAvailability::NetworkSelected,
-                        vec![
-                            field(
-                                "network_name",
-                                "field.network_name",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NetworkName,
-                            ),
-                            field(
-                                "role",
-                                "field.role",
-                                NodeUiInputKind::Role,
-                                true,
-                                NodeUiValidation::Role,
-                            ),
-                            field(
-                                "enabled",
-                                "field.enabled",
-                                NodeUiInputKind::Boolean,
-                                true,
-                                NodeUiValidation::None,
-                            ),
-                        ],
-                        Some(confirmation(
-                            NodeCommandKind::SetNetworkRole,
-                            "confirm.set_exit_node_role.title",
-                            "confirm.set_exit_node_role.consequence",
-                            false,
-                        )),
-                    ),
                 ],
             ),
             page(

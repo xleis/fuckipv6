@@ -357,6 +357,8 @@ a {
 /* 网络拓扑（React Flow）：上下分栏里的下半部分，占满容器。 */
 .network-topology-flow {
   position: relative;
+  height: 100%;
+  min-height: 0;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
   background: var(--bg-soft);
@@ -495,4 +497,49 @@ a {
 .topo-edge.stale path {
   stroke-dasharray: 4 4;
   opacity: 0.6;
+}
+
+/* React Flow 内置控件与缩略图跟随主题 */
+.network-topology-flow .react-flow__controls {
+  box-shadow: none;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.network-topology-flow .react-flow__controls-button {
+  border: 0;
+  border-block-end: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.network-topology-flow .react-flow__controls-button:last-child {
+  border-block-end: 0;
+}
+
+.network-topology-flow .react-flow__controls-button:hover {
+  background: var(--surface-hover);
+}
+
+.network-topology-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.network-topology-flow .react-flow__minimap {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+
+.network-topology-flow .react-flow__minimap-mask {
+  fill: color-mix(in srgb, var(--bg) 62%, transparent);
+}
+
+.topo-member-head strong {
+  min-width: 0;
+}
+
+.network-topology-flow .react-flow__minimap svg {
+  background: var(--bg-soft);
 }

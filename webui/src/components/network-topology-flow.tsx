@@ -32,6 +32,8 @@ type GroupData = {
   name: string;
   count: string;
   countLabel: string;
+  width: number;
+  height: number;
 };
 
 const CARD_W = 190;
@@ -70,7 +72,10 @@ function MemberNode({ data }: NodeProps<Node<MemberData>>) {
 
 function GroupNode({ data }: NodeProps<Node<GroupData>>) {
   return (
-    <div className="topo-group-node">
+    <div
+      className="topo-group-node"
+      style={{ width: data.width, height: data.height }}
+    >
       <header className="topo-group-head">
         <span className="topo-group-name">{data.name}</span>
         <span className="topo-group-count">
@@ -149,6 +154,8 @@ export function NetworkTopologyFlow({
           name: boundary.name,
           count: String(boundary.visible_member_count ?? members.length),
           countLabel: label(locale, "topology.metric.nodes"),
+          width,
+          height,
         },
       });
       flowNodes.push(...memberNodes);
@@ -203,7 +210,7 @@ export function NetworkTopologyFlow({
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.22, maxZoom: 1 }}
+        fitViewOptions={{ padding: 0.2, maxZoom: 1.35 }}
         minZoom={0.25}
         maxZoom={1.8}
         onlyRenderVisibleElements
@@ -211,6 +218,12 @@ export function NetworkTopologyFlow({
         nodesConnectable={false}
         elementsSelectable
         proOptions={{ hideAttribution: true }}
+        onInit={(instance) => {
+          const refit = () => instance.fitView({ padding: 0.2, maxZoom: 1.35 });
+          requestAnimationFrame(refit);
+          window.setTimeout(refit, 120);
+          window.setTimeout(refit, 420);
+        }}
         onNodeClick={(_, node) => {
           if (node.type === "group" && onOpenNetwork) {
             onOpenNetwork(node.id.replace(/^net:/, ""));

@@ -277,7 +277,7 @@ impl LocalShareRoot {
         let mut buffer = vec![0_u64; information_length.div_ceil(size_of::<u64>())];
         let rename = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
         unsafe {
-            (*rename).Anonymous.ReplaceIfExists = FALSE;
+            (*rename).Anonymous.ReplaceIfExists = FALSE as u8;
             (*rename).RootDirectory = destination_parent.as_raw_handle() as HANDLE;
             (*rename).FileNameLength = u32::try_from(target_name_bytes).map_err(|_| {
                 FileShareError::new(FileShareErrorCode::PathRejected, "shared path is too large")

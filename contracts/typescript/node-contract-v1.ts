@@ -20,6 +20,7 @@ export type ActivityCategory = "user_activity" | "system_event" | "security_even
 export type ActivityEntry = {
   "action": string;
   "actor": NodeId;
+  "actor_display_name"?: string | null;
   "actor_role"?: string | null;
   "audit_id": AuditId;
   "category"?: ActivityCategory;
@@ -2489,6 +2490,7 @@ export type NodeNetworkMembershipSnapshot = {
   "created_at_unix_ms": number;
   "current_terms"?: MembershipTerms | null;
   "current_terms_hash"?: string | null;
+  "display_name"?: string | null;
   "exit_contribution"?: ExitContributionObligation | null;
   "exit_contribution_mode"?: ExitContributionMode | null;
   "exit_contribution_scope"?: ExitContributionScope | null;
@@ -2590,6 +2592,7 @@ export type NodePeerProbeSnapshot = {
 };
 
 export type NodePeerSnapshot = {
+  "display_name"?: string | null;
   "endpoints": Array<string>;
   "last_tx_path"?: PeerTrafficPath | null;
   "loss_probe_count"?: number | null;
@@ -3251,6 +3254,7 @@ export type PrivacyField = "member_node_id" | "member_display_name" | "member_id
 export type ProjectedActivityEntry = {
   "action"?: string | null;
   "actor"?: NodeId | null;
+  "actor_display_name"?: string | null;
   "actor_role"?: string | null;
   "audit_id": AuditId;
   "category": ActivityCategory;
@@ -3571,6 +3575,7 @@ export type ProjectedNodeNetworkSnapshot = {
 };
 
 export type ProjectedNodePeerSnapshot = {
+  "display_name"?: string | null;
   "endpoints"?: Array<string> | null;
   "last_tx_path"?: PeerTrafficPath | null;
   "loss_probe_count"?: number | null;

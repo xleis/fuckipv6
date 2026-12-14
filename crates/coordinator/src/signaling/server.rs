@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use fuckipv6_common::domain::{
-    AdminRecoveryRequest, AdminRecoveryRequestId, AuditEntry, ContentHash, CoordinatorElectionProposal,
+    ActivityEntry, AdminRecoveryRequest, AdminRecoveryRequestId, AuditEntry, ContentHash,
+    CoordinatorElectionProposal,
     CoordinatorElectionVote, CoordinatorRecoveryReport, CoordinatorTerm,
     CoordinatorWriteCredential, ExitContributionRequest, ExitContributionRequestId,
     ExitContributionReviewAction, InvitationId, InvitationState, JoinRequest, JoinRequestId,
@@ -30,6 +31,7 @@ use tokio_tungstenite::{
 use super::admin_recovery::{AdminRecoveryService, AdminRecoveryStore};
 use super::coordinator_candidates::{CoordinatorCandidateStore, GOVERNANCE_FROZEN_ERROR};
 use super::exit_availability::ExitAvailabilityObservationRegistry;
+use super::network_activity::NetworkActivityMirror;
 use super::exit_contribution::ExitContributionRequestStore;
 use super::invitations::{load_trusted_network_record, InvitationStore};
 use super::join_requests::JoinRequestStore;
@@ -111,6 +113,7 @@ pub struct SignalingServer {
     exit_contribution_store: Option<Arc<ExitContributionRequestStore>>,
     coordinator_candidate_store: Option<Arc<CoordinatorCandidateStore>>,
     exit_availability: Arc<ExitAvailabilityObservationRegistry>,
+    network_activity: Arc<NetworkActivityMirror>,
     network_record_path: Option<PathBuf>,
     node_identity: Option<Arc<Identity>>,
     listener: Option<TcpListener>,
@@ -133,6 +136,7 @@ impl SignalingServer {
             exit_contribution_store: None,
             coordinator_candidate_store: None,
             exit_availability: Arc::new(ExitAvailabilityObservationRegistry::default()),
+            network_activity: Arc::new(NetworkActivityMirror::default()),
             network_record_path: None,
             node_identity: None,
             listener: None,
@@ -152,6 +156,7 @@ impl SignalingServer {
             exit_contribution_store: None,
             coordinator_candidate_store: None,
             exit_availability: Arc::new(ExitAvailabilityObservationRegistry::default()),
+            network_activity: Arc::new(NetworkActivityMirror::default()),
             network_record_path: None,
             node_identity: None,
             listener: None,
@@ -462,6 +467,7 @@ impl SignalingServer {
                     let exit_contribution_store = self.exit_contribution_store.clone();
                     let coordinator_candidate_store = self.coordinator_candidate_store.clone();
                     let exit_availability = self.exit_availability.clone();
+                    let network_activity = self.network_activity.clone();
                     let network_record_path = self.network_record_path.clone();
                     let node_identity = self.node_identity.clone();
 
@@ -480,6 +486,7 @@ impl SignalingServer {
                             exit_contribution_store,
                             coordinator_candidate_store,
                             exit_availability,
+                            network_activity,
                             network_record_path,
                             node_identity,
                             connection_shutdown,
@@ -572,6 +579,7 @@ async fn handle_connection(
     exit_contribution_store: Option<Arc<ExitContributionRequestStore>>,
     coordinator_candidate_store: Option<Arc<CoordinatorCandidateStore>>,
     exit_availability: Arc<ExitAvailabilityObservationRegistry>,
+    network_activity: Arc<NetworkActivityMirror>,
     network_record_path: Option<PathBuf>,
     node_identity: Option<Arc<Identity>>,
     mut shutdown: watch::Receiver<bool>,
@@ -605,6 +613,7 @@ async fn handle_connection(
                 exit_contribution_store.as_deref(),
                 coordinator_candidate_store.as_deref(),
                 exit_availability.as_ref(),
+                network_activity.as_ref(),
                 network_record_path.as_deref(),
                 node_identity.as_deref(),
             )
@@ -653,6 +662,7 @@ async fn handle_connection_message(
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
+    network_activity: &NetworkActivityMirror,
     network_record_path: Option<&std::path::Path>,
     node_identity: Option<&Identity>,
 ) -> bool {
@@ -674,6 +684,7 @@ async fn handle_connection_message(
                 exit_contribution_store,
                 coordinator_candidate_store,
                 exit_availability,
+                network_activity,
                 network_record_path,
                 node_identity,
             )
@@ -710,6 +721,7 @@ async fn handle_binary_message(
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
+    network_activity: &NetworkActivityMirror,
     network_record_path: Option<&std::path::Path>,
     node_identity: Option<&Identity>,
 ) {
@@ -738,6 +750,7 @@ async fn handle_binary_message(
                 exit_contribution_store,
                 coordinator_candidate_store,
                 exit_availability,
+                network_activity,
                 network_record_path,
                 node_identity,
             )
@@ -807,6 +820,7 @@ async fn handle_signaling_message(
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
+    network_activity: &NetworkActivityMirror,
     network_record_path: Option<&std::path::Path>,
     node_identity: Option<&Identity>,
 ) -> Result<()> {
@@ -1026,6 +1040,20 @@ async fn handle_signaling_message(
             )
             .await?;
         }
+        SignalingMessage::NetworkActivityPublish { network_id, entries } => {
+            handle_network_activity_publish(
+                network_id,
+                entries,
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                member_lifecycle_store,
+                exit_contribution_store,
+                network_activity,
+            )
+            .await?;
+        }
         SignalingMessage::NetworkActivityList { network_id, limit } => {
             handle_network_activity_list(
                 network_id,
@@ -1040,6 +1068,7 @@ async fn handle_signaling_message(
                 exit_contribution_store,
                 coordinator_candidate_store,
                 exit_availability,
+                network_activity,
             )
             .await?;
         }
@@ -2722,6 +2751,7 @@ fn collect_network_audit_entries(
     admin_recovery_store: Option<&AdminRecoveryStore>,
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
+    network_activity: &NetworkActivityMirror,
 ) -> Vec<AuditEntry> {
     let batches = [
         member_lifecycle_store.and_then(|store| store.audit_entries().ok()),
@@ -2735,6 +2765,10 @@ fn collect_network_audit_entries(
         .flatten()
         .filter(|entry| entry.network_id.as_ref() == Some(network_id))
         .collect();
+    // Rows members mirrored about their own actions extend the replay with
+    // operations that never reached a coordinator store; merging before the sort
+    // keeps the ordering purely chronological for every viewer.
+    entries.extend(network_activity.entries_for(network_id));
     entries.sort_by(|left, right| {
         right
             .occurred_at_unix_ms
@@ -2764,6 +2798,7 @@ async fn handle_network_activity_list(
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
+    network_activity: &NetworkActivityMirror,
 ) -> Result<()> {
     let Some((actor, _public_key)) =
         authenticated_join_actor(session_manager, tx, client_id).await?
@@ -2811,6 +2846,7 @@ async fn handle_network_activity_list(
         admin_recovery_store,
         exit_contribution_store,
         coordinator_candidate_store,
+        network_activity,
     );
     entries.truncate(limit);
     if !is_manager {
@@ -2835,6 +2871,73 @@ async fn handle_network_activity_list(
         session_manager,
         SignalingMessage::NetworkActivityListAck { network_id, entries },
     )
+}
+
+/// Accept one member's mirrored activity rows. Membership is checked the same way
+/// as for the availability report, because a node that left the network must not
+/// keep writing into its activity feed. Every row additionally has to name the
+/// publisher as its actor, so a member cannot forge actions attributed to another
+/// node. No acknowledgement is sent: the sender learns about support through the
+/// ordinary replay, and a lost frame is retried on the next refresh.
+#[allow(clippy::too_many_arguments)]
+async fn handle_network_activity_publish(
+    network_id: NetworkId,
+    entries: Vec<ActivityEntry>,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+    client_id: &Option<String>,
+    join_request_store: Option<&JoinRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    exit_contribution_store: Option<&ExitContributionRequestStore>,
+    network_activity: &NetworkActivityMirror,
+) -> Result<()> {
+    let Some((actor, _public_key)) =
+        authenticated_join_actor(session_manager, tx, client_id).await?
+    else {
+        return Ok(());
+    };
+    let record = match trusted_exit_network_record(join_request_store, exit_contribution_store, &network_id)
+    {
+        Ok(record) => record,
+        Err(error) => {
+            tracing::warn!(%error, "读取网络活动镜像的权威成员名单失败");
+            send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::protocol_error(
+                    ErrorCode::Internal,
+                    "Network activity mirror is unavailable",
+                ),
+            )?;
+            return Ok(());
+        }
+    };
+    if !record.members.contains(&actor) {
+        tracing::debug!(%network_id, "非成员节点上报网络活动，已忽略");
+        return Ok(());
+    }
+    if let Some(store) = member_lifecycle_store {
+        // A node with no lifecycle record yet keeps the roster-based permission,
+        // matching the availability report; only an explicitly revoked member is
+        // refused, so the mirror cannot be written by a removed node.
+        let revoked = match store.record(&network_id, &actor) {
+            Ok(lifecycle) => lifecycle
+                .is_some_and(|record| !record.status.grants_network_access()),
+            Err(error) => {
+                tracing::warn!(%error, "读取网络活动镜像成员生命周期失败");
+                return Ok(());
+            }
+        };
+        if revoked {
+            tracing::debug!(%network_id, "已撤销成员上报网络活动，已忽略");
+            return Ok(());
+        }
+    }
+    let accepted = network_activity.observe(&actor, entries);
+    if accepted > 0 {
+        tracing::debug!(%network_id, accepted, "已镜像成员上报的网络活动");
+    }
+    Ok(())
 }
 
 fn member_directory_error_message(error: &str) -> SignalingMessage {

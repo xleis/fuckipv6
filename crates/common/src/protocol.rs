@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use crate::domain::{
-    AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView, AuditEntry, ContentHash,
+    ActivityEntry, AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView,
+    AuditEntry, ContentHash,
     CoordinatorCandidateConfig, CoordinatorCandidateDeclaration, CoordinatorCandidateStatus,
     CoordinatorElectionProposal, CoordinatorElectionStage, CoordinatorElectionVote,
     CoordinatorEmergencyLeaderResponse, CoordinatorEmergencyWriteCredential,
@@ -545,6 +546,20 @@ pub enum SignalingMessage {
     NetworkActivityListAck {
         network_id: NetworkId,
         entries: Vec<AuditEntry>,
+    },
+
+    // One member node mirroring its own recorded actions to the Coordinator, so
+    // the replayed network activity covers operations that never crossed the
+    // Coordinator (file-share grants, local routing decisions, owner-side
+    // settings changes). Appended after the replay variants to keep postcard
+    // tags stable. The Coordinator keeps the report only when the
+    // authenticated session's node id is the actor of every entry and the
+    // network matches; entries are de-duplicated by audit id. This is
+    // fire-and-forget: an older Coordinator ignores the frame, so the sender
+    // keeps the entries pending and retries them on a later refresh.
+    NetworkActivityPublish {
+        network_id: NetworkId,
+        entries: Vec<ActivityEntry>,
     },
 }
 

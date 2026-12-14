@@ -4452,6 +4452,7 @@ public final class NodeContractV1 {
     public static final class ActivityEntry {
         public final String action;
         public final String actor;
+        public final String actor_display_name;
         public final String actor_role;
         public final String audit_id;
         public final ActivityCategory category;
@@ -4467,9 +4468,10 @@ public final class NodeContractV1 {
         public final ActivitySeverity severity;
         public final String summary;
 
-        public ActivityEntry(String action, String actor, String actor_role, String audit_id, ActivityCategory category, Map<String, Object> details, String network_id, String object_id, String object_kind, Long occurred_at_unix_ms, String operation_id, AuditOutcome outcome, String reason, String resource, ActivitySeverity severity, String summary) {
+        public ActivityEntry(String action, String actor, String actor_display_name, String actor_role, String audit_id, ActivityCategory category, Map<String, Object> details, String network_id, String object_id, String object_kind, Long occurred_at_unix_ms, String operation_id, AuditOutcome outcome, String reason, String resource, ActivitySeverity severity, String summary) {
             this.action = action;
             this.actor = actor;
+            this.actor_display_name = actor_display_name;
             this.actor_role = actor_role;
             this.audit_id = audit_id;
             this.category = category;
@@ -7907,6 +7909,7 @@ public final class NodeContractV1 {
         public final Long created_at_unix_ms;
         public final MembershipTerms current_terms;
         public final String current_terms_hash;
+        public final String display_name;
         public final ExitContributionObligation exit_contribution;
         public final String exit_contribution_mode;
         public final String exit_contribution_scope;
@@ -7924,11 +7927,12 @@ public final class NodeContractV1 {
         public final String terms_hash;
         public final Long updated_at_unix_ms;
 
-        public NodeNetworkMembershipSnapshot(Long acknowledged_at_unix_ms, Long created_at_unix_ms, MembershipTerms current_terms, String current_terms_hash, ExitContributionObligation exit_contribution, String exit_contribution_mode, String exit_contribution_scope, Long local_policy_revision, Long member_limit, String network_id, String network_name, Long network_policy_revision, String node_id, Boolean policy_confirmation_required, Long privacy_policy_revision, MembershipRole role, MembershipState state, String suspension_reason, String terms_hash, Long updated_at_unix_ms) {
+        public NodeNetworkMembershipSnapshot(Long acknowledged_at_unix_ms, Long created_at_unix_ms, MembershipTerms current_terms, String current_terms_hash, String display_name, ExitContributionObligation exit_contribution, String exit_contribution_mode, String exit_contribution_scope, Long local_policy_revision, Long member_limit, String network_id, String network_name, Long network_policy_revision, String node_id, Boolean policy_confirmation_required, Long privacy_policy_revision, MembershipRole role, MembershipState state, String suspension_reason, String terms_hash, Long updated_at_unix_ms) {
             this.acknowledged_at_unix_ms = acknowledged_at_unix_ms;
             this.created_at_unix_ms = created_at_unix_ms;
             this.current_terms = current_terms;
             this.current_terms_hash = current_terms_hash;
+            this.display_name = display_name;
             this.exit_contribution = exit_contribution;
             this.exit_contribution_mode = exit_contribution_mode;
             this.exit_contribution_scope = exit_contribution_scope;
@@ -8089,6 +8093,7 @@ public final class NodeContractV1 {
 
     /** DTO for NodePeerSnapshot. */
     public static final class NodePeerSnapshot {
+        public final String display_name;
         public final List<String> endpoints;
         public final PeerTrafficPath last_tx_path;
         public final Long loss_probe_count;
@@ -8104,7 +8109,8 @@ public final class NodeContractV1 {
         public final String virtual_ipv4;
         public final String virtual_ipv6;
 
-        public NodePeerSnapshot(List<String> endpoints, PeerTrafficPath last_tx_path, Long loss_probe_count, Double loss_rate, String network_name, Boolean online, Boolean p2p_active, Boolean p2p_healthy, String peer_id, Long rtt_us, Long rtt_variation_us, NodeTrafficSnapshot traffic, String virtual_ipv4, String virtual_ipv6) {
+        public NodePeerSnapshot(String display_name, List<String> endpoints, PeerTrafficPath last_tx_path, Long loss_probe_count, Double loss_rate, String network_name, Boolean online, Boolean p2p_active, Boolean p2p_healthy, String peer_id, Long rtt_us, Long rtt_variation_us, NodeTrafficSnapshot traffic, String virtual_ipv4, String virtual_ipv6) {
+            this.display_name = display_name;
             this.endpoints = endpoints;
             this.last_tx_path = last_tx_path;
             this.loss_probe_count = loss_probe_count;
@@ -9238,6 +9244,7 @@ public final class NodeContractV1 {
     public static final class ProjectedActivityEntry {
         public final String action;
         public final String actor;
+        public final String actor_display_name;
         public final String actor_role;
         public final String audit_id;
         public final ActivityCategory category;
@@ -9253,9 +9260,10 @@ public final class NodeContractV1 {
         public final ActivitySeverity severity;
         public final String summary;
 
-        public ProjectedActivityEntry(String action, String actor, String actor_role, String audit_id, ActivityCategory category, Map<String, Object> details, String network_id, String object_id, String object_kind, Long occurred_at_unix_ms, String operation_id, AuditOutcome outcome, String reason, String resource, ActivitySeverity severity, String summary) {
+        public ProjectedActivityEntry(String action, String actor, String actor_display_name, String actor_role, String audit_id, ActivityCategory category, Map<String, Object> details, String network_id, String object_id, String object_kind, Long occurred_at_unix_ms, String operation_id, AuditOutcome outcome, String reason, String resource, ActivitySeverity severity, String summary) {
             this.action = action;
             this.actor = actor;
+            this.actor_display_name = actor_display_name;
             this.actor_role = actor_role;
             this.audit_id = audit_id;
             this.category = category;
@@ -9429,6 +9437,7 @@ public final class NodeContractV1 {
 
     /** DTO for ProjectedNodePeerSnapshot. */
     public static final class ProjectedNodePeerSnapshot {
+        public final String display_name;
         public final List<String> endpoints;
         public final PeerTrafficPath last_tx_path;
         public final Long loss_probe_count;
@@ -9444,7 +9453,8 @@ public final class NodeContractV1 {
         public final String virtual_ipv4;
         public final String virtual_ipv6;
 
-        public ProjectedNodePeerSnapshot(List<String> endpoints, PeerTrafficPath last_tx_path, Long loss_probe_count, Double loss_rate, String network_name, Boolean online, Boolean p2p_active, Boolean p2p_healthy, String peer_id, Long rtt_us, Long rtt_variation_us, NodeTrafficSnapshot traffic, String virtual_ipv4, String virtual_ipv6) {
+        public ProjectedNodePeerSnapshot(String display_name, List<String> endpoints, PeerTrafficPath last_tx_path, Long loss_probe_count, Double loss_rate, String network_name, Boolean online, Boolean p2p_active, Boolean p2p_healthy, String peer_id, Long rtt_us, Long rtt_variation_us, NodeTrafficSnapshot traffic, String virtual_ipv4, String virtual_ipv6) {
+            this.display_name = display_name;
             this.endpoints = endpoints;
             this.last_tx_path = last_tx_path;
             this.loss_probe_count = loss_probe_count;

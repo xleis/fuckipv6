@@ -1374,6 +1374,8 @@ pub struct ProjectedActivityEntry {
     pub network_id: Option<NetworkId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_display_name: Option<String>,
     pub category: ActivityCategory,
     pub severity: ActivitySeverity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1441,6 +1443,9 @@ pub fn project_activity_entry(
         operation_id: activity.operation_id.clone(),
         network_id: activity.network_id.clone(),
         actor: Some(activity.actor.clone()),
+        actor_display_name: visible(PrivacyField::ActivityActor)
+            .then(|| activity.actor_display_name.clone())
+            .flatten(),
         category: activity.category,
         severity: activity.severity,
         actor_role: visible(PrivacyField::ActivityActor)

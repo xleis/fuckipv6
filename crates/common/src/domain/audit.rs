@@ -128,6 +128,13 @@ impl AuditEntry {
             audit_id: self.audit_id.clone(),
             operation_id: self.operation_id.clone(),
             actor: self.actor.clone(),
+            // Roster evidence travels in the audit details when the recorder
+            // knew the actor's name; the node layer fills the rest locally.
+            actor_display_name: self
+                .details
+                .get("actor_display_name")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
             network_id: self.network_id.clone(),
             action: self.action.clone(),
             resource: self.resource.clone(),
@@ -178,6 +185,11 @@ pub struct ActivityEntry {
     pub audit_id: AuditId,
     pub operation_id: Option<OperationId>,
     pub actor: NodeId,
+    /// Human-readable name of `actor` when roster evidence was available.
+    /// Optional: entries produced by older nodes, or events whose actor is not
+    /// in the local roster, keep only the bare node id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_display_name: Option<String>,
     pub network_id: Option<NetworkId>,
     pub action: String,
     pub resource: String,

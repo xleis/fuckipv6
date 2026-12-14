@@ -547,6 +547,8 @@ fn node_traffic_snapshot(global: &ipc::GlobalStatsSnapshot) -> NodeTrafficSnapsh
 fn node_peer_snapshot(peer: &ipc::PeerSnapshot) -> NodePeerSnapshot {
     NodePeerSnapshot {
         peer_id: peer.client_id.clone(),
+        // Filled from the cached member roster by NodeSnapshot::annotate_member_names.
+        display_name: None,
         network_name: peer
             .network_name
             .clone()

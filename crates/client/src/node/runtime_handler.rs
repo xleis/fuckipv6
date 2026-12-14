@@ -1670,6 +1670,8 @@ fn network_membership_snapshot(
         network_name: joined.network_name.clone(),
         network_id: membership.network_id.to_string(),
         node_id: membership.node_id.to_string(),
+        // Filled from the cached member roster by NodeSnapshot::annotate_member_names.
+        display_name: None,
         state: effective_membership_state(membership.state, runtime),
         role: membership.role,
         local_policy_revision: membership.local_policy_revision,

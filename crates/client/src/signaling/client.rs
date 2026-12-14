@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use fuckipv6_common::domain::{
-    AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView, AuditEntry, ContentHash,
+    ActivityEntry, AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView,
+    AuditEntry, ContentHash,
     CoordinatorCandidateConfig, CoordinatorCandidateDeclaration, CoordinatorCandidateStatus,
     CoordinatorElectionProposal, CoordinatorElectionVote, CoordinatorEmergencyLeaderResponse,
     CoordinatorEmergencyWriteCredential, CoordinatorRecoveryReport, CoordinatorRecoveryResponse,
@@ -1674,6 +1675,23 @@ impl SignalingClient {
             JoinRequestResponse::Activity(entries) => Ok(entries),
             _ => Err(JoinRequestControlError::InvalidResponse),
         }
+    }
+
+    /// Mirror this node's own recorded actions to the Coordinator so the shared
+    /// network activity feed also shows what members did on their own nodes.
+    /// Fire-and-forget on purpose: the reply path stays the existing
+    /// ``NetworkActivityList`` replay, and a Coordinator that predates this
+    /// message simply drops the frame, so callers must keep the entries pending
+    /// until a later refresh confirms them.
+    pub(crate) fn publish_network_activity(
+        &self,
+        network_id: NetworkId,
+        entries: Vec<ActivityEntry>,
+    ) -> Result<()> {
+        self.send(SignalingMessage::NetworkActivityPublish {
+            network_id,
+            entries,
+        })
     }
 
     pub(crate) async fn list_network_members(

@@ -564,11 +564,26 @@ impl ConfigManager {
         if let Some(name) = normalize_display_name(self.load_node_metadata()?.display_name)? {
             return Ok(Some(name));
         }
-        let generated = default_display_name();
+        let generated = default_display_name().or_else(|| self.fallback_display_name());
         if let Some(name) = generated.as_deref() {
             let _ = self.set_node_display_name(Some(name));
         }
         Ok(generated)
+    }
+
+    /// Last readable name when the operating system exposes neither an account
+    /// nor a host name: the stable node id prefix, so a node is never
+    /// represented by a bare identifier only.
+    fn fallback_display_name(&self) -> Option<String> {
+        let identity = self.load_node_identity().ok()?;
+        let node_id = DomainNodeId::from_public_key(&identity.public_key_bytes());
+        let raw = node_id
+            .as_str()
+            .strip_prefix("node_")
+            .unwrap_or(node_id.as_str());
+        let short = raw.chars().take(8).collect::<String>();
+        let name = sanitize_display_name(&short);
+        (!name.is_empty()).then_some(name)
     }
 
     /// Return the stable creation time for the current node identity.
@@ -1747,10 +1762,15 @@ fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<()> {
     write_result
 }
 
+/// Length budget for a generated default node name. A user-chosen name keeps
+/// the longer budget accepted by `normalize_display_name`.
+const GENERATED_DISPLAY_NAME_MAX_CHARS: usize = 32;
+
 /// Build the fallback node name from the host account and hostname so every
 /// node is identifiable by a readable name instead of a node id.
 fn default_display_name() -> Option<String> {
-    let account = os_username().filter(|name| !is_privileged_account(name));
+    let account = os_username()
+        .filter(|name| !is_privileged_account(name) && !is_generic_account(name));
     let host = os_hostname();
     let base = match (account, host) {
         (Some(account), Some(host)) => format!("{account}-{host}"),
@@ -1772,6 +1792,12 @@ fn os_username() -> Option<String> {
         }
     }
     for key in ["HOME", "USERPROFILE"] {
+        // iOS sandboxes the app in a per-install container whose UUID would
+        // become an unstable node name; the passwd entry and hostname below
+        // identify the device better.
+        if cfg!(target_os = "ios") {
+            break;
+        }
         if let Some(path) = environment_value(key) {
             if let Some(name) = std::path::Path::new(&path)
                 .file_name()
@@ -1846,10 +1872,15 @@ fn clean_text(value: &str) -> Option<String> {
 /// Service and built-in administrator accounts do not identify a person, so
 /// the host name alone is a better node label.
 fn is_generic_account(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "home" | "data" | "storage" | "users" | "rootfs" | "sdcard" | "0"
-    )
+    let lowered = name.to_ascii_lowercase();
+    // Android exposes the app sandbox uid (`u0_a123`) as the passwd entry and
+    // iOS reports the shared system account `mobile`; neither identifies a
+    // person, so the host name is the better node label there.
+    lowered.starts_with("u0_a")
+        || matches!(
+            lowered.as_str(),
+            "home" | "data" | "storage" | "users" | "rootfs" | "sdcard" | "0" | "mobile"
+        )
 }
 
 fn is_privileged_account(name: &str) -> bool {
@@ -1861,22 +1892,29 @@ fn is_privileged_account(name: &str) -> bool {
 
 fn sanitize_display_name(value: &str) -> String {
     let mut name = String::with_capacity(value.len());
-    let mut previous_was_space = false;
+    let mut pending_separator = false;
     for ch in value.chars() {
         if ch.is_control() {
             continue;
         }
         if ch.is_whitespace() {
-            if !previous_was_space && !name.is_empty() {
-                name.push('-');
+            if !name.is_empty() {
+                pending_separator = true;
             }
-            previous_was_space = true;
             continue;
         }
-        previous_was_space = false;
-        name.push(ch);
+        if !(ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.')) {
+            continue;
+        }
+        if pending_separator && !(matches!(ch, '-' | '_' | '.')) {
+            name.push('-');
+        }
+        pending_separator = false;
+        for lowered in ch.to_lowercase() {
+            name.push(lowered);
+        }
     }
-    while name.chars().count() > 80 {
+    while name.chars().count() > GENERATED_DISPLAY_NAME_MAX_CHARS {
         if name.pop().is_none() {
             break;
         }

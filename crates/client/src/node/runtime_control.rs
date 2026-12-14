@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuckipv6_common::domain::{
-    AdminRecoveryStatusView, ContentHash, CoordinatorCandidateConfig,
+    ActivityEntry, AuditId, AdminRecoveryStatusView, ContentHash, CoordinatorCandidateConfig,
     CoordinatorCandidateDeclaration, CoordinatorCandidateStatus, CoordinatorEmergencyLeaderStatus,
     CoordinatorRecoveryReport, CoordinatorRecoveryStatus, CoordinatorTerm,
     CoordinatorWriteCredential, ExitHealthEvidence, ExitHealthEvidenceState, ExitHealthLayer,
@@ -1421,6 +1421,14 @@ const NETWORK_ACTIVITY_TIMEOUT: Duration = Duration::from_secs(4);
 const NETWORK_ACTIVITY_FAILURE_THRESHOLD: u32 = 2;
 const NETWORK_ACTIVITY_RETRY_AFTER_MS: u64 = 10 * 60 * 1000;
 
+/// Per-tick cap for the entries one node mirrors to a Coordinator. Both sides
+/// de-duplicate by audit id, so a small window only delays delivery instead of
+/// dropping anything.
+const NETWORK_ACTIVITY_PUBLISH_LIMIT: usize = 40;
+/// Upper bound of the per-network "already mirrored" ledger. The Coordinator
+/// de-dupes by audit id, so evicting the oldest ids is harmless.
+const NETWORK_ACTIVITY_PUBLISHED_LEDGER_LIMIT: usize = 1024;
+
 fn unix_time_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2469,6 +2477,8 @@ fn network_membership_snapshot(
         network_name: joined.network_name.clone(),
         network_id: membership.network_id.to_string(),
         node_id: membership.node_id.to_string(),
+        // Filled from the cached member roster by NodeSnapshot::annotate_member_names.
+        display_name: None,
         state: effective_membership_state(membership.state, runtime),
         role: membership.role,
         local_policy_revision: membership.local_policy_revision,
@@ -2725,6 +2735,7 @@ impl NetworkRuntimeManager {
                 sessions: HashMap::new(),
                 network_activity_failures: std::sync::atomic::AtomicU32::new(0),
                 network_activity_paused_until_ms: AtomicU64::new(0),
+                published_activity_ids: std::sync::Mutex::new(BTreeMap::new()),
                 retained_owners: HashMap::new(),
                 cleanup_failures: BTreeMap::new(),
                 completed_cleanup: BTreeMap::new(),
@@ -3852,6 +3863,9 @@ struct NetworkRuntimeActor {
     network_activity_failures: std::sync::atomic::AtomicU32,
     /// Epoch milliseconds until which network activity fetching stays paused.
     network_activity_paused_until_ms: AtomicU64,
+    /// Audit ids of this node's own entries already mirrored to each network
+    /// Coordinator, so a refresh round never re-publishes the same action.
+    published_activity_ids: std::sync::Mutex<BTreeMap<NetworkId, BTreeSet<AuditId>>>,
     retained_owners: HashMap<String, Box<dyn ResidualRuntimeOwner>>,
     cleanup_failures: BTreeMap<String, RuntimeCleanupOutcome>,
     completed_cleanup: BTreeMap<String, RuntimeCleanupOutcome>,
@@ -4121,6 +4135,75 @@ impl NetworkRuntimeActor {
     /// Exit packet. Refresh only the observed counters here; lifecycle and
     /// owner intent remain owned by the command path and must not be inferred
     /// from a periodic observation.
+    /// Mirror this node's own recorded actions to every reachable Coordinator.
+    ///
+    /// The Coordinator can only replay what it observed itself, so member-side
+    /// operations (file-share grants, local routing or owner settings changes)
+    /// would otherwise never reach the network feed. Only entries whose actor is
+    /// this node are published, which stops a member from replaying somebody
+    /// else's feed back into the network, and the local display name is attached
+    /// here because no other node knows it. Already mirrored entries are tracked
+    /// per network by audit id so a refresh round never sends the same action
+    /// twice.
+    async fn publish_local_network_activity(&self, sessions: &[(NetworkId, Arc<SignalingClient>)]) {
+        if sessions.is_empty() {
+            return;
+        }
+        let snapshot = self.state.snapshot().await;
+        let Some(identity) = snapshot.identity.as_ref() else {
+            return;
+        };
+        let local_name = identity.display_name.clone();
+        let mut published = self
+            .published_activity_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (network_id, signaling) in sessions {
+            let seen = published.entry(network_id.clone()).or_default();
+            let mut batch: Vec<ActivityEntry> = Vec::new();
+            let mut batch_ids: Vec<AuditId> = Vec::new();
+            for entry in &snapshot.recent_activity {
+                if entry.network_id.as_ref() != Some(network_id) {
+                    continue;
+                }
+                if entry.actor.as_str() != identity.node_id.as_str() {
+                    continue;
+                }
+                if seen.contains(&entry.audit_id) {
+                    continue;
+                }
+                let mut entry = entry.clone();
+                if entry.actor_display_name.is_none() {
+                    entry.actor_display_name = local_name.clone();
+                }
+                batch_ids.push(entry.audit_id.clone());
+                batch.push(entry);
+                if batch.len() >= NETWORK_ACTIVITY_PUBLISH_LIMIT {
+                    break;
+                }
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            match signaling.publish_network_activity(network_id.clone(), batch) {
+                Ok(()) => {
+                    for audit_id in batch_ids {
+                        seen.insert(audit_id);
+                    }
+                    while seen.len() > NETWORK_ACTIVITY_PUBLISHED_LEDGER_LIMIT {
+                        let Some(oldest) = seen.iter().next().cloned() else {
+                            break;
+                        };
+                        seen.remove(&oldest);
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(%error, %network_id, "上报本机网络活动失败");
+                }
+            }
+        }
+    }
+
     /// Merge the Coordinator-side audit replay of every reachable network into
     /// the canonical activity feed, so the activity view shows what other nodes
     /// did in the network instead of only this node's own operations.
@@ -4144,6 +4227,9 @@ impl NetworkRuntimeActor {
         {
             return;
         }
+        // Push first: the local entries still sit in the short activity window,
+        // and the replay fetched below would immediately crowd them out.
+        self.publish_local_network_activity(&sessions).await;
 
         let mut entries = Vec::new();
         let mut failures = 0usize;

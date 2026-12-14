@@ -10285,6 +10285,13 @@
             "null"
           ]
         },
+        "display_name": {
+          "description": "Readable name of this membership's node, resolved from the cached member\nroster. Optional so snapshots from older nodes still decode.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exit_contribution": {
           "anyOf": [
             {
@@ -13738,6 +13745,12 @@
             }
           ]
         },
+        "actor_display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "actor_role": {
           "type": [
             "string",
@@ -15381,6 +15394,13 @@
     },
     "ProjectedNodePeerSnapshot": {
       "properties": {
+        "display_name": {
+          "description": "Readable member name. Hidden together with the member display-name\nprivacy field, falling back to the bare peer id for consumers.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "endpoints": {
           "items": {
             "type": "string"

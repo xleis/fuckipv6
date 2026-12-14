@@ -26,6 +26,13 @@
         "actor": {
           "$ref": "#/$defs/NodeId"
         },
+        "actor_display_name": {
+          "description": "Human-readable name of `actor` when roster evidence was available.\nOptional: entries produced by older nodes, or events whose actor is not\nin the local roster, keep only the bare node id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "actor_role": {
           "description": "Stable role label captured at audit time. It is not re-derived from the\nviewer's current role.",
           "type": [
@@ -3608,6 +3615,13 @@
             "null"
           ]
         },
+        "display_name": {
+          "description": "Readable name of this membership's node, resolved from the cached member\nroster. Optional so snapshots from older nodes still decode.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exit_contribution": {
           "anyOf": [
             {
@@ -3944,6 +3958,12 @@
     "NodePeerSnapshot": {
       "description": "Peer state scoped to a network. The same node may appear in multiple networks.",
       "properties": {
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "endpoints": {
           "items": {
             "type": "string"

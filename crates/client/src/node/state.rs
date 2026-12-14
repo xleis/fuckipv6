@@ -200,6 +200,57 @@ impl NodeSnapshot {
         self.topology = project_topology(self, directories, now_ms);
     }
 
+    /// Fill member-readable names into peers, memberships and activity from the
+    /// cached authoritative rosters so every adapter can show a name instead of
+    /// a bare node id. Additive only: an existing name is never rewritten, and
+    /// missing roster evidence leaves the field `None` (consumers fall back to
+    /// the id).
+    pub fn annotate_member_names(
+        &mut self,
+        directories: &BTreeMap<NetworkId, NetworkMemberDirectory>,
+    ) {
+        let mut names: HashMap<String, String> = HashMap::new();
+        for directory in directories.values() {
+            for member in &directory.members {
+                if let Some(name) = member.display_name.clone() {
+                    names.entry(member.node_id.to_string()).or_insert(name);
+                }
+            }
+        }
+        if let Some(identity) = self.identity.as_ref() {
+            if let Some(name) = identity.display_name.clone() {
+                names.entry(identity.node_id.clone()).or_insert(name);
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+        for peer in &mut self.peers {
+            if peer.display_name.is_some() {
+                continue;
+            }
+            // Peer ids are the key-derived node id without its `node_` prefix.
+            let node_id = format!("node_{}", peer.peer_id);
+            if let Some(name) = names.get(&node_id) {
+                peer.display_name = Some(name.clone());
+            }
+        }
+        for membership in &mut self.memberships {
+            if membership.display_name.is_none() {
+                if let Some(name) = names.get(&membership.node_id) {
+                    membership.display_name = Some(name.clone());
+                }
+            }
+        }
+        for entry in &mut self.recent_activity {
+            if entry.actor_display_name.is_none() {
+                if let Some(name) = names.get(entry.actor.as_str()) {
+                    entry.actor_display_name = Some(name.clone());
+                }
+            }
+        }
+    }
+
     fn refresh_device_counts(&mut self, evidence: &DirectoryEvidence, now_ms: u64) {
         for network in &mut self.networks {
             network.devices = self
@@ -1436,6 +1487,10 @@ pub struct NodeNetworkMembershipSnapshot {
     pub network_name: String,
     pub network_id: String,
     pub node_id: String,
+    /// Readable name of this membership's node, resolved from the cached member
+    /// roster. Optional so snapshots from older nodes still decode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub state: MembershipState,
     pub role: MembershipRole,
     pub local_policy_revision: u64,
@@ -1722,6 +1777,8 @@ pub struct NodeTrafficSnapshot {
 #[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
 pub struct NodePeerSnapshot {
     pub peer_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub network_name: String,
     pub virtual_ipv6: Ipv6Addr,
     pub virtual_ipv4: Option<Ipv4Addr>,
@@ -2129,6 +2186,7 @@ impl NodeStateStore {
         snapshot.refresh_capability_states();
         snapshot.revision = snapshot.revision.saturating_add(1);
         snapshot.refresh_topology(&evidence.directories, now_ms);
+        snapshot.annotate_member_names(&evidence.directories);
         if self.local_directory_evidence_seen.load(Ordering::Acquire) {
             snapshot.refresh_exit_selections(&evidence.directories, &evidence.received_at, now_ms);
         }
@@ -2162,12 +2220,16 @@ impl NodeStateStore {
         if self.local_directory_evidence_seen.load(Ordering::Acquire) {
             snapshot.refresh_device_counts(&evidence, now_ms);
         }
+        // Names must be resolved before the change check so a roster that
+        // arrives without any other state change still republishes the view.
+        snapshot.annotate_member_names(&evidence.directories);
         if *snapshot == previous {
             return None;
         }
         snapshot.refresh_capability_states();
         snapshot.revision = snapshot.revision.saturating_add(1);
         snapshot.refresh_topology(&evidence.directories, now_ms);
+        snapshot.annotate_member_names(&evidence.directories);
         if self.local_directory_evidence_seen.load(Ordering::Acquire) {
             snapshot.refresh_exit_selections(&evidence.directories, &evidence.received_at, now_ms);
         }

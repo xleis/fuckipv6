@@ -191,6 +191,10 @@ pub struct ProjectedNodeInterfaceSnapshot {
 #[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
 pub struct ProjectedNodePeerSnapshot {
     pub peer_id: String,
+    /// Readable member name. Hidden together with the member display-name
+    /// privacy field, falling back to the bare peer id for consumers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub network_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub virtual_ipv6: Option<Ipv6Addr>,
@@ -1053,8 +1057,13 @@ impl<'a> SnapshotProjector<'a> {
         let online = self.field_visible(policy, PrivacyField::NodeOnlineState, &viewer, state);
         let traffic =
             self.field_visible(policy, PrivacyField::NodeTrafficStatistics, &viewer, state);
+        let display_name = self
+            .field_visible(policy, PrivacyField::MemberDisplayName, &viewer, state)
+            .then(|| peer.display_name.clone())
+            .flatten();
         Ok(Some(ProjectedNodePeerSnapshot {
             peer_id: peer.peer_id.clone(),
+            display_name,
             network_name: peer.network_name.clone(),
             virtual_ipv6: addresses.then_some(peer.virtual_ipv6),
             virtual_ipv4: addresses.then_some(peer.virtual_ipv4).flatten(),
@@ -1134,6 +1143,7 @@ impl<'a> SnapshotProjector<'a> {
                 operation_id: activity.operation_id.clone(),
                 network_id: activity.network_id.clone(),
                 actor: Some(activity.actor.clone()),
+                actor_display_name: activity.actor_display_name.clone(),
                 category: activity.category,
                 severity: activity.severity,
                 actor_role: activity.actor_role.clone(),

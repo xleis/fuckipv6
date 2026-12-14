@@ -1573,6 +1573,16 @@ button:disabled {
   justify-content: space-between;
   gap: var(--space-2);
 }
+.transport-metrics {
+  display: grid;
+  gap: 2px;
+}
+
+.transport-metrics small {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
 .capability-feature {
   display: flex;
   gap: var(--space-3);

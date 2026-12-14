@@ -3824,7 +3824,21 @@
       "relay.connections.bytes": "Forwarded",
       "relay.connections.count": "{count} sessions",
       "relay.connections.truncated": "Showing the latest {count} sessions.",
-      "field.last_seen": "Last seen"
+      "field.last_seen": "Last seen",
+      "field.node_name": "Node",
+      "surface.section.peer_transport": "Underlay transport",
+      "peer.transport.count": "{count} peers",
+      "peer.transport.empty": "No peer has reported yet.",
+      "peer.transport.endpoints": "Endpoints",
+      "peer.transport.quality": "Latency / loss",
+      "peer.transport.jitter": "jitter {value} ms",
+      "peer.transport.jitter_unknown": "jitter n/a",
+      "peer.transport.probes": " · {count} probes",
+      "peer.transport.down_up": "down {down} · up {up}",
+      "peer.transport.tun": "tun down {down} · up {up}",
+      "peer.transport.errors": " · {count} errors",
+      "peer.transport.hint": "Path, endpoints and per-link counters come from this node's own probes; relay paths mean traffic is forwarded by a relay node.",
+      "peer.transport.traffic": "Per-link traffic"
     },
     "zh-CN": {
       "action.acknowledge_membership_policy": "确认最新成员策略",
@@ -7649,7 +7663,21 @@
       "relay.connections.bytes": "转发量",
       "relay.connections.count": "{count} 条会话",
       "relay.connections.truncated": "仅显示最近 {count} 条会话。",
-      "field.last_seen": "最近时间"
+      "field.last_seen": "最近时间",
+      "field.node_name": "节点",
+      "surface.section.peer_transport": "底层传输",
+      "peer.transport.count": "{count} 个节点",
+      "peer.transport.empty": "暂无节点上报连接。",
+      "peer.transport.endpoints": "端点",
+      "peer.transport.quality": "延迟 / 丢包",
+      "peer.transport.jitter": "抖动 {value} ms",
+      "peer.transport.jitter_unknown": "抖动未知",
+      "peer.transport.probes": " · {count} 次探测",
+      "peer.transport.down_up": "下行 {down} · 上行 {up}",
+      "peer.transport.tun": "tun 下行 {down} · 上行 {up}",
+      "peer.transport.errors": " · {count} 次错误",
+      "peer.transport.hint": "路径、端点与分链路计数来自本机探测；显示为中继表示该节点的流量由中继节点转发。",
+      "peer.transport.traffic": "分链路流量"
     }
   },
   "schema_version": 1

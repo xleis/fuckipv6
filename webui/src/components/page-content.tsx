@@ -6806,6 +6806,148 @@ function RelayCapabilityDetails({
   );
 }
 
+// 连接页的底层传输明细：路径、端点、质量与分链路流量都来自节点自报的 peer 事实，
+// 名称解析失败时显示地址而不是裸 peer_id。
+function PeerTransportTable({
+  snapshot,
+  locale,
+}: {
+  snapshot: NodeSnapshot;
+  locale: Locale;
+}) {
+  const peers = snapshot.peers ?? [];
+  return (
+    <section
+      className="surface-card"
+      aria-labelledby="peer-transport-title"
+    >
+      <div className="card-heading">
+        <h3 id="peer-transport-title">
+          {label(locale, "surface.section.peer_transport")}
+        </h3>
+        <span>
+          {tr(locale, "peer.transport.count", { count: String(peers.length) })}
+        </span>
+      </div>
+      {peers.length === 0 ? (
+        <p className="empty-copy">{label(locale, "peer.transport.empty")}</p>
+      ) : (
+        <div className="table-shell">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{label(locale, "field.node_name")}</th>
+                <th scope="col">{label(locale, "field.network_name")}</th>
+                <th scope="col">{label(locale, "network.peer.path")}</th>
+                <th scope="col">{label(locale, "peer.transport.endpoints")}</th>
+                <th scope="col">{label(locale, "peer.transport.quality")}</th>
+                <th scope="col">{label(locale, "peer.transport.traffic")}</th>
+                <th scope="col">{label(locale, "common.runtime_status")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {peers.map((peer) => {
+                const name =
+                  resolveNodeDisplayName(snapshot, peer.peer_id) ??
+                  peer.virtual_ipv4 ??
+                  peer.virtual_ipv6 ??
+                  label(locale, "common.unknown");
+                const path =
+                  peer.last_tx_path ?? (peer.p2p_active ? "direct" : "relay");
+                const endpoints = (peer.endpoints ?? []).slice(0, 2);
+                const lossPct = (peer.loss_rate * 100).toFixed(1);
+                return (
+                  <tr key={`${peer.network_name}-${peer.peer_id}`}>
+                    <td>
+                      <strong>{name}</strong>
+                      <small className="contribution-note">
+                        {peer.virtual_ipv4 || peer.virtual_ipv6}
+                      </small>
+                    </td>
+                    <td>{peer.network_name}</td>
+                    <td>
+                      <span
+                        className={`status-pill ${path === "direct" ? "good" : "neutral"}`}
+                      >
+                        {label(locale, `network.peer.path.${path}`)}
+                      </span>
+                    </td>
+                    <td className="mono">
+                      {endpoints.length > 0
+                        ? endpoints.join(label(locale, "common.list_separator"))
+                        : label(locale, "common.not_available")}
+                    </td>
+                    <td>
+                      <div className="transport-metrics">
+                        <span>
+                          {peer.rtt_us == null
+                            ? label(locale, "common.not_available")
+                            : tr(locale, "peer.rtt", {
+                                value: (peer.rtt_us / 1000).toFixed(1),
+                              })}
+                        </span>
+                        <small>
+                          {peer.rtt_variation_us == null
+                            ? label(locale, "peer.transport.jitter_unknown")
+                            : tr(locale, "peer.transport.jitter", {
+                                value: (peer.rtt_variation_us / 1000).toFixed(1),
+                              })}
+                          {" · "}
+                          {tr(locale, "peer.loss", { value: lossPct })}
+                          {peer.loss_probe_count
+                            ? tr(locale, "peer.transport.probes", {
+                                count: String(peer.loss_probe_count),
+                              })
+                            : ""}
+                        </small>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="transport-metrics">
+                        <span>
+                          {tr(locale, "peer.transport.down_up", {
+                            down: formatBytes(locale, peer.traffic.p2p_rx_bytes),
+                            up: formatBytes(locale, peer.traffic.p2p_tx_bytes),
+                          })}
+                        </span>
+                        <small>
+                          {tr(locale, "peer.transport.tun", {
+                            down: formatBytes(locale, peer.traffic.tun_rx_bytes),
+                            up: formatBytes(locale, peer.traffic.tun_tx_bytes),
+                          })}
+                          {peer.traffic.error_count
+                            ? tr(locale, "peer.transport.errors", {
+                                count: String(peer.traffic.error_count),
+                              })
+                            : ""}
+                        </small>
+                      </div>
+                    </td>
+                    <td>
+                      <span className={`status-pill ${peer.online ? "good" : "bad"}`}>
+                        {label(
+                          locale,
+                          peer.online ? "status.peer.online" : "status.peer.offline",
+                        )}
+                      </span>
+                      {!peer.p2p_healthy && peer.online ? (
+                        <small className="contribution-note">
+                          {label(locale, "peer.health.unhealthy")}
+                        </small>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted-copy">{label(locale, "peer.transport.hint")}</p>
+    </section>
+  );
+}
+
 function CapabilityPage({
   snapshot,
   locale,
@@ -8032,7 +8174,11 @@ export function PageContent(props: PageContentProps) {
       content = <DhcpDnsPage {...props} />;
       break;
     case "configuration":
-      content = <></>;
+      content = (
+        <div className="page-stack">
+          <PeerTransportTable snapshot={snapshot} locale={locale} />
+        </div>
+      );
       break;
     case "peers":
       content = <Peers {...props} />;

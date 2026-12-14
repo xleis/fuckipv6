@@ -198,7 +198,7 @@ export function NetworkTopologyFlow({
   if (!topology || nodes.length === 0) {
     return (
       <div className="network-topology-empty">
-        {label(locale, "topology.events.empty")}
+        {label(locale, "empty.topology")}
       </div>
     );
   }

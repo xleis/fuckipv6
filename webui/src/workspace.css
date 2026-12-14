@@ -546,7 +546,9 @@ a {
 }
 
 .topo-member-head em {
+  flex: 0 0 auto;
   margin-inline-start: auto;
+  white-space: nowrap;
   padding: 0 6px;
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--accent) 18%, transparent);

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { AudioLines, Check, Circle, MonitorUp, Phone, PhoneOff, Send, ShieldCheck, UserRound, Users } from "lucide-react";
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
 import { label } from "../contract/invariants";
 import { MessageMedia } from "./message-media";
 import { useMessageInvitations } from "./message-invitations";
+import { nodeAvatar } from "../node-avatar";
 
 type Call = "idle" | "calling" | "incoming" | "active";
 type Mode = "group" | "direct";
@@ -244,9 +245,10 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
           {members.map((peer) => {
             const key = keyOf(peer.network_name, peer.peer_id);
             const joined = participants.includes(key);
+            const avatar = nodeAvatar(peerName(peer), peer.peer_id);
             return <li key={key}>
               <button type="button" className={`message-member ${mode === "direct" && direct && key === keyOf(direct.network_name, direct.peer_id) ? "is-selected" : ""}`} onClick={() => selectPeer(peer)}>
-                <span className="message-avatar"><UserRound size={18} /></span>
+                <span className="message-avatar has-initials" style={{ "--avatar-hue": avatar.hue } as CSSProperties} aria-hidden="true">{avatar.initials}</span>
                 <span className="message-member-copy">
                   <strong>{peerName(peer)}</strong>
                   <code>{peerAddress(peer)}</code>
@@ -261,7 +263,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
       <section className="surface-card message-chat" aria-label={t("conversation")}>
         <div className="message-conversation-heading">
-          <div className="message-avatar">{mode === "group" ? <Users size={20} /> : <UserRound size={20} />}</div>
+          <div className={`message-avatar ${direct ? "has-initials" : ""}`} style={direct ? { "--avatar-hue": nodeAvatar(peerName(direct), direct.peer_id).hue } as CSSProperties : undefined} aria-hidden="true">{mode === "group" || !direct ? <Users size={20} /> : nodeAvatar(peerName(direct), direct.peer_id).initials}</div>
           <div><h3>{title}</h3><span>{subtitle}</span></div>
           <div className="message-call-controls">
             {call === "idle" && <button className="icon-button" type="button" aria-label={mode === "group" ? t("group_voice") : t("voice_call")} title={mode === "group" ? t("group_voice") : t("voice_call")} disabled={!roster.length || !navigator.mediaDevices?.getUserMedia} onClick={() => void voice(mode === "group")}><Phone size={17} /></button>}

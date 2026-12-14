@@ -10868,6 +10868,16 @@ button:disabled {
   border-radius: var(--radius-full);
   color: var(--accent-strong);
 }
+/* 节点头像：色相由节点 ID 派生，深浅色都只混表面色，不引入新调色板。 */
+.message-avatar.has-initials {
+  background: color-mix(in oklab, hsl(var(--avatar-hue, 152) 58% 52%) 22%, var(--surface));
+  border: 1px solid color-mix(in oklab, hsl(var(--avatar-hue, 152) 52% 46%) 40%, var(--border-soft));
+  color: color-mix(in oklab, hsl(var(--avatar-hue, 152) 56% 40%) 78%, var(--text));
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  text-transform: none;
+}
 
 .message-security-note {
   display: flex;

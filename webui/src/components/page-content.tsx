@@ -3648,9 +3648,8 @@ function Peers({
         header: label(locale, "network.peer.path"),
         accessorKey: "last_tx_path",
         cell: ({ row }) => {
-          const { online, last_tx_path, p2p_active } = row.original;
-          if (!online) return "—";
-          const path = last_tx_path ?? (p2p_active ? "direct" : "relay");
+          const path = peerConnectionPath(snapshot, row.original);
+          if (!path) return "—";
           return label(locale, `network.peer.path.${path}`);
         },
       },
@@ -3845,6 +3844,35 @@ function resolveNodeDisplayName(
   }
   if (peer) return peer.virtual_ipv4 || peer.virtual_ipv6 || null;
   return null;
+}
+
+function peerConnectionPath(
+  snapshot: NodeSnapshot,
+  peer: NodePeerSnapshot,
+): "direct" | "relay" | null {
+  if (!peer.online) return null;
+  if (peer.last_tx_path) return peer.last_tx_path;
+  const network = (snapshot.networks ?? []).find(
+    (item) => item.name === peer.network_name,
+  );
+  const localAddresses = [network?.assigned_ipv4, network?.assigned_ipv6].filter(
+    (address): address is string => Boolean(address),
+  );
+  const peerAddresses = [peer.virtual_ipv4, peer.virtual_ipv6].filter(
+    (address): address is string => Boolean(address),
+  );
+  const now = snapshot.topology?.generated_at_unix_ms ?? Date.now();
+  const relayed = (snapshot.relay_connections ?? []).some(
+    (connection) =>
+      connection.network_name === peer.network_name &&
+      now - connection.last_seen_unix_ms <= 120_000 &&
+      ((localAddresses.includes(connection.source_ip) &&
+        peerAddresses.includes(connection.destination_ip)) ||
+        (localAddresses.includes(connection.destination_ip) &&
+          peerAddresses.includes(connection.source_ip))),
+  );
+  if (relayed) return "relay";
+  return peer.p2p_active ? "direct" : "relay";
 }
 
 function isLocalActivityActor(
@@ -5208,6 +5236,25 @@ function MeshNetworkPage(props: PageContentProps) {
           <div className="mesh-network-fact">
             <dt>{label(locale, "field.membership_role")}</dt>
             <dd>{role}</dd>
+          </div>
+          <div className="mesh-network-fact">
+            <dt>{label(locale, "field.visibility")}</dt>
+            <dd>
+              {context.profile?.visibility
+                ? label(
+                    locale,
+                    `choice.visibility.${context.profile.visibility}`,
+                  )
+                : "—"}
+            </dd>
+          </div>
+          <div className="mesh-network-fact">
+            <dt>{label(locale, "field.join_mode")}</dt>
+            <dd>
+              {context.profile?.join_mode
+                ? label(locale, `choice.join_mode.${context.profile.join_mode}`)
+                : "—"}
+            </dd>
           </div>
           <div className="mesh-network-fact">
             <dt>{label(locale, "discovery.result.capabilities")}</dt>
@@ -7055,8 +7102,7 @@ function PeerTransportTable({
                   peer.virtual_ipv4 ??
                   peer.virtual_ipv6 ??
                   label(locale, "common.unknown");
-                const path =
-                  peer.last_tx_path ?? (peer.p2p_active ? "direct" : "relay");
+                const path = peerConnectionPath(snapshot, peer);
                 const endpoints = (peer.endpoints ?? []).slice(0, 2);
                 const lossPct = (peer.loss_rate * 100).toFixed(1);
                 return (
@@ -7072,7 +7118,9 @@ function PeerTransportTable({
                       <span
                         className={`status-pill ${path === "direct" ? "good" : "neutral"}`}
                       >
-                        {label(locale, `network.peer.path.${path}`)}
+                        {path
+                          ? label(locale, `network.peer.path.${path}`)
+                          : "—"}
                       </span>
                     </td>
                     <td className="mono">

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedReadHalf;
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::{broadcast, mpsc, watch, Mutex, RwLock};
@@ -317,7 +317,11 @@ pub(super) fn spawn_supervisor(ctrl: Arc<AppController>) {
                             local,
                             network_id: membership.network_id.clone(),
                             network_name: net.name.clone(),
-                            self_id: membership.node_id.clone(),
+                            self_id: membership
+                                .node_id
+                                .strip_prefix("node_")
+                                .unwrap_or(&membership.node_id)
+                                .to_string(),
                         };
                         let mut peers: Vec<PeerRoute> = s
                             .peers
@@ -546,8 +550,8 @@ async fn accept_one(hub: Arc<Hub>, id: Identity, stream: TcpStream, addr: Socket
         return;
     }
     let _ = stream.set_nodelay(true);
-    let mut reader = BufReader::new(stream);
-    let Ok(Some(line)) = read_hello(&mut reader).await else {
+    let mut stream = stream;
+    let Ok(Some(line)) = read_hello(&mut stream).await else {
         return;
     };
     let Some((network_id, peer_id)) = parse_hello(&line) else {
@@ -565,7 +569,10 @@ async fn accept_one(hub: Arc<Hub>, id: Identity, stream: TcpStream, addr: Socket
     if !known {
         return;
     }
-    let stream = reader.into_inner();
+    let hello = format!("FKMESSAGE2 {} {}\n", id.network_id, id.self_id);
+    if stream.write_all(hello.as_bytes()).await.is_err() {
+        return;
+    }
     hub.register(peer_id, stream).await;
 }
 
@@ -619,8 +626,7 @@ async fn dial_one(hub: Arc<Hub>, id: Identity, peer: PeerRoute) {
         stream.set_nodelay(true)?;
         let hello = format!("FKMESSAGE2 {} {}\n", id.network_id, id.self_id);
         stream.write_all(hello.as_bytes()).await?;
-        let mut reader = BufReader::new(stream);
-        let line = read_hello(&mut reader)
+        let line = read_hello(&mut stream)
             .await?
             .ok_or_else(|| anyhow::anyhow!("missing hello"))?;
         let (network_id, peer_id) = parse_hello(&line)
@@ -629,7 +635,6 @@ async fn dial_one(hub: Arc<Hub>, id: Identity, peer: PeerRoute) {
             network_id == id.network_id && peer_id == peer.peer_id,
             "peer mismatch"
         );
-        let stream = reader.into_inner();
         hub.register(peer.peer_id.clone(), stream).await;
         Ok::<_, anyhow::Error>(())
     }
@@ -691,14 +696,31 @@ fn listen(identity: &Identity) -> Result<TcpListener> {
     Ok(bound(identity, PORT)?.listen(64)?)
 }
 
-async fn read_hello(reader: &mut BufReader<TcpStream>) -> Result<Option<String>> {
-    let mut line = String::new();
-    let mut limited = (&mut *reader).take((MAX_HELLO + 1) as u64);
-    let n = timeout(Duration::from_secs(4), limited.read_line(&mut line)).await??;
-    if n == 0 || n > MAX_HELLO || !line.ends_with('\n') {
-        return Ok(None);
-    }
-    Ok(Some(line))
+async fn read_hello(stream: &mut TcpStream) -> Result<Option<String>> {
+    // Read the greeting byte by byte so that no frame bytes sent right after
+    // the greeting can be swallowed by a userspace read buffer.
+    let read = async {
+        let mut line = Vec::with_capacity(64);
+        loop {
+            if line.len() > MAX_HELLO {
+                return Ok::<Option<String>, anyhow::Error>(None);
+            }
+            let mut byte = [0u8; 1];
+            let n = stream.read(&mut byte).await?;
+            if n == 0 {
+                return Ok(None);
+            }
+            line.push(byte[0]);
+            if byte[0] == b'\n' {
+                break;
+            }
+        }
+        if line.len() > MAX_HELLO {
+            return Ok(None);
+        }
+        Ok(std::str::from_utf8(&line).ok().map(str::to_string))
+    };
+    timeout(Duration::from_secs(4), read).await?
 }
 
 fn parse_hello(line: &str) -> Option<(String, String)> {

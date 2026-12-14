@@ -236,7 +236,7 @@
   border-bottom: 1px solid var(--border-soft);
 }
 
-.mp-back {
+.mp-chat-head .mp-back {
   display: none;
 }
 
@@ -757,7 +757,7 @@
     display: none;
   }
 
-  .mp-back {
+  .mp-chat-head .mp-back {
     display: inline-grid;
   }
 

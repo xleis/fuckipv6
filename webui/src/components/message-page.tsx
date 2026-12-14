@@ -226,7 +226,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const roster = snapshot.peers
     .filter((p) => p.network_name === activeNetwork)
     .sort((a, b) => Number(b.online) - Number(a.online) || peerName(a).localeCompare(peerName(b)));
-  const onlineMembers = roster.filter((p) => p.online).length;
+  const onlineMembers = roster.filter((p) => p.online).length + 1;
 
   const onlinePeers = roster.filter((p) => p.online).length;
   useEffect(() => {

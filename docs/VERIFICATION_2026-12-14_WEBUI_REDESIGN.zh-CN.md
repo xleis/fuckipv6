@@ -53,32 +53,39 @@
    跨平台编译边界（本轮实测）：Android 侧 `libfuckipv6_android.so` 已用 `cargo-ndk` 风格的 aarch64-linux-android 目标编出（14m 02s，25M，已 stage 到 `android/app/src/main/jniLibs/arm64-v8a/`），说明 `getpwuid_r` 分支在 Android 可用；Windows 见上表；macOS 在本机无法验证——`--target aarch64-apple-darwin` 停在 `objc2-exception-helper`、`ring`、`aws-lc-sys` 的 C/ObjC 构建脚本（缺 Apple SDK 与交叉工具链），与取名代码无关，故 macOS 只按 `cfg(unix)` 同源实现审查，记为未验收；iOS 无对应进程环境，仍依赖用户自填显示名。
 5. **390/2560 深色只在真实二进制上核了布局与中心化**；表格内容数据（多行、长 ID、溢出省略）依赖 fixture 渲染器验证。
 
+## 真机复核补充（2026-12-14 12:12）
+
+- 非特权实例：`target/release/fuckipv6`（11:58 构建，内嵌 dist 标签 `638e7d4`）以
+  `--webui --webui-port 41897`、`XDG_CONFIG_HOME=/tmp/fk-real4/xdg` 隔离启动，只监听
+  127.0.0.1，认证关闭。用 Playwright 实走全部 15 个页面 id（overview、networks、
+  mesh_network、routing、mesh_dns、relay、traffic、activity、message、files、
+  settings、node_runtime、identity、logs、configuration），导航里已无"应用目录"。
+- 1440x1000：流量页 1 个 `.metric-grid`（4 列 285px）+ 2 张表；活动页筛选卡 + 1 张表
+  3 行；节点运行时"运行正常"；身份页标题为 **xlei-archlinux**（取名代码在真机生效）；
+  日志页"日志流"；网络页含"网络拓扑"与"已加入的网络"；路由页"高级路由设置"平铺；
+  中继页可操作（本节点非中继，显示"已禁用"）。
+- 390x1000：指标卡实测 `grid-template-columns: 179px 179px`（两列、无图标、高 69px），
+  活动表 6 行仍在同一滚动容器内；窄屏导航入口是 `aria-label="打开节点导航"` 的抽屉按钮，
+  `.module-page` 只在抽屉展开时存在（脚本必须先开抽屉）。
+- 该实例无 root，创建网络的数据面启动失败（活动里 5 条"操作失败"），所以带真数据的
+  拓扑图、成员列表、文件目标仍只有 fixture 证据，这里记为未验收。
+- 桌面壳（`src-tauri/target/debug/fuckipv6-desktop`）实测监听 **127.0.0.1:8080**，且只接受
+  一次性路径 `/_desktop/<token>`（`src-tauri/src/desktop_backend.rs:131-164`，cookie
+  `fuckipv6_desktop_bridge`）；直接 GET `/` 与 `/api/v1/snapshot` 均 403/401。控制套接字
+  `/run/fuckipv6-desktop/control.sock` 可直连读静态资源，但快照需要壳内的 token，
+  因此真机桌面窗口的逐页截图只能靠窗口级自动化（本机有 grim/ydotool/wtype，无 kdotool）。
+- 版本差异实证：控制套接字取到的 `/assets/app.css` 为 183,130 B，不含
+  `activity-origin`、`has-initials`；新二进制同一资源为 188,053 B，两者齐全。说明本机
+  `/opt/fuckipv6/fuckipv6`（进程 187306，14:45 前启动，即 12-13 21:26）仍是昨天的构建，
+  今天的改动尚未落到系统服务——沙箱内 `sudo` 依旧被 `no_new_privs` 拦住，部署待 root。
+
 ## 遗留
 
-- 待部署后复核：桌面壳打开 http://127.0.0.1:41868/ 的 15 页视觉（1440/2560/390 + 暗色）。
+- 待 root 部署后复核：桌面壳里 15 页视觉（1440/2560/390 + 暗色）与带真数据的拓扑、成员、
+  文件页。部署命令（root）：
+  `/home/xlei/project/fuckipv6/target/release/fuckipv6 service upgrade --scope system
+  --webui-port 41868 --desktop-uid $(id -u xlei)`，随后 `systemctl restart fuckipv6.service`。
+- `xlei.cc` 侧仍需 `FUCKIPV6_DEPLOY_HOST`/`SSHPASS`（密钥认证被拒，且公网机是
+  `fuckipv6-home.service` 另一套单元）；musl 产物在 `15c87c9` 之后需再打一次才能带全部修复。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
 - 内嵌 dist 的构建标签只在 WebUI 变更时重打（`fa55e32` 起无 UI 改动），纯 Rust 或文档提交不再触发重打，因此二进制自报标签会落后于 HEAD 一两个提交；核对界面版本以 `git log -- crates/client/src/webui/dist` 为准。
-
-## 附：拓扑库调研（2026-12-14，bundlephobia + npm registry 实测数据）
-
-需求要求"先调研成熟项目，没有再 three.js 自绘"。实测候选（min 体积 / gzip / 直接依赖数 / 上月 npm 下载）：
-
-| 库 | min | gzip | deps | 下载/月 | 结论 |
-|---|---|---|---|---|---|
-| `d3-force` | 15.6 KB | 5.8 KB | 3 | 175.4 M | 只做力导向布局，无渲染层；现有 worker 布局已覆盖 |
-| `three` | 742 KB | 186 KB | 0 | 170.3 M | 3D 底座，需自建图语义（节点/边/命中/标签），成本最高 |
-| `cytoscape` | 443 KB | 139 KB | 0 | 125.8 M | 功能最全（复合节点、路径、布局插件），但样式引擎独立于 CSS token |
-| `react-force-graph-2d` | 231 KB | 80 KB | 3 | 5.6 M | Canvas 渲染，主题需手工镜像；3D 版会拖入 three |
-| `vis-network` | 414 KB | 118 KB | 0 | 4.8 M | 自带物理引擎与分组，但 DOM/Canvas 混合，深色变量需重绘 |
-| `sigma` | 380 KB | 98 KB | 2 | 3.1 M | WebGL，十万级边最优；需配 graphology，交互层自建 |
-| `@antv/g6` | 1.40 MB | 400 KB | 11 | 1.6 M | 最省事但体积/依赖不可接受，且样式体系与 token 冲突 |
-
-判定依据（不是"没有成熟库"，而是约束不匹配）：
-
-1. 交付形态：WebUI 由 Rust 二进制内嵌、离线回环分发（`crates/client/src/webui/dist/assets/app.js` 现为 1172 KB，`app.css` 184 KB），每加 100 KB gzip 都是用户每次打开的实打实成本，无 CDN 缓存收益。
-2. 规模：当前拓扑上限 `MAX_SYNC_LAYOUT_NODES = 80`，且已有 `topology-layout-worker.js`（2 KB）把布局放到 worker；上述库的收益区间（数百～数万节点）在本产品里达不到。
-3. 设计系统：`docs/DESIGN_SYSTEM.zh-CN.md` 要求颜色/圆角/层级全部走 CSS 自定义属性；SVG 直接继承 `var(--*)`，Canvas/WebGL 库必须在 JS 里镜像一份调色板，深色与主题切换会二次漂移（本轮刚清完一批硬编码色）。
-4. 交互语义：本项目需要的是"按网络分组 + 角色徽标 + 名称标注 + 点选联动到表格"，属于业务布局而非通用图编辑；引入通用图库后仍要写同量的定制代码。
-
-因此保留自绘 SVG，重构落在数据链路：`webui/src/topology.ts:266-341` 按 `snapshot.connections` 聚合真实边并缓存索引（旧实现只画静态占位），节点用名称标注，`topology-view.tsx:2573` 的空态由 `!displayed || !displayedIndex` 触发。
-若后续节点规模超过 ~300 或需要 3D/时序回放，首选 `sigma`（WebGL，98 KB gzip）+ `graphology`，布局继续留在现有 worker 里。

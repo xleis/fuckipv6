@@ -10255,16 +10255,161 @@ button:disabled {
 }
 .mesh-network-title {
   justify-content: flex-start;
+  align-items: flex-start;
+  min-width: 0;
 }
 .mesh-network-title h2 {
   margin: 0;
   font-size: var(--font-size-lg);
 }
-.mesh-network-toolbar .form-field {
-  min-width: min(280px, 45%);
+.mesh-network-title > svg {
+  flex: none;
+  margin-top: 2px;
 }
-.mesh-network-summary .detail-list {
-  margin-top: 14px;
+.mesh-network-title-copy {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+.mesh-network-title-copy p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.network-switcher-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: min(280px, 42vw);
+  min-width: 200px;
+  min-height: var(--control-lg-h);
+  padding: var(--space-1) var(--space-3);
+  background: var(--control-bg);
+  border: var(--control-border);
+  border-radius: var(--control-radius);
+  color: var(--text);
+  text-align: start;
+  transition: background var(--motion-duration-base)
+    var(--motion-ease-standard);
+}
+.network-switcher-trigger:hover,
+.network-switcher-trigger[data-state="open"] {
+  background: var(--surface-hover);
+}
+.network-switcher-trigger-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.network-switcher-caption {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+.network-switcher-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.network-switcher-name {
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.network-switcher-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
+.network-switcher-dot.good {
+  color: var(--accent);
+}
+.network-switcher-dot.warn {
+  color: var(--warning);
+}
+.network-switcher-dot.bad {
+  color: var(--danger);
+}
+.network-switcher-dot.neutral {
+  color: var(--text-muted);
+}
+.network-switcher-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform var(--motion-duration-fast)
+    var(--motion-ease-standard);
+}
+.network-switcher-trigger[data-state="open"] .network-switcher-chevron {
+  transform: rotate(180deg);
+}
+.network-switcher-menu {
+  min-width: 240px;
+}
+.network-switcher-item {
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+.network-switcher-option-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.network-switcher-option-name {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.network-switcher-option-status {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.network-switcher-item[data-state="checked"] .network-switcher-option-name {
+  color: var(--accent);
+}
+.network-switcher-indicator {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+}
+.mesh-network-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-4) var(--space-5);
+  margin: var(--space-4) 0 0;
+}
+.mesh-network-fact {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: var(--space-1);
+}
+.mesh-network-fact dt {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+.mesh-network-fact dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.mesh-network-fact dd code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
 }
 .mesh-network-peers .table-shell {
   margin-top: 12px;
@@ -10274,8 +10419,12 @@ button:disabled {
     align-items: stretch;
     flex-direction: column;
   }
-  .mesh-network-toolbar .form-field {
+  .network-switcher-trigger {
+    width: 100%;
     min-width: 0;
+  }
+  .mesh-network-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

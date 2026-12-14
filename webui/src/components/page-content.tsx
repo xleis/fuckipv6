@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   CircleDot,
   Compass,
+  ChevronDown,
   ChevronRight,
   Copy,
   Database,
@@ -3601,9 +3602,14 @@ function Peers({
   const columns = useMemo<ColumnDef<NodePeerSnapshot>[]>(
     () => [
       {
-        header: label(locale, "field.peer_target"),
+        header: label(locale, "field.node_name"),
         accessorKey: "peer_id",
-        cell: (cell) => <code>{String(cell.getValue())}</code>,
+        cell: ({ row }) => (
+          <span className="peer-name">
+            {resolveNodeDisplayName(snapshot, row.original.peer_id) ??
+              label(locale, "common.unknown")}
+          </span>
+        ),
       },
       {
         header: "IPv4",
@@ -3641,13 +3647,15 @@ function Peers({
       {
         header: label(locale, "network.peer.path"),
         accessorKey: "last_tx_path",
-        cell: ({ row }) =>
-          row.original.online && row.original.last_tx_path
-            ? label(locale, `network.peer.path.${row.original.last_tx_path}`)
-            : "—",
+        cell: ({ row }) => {
+          const { online, last_tx_path, p2p_active } = row.original;
+          if (!online) return "—";
+          const path = last_tx_path ?? (p2p_active ? "direct" : "relay");
+          return label(locale, `network.peer.path.${path}`);
+        },
       },
     ],
-    [locale],
+    [locale, snapshot],
   );
   // TanStack Table intentionally exposes non-memoizable callbacks. The table is
   // scoped to this component instance and does not cross a memo boundary.
@@ -5002,6 +5010,86 @@ function Routing(props: PageContentProps) {
   );
 }
 
+function NetworkSwitcher({
+  locale,
+  networks,
+  value,
+  onChange,
+}: {
+  locale: Locale;
+  networks: ReturnType<typeof networkInventory>;
+  value: string;
+  onChange: (network: string) => void;
+}) {
+  const current = networks.find(({ name }) => name === value);
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="network-switcher-trigger"
+          aria-label={label(locale, "common.choose_network")}
+        >
+          <span className="network-switcher-trigger-copy">
+            <span className="network-switcher-caption">
+              {label(locale, "common.choose_network")}
+            </span>
+            <span className="network-switcher-value">
+              <span
+                className={`network-switcher-dot ${statusTone(current?.status ?? "unknown")}`}
+                aria-hidden="true"
+              />
+              <span className="network-switcher-name">{value}</span>
+            </span>
+          </span>
+          <ChevronDown
+            className="network-switcher-chevron"
+            size={16}
+            aria-hidden="true"
+          />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          className="dropdown-content network-switcher-menu"
+          align="end"
+          sideOffset={8}
+        >
+          <DropdownMenu.Label className="dropdown-label">
+            {label(locale, "common.choose_network")}
+          </DropdownMenu.Label>
+          <DropdownMenu.RadioGroup value={value} onValueChange={onChange}>
+            {networks.map(({ name, status }) => (
+              <DropdownMenu.RadioItem
+                key={name}
+                value={name}
+                className="dropdown-item network-switcher-item"
+              >
+                <span
+                  className={`network-switcher-dot ${statusTone(status ?? "unknown")}`}
+                  aria-hidden="true"
+                />
+                <span className="network-switcher-option-copy">
+                  <span className="network-switcher-option-name">{name}</span>
+                  <span className="network-switcher-option-status">
+                    {label(
+                      locale,
+                      status ? `status.network.${status}` : "common.unknown",
+                    )}
+                  </span>
+                </span>
+                <DropdownMenu.ItemIndicator className="network-switcher-indicator">
+                  <Check size={14} aria-hidden="true" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
 function MeshNetworkPage(props: PageContentProps) {
   const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
   const inventory = networkInventory(snapshot);
@@ -5013,13 +5101,36 @@ function MeshNetworkPage(props: PageContentProps) {
 
   const { network, status } =
     inventory.find(({ name }) => name === networkName) ?? {};
-  const config = snapshot.configuration?.networks.find(
-    ({ network_name }) => network_name === networkName,
-  );
+  const context = networkContext(snapshot, networkName);
+  const config = context.config;
   const peers = snapshot.peers.filter(
     ({ network_name }) => network_name === networkName,
   );
+  const boundary = snapshot.topology?.boundaries.find(
+    (entry) =>
+      (context.id && entry.network_id === context.id) ||
+      entry.name === networkName,
+  );
+  const memberNodes = context.id
+    ? (snapshot.topology?.nodes ?? []).filter((node) =>
+        node.networks.some((entry) => entry.network_id === context.id),
+      )
+    : [];
+  const totalMembers = boundary?.member_count ?? (memberNodes.length || null);
+  const hasPresence = memberNodes.length > 0;
+  const onlineMembers = memberNodes.filter((node) =>
+    node.networks.some(
+      (entry) =>
+        entry.network_id === context.id && entry.presence.state === "online",
+    ),
+  ).length;
   const tone = statusTone(status ?? "unknown");
+  const role = context.role
+    ? label(locale, `join_request.role.${context.role}`)
+    : "—";
+  const capabilities = [...context.capabilities]
+    .map((kind) => label(locale, `capability.${kind}`))
+    .join(" · ");
 
   return (
     <div className="page-stack mesh-network-workspace">
@@ -5028,19 +5139,12 @@ function MeshNetworkPage(props: PageContentProps) {
           <strong>{label(locale, "mesh_network.local_link")}</strong>
           <p>{label(locale, "mesh_network.local_link_detail")}</p>
         </div>
-        <label className="form-field">
-          <span>{label(locale, "common.choose_network")}</span>
-          <select
-            value={networkName}
-            onChange={(event) => onSelectNetwork(event.target.value)}
-          >
-            {networkNames.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <NetworkSwitcher
+          locale={locale}
+          networks={inventory}
+          value={networkName}
+          onChange={onSelectNetwork}
+        />
       </header>
 
       <section
@@ -5050,7 +5154,12 @@ function MeshNetworkPage(props: PageContentProps) {
         <div className="card-heading">
           <div className="mesh-network-title">
             <Network size={20} aria-hidden="true" />
-            <h2 id="mesh-network-summary-title">{networkName}</h2>
+            <div className="mesh-network-title-copy">
+              <h2 id="mesh-network-summary-title">{networkName}</h2>
+              {context.profile?.purpose ? (
+                <p>{context.profile.purpose}</p>
+              ) : null}
+            </div>
           </div>
           <span className={`status-pill ${tone}`}>
             {label(
@@ -5059,33 +5168,57 @@ function MeshNetworkPage(props: PageContentProps) {
             )}
           </span>
         </div>
-        <dl className="detail-list">
-          <div>
+        <dl className="mesh-network-facts">
+          <div className="mesh-network-fact">
             <dt>{label(locale, "routing.workspace.interface_name")}</dt>
             <dd>
               <code>{network?.tun_name || config?.tun_name || "—"}</code>
             </dd>
           </div>
-          <div>
+          <div className="mesh-network-fact">
             <dt>IPv4</dt>
             <dd>
               <code>{network?.assigned_ipv4 || "—"}</code>
             </dd>
           </div>
-          <div>
+          <div className="mesh-network-fact">
             <dt>IPv6</dt>
             <dd>
               <code>{network?.assigned_ipv6 || "—"}</code>
             </dd>
           </div>
-          <div>
+          <div className="mesh-network-fact">
             <dt>{label(locale, "routing.workspace.mtu")}</dt>
             <dd>{config?.mtu || "—"}</dd>
           </div>
-          <div>
+          <div className="mesh-network-fact">
+            <dt>{label(locale, "network.discovery.members")}</dt>
+            <dd>
+              {totalMembers == null
+                ? "—"
+                : formatInteger(locale, totalMembers)}
+            </dd>
+          </div>
+          <div className="mesh-network-fact">
             <dt>{label(locale, "mesh_network.connected_peers")}</dt>
             <dd>
-              {peers.filter(({ online }) => online).length} / {peers.length}
+              {hasPresence ? formatInteger(locale, onlineMembers) : "—"}
+            </dd>
+          </div>
+          <div className="mesh-network-fact">
+            <dt>{label(locale, "field.membership_role")}</dt>
+            <dd>{role}</dd>
+          </div>
+          <div className="mesh-network-fact">
+            <dt>{label(locale, "discovery.result.capabilities")}</dt>
+            <dd>{capabilities || "—"}</dd>
+          </div>
+          <div className="mesh-network-fact">
+            <dt>{label(locale, "overview.metric.uptime")}</dt>
+            <dd>
+              {network
+                ? formatDuration(locale, network.uptime_secs)
+                : "—"}
             </dd>
           </div>
         </dl>

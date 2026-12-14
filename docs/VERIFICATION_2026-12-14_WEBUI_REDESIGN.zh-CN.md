@@ -112,9 +112,16 @@
 
 ## 遗留
 
-- 桌面壳需重建后再看 15 页：在跑的 `src-tauri/target/debug/fuckipv6-desktop` 是 12-06 18:48 的旧壳，
-  `tauri.conf.json` 的 `frontendDist` 指向 `crates/client/src/webui/dist`（内嵌当前 dist，标签
-  `638e7d4`），重建后即可复核 1440/2560/390 与暗色、带真数据的拓扑/成员/文件页。
+- 桌面壳已用新产物实测（13:22）：`crates/client/Cargo.toml` 的 `desktop-shell` 是默认特性，
+  所以 `target/release/fuckipv6` 本身就是桌面壳；无参数启动时 `main.rs:24
+  should_launch_desktop_shell()` 直接开 Tauri 窗口（旧 `src-tauri/target/debug/fuckipv6-desktop`
+  是 12-06 的遗留壳，已退出）。在 niri workspace 5 起窗后截图 `/tmp/desktop-app.png`：
+  侧栏含 活动/流量 等新项，节点概览显示实时流量曲线、组网质量 68.4 ms / 0 % 丢包 /
+  连接时长 10 分 44 秒、网络 1 表格（home 2/2 已连接）与连接情况空态，暗色与新版间距生效。
+  窗口级操作备忘：`niri msg windows` 取 `Window ID`，`niri msg action focus-window --id <ID>`，
+  整屏截图用 `grim <path>`（grim 无 `-o`）。
+- 仍待复核：桌面壳里其余 14 页与带真数据的拓扑、成员、文件页（同一构建，界面资源内嵌，
+  已在未启用鉴权的 preview 实例逐页截图核对）；Android/iOS 产物未装真机；Windows 仅交叉编译检查。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
 - 内嵌 dist 的构建标签只在 WebUI 变更时重打（`fa55e32` 起无 UI 改动），纯 Rust 或文档提交不再触发重打，因此二进制自报标签会落后于 HEAD 一两个提交；核对界面版本以 `git log -- crates/client/src/webui/dist` 为准。

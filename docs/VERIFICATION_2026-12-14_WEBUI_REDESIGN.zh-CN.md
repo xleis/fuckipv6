@@ -77,5 +77,5 @@
 3. 设计系统：`docs/DESIGN_SYSTEM.zh-CN.md` 要求颜色/圆角/层级全部走 CSS 自定义属性；SVG 直接继承 `var(--*)`，Canvas/WebGL 库必须在 JS 里镜像一份调色板，深色与主题切换会二次漂移（本轮刚清完一批硬编码色）。
 4. 交互语义：本项目需要的是"按网络分组 + 角色徽标 + 名称标注 + 点选联动到表格"，属于业务布局而非通用图编辑；引入通用图库后仍要写同量的定制代码。
 
-因此保留自绘 SVG，重构落在数据链路：`webui/src/components/topology-connections.ts` 从 `snapshot.connections` 聚合真实边（旧实现只画静态占位），节点用名称标注，`topology-view.tsx` 的空态由 `boundaries.length === 0` 触发。
+因此保留自绘 SVG，重构落在数据链路：`webui/src/topology.ts:266-341` 按 `snapshot.connections` 聚合真实边并缓存索引（旧实现只画静态占位），节点用名称标注，`topology-view.tsx:2573` 的空态由 `!displayed || !displayedIndex` 触发。
 若后续节点规模超过 ~300 或需要 3D/时序回放，首选 `sigma`（WebGL，98 KB gzip）+ `graphology`，布局继续留在现有 worker 里。

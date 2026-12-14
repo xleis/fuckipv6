@@ -630,6 +630,10 @@ pub fn webui_css() -> &'static str {
              [data-capability=\"exit\"] { --capability-color: var(--capability-exit); --capability-soft: var(--capability-exit-soft); }\n\
              [data-capability=\"file\"] { --capability-color: var(--capability-file); --capability-soft: var(--capability-file-soft); }\n\n",
         );
+        // 字体缩放：设置 → 常规 写 html[data-font-scale]，全部字号令牌按 --ui-font-scale 缩放。
+        css.push_str("html[data-font-scale=\"s\"] { --ui-font-scale: 0.92; }\n");
+        css.push_str("html[data-font-scale=\"l\"] { --ui-font-scale: 1.12; }\n");
+        css.push_str("html[data-font-scale=\"xl\"] { --ui-font-scale: 1.25; }\n");
         css.push_str("/* 2. Typography, spacing, dimensions, and motion */\n");
         css.push_str(":root {\n");
         css.push_str("  --font-sans: ");
@@ -646,7 +650,11 @@ pub fn webui_css() -> &'static str {
             ("xl", TYPOGRAPHY.xl),
             ("xxl", TYPOGRAPHY.xxl),
         ] {
-            ThemeTokens::push_px(&mut css, &format!("font-size-{name}"), step.size_px.into());
+            css.push_str("  --font-size-");
+            css.push_str(name);
+            css.push_str(": calc(");
+            css.push_str(&step.size_px.to_string());
+            css.push_str("px * var(--ui-font-scale, 1));\n");
             css.push_str("  --line-height-");
             css.push_str(name);
             css.push_str(": ");

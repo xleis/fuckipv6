@@ -9,7 +9,6 @@ import type {
 export type ActivityFilters = {
   networkId: string;
   objectKind: string;
-  objectId: string;
   actorRole: string;
   category: "" | ActivityCategory;
   severity: "" | ActivitySeverity;
@@ -21,7 +20,6 @@ export type ActivityFilters = {
 export type ActivityFilterOptions = {
   networks: string[];
   objectKinds: string[];
-  objectIds: string[];
   actorRoles: string[];
 };
 
@@ -42,7 +40,6 @@ export type ActivityPresentationSignals = {
 export const EMPTY_ACTIVITY_FILTERS: ActivityFilters = {
   networkId: "",
   objectKind: "",
-  objectId: "",
   actorRole: "",
   category: "",
   severity: "",
@@ -92,9 +89,6 @@ export function activityFilterOptions(
     objectKinds: uniqueSorted(
       ordered.flatMap((entry) => (entry.object_kind ? [entry.object_kind] : [])),
     ),
-    objectIds: uniqueSorted(
-      ordered.flatMap((entry) => (entry.object_id ? [entry.object_id] : [])),
-    ),
     actorRoles: uniqueSorted(
       ordered.flatMap((entry) => (entry.actor_role ? [entry.actor_role] : [])),
     ),
@@ -109,7 +103,6 @@ export function filterActivityEntries(
   return orderedActivityEntries(entries).filter((entry) => {
     if (filters.networkId && entry.network_id !== filters.networkId) return false;
     if (filters.objectKind && entry.object_kind !== filters.objectKind) return false;
-    if (filters.objectId && entry.object_id !== filters.objectId) return false;
     if (filters.actorRole && entry.actor_role !== filters.actorRole) return false;
     if (filters.category && activityCategory(entry) !== filters.category) return false;
     if (filters.severity && activitySeverity(entry) !== filters.severity) return false;

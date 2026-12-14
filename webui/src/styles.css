@@ -1304,18 +1304,19 @@ button:disabled {
 }
 
 .activity-filter-card {
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4);
 }
 
+/* 筛选项与清除按钮同行排布：标签不再另起一行，整块只占一层高度。 */
 .activity-filter-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr)) auto;
-  align-items: end;
-  gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
 }
 
 .activity-filter-clear {
-  align-self: end;
+  margin-inline-start: auto;
   white-space: nowrap;
 }
 
@@ -1329,20 +1330,23 @@ button:disabled {
 }
 
 .activity-filter-grid label {
-  display: grid;
+  display: inline-flex;
   min-width: 0;
-  gap: 6px;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .activity-filter-grid label > span {
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+  white-space: nowrap;
 }
 
 .activity-filter-grid select,
 .activity-filter-grid input {
-  width: 100%;
-  min-width: 0;
+  width: auto;
+  min-width: 92px;
+  max-width: 148px;
   height: var(--control-sm-h);
   padding: 0 9px;
   border-radius: 0;
@@ -1479,20 +1483,20 @@ button:disabled {
   text-align: right;
 }
 
-@media (max-width: 1180px) {
-  .activity-filter-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 760px) {
   .activity-intro {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .activity-filter-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .activity-filter-grid label {
+    flex: 1 1 auto;
+  }
+
+  .activity-filter-grid select,
+  .activity-filter-grid input {
+    max-width: none;
+    flex: 1 1 auto;
   }
 }
 .capability-grid {

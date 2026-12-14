@@ -58,3 +58,57 @@ export function setAppearance(next: Appearance): void {
 export function useAppearance(): Appearance {
   return useSyncExternalStore(subscribe, getAppearance);
 }
+
+export type FontScale = "default" | "s" | "l" | "xl";
+
+const fontScaleKey = "fuckipv6.font-scale";
+const fontScaleValues: FontScale[] = ["default", "s", "l", "xl"];
+const fontScaleListeners = new Set<() => void>();
+
+function readFontScale(): FontScale {
+  try {
+    const value = window.localStorage.getItem(fontScaleKey);
+    if (value && fontScaleValues.includes(value as FontScale)) return value as FontScale;
+  } catch {
+    // Restricted browser contexts can still change the scale for this session.
+  }
+  return "default";
+}
+
+let fontScale = readFontScale();
+function applyFontScale(): void {
+  if (fontScale === "default") delete document.documentElement.dataset.fontScale;
+  else document.documentElement.dataset.fontScale = fontScale;
+}
+
+function updateFontScale(next: FontScale): void {
+  fontScale = next;
+  applyFontScale();
+  for (const listener of fontScaleListeners) listener();
+}
+
+export function initFontScale(): void {
+  applyFontScale();
+  window.addEventListener("storage", (event) => {
+    if (event.key === fontScaleKey || event.key === null) updateFontScale(readFontScale());
+  });
+}
+
+export function setFontScale(next: FontScale): void {
+  try {
+    window.localStorage.setItem(fontScaleKey, next);
+  } catch {
+    // Apply the current selection even when persistence is not available.
+  }
+  updateFontScale(next);
+}
+
+export function useFontScale(): FontScale {
+  return useSyncExternalStore(
+    (listener) => {
+      fontScaleListeners.add(listener);
+      return () => { fontScaleListeners.delete(listener); };
+    },
+    () => fontScale,
+  );
+}

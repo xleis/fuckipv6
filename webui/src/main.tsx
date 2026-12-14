@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { WorkspaceMenu } from "./components/workspace-menu";
 import { App } from "./App";
-import { initAppearance } from "./appearance";
+import { initAppearance, initFontScale } from "./appearance";
 import "./styles.css";
 import "./workspace.css";
 
@@ -26,6 +26,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 initAppearance();
+initFontScale();
 const favicon = document.createElement("link");
 favicon.rel = "icon";
 favicon.href = brandMark;

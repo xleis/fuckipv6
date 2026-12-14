@@ -1,4 +1,5 @@
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
+import { setFontScale, useFontScale, type FontScale } from "../appearance";
 import { DhcpDnsPage } from "./dhcp-dns-page";
 import { MessagePage } from "./message-page";
 import * as ContextMenu from "@radix-ui/react-context-menu";
@@ -3833,7 +3834,6 @@ function ActivityPage({
   const hasFilters =
     Boolean(filters.networkId) ||
     Boolean(rangePreset) ||
-    Boolean(filters.objectId) ||
     Boolean(filters.actorRole) ||
     Boolean(filters.category) ||
     Boolean(filters.severity) ||
@@ -3965,26 +3965,6 @@ function ActivityPage({
               {options.networks.map((networkId) => (
                 <option key={networkId} value={networkId}>
                   {activityNetworkName(snapshot, networkId)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>{label(locale, "activity.filter.object")}</span>
-            <select
-              aria-label={label(locale, "activity.filter.object")}
-              value={filters.objectId}
-              onChange={(event) =>
-                setFilters((current) => ({
-                  ...current,
-                  objectId: event.target.value,
-                }))
-              }
-            >
-              <option value="">{label(locale, "activity.filter.all")}</option>
-              {options.objectIds.map((objectId) => (
-                <option key={objectId} value={objectId}>
-                  {resolveNodeDisplayName(snapshot, objectId) ?? objectId}
                 </option>
               ))}
             </select>
@@ -4189,10 +4169,11 @@ function ActivityPage({
                   const objectName = entry.object_id
                     ? resolveNodeDisplayName(snapshot, entry.object_id)
                     : null;
-                  const object = entry.object_id
-                    ? `${objectKind || label(locale, "common.none")} ${
-                        objectName ?? entry.object_id
-                      }`
+                  // 对象 ID 属于内部技术细节：单元格只显示可读名称，原始 id 留在 title 里。
+                  const object = objectName
+                    ? objectKind
+                      ? `${objectKind} · ${objectName}`
+                      : objectName
                     : objectKind || label(locale, "common.none");
                   const target = activityObjectTarget(snapshot, entry);
                   return (
@@ -7283,6 +7264,7 @@ function Settings({
   logoutFailed,
 }: PageContentProps) {
   const appearance = useAppearance();
+  const fontScale = useFontScale();
   return (
     <div className="settings-content">
       <SettingsSection
@@ -7304,6 +7286,24 @@ function Settings({
             </option>
             <option value="dark">
               {label(locale, "settings.appearance.dark")}
+            </option>
+          </select>
+        </label>
+        <label className="preference-row">
+          <span>{label(locale, "settings.font_scale")}</span>
+          <select
+            value={fontScale}
+            onChange={(event) =>
+              setFontScale(event.target.value as FontScale)
+            }
+          >
+            <option value="default">
+              {label(locale, "settings.font_scale.default")}
+            </option>
+            <option value="s">{label(locale, "settings.font_scale.s")}</option>
+            <option value="l">{label(locale, "settings.font_scale.l")}</option>
+            <option value="xl">
+              {label(locale, "settings.font_scale.xl")}
             </option>
           </select>
         </label>

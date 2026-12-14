@@ -5760,6 +5760,13 @@ function relayIssueLabel(locale: Locale, issue: RelayHealthIssue): string {
   return localized === key ? issue : localized;
 }
 
+// 字节类限额统一走 formatBytes，避免直接铺开上百位的原始字节数。
+function relayLimitBytes(locale: Locale, value?: number | null): string {
+  return value === undefined || value === null
+    ? label(locale, "relay.limit.none")
+    : formatBytes(locale, value);
+}
+
 function RelayLimits({
   locale,
   limits,
@@ -5779,11 +5786,11 @@ function RelayLimits({
       "max_bandwidth_kbps",
       relayLimitValue(locale, limits.max_bandwidth_kbps, " kbps"),
     ],
-    ["max_bytes", relayLimitValue(locale, limits.max_bytes, " B")],
+    ["max_bytes", relayLimitBytes(locale, limits.max_bytes)],
     ["max_cpu_percent", relayLimitValue(locale, limits.max_cpu_percent, "%")],
     [
       "max_memory_bytes",
-      relayLimitValue(locale, limits.max_memory_bytes, " B"),
+      relayLimitBytes(locale, limits.max_memory_bytes),
     ],
     [
       "max_session_duration_secs",
@@ -6516,16 +6523,85 @@ function RelayDurableAuditDetails({
   );
 }
 
+// 中继转发连接：只列本机实际转发过的会话，IP 与字节数属于运行事实，不做节点身份推断。
+function RelayConnectionsTable({
+  locale,
+  networkName,
+  connections,
+}: {
+  locale: Locale;
+  networkName: string;
+  connections: Array<{
+    bytes: number;
+    destination_ip: string;
+    last_seen_unix_ms: number;
+    network_name: string;
+    source_ip: string;
+  }>;
+}) {
+  const rows = connections.slice(0, 20);
+  return (
+    <section
+      className="surface-card"
+      data-network={networkName}
+      aria-labelledby="relay-connections-title"
+    >
+      <div className="card-heading">
+        <h3 id="relay-connections-title">
+          {label(locale, "surface.section.relay_connections")}
+        </h3>
+        <span>{tr(locale, "relay.connections.count", { count: String(connections.length) })}</span>
+      </div>
+      <div className="table-shell">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{label(locale, "relay.connections.network")}</th>
+              <th scope="col">{label(locale, "relay.connections.source")}</th>
+              <th scope="col">{label(locale, "relay.connections.destination")}</th>
+              <th scope="col" className="numeric">
+                {label(locale, "relay.connections.bytes")}
+              </th>
+              <th scope="col">{label(locale, "field.last_seen")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={`${row.source_ip}-${row.destination_ip}-${row.last_seen_unix_ms}-${index}`}>
+                <td>{row.network_name}</td>
+                <td className="mono">{row.source_ip}</td>
+                <td className="mono">{row.destination_ip}</td>
+                <td className="numeric">{formatBytes(locale, row.bytes)}</td>
+                <td>{formatTimestamp(locale, row.last_seen_unix_ms)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {connections.length > rows.length ? (
+        <p className="muted-copy">
+          {tr(locale, "relay.connections.truncated", { count: String(rows.length) })}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function RelayCapabilityDetails({
   snapshot,
   locale,
   onExportRelayAudit,
+  onRequestAction,
 }: {
   snapshot: NodeSnapshot;
   locale: Locale;
   onExportRelayAudit?: (
     request: RelayAuditExportRequest,
   ) => Promise<RelayAuditExportReceipt>;
+  onRequestAction(
+    actionId: string,
+    values?: Record<string, string | number | boolean>,
+  ): void;
 }) {
   const services = snapshot.embedded_services ?? [];
   const relayGuidance = (
@@ -6534,6 +6610,7 @@ function RelayCapabilityDetails({
         <h3 id="relay-host-title">
           {label(locale, "runtime.section.services")}
         </h3>
+        <span>{label(locale, "relay.host.column_hint")}</span>
       </div>
       {snapshot.networks.length === 0 ? (
         <p className="empty-copy">{label(locale, "runtime.empty.networks")}</p>
@@ -6544,14 +6621,21 @@ function RelayCapabilityDetails({
               <tr>
                 <th scope="col">{label(locale, "field.network_name")}</th>
                 <th scope="col">{label(locale, "field.relay_role")}</th>
+                <th scope="col">{label(locale, "field.relay_port")}</th>
+                <th scope="col">
+                  {label(locale, "surface.section.relay_health")}
+                </th>
+                <th scope="col">{label(locale, "field.relay_action")}</th>
               </tr>
             </thead>
             <tbody>
               {snapshot.networks.map((network) => {
-                const hosted = services.some(
-                  (service) => service.network_name === network.name,
+                const service = services.find(
+                  (item) => item.network_name === network.name,
                 );
+                const hosted = Boolean(service);
                 const relayEnabled = network.roles.includes("relay");
+                const health = service?.relay_health;
                 return (
                   <tr key={network.name}>
                     <td>{network.name}</td>
@@ -6574,6 +6658,44 @@ function RelayCapabilityDetails({
                           )}
                         </small>
                       ) : null}
+                    </td>
+                    <td className="numeric">
+                      {network.relay_port
+                        ? String(network.relay_port)
+                        : label(locale, "common.not_available")}
+                    </td>
+                    <td>
+                      <span
+                        className={`status-pill ${health ? relayHealthTone(health.status) : "neutral"}`}
+                      >
+                        {health
+                          ? label(locale, `relay.health.${health.status}`)
+                          : label(locale, "relay.health.unknown")}
+                      </span>
+                    </td>
+                    <td>
+                      {/* 中继由本机承载，只有托管该网络内嵌服务的节点可以切换；
+                          其余情况由动作面板按 blocked.relay_not_hosted 说明原因。 */}
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={!hosted}
+                        onClick={() =>
+                          onRequestAction("set_relay_role", {
+                            network_name: network.name,
+                            role: "relay",
+                            enabled: !relayEnabled,
+                          })
+                        }
+                      >
+                        <Power size={15} aria-hidden="true" />
+                        {label(
+                          locale,
+                          relayEnabled
+                            ? "runtime.contribution.turn_off"
+                            : "runtime.contribution.turn_on",
+                        )}
+                      </button>
                     </td>
                   </tr>
                 );
@@ -6624,6 +6746,17 @@ function RelayCapabilityDetails({
               </p>
             </section>
           )}
+          {(snapshot.relay_connections ?? []).some(
+            (row) => row.network_name === service.network_name,
+          ) ? (
+            <RelayConnectionsTable
+              locale={locale}
+              networkName={service.network_name}
+              connections={(snapshot.relay_connections ?? []).filter(
+                (row) => row.network_name === service.network_name,
+              )}
+            />
+          ) : null}
           {service.relay_authorization ? (
             <RelayAuthorizationDetails
               locale={locale}
@@ -6680,6 +6813,21 @@ function CapabilityPage({
   const capability = snapshot.capabilities?.capabilities.find(
     (item) => item.kind === kind,
   );
+  // 能力清单缺项时，中继的实际状态以内嵌服务健康为准，避免标题写"暂不可用"
+  // 而下方健康卡显示"运行中"的自相矛盾。
+  const relayRunning =
+    kind === "relay" &&
+    (snapshot.embedded_services ?? []).some(
+      (service) => service.relay_health?.lifecycle === "running",
+    );
+  const capabilityState =
+    relayRunning &&
+    (capability === undefined ||
+      capability.state === "unknown" ||
+      capability.state === "unavailable" ||
+      capability.state === "disabled")
+      ? "enabled"
+      : (capability?.state ?? "unknown");
   const localExit = kind === "exit" ? snapshot.local_exit : undefined;
   const localExitStage = localExit?.stage ?? "disabled";
   const activeClients = localExit?.active_clients ?? 0;
@@ -6700,7 +6848,7 @@ function CapabilityPage({
     <div className="page-stack">
       <section className="surface-card capability-feature">
         <div
-          className={`feature-icon ${statusTone(capability?.state ?? "unknown")}`}
+          className={`feature-icon ${statusTone(capabilityState)}`}
         >
           {kind === "exit" ? <DoorOpen size={26} /> : <RadioTower size={26} />}
         </div>
@@ -6709,10 +6857,7 @@ function CapabilityPage({
             {label(locale, kind === "exit" ? "page.exit_node" : "page.relay")}
           </span>
           <h2>
-            {label(
-              locale,
-              `status.capability.${capability?.state ?? "unknown"}`,
-            )}
+            {label(locale, `status.capability.${capabilityState}`)}
           </h2>
         </div>
       </section>
@@ -6945,6 +7090,7 @@ function CapabilityPage({
           snapshot={snapshot}
           locale={locale}
           onExportRelayAudit={onExportRelayAudit}
+          onRequestAction={onRequestAction}
         />
       ) : null}
     </div>

@@ -3814,7 +3814,17 @@
       "warning.network_profile.capability_undeclared": "The local node observes an undeclared capability. Consider declaring it explicitly.",
       "warning.network_profile.profile_expired": "The public profile has expired and must be signed and published again.",
       "warning.network_profile.revision_conflict": "The profile revision changed. Refresh and preview it again.",
-      "warning.network_profile.unsigned_legacy": "This profile comes from a legacy record and has no verifiable signature. Applying a change will sign a new profile."
+      "warning.network_profile.unsigned_legacy": "This profile comes from a legacy record and has no verifiable signature. Applying a change will sign a new profile.",
+      "field.relay_action": "Action",
+      "relay.host.column_hint": "Networks hosted on this node can switch relay",
+      "surface.section.relay_connections": "Forwarded sessions",
+      "relay.connections.network": "Network",
+      "relay.connections.source": "Source",
+      "relay.connections.destination": "Destination",
+      "relay.connections.bytes": "Forwarded",
+      "relay.connections.count": "{count} sessions",
+      "relay.connections.truncated": "Showing the latest {count} sessions.",
+      "field.last_seen": "Last seen"
     },
     "zh-CN": {
       "action.acknowledge_membership_policy": "确认最新成员策略",
@@ -7629,7 +7639,17 @@
       "warning.network_profile.capability_undeclared": "本机已观察到未声明的能力，建议在资料中明确说明。",
       "warning.network_profile.profile_expired": "公开资料已过期，请重新签名发布。",
       "warning.network_profile.revision_conflict": "资料版本已变化，请刷新后重新预览。",
-      "warning.network_profile.unsigned_legacy": "该资料来自旧版记录，尚无可验证签名；应用变更后会签发新资料。"
+      "warning.network_profile.unsigned_legacy": "该资料来自旧版记录，尚无可验证签名；应用变更后会签发新资料。",
+      "field.relay_action": "操作",
+      "relay.host.column_hint": "由本机托管的网络可切换中继",
+      "surface.section.relay_connections": "转发会话",
+      "relay.connections.network": "网络",
+      "relay.connections.source": "来源",
+      "relay.connections.destination": "目标",
+      "relay.connections.bytes": "转发量",
+      "relay.connections.count": "{count} 条会话",
+      "relay.connections.truncated": "仅显示最近 {count} 条会话。",
+      "field.last_seen": "最近时间"
     }
   },
   "schema_version": 1

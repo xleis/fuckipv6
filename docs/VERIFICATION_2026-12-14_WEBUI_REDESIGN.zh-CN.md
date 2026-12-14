@@ -55,3 +55,27 @@
 
 - 待部署后复核：桌面壳打开 http://127.0.0.1:41868/ 的 15 页视觉（1440/2560/390 + 暗色）。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
+
+## 附：拓扑库调研（2026-12-14，bundlephobia + npm registry 实测数据）
+
+需求要求"先调研成熟项目，没有再 three.js 自绘"。实测候选（min 体积 / gzip / 直接依赖数 / 上月 npm 下载）：
+
+| 库 | min | gzip | deps | 下载/月 | 结论 |
+|---|---|---|---|---|---|
+| `d3-force` | 15.6 KB | 5.8 KB | 3 | 175.4 M | 只做力导向布局，无渲染层；现有 worker 布局已覆盖 |
+| `three` | 742 KB | 186 KB | 0 | 170.3 M | 3D 底座，需自建图语义（节点/边/命中/标签），成本最高 |
+| `cytoscape` | 443 KB | 139 KB | 0 | 125.8 M | 功能最全（复合节点、路径、布局插件），但样式引擎独立于 CSS token |
+| `react-force-graph-2d` | 231 KB | 80 KB | 3 | 5.6 M | Canvas 渲染，主题需手工镜像；3D 版会拖入 three |
+| `vis-network` | 414 KB | 118 KB | 0 | 4.8 M | 自带物理引擎与分组，但 DOM/Canvas 混合，深色变量需重绘 |
+| `sigma` | 380 KB | 98 KB | 2 | 3.1 M | WebGL，十万级边最优；需配 graphology，交互层自建 |
+| `@antv/g6` | 1.40 MB | 400 KB | 11 | 1.6 M | 最省事但体积/依赖不可接受，且样式体系与 token 冲突 |
+
+判定依据（不是"没有成熟库"，而是约束不匹配）：
+
+1. 交付形态：WebUI 由 Rust 二进制内嵌、离线回环分发（`crates/client/src/webui/dist/assets/app.js` 现为 1172 KB，`app.css` 184 KB），每加 100 KB gzip 都是用户每次打开的实打实成本，无 CDN 缓存收益。
+2. 规模：当前拓扑上限 `MAX_SYNC_LAYOUT_NODES = 80`，且已有 `topology-layout-worker.js`（2 KB）把布局放到 worker；上述库的收益区间（数百～数万节点）在本产品里达不到。
+3. 设计系统：`docs/DESIGN_SYSTEM.zh-CN.md` 要求颜色/圆角/层级全部走 CSS 自定义属性；SVG 直接继承 `var(--*)`，Canvas/WebGL 库必须在 JS 里镜像一份调色板，深色与主题切换会二次漂移（本轮刚清完一批硬编码色）。
+4. 交互语义：本项目需要的是"按网络分组 + 角色徽标 + 名称标注 + 点选联动到表格"，属于业务布局而非通用图编辑；引入通用图库后仍要写同量的定制代码。
+
+因此保留自绘 SVG，重构落在数据链路：`webui/src/components/topology-connections.ts` 从 `snapshot.connections` 聚合真实边（旧实现只画静态占位），节点用名称标注，`topology-view.tsx` 的空态由 `boundaries.length === 0` 触发。
+若后续节点规模超过 ~300 或需要 3D/时序回放，首选 `sigma`（WebGL，98 KB gzip）+ `graphology`，布局继续留在现有 worker 里。

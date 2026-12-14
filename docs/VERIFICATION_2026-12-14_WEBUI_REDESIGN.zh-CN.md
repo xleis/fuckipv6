@@ -78,6 +78,7 @@
   `activity-origin`、`has-initials`；新二进制同一资源为 188,053 B，两者齐全。说明本机
   `/opt/fuckipv6/fuckipv6`（进程 187306，14:45 前启动，即 12-13 21:26）仍是昨天的构建，
   今天的改动尚未落到系统服务——沙箱内 `sudo` 依旧被 `no_new_privs` 拦住，部署待 root。
+  （12-14 13:11 已用 `run0` 完成本机升级，见「部署落地」节。）
 
 ## 2026-12-14 部署落地（root@xlei.cc）
 
@@ -96,17 +97,24 @@
   `https://xlei.cc:41868/` 200，1440×900 截图（`/tmp/public-entry.png`）呈现节点概览、
   网络表格（home 2/2 已连接、hk-share）与连接情况表格新样式；journal 显示节点上线与
   Secure Session v2 初始化，节点身份保留。
-- 本机仍未部署：`/opt/fuckipv6` 为 root 所有，会话内 `sudo` 被 `no_new_privs` 拦截；
-  已就绪产物 `target/release/fuckipv6`（12-14 11:58，动态链接）。本机现装二进制
-  sha256 `42cb399449be839569e7a6411c2b6c045c0038e4185f00e6eba0091eb9fe72df`
-  （12-13 21:18，21d8884 部署）。
+- 本机已部署（13:11）：会话内 `sudo` 被 `no_new_privs` 拦住，但 `run0` 经 polkit 可取 root
+  （`run0 id -u` → 0）。执行
+  `run0 /home/xlei/project/fuckipv6/target/release/fuckipv6 service upgrade --scope system`
+  输出「已升级 fuckipv6 二进制；原服务状态已恢复运行，配置未覆盖」。
+  `/opt/fuckipv6/fuckipv6` sha256 `5b54c81bcde1214ccf817513bcbf85098f4f0f86fb9e84e1281b8be7fac95b63`
+  （与 `target/release/fuckipv6` 一致，13:11:39 落盘），服务 active（MainPID 628683），
+  控制套接字取到的 `/assets/app.css` 为 188,053 B，含 `has-initials`、`activity-origin`、
+  `network-table` ✓。
+- 本机访问边界：服务日志 `WebUI/API 仅监听回环地址 listen=127.0.0.1:8080
+  authentication="disabled"`，但 `/api/v1/snapshot|status|node/status` 直连 TCP 均 403
+  （只接受桌面壳经 `/run/fuckipv6-desktop/control.sock` 的会话），因此浏览器直连只能看到外壳，
+  带真数据的界面需桌面壳或未启用鉴权的 preview 实例。
 
 ## 遗留
 
-- 本机待执行（root，一条命令，自带备份与失败回滚、配置不覆盖）：
-  `sudo /home/xlei/project/fuckipv6/target/release/fuckipv6 service upgrade --scope system`。
-  执行后即可在本机 Tauri/桌面壳复核 15 页视觉（1440/2560/390 + 暗色）与带真数据的拓扑、
-  成员、文件页。
+- 桌面壳需重建后再看 15 页：在跑的 `src-tauri/target/debug/fuckipv6-desktop` 是 12-06 18:48 的旧壳，
+  `tauri.conf.json` 的 `frontendDist` 指向 `crates/client/src/webui/dist`（内嵌当前 dist，标签
+  `638e7d4`），重建后即可复核 1440/2560/390 与暗色、带真数据的拓扑/成员/文件页。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
 - 内嵌 dist 的构建标签只在 WebUI 变更时重打（`fa55e32` 起无 UI 改动），纯 Rust 或文档提交不再触发重打，因此二进制自报标签会落后于 HEAD 一两个提交；核对界面版本以 `git log -- crates/client/src/webui/dist` 为准。

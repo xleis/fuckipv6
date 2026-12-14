@@ -8534,6 +8534,15 @@ export function PageContent(props: PageContentProps) {
       </section>
     );
   }
+  if (page.id === "message") {
+    return (
+      <section className="page-content" aria-label={label(locale, page.title_key)}>
+        {props.pageStatus}
+        {content}
+        {props.footer}
+      </section>
+    );
+  }
   if (page.id === "overview") {
     return (
       <section className="page-content" aria-labelledby="page-title">

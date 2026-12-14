@@ -191,9 +191,7 @@ fn create_app_web_router_with_mutation_limiter(
             get(|| async { Json(cfg!(target_os = "linux")) }),
         );
     #[cfg(target_os = "linux")]
-    let protected = protected
-        .route("/api/v1/message/session", get(message::open))
-        .route("/api/v1/message/inbox", get(message::inbox));
+    let protected = protected.route("/api/v1/message/stream", get(message::stream));
     let protected = protected
         .with_state(controller)
         .layer(Extension(FileWebState::default()));
@@ -393,6 +391,9 @@ pub(crate) async fn start_service_webui(
         Arc::new(MutationRateLimiter::default()),
         Some(owner_config),
     );
+
+    #[cfg(target_os = "linux")]
+    message::spawn_supervisor(controller.clone());
 
     if let Some(operator) = desktop_operator {
         let app = app.layer(Extension(ConnectInfo(local_addr)));

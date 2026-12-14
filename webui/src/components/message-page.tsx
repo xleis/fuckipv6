@@ -1,273 +1,841 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowLeft, AudioLines, Check, Circle, Mic, MicOff, MonitorUp, Phone, PhoneOff, Send, ShieldCheck, UserRound, Users } from "lucide-react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeft,
+  Check,
+  Clock3,
+  Maximize2,
+  MessagesSquare,
+  Mic,
+  MicOff,
+  Minimize2,
+  MonitorUp,
+  MonitorX,
+  Phone,
+  PhoneOff,
+  Send,
+  TriangleAlert,
+  Users,
+} from "lucide-react";
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
-import { t as translate } from "../i18n";
-import { MessageMedia } from "./message-media";
-import { useMessageInvitations } from "./message-invitations";
+import { t as translate, tr as translateParams } from "../i18n";
 import { nodeAvatar } from "../node-avatar";
+import { KIND_AUDIO, KIND_SCREEN_FRAME, KIND_SCREEN_START, ScreenShare, VoiceEngine } from "./message-media";
+import { Select } from "./select";
 import "../message-page.css";
 
-type Call = "idle" | "calling" | "active";
-type Mode = "group" | "direct";
-type Pane = "list" | "chat";
 type Peer = NodeSnapshot["peers"][number];
-type Entry = { self: boolean; author: string; text: string };
+type ChatStatus = "pending" | "sent" | "failed";
+type ChatMessage = { id: string; from: string; text: string; at: number; status: ChatStatus };
+type ScreenState = { from: string; self: boolean; url?: string; stream?: MediaStream };
+type VoiceState = { conv: string; muted: boolean; since: number };
 
-const keyOf = (network: string, peer: string) => `${network}\u0000${peer}`;
-const GROUP = (network: string) => `group\u0000${network}`;
+const KIND_TEXT = 1;
+const KIND_VOICE_JOIN = 2;
+const KIND_VOICE_LEAVE = 3;
+const KIND_SCREEN_STOP = 7;
+const KIND_TYPING = 8;
 const MAX_BYTES = 4096;
+const MAX_PER_CONV = 300;
+const STORAGE_KEY = "fuckipv6.message.history.v1";
+const EMPTY = new Uint8Array(0);
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
-// Keys that are not yet in crates/common/assets/i18n.json (merged separately).
-// `t()` returns the raw key for unknown entries, so the page stays readable
-// until the catalog lands; the same keys are listed in the delivery report.
-const PENDING: Record<Locale, Record<string, string>> = {
-  "zh-CN": {
-    members_title: "成员",
-    members_online: "名在线",
-    group_room: "群聊",
-    voice_idle: "语音未开启",
-    voice_start: "发起语音",
-    voice_group_start: "发起群语音",
-    voice_join: "加入语音",
-    voice_others: "对方正在语音",
-    voice_group_live: "群语音进行中",
-    voice_direct_live: "语音通话中",
-    voice_mute: "静音",
-    voice_unmute: "取消静音",
-    voice_leave: "离开语音",
-    voice_participants: "语音成员",
-    voice_shared_by_you: "你正在共享屏幕",
-    select_member: "选择私聊节点",
-    select_member_detail: "在成员列表点选在线节点即可开始私聊，无需邀请或对方接受。",
-    back_to_members: "返回成员列表",
-    no_peers_hint: "该网络暂时没有在线节点。切换网络，或等待节点上线后即可收发消息。",
-    direct_empty: "发送第一条私聊消息",
-    direct_empty_detail: "消息只送达该节点，连接建立在加密虚拟网络之上。",
-  },
-  en: {
-    members_title: "Members",
-    members_online: "online",
-    group_room: "Group chat",
-    voice_idle: "Voice off",
-    voice_start: "Start voice",
-    voice_group_start: "Start group voice",
-    voice_join: "Join voice",
-    voice_others: "Others are in voice",
-    voice_group_live: "Group voice live",
-    voice_direct_live: "Voice call live",
-    voice_mute: "Mute",
-    voice_unmute: "Unmute",
-    voice_leave: "Leave voice",
-    voice_participants: "Voice members",
-    voice_shared_by_you: "You are sharing your screen",
-    select_member: "Choose a node",
-    select_member_detail: "Pick an online node in the member list to start a direct chat — no invitation or acceptance needed.",
-    back_to_members: "Back to members",
-    no_peers_hint: "This network has no online nodes yet. Switch network or wait for nodes to come online.",
-    direct_empty: "Start the direct conversation",
-    direct_empty_detail: "Messages reach only this node, over the encrypted virtual network.",
-  },
+const groupKey = (network: string) => `g:${network}`;
+const directKey = (network: string, peer: string) => `d:${network}:${peer}`;
+const parseDirect = (key: string): { network: string; peer: string } | null => {
+  if (!key.startsWith("d:")) return null;
+  const rest = key.slice(2);
+  const split = rest.indexOf(":");
+  if (split <= 0) return null;
+  return { network: rest.slice(0, split), peer: rest.slice(split + 1) };
 };
+const directOf = (key: string): string => parseDirect(key)?.peer ?? "";
+
+function encodeFrame(kind: number, to: string, payload: Uint8Array): Uint8Array {
+  const toBytes = encoder.encode(to);
+  const frame = new Uint8Array(2 + toBytes.length + payload.length);
+  frame[0] = kind;
+  frame[1] = toBytes.length;
+  frame.set(toBytes, 2);
+  frame.set(payload, 2 + toBytes.length);
+  return frame;
+}
+
+function decodeFrame(raw: ArrayBuffer): { kind: number; from: string; scope: number; payload: Uint8Array } | null {
+  const bytes = new Uint8Array(raw);
+  if (bytes.length < 3) return null;
+  const kind = bytes[0];
+  const fromLen = bytes[1];
+  if (bytes.length < 3 + fromLen) return null;
+  const from = decoder.decode(bytes.subarray(2, 2 + fromLen));
+  const scope = bytes[2 + fromLen];
+  const payload = bytes.subarray(3 + fromLen);
+  return { kind, from, scope, payload };
+}
+
+function randomId(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function isMessage(value: unknown): value is ChatMessage {
+  if (!value || typeof value !== "object") return false;
+  const m = value as Partial<ChatMessage>;
+  return typeof m.id === "string" && typeof m.from === "string" && typeof m.text === "string" && typeof m.at === "number";
+}
+
+function loadHistory(): Record<string, ChatMessage[]> {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, ChatMessage[]> = {};
+    for (const [key, list] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(list)) continue;
+      const cleaned = list.filter(isMessage).map((m) => ({
+        ...m,
+        status: (m.status === "sent" ? "sent" : m.from === "self" ? "failed" : "sent") as ChatStatus,
+      }));
+      if (cleaned.length) out[key] = cleaned.slice(-MAX_PER_CONV);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function startOfDay(at: number): number {
+  const d = new Date(at);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+function dayKey(at: number): string {
+  return String(startOfDay(at));
+}
+
+function dayLabel(at: number, locale: Locale, t: (key: string) => string): string {
+  const diff = Math.round((startOfDay(Date.now()) - startOfDay(at)) / 86_400_000);
+  if (diff === 0) return t("message.today");
+  if (diff === 1) return t("message.yesterday");
+  const d = new Date(at);
+  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  if (d.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+  return d.toLocaleDateString(locale, options);
+}
+
+function timeLabel(at: number, locale: Locale): string {
+  return new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+}
+
+function durationLabel(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${pad(minutes)}:${pad(secs)}`;
+}
 
 export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; locale: Locale }) {
-  const t = (key: string) => {
-    const full = `message.${key}`;
-    const text = translate(locale, full);
-    return text !== full ? text : PENDING[locale]?.[key] ?? full;
-  };
-  const online = snapshot.networks.filter((network) => network.status === "online");
-  const targets = snapshot.peers.filter(
-    (peer) => peer.online && online.some((network) => network.name === peer.network_name),
-  );
-  const [network, setNetwork] = useState(() => online[0]?.name ?? "");
-  const [mode, setMode] = useState<Mode>("group");
-  const [choice, setChoice] = useState("");
-  const [pane, setPane] = useState<Pane>("chat");
-  const members = useMemo(
-    () => targets.filter((peer) => peer.network_name === network),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snapshot, network],
-  );
-  const byKey = useMemo(
-    () => new Map(members.map((peer) => [keyOf(peer.network_name, peer.peer_id), peer])),
-    [members],
-  );
-  // 私聊必须有明确选中的节点，不再悄悄回退到列表第一项。
-  const direct = mode === "direct" ? byKey.get(choice) : undefined;
-  const conversation = mode === "group" ? GROUP(network) : direct ? keyOf(direct.network_name, direct.peer_id) : "";
-  // 名称优先取节点自报的 display_name，其次拓扑与成员表，最后才退回地址，
-  // 否则成员列表会把 IP 当成名字铺出来。
-  const peerName = (item: Peer) =>
-    item.display_name?.trim() ||
-    snapshot.topology?.nodes.find(
-      (node) =>
-        node.node_id === item.peer_id || node.node_id === `node_${item.peer_id}`,
-    )?.display_name?.trim() ||
-    snapshot.memberships?.find((member) => member.node_id === item.peer_id)
+  const t = (key: string) => translate(locale, key);
+  const tr = (key: string, params: Record<string, string | number>) => translateParams(locale, key, params);
+
+  const onlineNetworks = snapshot.networks.filter((n) => n.status === "online");
+  const firstNetwork = onlineNetworks[0]?.name ?? "";
+  const [network, setNetwork] = useState(firstNetwork);
+  const [conversationKey, setConversationKey] = useState(firstNetwork ? groupKey(firstNetwork) : "");
+  const [pane, setPane] = useState<"list" | "chat">("chat");
+  const [draft, setDraft] = useState("");
+  const [voicePeers, setVoicePeers] = useState<Record<string, Record<string, true>>>({});
+  const [typing, setTyping] = useState<Record<string, Record<string, true>>>({});
+  const [voice, setVoice] = useState<VoiceState | null>(null);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [screens, setScreens] = useState<Record<string, ScreenState>>({});
+  const [fullscreen, setFullscreen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [unread, setUnread] = useState<Record<string, number>>({});
+  const [messages, setMessages] = useState<Record<string, ChatMessage[]>>(loadHistory);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const outboxRef = useRef<Uint8Array[]>([]);
+  const voiceEngineRef = useRef<VoiceEngine | null>(null);
+  const shareRef = useRef<ScreenShare | null>(null);
+  const typingTimers = useRef(new Map<string, number>());
+  const ackTimers = useRef(new Map<string, number>());
+  const pendingRef = useRef(new Map<string, { key: string; to: string }>());
+  const onlinePeersRef = useRef(0);
+  const lastTypingSent = useRef(0);
+  const noticeTimer = useRef<number | undefined>(undefined);
+  const nearBottomRef = useRef(true);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const previewRef = useRef<HTMLVideoElement | null>(null);
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const voiceRef = useRef<VoiceState | null>(null);
+  const screensRef = useRef<Record<string, ScreenState>>({});
+
+  const activeNetwork = onlineNetworks.some((n) => n.name === network) ? network : firstNetwork;
+  const activeKey = (() => {
+    if (!activeNetwork) return "";
+    const directKeyValue = parseDirect(conversationKey);
+    const belongs = directKeyValue ? directKeyValue.network === activeNetwork : conversationKey === groupKey(activeNetwork);
+    return belongs ? conversationKey : groupKey(activeNetwork);
+  })();
+
+  const activeKeyRef = useRef(activeKey);
+  useEffect(() => {
+    activeKeyRef.current = activeKey;
+  });
+
+  const peerName = (peer: Peer): string =>
+    peer.display_name?.trim() ||
+    snapshot.topology?.nodes.find((node) => node.node_id === peer.peer_id || node.node_id === `node_${peer.peer_id}`)
       ?.display_name?.trim() ||
-    item.virtual_ipv4 ||
-    item.virtual_ipv6 ||
+    snapshot.memberships?.find((member) => member.node_id === peer.peer_id)?.display_name?.trim() ||
+    peer.virtual_ipv4 ||
+    peer.virtual_ipv6 ||
     "—";
-  const peerAddress = (item: Peer) => item.virtual_ipv4 ?? item.virtual_ipv6 ?? "—";
 
-  const [history, setHistory] = useState<Record<string, Entry[]>>({});
-  const [participants, setParticipants] = useState<string[]>([]);
-  const [text, edit] = useState("");
-  const [error, fail] = useState("");
-  const [call, setCall] = useState<Call>("idle");
-  const [voices, setVoices] = useState<string[]>([]);
-  const [muted, setMuted] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const [sharing, share] = useState(false);
-  const [image, show] = useState("");
-  const state = useRef<Call>("idle");
-  const since = useRef(0);
-  const modeRef = useRef<Mode>(mode);
-  modeRef.current = mode;
-  const channels = useRef(new Map<string, WebSocket>());
-  const media = useRef<MessageMedia | null>(null);
-  const box = useRef<HTMLTextAreaElement | null>(null);
-  const page = useRef<HTMLDivElement | null>(null);
-  const { invitation, listening, dismiss } = useMessageInvitations(targets, false);
-  const roster = mode === "group" ? members : direct ? [direct] : [];
-  const rosterKey = `${conversation}|${roster.map((peer) => peer.peer_id).join(",")}`;
-  const ready = roster.length > 0 && roster.every(
-    (peer) => participants.includes(keyOf(peer.network_name, peer.peer_id)),
-  );
-  const joined = members.filter((peer) => participants.includes(keyOf(peer.network_name, peer.peer_id))).length;
-  const voicePeers = voices.map((key) => byKey.get(key)).filter((peer): peer is Peer => Boolean(peer));
-  const hasMic = Boolean(typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia);
-  const hasDisplay = Boolean(typeof navigator !== "undefined" && navigator.mediaDevices?.getDisplayMedia);
-  const self = nodeAvatar(snapshot.identity?.display_name?.trim() || t("you"), snapshot.identity?.node_id ?? network);
+  const nameFor = (peerId: string): string => {
+    const peer = snapshot.peers.find((p) => p.peer_id === peerId);
+    if (peer) return peerName(peer);
+    const topo = snapshot.topology?.nodes.find((n) => n.node_id === peerId || n.node_id === `node_${peerId}`);
+    const topoName = topo?.display_name?.trim();
+    if (topoName) return topoName;
+    const member = snapshot.memberships?.find((m) => m.node_id === peerId);
+    const memberName = member?.display_name?.trim();
+    if (memberName) return memberName;
+    return peerId ? `${peerId.slice(0, 8)}…` : t("you");
+  };
 
-  // 网络列表变化后保持选中项有效，避免停留在已离线的网络。
+  const selfName = snapshot.identity?.display_name?.trim() || t("you");
+  const selfSeed = snapshot.identity?.node_id ?? activeNetwork;
+
+  const roster = snapshot.peers
+    .filter((p) => p.network_name === activeNetwork)
+    .sort((a, b) => Number(b.online) - Number(a.online) || peerName(a).localeCompare(peerName(b)));
+  const onlineMembers = roster.filter((p) => p.online).length;
+
+  const onlinePeers = roster.filter((p) => p.online).length;
   useEffect(() => {
-    if (!online.some((item) => item.name === network)) {
-      setNetwork(online[0]?.name ?? "");
-      setChoice("");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshot]);
+    onlinePeersRef.current = onlinePeers;
+  });
 
-  function transition(next: Call) {
-    if (next === "active" && state.current !== "active") since.current = Date.now();
-    state.current = next;
-    setCall(next);
+  const direct = parseDirect(activeKey);
+  const isGroup = direct === null;
+  const directPeerId = direct?.peer ?? "";
+  const directPeer = directPeerId ? roster.find((p) => p.peer_id === directPeerId) : undefined;
+  const conversationTitle = isGroup ? t("message.group_room") : directPeer ? peerName(directPeer) : nameFor(directPeerId);
+
+  const list = messages[activeKey] ?? [];
+  const listLength = list.length;
+  const activeScreen = screens[activeKey];
+  const typingPeers = Object.keys(typing[activeKey] ?? {});
+  const inVoice = voice?.conv === activeKey;
+  const voicePeersHere = Object.keys(voicePeers[activeKey] ?? {});
+  const supportsMic = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+  const supportsDisplay = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia);
+
+  function notify(text: string) {
+    setNotice(text);
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(""), 4000);
   }
-  function end() {
-    media.current?.stop();
-    media.current = null;
-    transition("idle");
-    setVoices([]);
-    setMuted(false);
-    setSeconds(0);
-    share(false);
-    show("");
+
+  function sendNow(frame: Uint8Array) {
+    const socket = wsRef.current;
+    if (socket && socket.readyState === WebSocket.OPEN) socket.send(frame);
   }
-  function emit(conversationId: string, entry: Entry) {
-    if (!conversationId) return;
-    setHistory((previous) => ({
-      ...previous,
-      [conversationId]: [...(previous[conversationId] ?? []).slice(-199), entry],
-    }));
+
+  function sendOrQueue(frame: Uint8Array) {
+    const socket = wsRef.current;
+    if (socket && socket.readyState === WebSocket.OPEN) socket.send(frame);
+    else outboxRef.current.push(frame);
   }
-  function write(kind: number, bytes: Uint8Array<ArrayBufferLike> = new Uint8Array(0)) {
-    const message = new Uint8Array(1 + bytes.length);
-    message[0] = kind;
-    message.set(bytes, 1);
-    for (const socket of channels.current.values()) {
-      if (socket.readyState === WebSocket.OPEN && (kind < 6 || socket.bufferedAmount <= 256 * 1024)) {
-        socket.send(message);
+
+  function appendMessage(key: string, message: ChatMessage) {
+    setMessages((prev) => {
+      const existing = prev[key] ?? [];
+      if (existing.some((m) => m.id === message.id)) return prev;
+      return { ...prev, [key]: [...existing, message].slice(-MAX_PER_CONV) };
+    });
+  }
+
+  function markStatus(id: string, status: ChatStatus) {
+    pendingRef.current.delete(id);
+    const timer = ackTimers.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      ackTimers.current.delete(id);
+    }
+    setMessages((prev) => {
+      let changed = false;
+      const next: Record<string, ChatMessage[]> = {};
+      for (const [key, entries] of Object.entries(prev)) {
+        let listChanged = false;
+        const updated = entries.map((m) => {
+          if (m.id === id && m.status === "pending") {
+            listChanged = true;
+            return { ...m, status };
+          }
+          return m;
+        });
+        next[key] = listChanged ? updated : entries;
+        changed = changed || listChanged;
+      }
+      return changed ? next : prev;
+    });
+  }
+
+  function commitScreens(next: Record<string, ScreenState>) {
+    screensRef.current = next;
+    setScreens(next);
+  }
+
+  function dropScreen(key: string) {
+    const prev = screensRef.current;
+    const old = prev[key];
+    if (!old) return;
+    if (old.url) URL.revokeObjectURL(old.url);
+    const next = { ...prev };
+    delete next[key];
+    commitScreens(next);
+  }
+
+  function putScreen(key: string, screen: ScreenState) {
+    const prev = screensRef.current;
+    const old = prev[key];
+    if (old?.url) URL.revokeObjectURL(old.url);
+    commitScreens({ ...prev, [key]: screen });
+  }
+
+  function clearTyping(key: string, from: string) {
+    const timerKey = `${key}\u0000${from}`;
+    const timer = typingTimers.current.get(timerKey);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      typingTimers.current.delete(timerKey);
+    }
+    setTyping((prev) => {
+      const map = prev[key];
+      if (!map || !(from in map)) return prev;
+      const nextMap = { ...map };
+      delete nextMap[from];
+      const next = { ...prev };
+      if (Object.keys(nextMap).length) next[key] = nextMap;
+      else delete next[key];
+      return next;
+    });
+  }
+
+  function markTyping(key: string, from: string) {
+    setTyping((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [from]: true } }));
+    const timerKey = `${key}\u0000${from}`;
+    const old = typingTimers.current.get(timerKey);
+    if (old !== undefined) window.clearTimeout(old);
+    typingTimers.current.set(
+      timerKey,
+      window.setTimeout(() => {
+        typingTimers.current.delete(timerKey);
+        setTyping((prev) => {
+          const map = prev[key];
+          if (!map || !(from in map)) return prev;
+          const nextMap = { ...map };
+          delete nextMap[from];
+          const next = { ...prev };
+          if (Object.keys(nextMap).length) next[key] = nextMap;
+          else delete next[key];
+          return next;
+        });
+      }, 4000),
+    );
+  }
+
+  function addVoicePeer(key: string, from: string) {
+    setVoicePeers((prev) => {
+      const map = prev[key] ?? {};
+      if (map[from]) return prev;
+      return { ...prev, [key]: { ...map, [from]: true } };
+    });
+  }
+
+  function removeVoicePeer(key: string, from: string) {
+    setVoicePeers((prev) => {
+      const map = prev[key];
+      if (!map || !map[from]) return prev;
+      const nextMap = { ...map };
+      delete nextMap[from];
+      const next = { ...prev };
+      if (Object.keys(nextMap).length) next[key] = nextMap;
+      else delete next[key];
+      return next;
+    });
+  }
+
+  function leaveVoice() {
+    const current = voiceRef.current;
+    voiceRef.current = null;
+    if (current) sendNow(encodeFrame(KIND_VOICE_LEAVE, directOf(current.conv), EMPTY));
+    voiceEngineRef.current?.stop();
+    voiceEngineRef.current = null;
+    setVoice(null);
+    setVoiceSeconds(0);
+  }
+
+  function stopShare() {
+    const share = shareRef.current;
+    shareRef.current = null;
+    if (share) share.stop();
+    const selfKey = Object.keys(screensRef.current).find((key) => screensRef.current[key]?.self);
+    const key = selfKey ?? activeKey;
+    sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(key), EMPTY));
+    dropScreen(key);
+  }
+
+  function teardownForSwitch() {
+    if (voiceRef.current) leaveVoice();
+    if (shareRef.current || Object.values(screensRef.current).some((screen) => screen.self)) stopShare();
+  }
+
+  async function startVoice() {
+    if (!activeNetwork || voiceRef.current) return;
+    if (!supportsMic) {
+      notify(t("message.microphone_error"));
+      return;
+    }
+    const key = activeKey;
+    const to = directOf(key);
+    const engine = new VoiceEngine((kind, payload) => {
+      sendNow(encodeFrame(kind, to, payload));
+    });
+    try {
+      await engine.start();
+    } catch {
+      engine.stop();
+      notify(t("message.microphone_error"));
+      return;
+    }
+    if (voiceRef.current || activeKeyRef.current !== key) {
+      engine.stop();
+      return;
+    }
+    voiceEngineRef.current = engine;
+    const next: VoiceState = { conv: key, muted: false, since: Date.now() };
+    voiceRef.current = next;
+    setVoice(next);
+    setVoiceSeconds(0);
+    sendNow(encodeFrame(KIND_VOICE_JOIN, to, EMPTY));
+  }
+
+  function toggleMute() {
+    const current = voiceRef.current;
+    const engine = voiceEngineRef.current;
+    if (!current || !engine) return;
+    const next = { ...current, muted: !current.muted };
+    engine.setMuted(next.muted);
+    voiceRef.current = next;
+    setVoice(next);
+  }
+
+  async function toggleShare() {
+    if (!activeNetwork) return;
+    const key = activeKey;
+    if (shareRef.current) {
+      stopShare();
+      return;
+    }
+    if (!supportsDisplay) {
+      notify(t("message.screen_share_error"));
+      return;
+    }
+    let share: ScreenShare | null = null;
+    share = new ScreenShare(
+      (kind, payload) => sendNow(encodeFrame(kind, directOf(key), payload)),
+      () => {
+        if (share && shareRef.current === share) {
+          shareRef.current = null;
+          sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(key), EMPTY));
+          dropScreen(key);
+        }
+      },
+    );
+    try {
+      await share.start();
+    } catch {
+      share.stop();
+      notify(t("message.screen_share_error"));
+      return;
+    }
+    if (activeKeyRef.current !== key) {
+      share.stop();
+      sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(key), EMPTY));
+      return;
+    }
+    shareRef.current = share;
+    commitScreens({ ...screensRef.current, [key]: { from: "self", self: true, stream: share.media ?? undefined } });
+  }
+
+  function toggleFullscreen() {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void el.requestFullscreen().catch(() => {});
+  }
+
+  function selectConversation(key: string) {
+    if (key !== activeKey) {
+      teardownForSwitch();
+      setConversationKey(key);
+      setDraft("");
+      lastTypingSent.current = 0;
+    }
+    setPane("chat");
+    setUnread((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  function selectNetwork(name: string) {
+    if (name === activeNetwork) return;
+    teardownForSwitch();
+    outboxRef.current = [];
+    setNetwork(name);
+    setConversationKey(groupKey(name));
+    setDraft("");
+    setPane("chat");
+  }
+
+  function sendText() {
+    if (!activeNetwork || !activeKey) return;
+    const text = draft.trim();
+    if (!text) return;
+    const bytes = encoder.encode(text);
+    if (bytes.length > MAX_BYTES) {
+      notify(t("message.too_long"));
+      return;
+    }
+    const id = randomId();
+    const payload = new Uint8Array(16 + bytes.length);
+    payload.set(encoder.encode(id), 0);
+    payload.set(bytes, 16);
+    nearBottomRef.current = true;
+    appendMessage(activeKey, { id, from: "self", text, at: Date.now(), status: "pending" });
+    pendingRef.current.set(id, { key: activeKey, to: directOf(activeKey) });
+    ackTimers.current.set(
+      id,
+      window.setTimeout(() => {
+        ackTimers.current.delete(id);
+        markStatus(id, "failed");
+      }, 15_000),
+    );
+    sendOrQueue(encodeFrame(KIND_TEXT, directOf(activeKey), payload));
+    setDraft("");
+  }
+
+  function notifyTyping() {
+    if (!activeKey) return;
+    const now = Date.now();
+    if (now - lastTypingSent.current < 1500) return;
+    lastTypingSent.current = now;
+    sendNow(encodeFrame(KIND_TYPING, directOf(activeKey), EMPTY));
+  }
+
+  function onComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    sendText();
+  }
+
+  function applyPresence(peers: string[]) {
+    const live = new Set(peers);
+    setVoicePeers((prev) => {
+      let changed = false;
+      const next: Record<string, Record<string, true>> = {};
+      for (const [key, map] of Object.entries(prev)) {
+        const kept: Record<string, true> = {};
+        for (const id of Object.keys(map)) {
+          if (live.has(id)) kept[id] = true;
+          else changed = true;
+        }
+        if (Object.keys(kept).length) next[key] = kept;
+      }
+      return changed ? next : prev;
+    });
+    const current = screensRef.current;
+    let removed = false;
+    const nextScreens = { ...current };
+    for (const [key, screen] of Object.entries(current)) {
+      if (!screen.self && !live.has(screen.from)) {
+        if (screen.url) URL.revokeObjectURL(screen.url);
+        delete nextScreens[key];
+        removed = true;
       }
     }
+    if (removed) commitScreens(nextScreens);
   }
 
-  useEffect(() => {
-    if (!network) return;
-    const wanted = new Map(roster.map((peer) => [keyOf(peer.network_name, peer.peer_id), peer]));
-    for (const [key, socket] of channels.current) {
-      if (!wanted.has(key)) {
-        socket.onclose = null;
-        socket.onmessage = null;
-        socket.close();
-        channels.current.delete(key);
-        setParticipants((previous) => previous.filter((item) => item !== key));
+  // Effect events always see the latest render's state.
+  const handleFrame = useEffectEvent((data: string | ArrayBuffer) => {
+    if (typeof data === "string") {
+      let payload: { type?: string; peers?: unknown; id?: unknown };
+      try {
+        payload = JSON.parse(data) as typeof payload;
+      } catch {
+        return;
+      }
+      if (payload.type === "presence" && Array.isArray(payload.peers)) {
+        applyPresence(payload.peers.filter((p): p is string => typeof p === "string"));
+      } else if (payload.type === "ack" && typeof payload.id === "string") {
+        const delivered = Array.isArray(payload.peers)
+          ? payload.peers.filter((p): p is string => typeof p === "string")
+          : [];
+        const meta = pendingRef.current.get(payload.id);
+        const ok = meta && meta.to ? delivered.includes(meta.to) : delivered.length > 0 || onlinePeersRef.current === 0;
+        markStatus(payload.id, ok ? "sent" : "failed");
+      }
+      return;
+    }
+    const frame = decodeFrame(data);
+    if (!frame) return;
+    if (!activeNetwork) return;
+    const key = frame.scope === 0 ? groupKey(activeNetwork) : directKey(activeNetwork, frame.from);
+    switch (frame.kind) {
+      case KIND_TEXT: {
+        if (frame.payload.length <= 16) return;
+        const id = decoder.decode(frame.payload.subarray(0, 16));
+        const text = decoder.decode(frame.payload.subarray(16));
+        appendMessage(key, { id, from: frame.from, text, at: Date.now(), status: "sent" });
+        clearTyping(key, frame.from);
+        if (activeKey !== key || document.visibilityState === "hidden") {
+          setUnread((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+        }
+        break;
+      }
+      case KIND_VOICE_JOIN:
+        addVoicePeer(key, frame.from);
+        break;
+      case KIND_VOICE_LEAVE:
+        removeVoicePeer(key, frame.from);
+        break;
+      case KIND_AUDIO:
+        voiceEngineRef.current?.play(frame.payload);
+        break;
+      case KIND_SCREEN_START:
+        putScreen(key, { from: frame.from, self: false });
+        break;
+      case KIND_SCREEN_FRAME: {
+        if (frame.payload.length < 2) return;
+        const bytes = new Uint8Array(frame.payload);
+        const blob = new Blob([bytes], { type: "image/jpeg" });
+        const url = URL.createObjectURL(blob);
+        const existing = screensRef.current[key];
+        if (existing?.url) URL.revokeObjectURL(existing.url);
+        commitScreens({ ...screensRef.current, [key]: { from: frame.from, self: false, url } });
+        break;
+      }
+      case KIND_SCREEN_STOP:
+        dropScreen(key);
+        break;
+      case KIND_TYPING:
+        markTyping(key, frame.from);
+        break;
+      default:
+        break;
+    }
+  });
+
+  const handleOpen = useEffectEvent(() => {
+    const current = voiceRef.current;
+    if (current) sendNow(encodeFrame(KIND_VOICE_JOIN, directOf(current.conv), EMPTY));
+    if (shareRef.current) sendNow(encodeFrame(KIND_SCREEN_START, directOf(activeKey), EMPTY));
+  });
+
+  const resetRemote = useEffectEvent(() => {
+    setVoicePeers({});
+    setTyping({});
+    for (const timer of typingTimers.current.values()) window.clearTimeout(timer);
+    typingTimers.current.clear();
+    let changed = false;
+    const next: Record<string, ScreenState> = {};
+    for (const [key, screen] of Object.entries(screensRef.current)) {
+      if (screen.self) {
+        next[key] = screen;
+      } else {
+        if (screen.url) URL.revokeObjectURL(screen.url);
+        changed = true;
       }
     }
-    for (const [key, peer] of wanted) {
-      if (channels.current.has(key)) continue;
-      const url = new URL("/api/v1/message/session", location.href);
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      url.search = new URLSearchParams({
-        network: peer.network_name,
-        peer: peer.peer_id,
-        notify: "1",
-      }).toString();
-      const socket = new WebSocket(url);
-      channels.current.set(key, socket);
+    if (changed) commitScreens(next);
+  });
+
+  const teardownEffect = useEffectEvent(() => teardownForSwitch());
+
+  // Network -> single WebSocket stream with exponential backoff.
+  useEffect(() => {
+    if (!activeNetwork) return;
+    let stopped = false;
+    let retry = 0;
+    let timer: number | undefined;
+    let socket: WebSocket | null = null;
+    const connect = () => {
+      if (stopped) return;
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const url = `${protocol}//${window.location.host}/api/v1/message/stream?${new URLSearchParams({ network: activeNetwork }).toString()}`;
+      socket = new WebSocket(url);
       socket.binaryType = "arraybuffer";
+      wsRef.current = socket;
+      socket.onopen = () => {
+        if (stopped) return;
+        retry = 0;
+        const queued = outboxRef.current;
+        outboxRef.current = [];
+        for (const frame of queued) {
+          try {
+            socket?.send(frame);
+          } catch {
+            break;
+          }
+        }
+        handleOpen();
+      };
       socket.onmessage = (event) => {
-        if (event.data === "ready") {
-          setParticipants((previous) => (previous.includes(key) ? previous : [...previous, key]));
-          return;
-        }
-        if (!(event.data instanceof ArrayBuffer)) return;
-        const frame = new Uint8Array(event.data);
-        const data = frame.subarray(1);
-        const who = peerName(peer);
-        if (frame[0] === 1) {
-          emit(GROUP(peer.network_name), { self: false, author: who, text: new TextDecoder().decode(data) });
-          emit(keyOf(peer.network_name, peer.peer_id), { self: false, author: who, text: new TextDecoder().decode(data) });
-        } else if (frame[0] === 2 || frame[0] === 3) {
-          // 语音在场状态只来自对端真实帧，不再伪造整张成员表。
-          setVoices((previous) => (previous.includes(key) ? previous : [...previous, key]));
-          if (wanted.size === 1 && state.current === "calling") transition("active");
-        } else if (frame[0] === 4) {
-          setVoices((previous) => previous.filter((item) => item !== key));
-          if (wanted.size === 1) end();
-        } else if (frame[0] === 5) {
-          show("");
-        } else if (frame[0] === 6) {
-          media.current?.play(data);
-        } else if (frame[0] === 7 && state.current === "active") {
-          let binary = "";
-          for (const byte of data) binary += String.fromCharCode(byte);
-          show(`data:image/jpeg;base64,${btoa(binary)}`);
-        }
+        if (stopped) return;
+        handleFrame(event.data as string | ArrayBuffer);
       };
       socket.onclose = () => {
-        channels.current.delete(key);
-        setParticipants((previous) => previous.filter((item) => item !== key));
-        setVoices((previous) => previous.filter((item) => item !== key));
+        if (wsRef.current === socket) wsRef.current = null;
+        if (stopped) return;
+        resetRemote();
+        const delay = Math.min(5000, 400 * 2 ** retry);
+        retry += 1;
+        timer = window.setTimeout(connect, delay);
       };
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rosterKey, network, mode, locale]);
+      socket.onerror = () => {
+        try {
+          socket?.close();
+        } catch {
+          // ignore
+        }
+      };
+    };
+    connect();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      outboxRef.current = [];
+      teardownEffect();
+      resetRemote();
+      if (socket) {
+        if (wsRef.current === socket) wsRef.current = null;
+        try {
+          socket.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [activeNetwork]);
 
-  useEffect(() => () => {
-    for (const socket of channels.current.values()) {
-      socket.onclose = null;
-      socket.onmessage = null;
-      socket.close();
-    }
-    channels.current.clear();
-    media.current?.stop();
-    media.current = null;
+  // Persist history locally.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const trimmed: Record<string, ChatMessage[]> = {};
+        for (const [key, entries] of Object.entries(messages)) trimmed[key] = entries.slice(-MAX_PER_CONV);
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+      } catch {
+        // Storage full or unavailable: keep the history in memory only.
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [messages]);
+
+  // Voice call timer.
+  useEffect(() => {
+    if (!voice) return;
+    const update = () => setVoiceSeconds(Math.max(0, Math.floor((Date.now() - voice.since) / 1000)));
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [voice]);
+
+  // Fullscreen tracking for the screen stage.
+  useEffect(() => {
+    const onChange = () => {
+      const el = stageRef.current;
+      const active = document.fullscreenElement;
+      setFullscreen(Boolean(active && el && (active === el || el.contains(active))));
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
+  // Local screen-share preview.
   useEffect(() => {
-    if (call !== "active") return;
-    const id = window.setInterval(
-      () => setSeconds(Math.max(0, Math.round((Date.now() - since.current) / 1000))),
-      1000,
-    );
-    return () => window.clearInterval(id);
-  }, [call]);
+    const video = previewRef.current;
+    if (!video) return;
+    if (activeScreen?.self && activeScreen.stream) {
+      if (video.srcObject !== activeScreen.stream) video.srcObject = activeScreen.stream;
+      void video.play().catch(() => {});
+    } else {
+      video.srcObject = null;
+    }
+  }, [activeScreen]);
 
-  // 让页面在真实滚动容器内恰好填满视口：横幅、标题出现或消失都会改变
-  // 可用高度，因此按快照版本与窗口尺寸重新测量。
+  // Composer auto-grow.
   useEffect(() => {
-    const el = page.current;
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(160, el.scrollHeight)}px`;
+  }, [draft]);
+
+  // Keep the message list pinned to the newest message.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    nearBottomRef.current = true;
+  }, [activeKey]);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    if (nearBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [listLength]);
+
+  // Clear unread when the page becomes visible again.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      setUnread((prev) => {
+        if (!(activeKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[activeKey];
+        return next;
+      });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [activeKey]);
+
+  // Measure the real scroll shell so the composer stays inside the viewport.
+  useEffect(() => {
+    const el = pageRef.current;
     if (!el) return;
     let frame = 0;
     const fit = () => {
@@ -285,301 +853,420 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     const timer = window.setTimeout(fit, 400);
     window.addEventListener("resize", fit);
     return () => {
-      cancelAnimationFrame(frame);
       window.clearTimeout(timer);
       window.removeEventListener("resize", fit);
+      cancelAnimationFrame(frame);
     };
-  }, [snapshot.revision]);
+  }, []);
 
-  // 私聊不需要邀请：对方接入时直接切到该会话，不再要求手动接受。
-  useEffect(() => {
-    if (!invitation) return;
-    const caller = targets.find((peer) => keyOf(peer.network_name, peer.peer_id) === invitation);
-    dismiss();
-    if (!caller) return;
-    setNetwork(caller.network_name);
-    setMode("direct");
-    setChoice(invitation);
-    setPane("chat");
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [invitation]);
+  // Revoke any outstanding object URLs on unmount.
+  useEffect(
+    () => () => {
+      voiceEngineRef.current?.stop();
+      shareRef.current?.stop();
+      for (const screen of Object.values(screensRef.current)) if (screen.url) URL.revokeObjectURL(screen.url);
+      for (const timer of typingTimers.current.values()) window.clearTimeout(timer);
+      typingTimers.current.clear();
+      for (const timer of ackTimers.current.values()) window.clearTimeout(timer);
+      ackTimers.current.clear();
+      window.clearTimeout(noticeTimer.current);
+    },
+    [],
+  );
 
-  async function startVoice() {
-    if (media.current || !roster.length) return;
-    fail("");
-    const devices = new MessageMedia((kind, bytes) => {
-      if (state.current === "active") write(kind, bytes);
-    });
-    media.current = devices;
-    try {
-      await devices.microphone();
-      if (media.current !== devices) return;
-      write(2);
-      // 群语音即刻入座；私聊等待对端回帧再计时。
-      transition(modeRef.current === "group" ? "active" : "calling");
-    } catch {
-      if (media.current === devices) {
-        write(4);
-        end();
-        fail(t("microphone_error"));
+  function avatar(name: string, seed: string, small = false) {
+    const { initials, hue } = nodeAvatar(name, seed);
+    return (
+      <span
+        className={`mp-avatar has-initials${small ? " is-small" : ""}`}
+        style={{ "--avatar-hue": hue } as CSSProperties}
+        aria-hidden="true"
+      >
+        {initials}
+      </span>
+    );
+  }
+
+  function statusIcon(status: ChatStatus) {
+    if (status === "pending") {
+      return <Clock3 size={12} className="mp-status is-pending" aria-label={t("message.sending")} />;
+    }
+    if (status === "failed") {
+      return <TriangleAlert size={12} className="mp-status is-failed" aria-label={t("message.failed")} />;
+    }
+    return <Check size={13} className="mp-status is-sent" aria-label={t("message.sent")} />;
+  }
+
+  function previewOf(key: string): { text: string; at: number } | null {
+    const entries = messages[key];
+    const last = entries?.[entries.length - 1];
+    if (!last) return null;
+    const prefix = last.from !== "self" && key.startsWith("g:") ? `${nameFor(last.from)}: ` : "";
+    return { text: `${prefix}${last.text}`, at: last.at };
+  }
+
+  const messageItems: ReactNode[] = [];
+  {
+    let prevDay = "";
+    let prevFrom = "";
+    let prevAt = 0;
+    list.forEach((message, index) => {
+      const day = dayKey(message.at);
+      if (day !== prevDay) {
+        messageItems.push(
+          <div key={`day-${day}`} className="mp-day">
+            <span>{dayLabel(message.at, locale, t)}</span>
+          </div>,
+        );
+        prevDay = day;
+        prevFrom = "";
+        prevAt = 0;
       }
-    }
-  }
-  function toggleMute() {
-    const next = !muted;
-    setMuted(next);
-    media.current?.setMuted(next);
-  }
-  function leaveVoice() {
-    write(4);
-    end();
-  }
-  async function toggleShare() {
-    const devices = media.current;
-    if (!devices) return;
-    if (sharing) {
-      devices.stopShare();
-      share(false);
-      write(5);
-      return;
-    }
-    fail("");
-    share(true);
-    try {
-      await devices.share(() => { share(false); write(5); });
-    } catch {
-      devices.stopShare();
-      share(false);
-      fail(t("screen_share_error"));
-    }
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const message = text.trim();
-    const bytes = new TextEncoder().encode(message);
-    if (!conversation || !message || bytes.length > MAX_BYTES) return;
-    write(1, bytes);
-    emit(conversation, { self: true, author: t("you"), text: message });
-    edit("");
-    if (box.current) box.current.style.height = "";
-  }
-  function onComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      event.currentTarget.form?.requestSubmit();
-    }
-  }
-  function onText(value: string) {
-    edit(value);
-    const el = box.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }
-  function openGroup() {
-    setMode("group");
-    setChoice("");
-    setPane("chat");
-    end();
-  }
-  function selectPeer(peer: Peer) {
-    setMode("direct");
-    setNetwork(peer.network_name);
-    setChoice(keyOf(peer.network_name, peer.peer_id));
-    setPane("chat");
-    end();
-  }
-  function switchNetwork(next: string) {
-    setNetwork(next);
-    setChoice("");
-    end();
-  }
-  const byteLength = new TextEncoder().encode(text).length;
-  const entries = history[conversation] ?? [];
-  const title = mode === "group" ? `${network} ${t("group_room")}` : direct ? peerName(direct) : t("select_member");
-  const subtitle = mode === "group"
-    ? `${t("group_detail")} · ${joined}/${members.length}`
-    : direct ? `${direct.network_name} · ${peerAddress(direct)}` : t("select_member_detail");
-  const status = ready
-    ? mode === "group" ? t("group_connected") : t("connected")
-    : channels.current.size ? t("connecting") : listening ? t("listening") : t("offline");
-  const voiceLive = call !== "idle";
-  const voiceLabel = call === "calling"
-    ? t("ringing")
-    : call === "active"
-      ? (mode === "group" ? t("voice_group_live") : t("voice_direct_live"))
-      : voices.length ? t("voice_others") : t("voice_idle");
-  const clock = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-
-  return <div className="mp-page" ref={page}>
-    <div className="mp-toolbar">
-      <label className="mp-network-field">
-        <span>{t("network")}</span>
-        <select
-          className="mp-network"
-          aria-label={t("network")}
-          value={network}
-          disabled={!online.length}
-          onChange={(event) => switchNetwork(event.target.value)}
+      const next = list[index + 1];
+      const grouped = message.from === prevFrom && message.at - prevAt < 5 * 60_000;
+      const lastInGroup =
+        !next || next.from !== message.from || next.at - message.at >= 5 * 60_000 || dayKey(next.at) !== day;
+      const mine = message.from === "self";
+      const author = mine ? selfName : nameFor(message.from);
+      messageItems.push(
+        <div
+          key={`${message.id}-${index}`}
+          className={`mp-msg${mine ? " is-self" : " is-peer"}${grouped ? " is-grouped" : ""}`}
         >
-          {online.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-        </select>
-      </label>
-      <div className="mp-switch" role="group" aria-label={t("mode_label")}>
-        <button type="button" aria-pressed={mode === "group"} onClick={openGroup}><Users size={15} />{t("mode.group")}</button>
-        <button type="button" aria-pressed={mode === "direct"} onClick={() => { setMode("direct"); setPane("chat"); end(); }}><UserRound size={15} />{t("mode.direct")}</button>
-      </div>
-      <span className="mp-spacer" />
-      <span className={`mp-status ${ready ? "is-online" : listening ? "is-listening" : ""}`} role="status"><Circle size={9} fill="currentColor" />{status}</span>
-    </div>
+          {!mine && (
+            <span className="mp-msg-avatar">{lastInGroup ? avatar(author, message.from) : null}</span>
+          )}
+          <div className="mp-msg-body">
+            {!mine && isGroup && !grouped && <span className="mp-msg-author">{author}</span>}
+            <div className="mp-bubble">
+              <span className="mp-bubble-text">{message.text}</span>
+              <span className="mp-bubble-meta">
+                {lastInGroup && <time className="mp-bubble-time">{timeLabel(message.at, locale)}</time>}
+                {mine && lastInGroup && statusIcon(message.status)}
+              </span>
+            </div>
+          </div>
+        </div>,
+      );
+      prevFrom = message.from;
+      prevAt = message.at;
+    });
+  }
 
-    {!online.length ? <section className="mp-blank">
-      <div className="mp-empty-icon"><Users size={25} /></div>
-      <h3>{t("no_network")}</h3>
-      <p>{t("no_network_detail")}</p>
-    </section> : !members.length ? <section className="mp-blank">
-      <div className="mp-empty-icon"><Users size={25} /></div>
-      <h3>{t("no_peers")}</h3>
-      <p>{t("no_peers_hint")}</p>
-    </section> : <div className="mp-body" data-pane={pane}>
-      <aside className="mp-rail" aria-label={t("members_title")}>
-        <div className="mp-rail-head">
-          <h3>{t("members_title")}</h3>
-          <span className="mp-count">{members.length}</span>
-        </div>
-        <button type="button" className={`mp-row ${mode === "group" ? "is-selected" : ""}`} data-mp-action="open-group" onClick={openGroup}>
-          <span className="mp-avatar has-initials" style={{ "--avatar-hue": 152 } as CSSProperties} aria-hidden="true"><Users size={17} /></span>
-          <span className="mp-row-copy">
-            <span className="mp-row-name">{t("group_room")}</span>
-            <span className="mp-row-meta">{network} · {members.length} {t("members_online")}</span>
-          </span>
-          <span className={`mp-dot ${ready ? "is-online" : ""}`}><Circle size={8} fill="currentColor" /></span>
-        </button>
-        <ul className="mp-scroll">
-          {members.map((peer) => {
-            const key = keyOf(peer.network_name, peer.peer_id);
-            const connected = participants.includes(key);
-            const speaking = voices.includes(key);
-            const avatar = nodeAvatar(peerName(peer), peer.peer_id);
-            return <li key={key}>
+  const draftBytes = encoder.encode(draft).length;
+  const canSend = draft.trim().length > 0 && draftBytes <= MAX_BYTES && Boolean(activeKey);
+
+  const groupEntries = messages[groupKey(activeNetwork)] ?? [];
+  const groupPreview = groupEntries.length ? previewOf(groupKey(activeNetwork)) : null;
+
+  return (
+    <div ref={pageRef} className={`mp-page pane-${pane}`}>
+      <div className="mp-shell">
+        <aside className="mp-sidebar">
+          <div className="mp-sidebar-head">
+            <label className="mp-network-field">
+              <span>{t("message.network")}</span>
+              <Select
+                className="mp-network"
+                value={activeNetwork}
+                onChange={(event) => selectNetwork(event.target.value)}
+                aria-label={t("message.network")}
+              >
+                {onlineNetworks.length === 0 && <option value="">{t("message.no_network")}</option>}
+                {onlineNetworks.map((item) => (
+                  <option key={item.name} value={item.name}>
+                    {item.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </div>
+          <div className="mp-rows" role="list">
+            {activeNetwork && (
               <button
                 type="button"
-                data-mp-action="member"
-                data-peer={key}
-                className={`mp-row mp-member ${mode === "direct" && choice === key ? "is-selected" : ""}`}
-                onClick={() => selectPeer(peer)}
+                className={`mp-row${groupKey(activeNetwork) === activeKey ? " is-active" : ""}`}
+                onClick={() => selectConversation(groupKey(activeNetwork))}
               >
-                <span className="mp-avatar has-initials" style={{ "--avatar-hue": avatar.hue } as CSSProperties} aria-hidden="true">{avatar.initials}</span>
-                <span className="mp-row-copy">
-                  <span className="mp-row-name">{peerName(peer)}</span>
-                  <span className="mp-row-meta">{peerAddress(peer)}</span>
+                <span className="mp-avatar has-initials is-group" aria-hidden="true">
+                  <Users size={16} />
                 </span>
-                <span
-                  className={`mp-dot ${speaking ? "is-voice" : connected ? "is-online" : ""}`}
-                  title={speaking ? t("group_voice") : connected ? t("connected") : t("waiting")}
-                ><Circle size={8} fill="currentColor" /></span>
+                <span className="mp-row-main">
+                  <span className="mp-row-top">
+                    <span className="mp-row-name">{t("message.group_room")}</span>
+                    {groupPreview && <time className="mp-row-time">{timeLabel(groupPreview.at, locale)}</time>}
+                  </span>
+                  <span className="mp-row-bottom">
+                    <span className="mp-row-preview">
+                      {groupPreview
+                        ? groupPreview.text
+                        : tr("message.members_count", { count: onlineMembers })}
+                    </span>
+                    {(unread[groupKey(activeNetwork)] ?? 0) > 0 && (
+                      <span className="mp-badge">
+                        {(unread[groupKey(activeNetwork)] ?? 0) > 99 ? "99+" : unread[groupKey(activeNetwork)]}
+                      </span>
+                    )}
+                  </span>
+                </span>
               </button>
-            </li>;
-          })}
-        </ul>
-        <p className="mp-note"><ShieldCheck size={15} />{t("encrypted_note")}</p>
-      </aside>
-
-      <section className="mp-chat" aria-label={t("conversation")}>
-        <header className="mp-chat-head">
-          <button type="button" className="icon-button mp-back" aria-label={t("back_to_members")} title={t("back_to_members")} data-mp-action="back" onClick={() => setPane("list")}><ArrowLeft size={17} /></button>
-          {mode === "group" || !direct
-            ? <span className="mp-avatar has-initials" style={{ "--avatar-hue": 152 } as CSSProperties} aria-hidden="true"><Users size={19} /></span>
-            : <span className="mp-avatar is-lg has-initials" style={{ "--avatar-hue": nodeAvatar(peerName(direct), direct.peer_id).hue } as CSSProperties} aria-hidden="true">{nodeAvatar(peerName(direct), direct.peer_id).initials}</span>}
-          <div className="mp-chat-copy">
-            <h3 className="mp-chat-title">{title}</h3>
-            <span className="mp-chat-sub">{subtitle}</span>
+            )}
+            {activeNetwork &&
+              roster.map((peer) => {
+                const key = directKey(activeNetwork, peer.peer_id);
+                const preview = previewOf(key);
+                const count = unread[key] ?? 0;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`mp-row${key === activeKey ? " is-active" : ""}`}
+                    onClick={() => selectConversation(key)}
+                  >
+                    {avatar(peerName(peer), peer.peer_id)}
+                    <span className="mp-row-main">
+                      <span className="mp-row-top">
+                        <span className="mp-row-name">{peerName(peer)}</span>
+                        {preview && <time className="mp-row-time">{timeLabel(preview.at, locale)}</time>}
+                      </span>
+                      <span className="mp-row-bottom">
+                        <span className="mp-row-preview">
+                          {preview ? preview.text : peer.virtual_ipv4 || peer.virtual_ipv6 || "—"}
+                        </span>
+                        {count > 0 && <span className="mp-badge">{count > 99 ? "99+" : count}</span>}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            {!activeNetwork && <div className="mp-sidebar-empty">{t("message.no_network")}</div>}
           </div>
-        </header>
+        </aside>
 
-        <div className={`mp-voice ${voiceLive ? "is-live" : ""}`} role="group" aria-label={mode === "group" ? t("group_voice") : t("voice_call")}>
-          <span className="mp-voice-state">
-            <AudioLines size={15} />
-            {voiceLabel}
-            {call === "active" && <span className="mp-voice-timer">{clock}</span>}
-          </span>
-          {(voiceLive || voicePeers.length > 0) && <span className="mp-voice-peers" aria-label={t("voice_participants")}>
-            {voiceLive && <span className={`mp-voice-chip ${muted ? "is-muted" : ""}`}>
-              <span className="mp-avatar has-initials" style={{ "--avatar-hue": self.hue } as CSSProperties} aria-hidden="true">{self.initials}</span>
-              <span>{t("you")}</span>
-            </span>}
-            {voicePeers.map((peer) => {
-              const avatar = nodeAvatar(peerName(peer), peer.peer_id);
-              return <span key={keyOf(peer.network_name, peer.peer_id)} className="mp-voice-chip">
-                <span className="mp-avatar has-initials" style={{ "--avatar-hue": avatar.hue } as CSSProperties} aria-hidden="true">{avatar.initials}</span>
-                <span>{peerName(peer)}</span>
-              </span>;
-            })}
-          </span>}
-          <span className="mp-voice-actions">
-            {!voiceLive
-              ? <button type="button" className="mp-btn is-primary" data-mp-action="voice-start" disabled={!roster.length || !hasMic} onClick={() => void startVoice()}>
-                <Phone size={15} />{voices.length ? t("voice_join") : mode === "group" ? t("voice_group_start") : t("voice_start")}
-              </button>
-              : <>
-                <button type="button" className="mp-btn" aria-pressed={muted} data-mp-action="voice-mute" onClick={toggleMute}>
-                  {muted ? <MicOff size={15} /> : <Mic size={15} />}{muted ? t("voice_unmute") : t("voice_mute")}
+        <section className="mp-chat">
+          {activeNetwork && (
+            <>
+              <header className="mp-chat-head">
+                <button
+                  type="button"
+                  className="mp-icon-btn mp-back"
+                  onClick={() => setPane("list")}
+                  title={t("message.group_room")}
+                  aria-label={t("message.group_room")}
+                >
+                  <ArrowLeft size={18} />
                 </button>
-                <button type="button" className={`mp-btn ${sharing ? "is-on" : ""}`} aria-pressed={sharing} data-mp-action="voice-share" disabled={!hasDisplay || call !== "active"} onClick={() => void toggleShare()}>
-                  <MonitorUp size={15} />{sharing ? t("stop_share") : t("share_screen")}
-                </button>
-                <button type="button" className="mp-btn danger-icon" data-mp-action="voice-leave" onClick={leaveVoice}>
-                  <PhoneOff size={15} />{t("voice_leave")}
-                </button>
-              </>}
-          </span>
-        </div>
+                {isGroup ? (
+                  <span className="mp-avatar has-initials is-group" aria-hidden="true">
+                    <Users size={18} />
+                  </span>
+                ) : (
+                  avatar(conversationTitle, directPeerId || activeKey)
+                )}
+                <div className="mp-chat-title">
+                  <h3 className="mp-chat-name">{conversationTitle}</h3>
+                  <p className={`mp-chat-sub${typingPeers.length ? " is-typing" : ""}`}>
+                    {typingPeers.length ? (
+                      t("message.typing")
+                    ) : isGroup ? (
+                      tr("message.members_count", { count: onlineMembers })
+                    ) : (
+                      <>
+                        <span className={`mp-dot${directPeer?.online ? " is-online" : ""}`} />
+                        {directPeer?.online ? t("message.peer_online") : t("message.peer_offline")}
+                      </>
+                    )}
+                  </p>
+                </div>
+                <div className="mp-chat-actions">
+                  <button
+                    type="button"
+                    className={`mp-icon-btn${inVoice ? " is-on" : ""}`}
+                    onClick={() => (inVoice ? leaveVoice() : void startVoice())}
+                    disabled={!supportsMic && !inVoice}
+                    aria-pressed={inVoice}
+                    title={
+                      inVoice
+                        ? t("message.voice_leave")
+                        : isGroup
+                          ? t("message.voice_group_start")
+                          : t("message.voice_call")
+                    }
+                    aria-label={
+                      inVoice
+                        ? t("message.voice_leave")
+                        : isGroup
+                          ? t("message.voice_group_start")
+                          : t("message.voice_call")
+                    }
+                  >
+                    {inVoice ? <PhoneOff size={17} /> : <Phone size={17} />}
+                  </button>
+                  <button
+                    type="button"
+                    className={`mp-icon-btn${activeScreen?.self ? " is-on" : ""}`}
+                    onClick={() => void toggleShare()}
+                    disabled={!supportsDisplay && !activeScreen?.self}
+                    aria-pressed={Boolean(activeScreen?.self)}
+                    title={activeScreen?.self ? t("message.stop_share") : t("message.share_screen")}
+                    aria-label={activeScreen?.self ? t("message.stop_share") : t("message.share_screen")}
+                  >
+                    {activeScreen?.self ? <MonitorX size={17} /> : <MonitorUp size={17} />}
+                  </button>
+                </div>
+              </header>
 
-        {error && <p className="mp-error" role="alert">{error}</p>}
-        <div role="log" aria-live="polite" className="mp-history">
-          {!entries.length && <div className="mp-empty">
-            <span className="mp-empty-icon"><Check size={23} /></span>
-            {mode === "group" ? <>
-              <h4>{t("group_empty")}</h4>
-              <p>{t("group_empty_detail")}</p>
-            </> : direct ? <>
-              <h4>{t("direct_empty")}</h4>
-              <p>{t("direct_empty_detail")}</p>
-            </> : <>
-              <h4>{t("select_member")}</h4>
-              <p>{t("select_member_detail")}</p>
-            </>}
-          </div>}
-          {entries.map((item, index) => <article key={`${index}-${item.self ? "out" : "in"}`} className={`mp-bubble ${item.self ? "from-self" : "from-peer"}`}>
-            {!item.self && <span className="mp-bubble-author">{item.author}</span>}
-            <p className="mp-bubble-text">{item.text}</p>
-          </article>)}
-        </div>
-        {image && <figure className="mp-screen">
-          <img src={image} alt={t("shared_screen_alt")} />
-          <figcaption>{sharing ? t("voice_shared_by_you") : t("shared_screen")}</figcaption>
-        </figure>}
-        <form className="mp-composer" onSubmit={submit}>
-          <label className="visually-hidden" htmlFor="message-composer">{t("message_label")}</label>
-          <textarea
-            id="message-composer"
-            ref={box}
-            disabled={!roster.length}
-            rows={1}
-            maxLength={MAX_BYTES}
-            value={text}
-            placeholder={roster.length ? t("composer_placeholder") : t("connect_to_message")}
-            onChange={(event) => onText(event.target.value)}
-            onKeyDown={onComposerKey}
-          />
-          <button className="mp-send" type="submit" disabled={!roster.length || !text.trim() || byteLength > MAX_BYTES}><Send size={15} />{t("send")}</button>
-          <div className="mp-composer-foot">
-            <span>{roster.length ? t("enter_to_send") : t("connect_to_message")}</span>
-            <span className={`mp-counter ${byteLength > MAX_BYTES ? "is-over" : ""}`}>{byteLength}/{MAX_BYTES}</span>
-          </div>
-        </form>
-      </section>
-    </div>}
-  </div>;
+              {activeScreen && (
+                <div ref={stageRef} className={`mp-stage${fullscreen ? " is-fullscreen" : ""}`}>
+                  <div className="mp-stage-bar">
+                    <span className="mp-stage-title">
+                      <MonitorUp size={14} />
+                      {activeScreen.self ? t("message.sharing") : `${nameFor(activeScreen.from)} · ${t("message.sharing")}`}
+                    </span>
+                    <span className="mp-stage-actions">
+                      {activeScreen.self && (
+                        <button type="button" className="mp-stage-btn is-danger" onClick={stopShare}>
+                          {t("message.stop_share")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mp-stage-btn"
+                        onClick={toggleFullscreen}
+                        title={fullscreen ? t("message.exit_fullscreen") : t("message.fullscreen")}
+                        aria-label={fullscreen ? t("message.exit_fullscreen") : t("message.fullscreen")}
+                      >
+                        {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                      </button>
+                    </span>
+                  </div>
+                  <div className="mp-stage-body">
+                    {activeScreen.self && activeScreen.stream ? (
+                      <video ref={previewRef} className="mp-stage-media" autoPlay muted playsInline />
+                    ) : activeScreen.url ? (
+                      <img className="mp-stage-media" src={activeScreen.url} alt="" draggable={false} />
+                    ) : (
+                      <div className="mp-stage-wait">{t("message.connecting")}</div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div
+                ref={listRef}
+                className="mp-messages"
+                role="log"
+                aria-live="polite"
+                onScroll={() => {
+                  const el = listRef.current;
+                  if (!el) return;
+                  nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                }}
+              >
+                {messageItems.length === 0 ? (
+                  <div className="mp-empty">
+                    <MessagesSquare size={26} />
+                    <span>{t("message.no_messages")}</span>
+                  </div>
+                ) : (
+                  messageItems
+                )}
+              </div>
+
+              {(inVoice || voicePeersHere.length > 0) && (
+                <div className="mp-voice">
+                  <span className="mp-voice-label">
+                    <Phone size={14} />
+                    {inVoice ? t("message.voice_joined") : tr("message.voice_peers", { count: voicePeersHere.length })}
+                  </span>
+                  {inVoice && voice && <span className="mp-voice-timer">{durationLabel(voiceSeconds)}</span>}
+                  <span className="mp-voice-people">
+                    {inVoice && avatar(selfName, selfSeed, true)}
+                    {voicePeersHere.map((id) => (
+                      <span key={id} title={nameFor(id)}>
+                        {avatar(nameFor(id), id, true)}
+                      </span>
+                    ))}
+                  </span>
+                  <span className="mp-voice-actions">
+                    {inVoice && voice ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`mp-icon-btn${voice.muted ? " is-danger" : ""}`}
+                          onClick={toggleMute}
+                          aria-pressed={voice.muted}
+                          title={voice.muted ? t("message.voice_unmute") : t("message.voice_mute")}
+                          aria-label={voice.muted ? t("message.voice_unmute") : t("message.voice_mute")}
+                        >
+                          {voice.muted ? <MicOff size={16} /> : <Mic size={16} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="mp-icon-btn is-danger"
+                          onClick={leaveVoice}
+                          title={t("message.voice_leave")}
+                          aria-label={t("message.voice_leave")}
+                        >
+                          <PhoneOff size={16} />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="mp-btn is-primary"
+                        onClick={() => void startVoice()}
+                        disabled={!supportsMic}
+                      >
+                        {t("message.voice_join")}
+                      </button>
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {notice && (
+                <div className="mp-notice" role="alert">
+                  {notice}
+                </div>
+              )}
+
+              <footer className="mp-composer">
+                <textarea
+                  ref={inputRef}
+                  className="mp-input"
+                  value={draft}
+                  rows={1}
+                  placeholder={t("message.composer_placeholder")}
+                  aria-label={t("message.composer_placeholder")}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setDraft(value);
+                    if (value) notifyTyping();
+                  }}
+                  onKeyDown={onComposerKeyDown}
+                />
+                <button
+                  type="button"
+                  className="mp-send"
+                  onClick={sendText}
+                  disabled={!canSend}
+                  title={t("message.send")}
+                  aria-label={t("message.send")}
+                >
+                  <Send size={17} />
+                </button>
+              </footer>
+            </>
+          )}
+          {!activeNetwork && (
+            <div className="mp-empty">
+              <MessagesSquare size={26} />
+              <span>{t("message.no_network")}</span>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
 }

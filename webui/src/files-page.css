@@ -242,7 +242,9 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 160px;
-  overflow: auto;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid var(--border-soft);
   background: var(--panel);
 }
@@ -254,6 +256,8 @@
 
 .fp-table {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   border-collapse: collapse;
   font-size: var(--font-size-base);
 }
@@ -269,7 +273,9 @@
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   text-align: start;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .fp-table tbody td {
@@ -277,7 +283,9 @@
   height: 38px;
   border-bottom: 1px solid var(--border-soft);
   vertical-align: middle;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .fp-table tbody tr:hover {
@@ -304,7 +312,7 @@
 }
 
 .fp-name-cell {
-  min-width: 168px;
+  min-width: 0;
   max-width: 380px;
 }
 
@@ -611,11 +619,11 @@
   }
 
   .fp-table-wrap {
-    overflow-x: auto;
+    overflow-x: hidden;
   }
 
   .fp-table {
-    min-width: 640px;
+    min-width: 0;
   }
 
   .fp-transfers-dialog {

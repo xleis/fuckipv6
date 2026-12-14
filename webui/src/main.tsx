@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { WorkspaceMenu } from "./components/workspace-menu";
 import { App } from "./App";
 import { initAppearance, initFontScale } from "./appearance";
+import { installResponsiveTableLabels } from "./responsive-tables";
 import "./styles.css";
 import "./workspace.css";
 
@@ -27,6 +28,7 @@ window.addEventListener("keydown", (event) => {
 
 initAppearance();
 initFontScale();
+installResponsiveTableLabels();
 const favicon = document.createElement("link");
 favicon.rel = "icon";
 favicon.href = brandMark;

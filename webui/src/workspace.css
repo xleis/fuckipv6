@@ -543,3 +543,173 @@ a {
 .network-topology-flow .react-flow__minimap svg {
   background: var(--bg-soft);
 }
+
+/* 窄屏下表格转为卡片行：每行一张卡，列名来自表头同步的 data-label。 */
+@media (max-width: 640px) {
+  #root .workspace .activity-timeline table > tbody > tr > td {
+    border: 0;
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap > table,
+      .overview-network-shell > table,
+      .network-table-shell > table,
+      .tf-table-wrap > table,
+      .fp-table-wrap > table,
+      .table-shell:not(.activity-timeline) > table
+    ) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    table-layout: auto;
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap,
+      .overview-network-shell,
+      .network-table-shell,
+      .tf-table-wrap,
+      .fp-table-wrap,
+      .table-shell:not(.activity-timeline)
+    )
+    > table
+    > thead {
+    display: none;
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap,
+      .overview-network-shell,
+      .network-table-shell,
+      .tf-table-wrap,
+      .fp-table-wrap,
+      .table-shell:not(.activity-timeline)
+    )
+    > table
+    > tbody {
+    display: block;
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap,
+      .overview-network-shell,
+      .network-table-shell,
+      .tf-table-wrap,
+      .fp-table-wrap,
+      .table-shell:not(.activity-timeline)
+    )
+    > table
+    > tbody
+    > tr {
+    display: grid;
+    gap: 4px;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap,
+      .overview-network-shell,
+      .network-table-shell,
+      .tf-table-wrap,
+      .fp-table-wrap,
+      .table-shell:not(.activity-timeline)
+    )
+    > table
+    > tbody
+    > tr:last-child {
+    border-bottom: 0;
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap,
+      .overview-network-shell,
+      .network-table-shell,
+      .tf-table-wrap,
+      .fp-table-wrap,
+      .table-shell:not(.activity-timeline)
+    )
+    > table
+    > tbody
+    > tr
+    > :is(th, td) {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: start;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-overflow: clip;
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap,
+      .overview-network-shell,
+      .network-table-shell,
+      .tf-table-wrap,
+      .fp-table-wrap,
+      .table-shell:not(.activity-timeline)
+    )
+    > table
+    > tbody
+    > tr
+    > :is(th, td)::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--text-faint);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  #root
+    .workspace
+    :is(
+      .connection-table-wrap,
+      .overview-network-shell,
+      .network-table-shell,
+      .tf-table-wrap,
+      .fp-table-wrap,
+      .table-shell:not(.activity-timeline)
+    )
+    > table
+    > tbody
+    > tr
+    > :is(th, td):not([data-label])::before {
+    display: none;
+  }
+  #root
+    .workspace
+    .table-shell.topology-list-table
+    > table
+    > tbody
+    > tr[data-node-id] {
+    height: auto;
+  }
+  #root
+    .workspace
+    .table-shell.topology-list-table
+    > table
+    > tbody
+    > tr.topology-list-spacer {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+}

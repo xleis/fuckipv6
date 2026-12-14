@@ -153,7 +153,6 @@ import { t, tr } from "../i18n";
 import { resolveNetworkMembershipId } from "../members";
 import {
   isNetworkDetailPage,
-  knownNetworkNames,
   networkActionTarget,
   networkActionVisible,
   networkContext,
@@ -4263,7 +4262,10 @@ function ActivityPage({
                       title={entry.audit_id}
                       key={entry.audit_id}
                     >
-                      <td className="activity-cell-time">
+                      <td
+                        className="activity-cell-time"
+                        data-label={label(locale, "activity.field.time")}
+                      >
                         <time
                           dateTime={new Date(
                             entry.occurred_at_unix_ms,
@@ -4275,7 +4277,7 @@ function ActivityPage({
                           )}
                         </time>
                       </td>
-                      <td>
+                      <td data-label={label(locale, "activity.field.action")}>
                         <strong>{activityActionLabel(entry, locale)}</strong>
                         {entry.summary &&
                         entry.summary !== activityActionLabel(entry, locale) ? (
@@ -4290,7 +4292,10 @@ function ActivityPage({
                           </small>
                         ) : null}
                       </td>
-                      <td className="activity-cell-category">
+                      <td
+                        className="activity-cell-category"
+                        data-label={label(locale, "activity.filter.category")}
+                      >
                         <span
                           className={`status-pill ${ACTIVITY_CATEGORY_TONE[category] ?? "neutral"}`}
                         >
@@ -4306,11 +4311,12 @@ function ActivityPage({
                       </td>
                       <td
                         className="activity-cell-object"
+                        data-label={label(locale, "activity.field.object")}
                         title={entry.object_id ?? ""}
                       >
                         {object}
                       </td>
-                      <td>
+                      <td data-label={label(locale, "activity.field.actor")}>
                         <span className="activity-cell-actor">
                           {activityActorName(snapshot, entry.actor, locale, entry.actor_display_name)}
                           <small
@@ -4334,7 +4340,7 @@ function ActivityPage({
                           </small>
                         ) : null}
                       </td>
-                      <td>
+                      <td data-label={label(locale, "activity.filter.outcome")}>
                         <span
                           className={`status-pill ${ACTIVITY_OUTCOME_TONE[entry.outcome] ?? "neutral"}`}
                         >

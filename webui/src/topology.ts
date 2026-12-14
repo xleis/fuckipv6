@@ -905,9 +905,6 @@ export function buildTopologyGraphHints(input: TopologyTransportInput): Topology
   const links = new Map<string, TopologyLinkKind>();
   const linkLatency = new Map<string, number | null>();
   const addressToNode = new Map<string, NodeId>();
-  const networkNameById = new Map(
-    topology.boundaries.map((boundary) => [boundary.network_id, boundary.name]),
-  );
   const networkIdByName = new Map(
     topology.boundaries.map((boundary) => [boundary.name, boundary.network_id]),
   );
@@ -995,7 +992,7 @@ export function buildTopologyGraphHints(input: TopologyTransportInput): Topology
       if (linkVia.has(key)) continue;
       const networkId = topology.nodes
         .find((node) => node.node_id === nodeId)
-        ?.networks.find((membership) => !networkNameById.size || true)?.network_id;
+        ?.networks[0]?.network_id;
       const via = (networkId ? relayCandidatesByNetwork.get(networkId) ?? [] : [])
         .filter((candidate) => candidate !== selfNodeId && candidate !== nodeId)
         .slice(0, 1);

@@ -405,7 +405,9 @@
 .ui-table-wrap,
 [data-component="table"] {
   width: 100%;
-  overflow: auto;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
   background: var(--panel-inset);
@@ -413,7 +415,8 @@
 
 .ui-table {
   width: 100%;
-  min-width: 640px;
+  min-width: 0;
+  max-width: 100%;
   border-collapse: separate;
   border-spacing: 0;
   text-align: left;
@@ -436,7 +439,9 @@
   color: var(--text-muted);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ui-table td {
@@ -445,6 +450,9 @@
   color: var(--text);
   font-size: var(--font-size-sm);
   vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ui-table tbody tr:last-child td {

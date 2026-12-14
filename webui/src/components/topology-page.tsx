@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  Activity,
-  Network,
-  RefreshCw,
-  SlidersHorizontal,
-  X,
-} from "lucide-react";
+import { Network, RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type {
   BatchMemberAction,
@@ -579,26 +573,6 @@ export function TopologyPage({
         !networkId ||
         node.networks.some((network) => network.network_id === networkId),
     ) ?? [];
-  const networkConnections =
-    topology?.connections.filter(
-      (connection) =>
-        !networkId || connection.networks?.includes(networkId),
-    ) ?? [];
-  const activeConnections =
-    (allNetworks ? (topology?.connections ?? []) : networkConnections).filter((connection) => connection.state === "active")
-      .length;
-  const healthyNodes =
-    (allNetworks ? (topology?.nodes ?? []) : networkNodes).filter((node) => node.health === "healthy").length;
-  const currentNetwork = topology?.boundaries.find(
-    (boundary) => boundary.network_id === networkId,
-  );
-  const recentConnections = [...(allNetworks ? topology?.connections ?? [] : networkConnections)]
-    .sort(
-      (left, right) =>
-        (right.observed_at_unix_ms ?? 0) - (left.observed_at_unix_ms ?? 0),
-    )
-    .slice(0, 3);
-
   function selectNetwork(nextNetworkId: string): void {
     if (allNetworks && onOpenNetwork) {
       onOpenNetwork(nextNetworkId);

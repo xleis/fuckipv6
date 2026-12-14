@@ -521,7 +521,6 @@ export function FilesPage({
   const [transferRefresh, setTransferRefresh] = useState(0);
   const [controlBusy, setControlBusy] = useState<string | null>(null);
   const [transfersOpen, setTransfersOpen] = useState(false);
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadTargetKeyState, setUploadTargetKeyState] = useState("");
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -810,7 +809,6 @@ export function FilesPage({
     setActiveNetwork(name);
     setDirectoryPath("");
     setDirectoryFilter("");
-    setUploadFile(null);
     setUploadTargetKeyState("");
     setUploadNotice(null);
     setUploadError(null);
@@ -932,7 +930,6 @@ export function FilesPage({
       setUploadNotice(
         tr(locale, "file.page.upload_started", { name: entryName(path) }),
       );
-      setUploadFile(null);
       if (uploadInputRef.current) uploadInputRef.current.value = "";
       refreshDirectory();
       refreshTransfers();
@@ -952,7 +949,6 @@ export function FilesPage({
       if (uploadInputRef.current) uploadInputRef.current.value = "";
       return;
     }
-    setUploadFile(null);
   };
 
   const onTableDrop = (event: DragEvent) => {

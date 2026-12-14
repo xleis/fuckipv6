@@ -43,7 +43,6 @@ import type {
   NodeNetworkSnapshot,
   NodePeerSnapshot,
   NodeRelayTrafficConnection,
-  TopologyConnection,
   TopologyConnectionState,
   TopologyNode,
   TopologySnapshot,
@@ -55,12 +54,10 @@ import {
   CONNECTION_ORDER,
   HEALTH_ORDER,
   capabilityColor,
-  capabilitySegments,
   connectionDash,
   cachedTopologyIndex,
   createTopologyIndex,
   healthEncoding,
-  hiddenMemberCount,
   layoutTopology,
   networkVisuals,
   topologyGraphBudget,
@@ -70,7 +67,6 @@ import {
   buildTopologyGraphLinks,
   TOPOLOGY_NODE_H,
   TOPOLOGY_NODE_W,
-  type HealthEncoding,
   type NetworkVisual,
   type TopologyGraphHints,
   type TopologyLinkKind,
@@ -79,7 +75,6 @@ import {
   type TopologyConnectionCounts,
   type TopologyIndex,
   type TopologyLayout,
-  type TopologyPlacement,
   designTokens,
 } from "../topology";
 import {
@@ -203,7 +198,6 @@ type NodeMenuState = {
   layoutPosition?: TopologyNodePosition;
 };
 
-const NODE_STATUS_RADIUS = 10;
 const MEMBERSHIP_ROLES = ["owner", "administrator", "member"] as const;
 const NARROW_VIEWPORT_QUERY = "(max-width: 600px)";
 const TOUCH_LONG_PRESS_MS = 450;
@@ -300,24 +294,6 @@ function useTouchLongPress(
   useEffect(() => () => cancel(), [cancel]);
 
   return { start, move, end: cancel, consumeActivation };
-}
-
-function polar(cx: number, cy: number, radius: number, angleDegrees: number) {
-  const angle = (angleDegrees * Math.PI) / 180;
-  return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
-}
-
-function arcPath(
-  cx: number,
-  cy: number,
-  radius: number,
-  startAngle: number,
-  endAngle: number,
-): string {
-  const start = polar(cx, cy, radius, startAngle);
-  const end = polar(cx, cy, radius, endAngle);
-  const largeArc = endAngle - startAngle > 180 ? 1 : 0;
-  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`;
 }
 
 function nodeName(node: TopologyNode): string {
@@ -418,36 +394,6 @@ function clampOverlayPosition(
     x: Math.max(margin, Math.min(x, viewportWidth - width - margin)),
     y: Math.max(margin, Math.min(y, viewportHeight - height - margin)),
   };
-}
-
-function HealthBadge({
-  encoding,
-  x,
-  y,
-}: {
-  encoding: HealthEncoding;
-  x: number;
-  y: number;
-}) {
-  const common = {
-    className: `topology-health-badge ${encoding.tone}`,
-    "aria-hidden": true,
-  } as const;
-  return (
-    <g transform={`translate(${x} ${y})`} {...common}>
-      {encoding.shape === "circle" && <circle r="7" />}
-      {encoding.shape === "square" && (
-        <rect x="-6" y="-6" width="12" height="12" rx="2" />
-      )}
-      {encoding.shape === "diamond" && (
-        <path d="M 0 -7 L 7 0 L 0 7 L -7 0 Z" />
-      )}
-      {encoding.shape === "triangle" && <path d="M 0 -7 L 7 6 L -7 6 Z" />}
-      <text x="0" y="0.5" textAnchor="middle" dominantBaseline="middle">
-        {encoding.glyph}
-      </text>
-    </g>
-  );
 }
 
 function HealthBadgeInline({

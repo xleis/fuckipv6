@@ -206,6 +206,8 @@ button:disabled {
 /* ---- 密集数据表：唯一保留的一条线在表头之下 ---- */
 table {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   border-collapse: separate;
   border-spacing: 0;
   text-align: left;
@@ -226,7 +228,9 @@ thead th {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   text-align: start;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 tbody td {
@@ -235,6 +239,9 @@ tbody td {
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 tbody tr:hover td {

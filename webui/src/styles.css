@@ -903,11 +903,13 @@ button:disabled {
   color: var(--success);
 }
 .network-table-shell {
-  overflow-x: auto;
+  max-width: 100%;
+  overflow: visible;
 }
 .network-table {
   width: 100%;
-  min-width: 360px;
+  min-width: 0;
+  max-width: 100%;
   border-collapse: collapse;
   text-align: start;
   font-size: var(--font-size-sm);
@@ -916,11 +918,14 @@ button:disabled {
 .network-table td {
   padding: var(--space-1) var(--space-2);
   vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .network-table thead th {
   color: var(--text-secondary);
   font-weight: var(--font-weight-medium);
-  white-space: nowrap;
+  white-space: normal;
 }
 .network-table tbody th {
   font-weight: var(--font-weight-medium);
@@ -1483,6 +1488,62 @@ button:disabled {
   text-align: right;
 }
 
+@media (max-width: 640px) {
+  .activity-timeline table {
+    display: block;
+    table-layout: auto;
+  }
+  .activity-timeline thead {
+    display: none;
+  }
+  .activity-timeline tbody {
+    display: block;
+  }
+  .activity-timeline tbody tr {
+    display: grid;
+    gap: 4px;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .activity-timeline tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .activity-timeline tbody td,
+  .activity-timeline tbody td.activity-cell-time,
+  .activity-timeline tbody td.activity-cell-object,
+  .activity-timeline tbody td.activity-cell-link {
+    display: block;
+    width: auto;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-overflow: clip;
+  }
+  .activity-timeline tbody td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--text-faint);
+    font-size: var(--font-size-xs);
+  }
+  .activity-timeline tbody td:not([data-label])::before {
+    display: none;
+  }
+  .activity-timeline .activity-cell-link {
+    text-align: start;
+  }
+  .activity-timeline .activity-cell-detail,
+  .activity-timeline .activity-cell-actor {
+    max-width: none;
+    overflow: visible;
+    white-space: normal;
+  }
+}
+
 @media (max-width: 760px) {
   .activity-intro {
     align-items: stretch;
@@ -1618,18 +1679,24 @@ button:disabled {
   color: var(--text-muted);
 }
 .table-shell {
-  overflow: auto;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-radius: 0;
 }
 .table-shell table {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   border-collapse: collapse;
 }
 .table-shell th,
 .table-shell td {
   padding: 10px var(--space-3);
   text-align: left;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .table-shell th {
   position: sticky;
@@ -2425,7 +2492,7 @@ button:disabled {
   font-size: var(--font-size-xs);
 }
 .topology-list-table table {
-  min-width: 840px;
+  min-width: 0;
 }
 .topology-list-table {
   max-height: min(64vh, 680px);
@@ -10002,11 +10069,13 @@ button:disabled {
   text-align: start;
 }
 .overview-network-shell {
-  overflow-x: auto;
+  max-width: 100%;
+  overflow: visible;
 }
 .overview-network-table {
   width: 100%;
-  min-width: 520px;
+  min-width: 0;
+  max-width: 100%;
   border-collapse: collapse;
   text-align: start;
 }
@@ -10014,6 +10083,9 @@ button:disabled {
   padding: var(--space-1) var(--space-2);
   vertical-align: middle;
   text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .overview-network-table thead tr {
   height: var(--control-sm-h);
@@ -10025,7 +10097,7 @@ button:disabled {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
-  white-space: nowrap;
+  white-space: normal;
 }
 .overview-network-table tbody th {
   font-weight: var(--font-weight-medium);
@@ -10303,11 +10375,13 @@ button:disabled {
 }
 
 .connection-table-wrap {
-  overflow-x: auto;
+  max-width: 100%;
+  overflow: visible;
 }
 .connection-table {
   width: 100%;
-  min-width: 960px;
+  min-width: 0;
+  max-width: 100%;
   border-collapse: collapse;
   text-align: left;
   font-size: var(--font-size-sm);
@@ -10316,19 +10390,22 @@ button:disabled {
 .connection-table td {
   padding: var(--space-1) var(--space-2);
   vertical-align: top;
+  white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .connection-table th {
   color: var(--text-secondary);
   font-weight: var(--font-weight-medium);
-  white-space: nowrap;
+  white-space: normal;
 }
 .connection-table td small {
   display: block;
   color: var(--text-secondary);
 }
 .connection-bar {
-  width: 90px;
+  width: 100%;
+  max-width: 90px;
   height: 4px;
   background: var(--bg-soft);
   margin-top: var(--space-1);

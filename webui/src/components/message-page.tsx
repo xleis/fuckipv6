@@ -185,6 +185,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const pageRef = useRef<HTMLDivElement | null>(null);
   const voiceRef = useRef<VoiceState | null>(null);
   const screensRef = useRef<Record<string, ScreenState>>({});
+  const staleUrlsRef = useRef(new Map<string, string>());
 
   const activeNetwork = onlineNetworks.some((n) => n.name === network) ? network : firstNetwork;
   const activeKey = (() => {
@@ -304,11 +305,20 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     setScreens(next);
   }
 
+  function revokeStale(key: string) {
+    const stale = staleUrlsRef.current.get(key);
+    if (stale) {
+      URL.revokeObjectURL(stale);
+      staleUrlsRef.current.delete(key);
+    }
+  }
+
   function dropScreen(key: string) {
     const prev = screensRef.current;
     const old = prev[key];
     if (!old) return;
     if (old.url) URL.revokeObjectURL(old.url);
+    revokeStale(key);
     const next = { ...prev };
     delete next[key];
     commitScreens(next);
@@ -318,6 +328,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     const prev = screensRef.current;
     const old = prev[key];
     if (old?.url) URL.revokeObjectURL(old.url);
+    revokeStale(key);
     commitScreens({ ...prev, [key]: screen });
   }
 
@@ -583,6 +594,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     for (const [key, screen] of Object.entries(current)) {
       if (!screen.self && !live.has(screen.from)) {
         if (screen.url) URL.revokeObjectURL(screen.url);
+        revokeStale(key);
         delete nextScreens[key];
         removed = true;
       }
@@ -645,7 +657,13 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         const blob = new Blob([bytes], { type: "image/jpeg" });
         const url = URL.createObjectURL(blob);
         const existing = screensRef.current[key];
-        if (existing?.url) URL.revokeObjectURL(existing.url);
+        if (existing?.url) {
+          // Keep the previous frame alive until the next image has decoded,
+          // otherwise revoking it immediately aborts the in-flight load.
+          const older = staleUrlsRef.current.get(key);
+          if (older) URL.revokeObjectURL(older);
+          staleUrlsRef.current.set(key, existing.url);
+        }
         commitScreens({ ...screensRef.current, [key]: { from: frame.from, self: false, url } });
         break;
       }
@@ -678,6 +696,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         next[key] = screen;
       } else {
         if (screen.url) URL.revokeObjectURL(screen.url);
+        revokeStale(key);
         changed = true;
       }
     }
@@ -865,6 +884,8 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       voiceEngineRef.current?.stop();
       shareRef.current?.stop();
       for (const screen of Object.values(screensRef.current)) if (screen.url) URL.revokeObjectURL(screen.url);
+      for (const url of staleUrlsRef.current.values()) URL.revokeObjectURL(url);
+      staleUrlsRef.current.clear();
       for (const timer of typingTimers.current.values()) window.clearTimeout(timer);
       typingTimers.current.clear();
       for (const timer of ackTimers.current.values()) window.clearTimeout(timer);
@@ -1144,7 +1165,16 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                     {activeScreen.self && activeScreen.stream ? (
                       <video ref={previewRef} className="mp-stage-media" autoPlay muted playsInline />
                     ) : activeScreen.url ? (
-                      <img className="mp-stage-media" src={activeScreen.url} alt="" draggable={false} />
+                      <img
+                        className="mp-stage-media"
+                        src={activeScreen.url}
+                        alt=""
+                        draggable={false}
+                        onLoad={() => {
+                          if (staleUrlsRef.current.get(activeKey) === activeScreen.url) return;
+                          revokeStale(activeKey);
+                        }}
+                      />
                     ) : (
                       <div className="mp-stage-wait">{t("message.connecting")}</div>
                     )}

@@ -174,6 +174,7 @@ import {
   useOverviewTelemetry,
 } from "../overview-telemetry";
 import { TrafficGraph } from "./overview-metrics";
+import { TrafficAnalyticsPanel } from "./traffic-analytics";
 import { TopologyPage } from "./topology-page";
 
 const TOPOLOGY_ACTION_IDS = new Set([
@@ -566,7 +567,7 @@ function NetworkContextMenu({
               <button
                 className="icon-button"
                 type="button"
-                onClick={() => navigate("network_exit")}
+                onClick={() => navigate("exit_node")}
                 aria-label={`${label(locale, "network.exit.title")} · ${network.name}`}
               >
                 <DoorOpen size={16} aria-hidden="true" />
@@ -2293,6 +2294,8 @@ function NodeRuntime({
         .join(label(locale, "common.list_separator"))
     : label(locale, "common.not_available");
   const localExit = snapshot.local_exit;
+  const activeClients = localExit?.active_clients ?? 0;
+  const totalClients = localExit?.total_clients ?? 0;
   const exitSupported = snapshot.exit_node_capabilities?.supported === true;
   const exitEnabled =
     localExit?.owner_exit_enabled ??
@@ -2507,18 +2510,25 @@ function NodeRuntime({
             ))}
       </section>
 
-      <section className="surface-card runtime-contribution">
+      <section
+        className="surface-card runtime-contribution"
+        aria-labelledby="local-exit-sharing-title"
+      >
         <div className="card-heading">
-          <h3>{label(locale, "runtime.section.contribution")}</h3>
-          <RadioTower size={17} />
+          <h3 id="local-exit-sharing-title">
+            {label(locale, "runtime.section.local_sharing")}
+          </h3>
+          <Power size={17} />
         </div>
         <p className="muted-copy">
-          {label(locale, "runtime.contribution.hint")}
+          {label(locale, "runtime.section.local_sharing_hint")}
         </p>
-        <div className="contribution-row">
+        <div className="contribution-row contribution-row--plain">
           <div>
-            <strong>{label(locale, "action.set_local_exit_capability")}</strong>
+            <strong>{label(locale, "surface.local_exit.owner_intent")}</strong>
             <small>
+              {label(locale, exitEnabled ? "common.enabled" : "common.disabled")}
+              {" · "}
               {localExit?.stage
                 ? label(locale, `surface.local_exit.stage.${localExit.stage}`)
                 : label(locale, "common.unknown")}
@@ -2528,7 +2538,11 @@ function NodeRuntime({
             type="button"
             className={exitEnabled ? "secondary-button" : "primary-button"}
             disabled={!exitSupported}
-            title={exitSupported ? exitUnsupportedHint || undefined : undefined}
+            title={
+              !exitSupported && exitUnsupportedHint
+                ? exitUnsupportedHint
+                : undefined
+            }
             onClick={() =>
               onRequestAction("set_local_exit_capability", {
                 enabled: !exitEnabled,
@@ -2544,6 +2558,82 @@ function NodeRuntime({
             )}
           </button>
         </div>
+        {!exitSupported && exitUnsupportedHint ? (
+          <p className="contribution-footnote">{exitUnsupportedHint}</p>
+        ) : null}
+        {localExit ? (
+          <dl className="detail-list">
+            <div>
+              <dt>{label(locale, "surface.local_exit.stage")}</dt>
+              <dd>
+                {label(locale, `surface.local_exit.stage.${localExit.stage}`)}
+              </dd>
+            </div>
+            <div>
+              <dt>
+                {label(locale, "surface.local_exit.network_authorization")}
+              </dt>
+              <dd>
+                {label(
+                  locale,
+                  localExit.network_allowed
+                    ? "common.enabled"
+                    : "common.disabled",
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>{label(locale, "surface.local_exit.health")}</dt>
+              <dd>
+                {label(
+                  locale,
+                  localExit.healthy
+                    ? "surface.local_exit.healthy"
+                    : "surface.local_exit.unhealthy",
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>{label(locale, "surface.local_exit.clients")}</dt>
+              <dd>
+                {tr(locale, "surface.local_exit.clients_detail", {
+                  active_clients: String(activeClients),
+                  total_clients: String(totalClients),
+                })}
+              </dd>
+            </div>
+            <div>
+              <dt>{label(locale, "surface.local_exit.last_transition")}</dt>
+              <dd>
+                {localExit.last_transition_at_unix_ms
+                  ? formatTimestamp(
+                      locale,
+                      localExit.last_transition_at_unix_ms,
+                    )
+                  : label(locale, "common.not_available")}
+              </dd>
+            </div>
+          </dl>
+        ) : null}
+        {localExit?.problem ? (
+          <div className="state-notice danger" role="alert">
+            <AlertTriangle size={17} aria-hidden="true" />
+            <div>
+              <strong>{label(locale, "surface.local_exit.problem")}</strong>
+              <p>{problemText(localExit.problem, locale)}</p>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="surface-card runtime-contribution">
+        <div className="card-heading">
+          <h3>{label(locale, "runtime.section.contribution")}</h3>
+          <RadioTower size={17} />
+        </div>
+        <p className="muted-copy">
+          {label(locale, "runtime.contribution.hint")}
+        </p>
         {snapshot.networks.length === 0 ? (
           empty(label(locale, "runtime.empty.networks"))
         ) : (
@@ -2746,7 +2836,7 @@ function NodeRuntime({
                     type="button"
                     onClick={() => {
                       onSelectNetwork(summary.network_name);
-                      onNavigate("routing");
+                      onNavigate("exit_node");
                     }}
                   >
                     {label(locale, "routing.manage")}
@@ -4473,6 +4563,7 @@ function Traffic({
   );
   return (
     <div className="page-stack">
+      <TrafficAnalyticsPanel snapshot={snapshot} locale={locale} />
       <div className="metric-grid">
         <div className="metric-card">
           <ArrowDownToLine size={20} />
@@ -4752,7 +4843,7 @@ function InternetExit({
   }
 
   return (
-    <form className="internet-exit-form" onSubmit={apply}>
+    <form id="internet-exit-form" className="internet-exit-form" onSubmit={apply}>
       <div className="preference-row">
         <div className="preference-copy">
           <span>{label(locale, "network.exit.title")}</span>
@@ -4891,7 +4982,7 @@ function InternetExit({
 }
 
 function Routing(props: PageContentProps) {
-  const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
+  const { snapshot, locale, selectedNetwork, onSelectNetwork, onNavigate } = props;
   const configs = snapshot.configuration?.networks ?? [];
   const networkName = configs.some(
     (item) => item.network_name === selectedNetwork,
@@ -4901,10 +4992,11 @@ function Routing(props: PageContentProps) {
   if (!networkName) return empty(label(locale, "common.no_data"));
   const config = configs.find((item) => item.network_name === networkName)!;
   const live = snapshot.networks.find((item) => item.name === networkName);
-  const routes = [
-    ...config.direct_cidrs.map((cidr) => ({ cidr, kind: "direct" as const })),
-    ...config.proxy_cidrs.map((cidr) => ({ cidr, kind: "proxy" as const })),
-  ];
+  const summary = (snapshot.routing_summaries ?? []).find(
+    (item) => item.network_name === networkName,
+  );
+  const exitLabel =
+    config.exit_node || label(locale, "network.exit.no_exit");
   return (
     <div className="routing-workspace">
       <header className="routing-workspace-header">
@@ -4926,110 +5018,83 @@ function Routing(props: PageContentProps) {
           </select>
         </label>
       </header>
-      <section
-        className="surface-card routing-exit-card"
-        aria-labelledby="routing-exit-heading"
-      >
+      <section className="surface-card routing-details-card" aria-labelledby="routing-current-heading">
         <div className="card-heading">
           <div>
-            <h3 id="routing-exit-heading">
-              {label(locale, "routing.workspace.policy_eyebrow")}
+            <h3 id="routing-current-heading">
+              {label(locale, "routing.workspace.current_title")}
             </h3>
-            <p>{label(locale, "routing.workspace.policy_description")}</p>
+            <p className="muted-copy">
+              {label(locale, "routing.workspace.proxy_hint")}
+            </p>
           </div>
           <Globe2 size={20} aria-hidden="true" />
         </div>
-        <InternetExit
-          key={networkName}
-          {...props}
-          selectedNetwork={networkName}
-        />
-      </section>
-      <div className="routing-workspace-grid routing-workspace-grid-single">
-        <section
-          className="surface-card routing-details-card"
-          aria-labelledby="routing-details-heading"
-        >
-          <div className="card-heading">
-            <div>
-              <h3 id="routing-details-heading">
-                {label(locale, "routing.workspace.interface")}
-              </h3>
-            </div>
-            <Network size={20} aria-hidden="true" />
+        <dl className="routing-detail-list">
+          <div>
+            <dt>{label(locale, "routing.workspace.current_mode")}</dt>
+            <dd>{label(locale, `choice.routing.${config.routing_mode}`)}</dd>
           </div>
-          <dl className="routing-detail-list">
-            <div>
-              <dt>{label(locale, "routing.workspace.interface_name")}</dt>
-              <dd>
-                <code>{live?.tun_name || config.tun_name || "—"}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>IPv4</dt>
-              <dd>
-                <code>{live?.assigned_ipv4 || "—"}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>IPv6</dt>
-              <dd>
-                <code>{live?.assigned_ipv6 || "—"}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "routing.workspace.mtu")}</dt>
-              <dd>{config.mtu || "—"}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "routing.workspace.route_count")}</dt>
-              <dd>{routes.length}</dd>
-            </div>
-          </dl>
-        </section>
-      </div>
-      <section
-        className="surface-card routing-table-card"
-        aria-labelledby="routing-table-heading"
-      >
+          <div>
+            <dt>{label(locale, "routing.workspace.current_exit")}</dt>
+            <dd>{exitLabel}</dd>
+          </div>
+          <div>
+            <dt>{label(locale, "routing.workspace.status")}</dt>
+            <dd>
+              {summary
+                ? label(locale, `routing.status.${summary.status}`)
+                : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>{label(locale, "routing.workspace.rules_count")}</dt>
+            <dd>{summary ? summary.enabled_rule_count : "—"}</dd>
+          </div>
+        </dl>
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => onNavigate("exit_node", networkName)}
+          >
+            {label(locale, "routing.workspace.go_proxy")}
+          </button>
+        </div>
+      </section>
+      <section className="surface-card routing-details-card" aria-labelledby="routing-details-heading">
         <div className="card-heading">
           <div>
-            <h3 id="routing-table-heading">
-              {label(locale, "routing.workspace.routes_title")}
+            <h3 id="routing-details-heading">
+              {label(locale, "routing.workspace.interface")}
             </h3>
           </div>
-          <span className="count-badge">{routes.length}</span>
+          <Network size={20} aria-hidden="true" />
         </div>
-        {routes.length ? (
-          <div className="table-shell">
-            <table>
-              <thead>
-                <tr>
-                  <th>{label(locale, "routing.workspace.destination")}</th>
-                  <th>{label(locale, "routing.workspace.action")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {routes.map(({ cidr, kind }, index) => (
-                  <tr key={`${kind}-${cidr}-${index}`}>
-                    <td>
-                      <code>{cidr}</code>
-                    </td>
-                    <td>
-                      <span className={`routing-kind routing-kind-${kind}`}>
-                        {label(locale, `routing.workspace.${kind}`)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <dl className="routing-detail-list">
+          <div>
+            <dt>{label(locale, "routing.workspace.interface_name")}</dt>
+            <dd>
+              <code>{live?.tun_name || config.tun_name || "—"}</code>
+            </dd>
           </div>
-        ) : (
-          <p className="routing-empty-routes">
-            {label(locale, "routing.workspace.no_custom_routes")}
-          </p>
-        )}
+          <div>
+            <dt>IPv4</dt>
+            <dd>
+              <code>{live?.assigned_ipv4 || "—"}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>IPv6</dt>
+            <dd>
+              <code>{live?.assigned_ipv6 || "—"}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{label(locale, "routing.workspace.mtu")}</dt>
+            <dd>{config.mtu || "—"}</dd>
+          </div>
+        </dl>
       </section>
       <p className="muted-copy">
         {label(locale, "routing.workspace.details_note")}
@@ -5555,26 +5620,131 @@ function ExitGovernanceCard({
 }
 
 function NetworkExitPage(props: PageContentProps) {
-  const { snapshot, locale } = props;
+  const {
+    snapshot,
+    locale,
+    selectedNetwork,
+    onSelectNetwork,
+    recentDiagnostics,
+    onRequestAction,
+  } = props;
+  const configs = snapshot.configuration?.networks ?? [];
+  const networkName = configs.some(
+    (item) => item.network_name === selectedNetwork,
+  )
+    ? selectedNetwork
+    : configs[0]?.network_name;
+  if (!networkName) return empty(label(locale, "common.no_data"));
+  const config = configs.find((item) => item.network_name === networkName)!;
+  const summary = (snapshot.routing_summaries ?? []).find(
+    (item) => item.network_name === networkName,
+  );
+  const routes = [
+    ...config.direct_cidrs.map((cidr) => ({ cidr, kind: "direct" as const })),
+    ...config.proxy_cidrs.map((cidr) => ({ cidr, kind: "proxy" as const })),
+  ];
+  const modeLabel = label(locale, `choice.routing.${config.routing_mode}`);
+  const exitLabel = config.exit_node || label(locale, "network.exit.no_exit");
+  const statusLabel = summary
+    ? label(locale, `routing.status.${summary.status}`)
+    : label(locale, "common.unknown");
   return (
-    <div className="page-stack">
+    <div className="routing-workspace">
+      <header className="routing-workspace-header">
+        <div>
+          <h2>{label(locale, "network.exit.title")}</h2>
+          <p>{label(locale, "network.exit.page_description")}</p>
+        </div>
+        <label className="form-field routing-network-picker">
+          <span>{label(locale, "common.choose_network")}</span>
+          <select
+            value={networkName}
+            onChange={(event) => onSelectNetwork(event.target.value)}
+          >
+            {configs.map((item) => (
+              <option key={item.network_name} value={item.network_name}>
+                {item.network_name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </header>
       <section className="surface-card network-exit-choice">
         <div className="card-heading">
           <div>
-            <h2>{label(locale, "network.exit.title")}</h2>
-            <p>{label(locale, "network.exit.provider_details")}</p>
+            <h3>{label(locale, "network.exit.current_state")}</h3>
+            <p>{label(locale, "network.exit.policy_description")}</p>
           </div>
           <DoorOpen size={20} aria-hidden="true" />
         </div>
-        <CapabilityPage
-          snapshot={snapshot}
-          locale={locale}
-          kind="exit"
-          recentDiagnostics={props.recentDiagnostics}
-          onRequestAction={props.onRequestAction}
-          onExportRelayAudit={props.onExportRelayAudit}
+        <div className="proxy-status-hero">
+          <div>
+            <span className="proxy-status-label">
+              {label(locale, "network.exit.title")}
+            </span>
+            <strong>{modeLabel}</strong>
+            <small>
+              {exitLabel} · {statusLabel}
+            </small>
+          </div>
+          <span
+            className={`status-pill ${
+              summary?.status === "current" ? "ok" : "warn"
+            }`}
+          >
+            {statusLabel}
+          </span>
+        </div>
+        <InternetExit
+          key={networkName}
+          {...props}
+          selectedNetwork={networkName}
         />
       </section>
+      <details className="surface-card advanced-disclosure">
+        <summary>{label(locale, "network.exit.custom_routes")}</summary>
+        {routes.length ? (
+          <div className="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th>{label(locale, "routing.workspace.destination")}</th>
+                  <th>{label(locale, "routing.workspace.action")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {routes.map(({ cidr, kind }, index) => (
+                  <tr key={`${kind}-${cidr}-${index}`}>
+                    <td>
+                      <code>{cidr}</code>
+                    </td>
+                    <td>
+                      <span className={`routing-kind routing-kind-${kind}`}>
+                        {label(locale, `routing.workspace.${kind}`)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="routing-empty-routes">
+            {label(locale, "routing.workspace.no_custom_routes")}
+          </p>
+        )}
+      </details>
+      <details className="surface-card advanced-disclosure">
+        <summary>{label(locale, "network.exit.details_title")}</summary>
+        <ExitGovernanceCard snapshot={snapshot} locale={locale} />
+        <ExitQualityCard
+          snapshot={snapshot}
+          locale={locale}
+          diagnostics={recentDiagnostics}
+          onRequestAction={onRequestAction}
+        />
+        <ExitActivityTimeline snapshot={snapshot} locale={locale} />
+      </details>
     </div>
   );
 }
@@ -8306,15 +8476,6 @@ function NetworkDetailWorkspace(props: PageContentProps) {
         break;
       case "network_activity":
         content = <ActivityPage key={selectedNetwork} {...scopedProps} />;
-        break;
-      case "network_exit":
-        content = (
-          <>
-            <InternetExit key={selectedNetwork} {...scopedProps} />
-            <ExitGovernanceCard snapshot={scoped} locale={locale} />
-            <ExitActivityTimeline snapshot={scoped} locale={locale} />
-          </>
-        );
         break;
       case "network_relay":
         content = (

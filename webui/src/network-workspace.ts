@@ -5,7 +5,7 @@ export const NETWORK_DETAIL = "network_details";
 
 const DETAIL_PAGES: Array<{ id: string; capability?: CapabilityKind }> = [
   { id: NETWORK_DETAIL }, { id: "topology" }, { id: "network_security" }, { id: "network_activity" },
-  { id: "network_exit", capability: "exit" }, { id: "network_relay", capability: "relay" },
+  { id: "network_relay", capability: "relay" },
   { id: "network_coordinator", capability: "coordinator" }, { id: "network_files", capability: "file" },
 ];
 

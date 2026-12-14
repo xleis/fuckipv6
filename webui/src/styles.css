@@ -10667,6 +10667,33 @@ button:disabled {
   color: var(--text-muted);
   font-size: var(--font-size-base);
 }
+.proxy-status-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+.proxy-status-hero > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.proxy-status-label {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.proxy-status-hero strong {
+  color: var(--text-primary);
+  font-size: var(--font-size-xl);
+}
+.proxy-status-hero small {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
 .network-exit-network {
   max-width: 460px;
 }

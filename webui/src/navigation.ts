@@ -172,12 +172,6 @@ export function desktopPages(
           ...(available("activity")
             ? [scoped("network_activity", "network.tab.activity")]
             : []),
-          scoped("network_exit", "network.exit.title", [
-            ...actions("routing").filter(({ id }) => id === "update_routing"),
-            ...actions("exit_node").filter(
-              ({ id }) => id === "set_exit_node_role",
-            ),
-          ]),
           scoped("network_relay", "capability.relay", actions("relay")),
           scoped(
             "network_coordinator",

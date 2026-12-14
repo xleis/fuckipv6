@@ -26,7 +26,7 @@
     "id": "applications",
     "label_key": "nav.applications",
     "page_ids": ["exit_node", "message", "files"],
-    "secondary_page_ids": ["network_exit", "network_files"]
+    "secondary_page_ids": ["network_files"]
   },
   {
     "id": "settings",

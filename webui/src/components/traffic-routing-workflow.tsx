@@ -62,7 +62,6 @@ import {
   type ActionValues,
 } from "../contract/invariants";
 import { tr } from "../i18n";
-import { TrafficAnalyticsPanel, type TrafficRatePoint } from "./traffic-analytics";
 import "../traffic-page.css";
 import "../routing-page.css";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
@@ -106,8 +105,6 @@ type TrafficRoutingWorkflowProps = {
   pendingAction: string | null;
   interactionBlocked?: PageStateKind | null;
   draft?: TrafficPolicyDraftMemo | null;
-  /** 流量分析历史序列扩展位：客户端历史接口就绪后传入（字节/秒，升序）。 */
-  rateHistory?: TrafficRatePoint[];
   onDraftChange?(draft: TrafficPolicyDraftMemo): void;
   onSubmit(
     action: NodeUiAction,
@@ -739,7 +736,6 @@ export function TrafficRoutingWorkflow({
   pendingAction,
   interactionBlocked = null,
   draft,
-  rateHistory,
   onDraftChange,
   onSubmit,
   onNavigate,
@@ -842,11 +838,6 @@ export function TrafficRoutingWorkflow({
   if (!page || !state) {
     return (
       <section className="traffic-routing-workspace" aria-labelledby={titleId}>
-      <TrafficAnalyticsPanel
-        snapshot={snapshot}
-        locale={locale}
-        rateHistory={rateHistory}
-      />
         <header className="policy-heading">
           <div className="policy-heading-mark" aria-hidden="true">
             <ShieldAlert size={22} />
@@ -1288,11 +1279,6 @@ export function TrafficRoutingWorkflow({
 
   return (
     <section className="traffic-routing-workspace" aria-labelledby={titleId}>
-      <TrafficAnalyticsPanel
-        snapshot={snapshot}
-        locale={locale}
-        rateHistory={rateHistory}
-      />
       <header className="policy-heading">
         <div className="policy-heading-mark" aria-hidden="true">
           <ShieldAlert size={22} />

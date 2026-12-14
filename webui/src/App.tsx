@@ -1704,9 +1704,7 @@ function AppShell({
   }
 
   const navigationPageId = scopedDetail
-    ? activePage?.id === "network_exit"
-      ? "exit_node"
-      : activePage?.id === "network_files"
+    ? activePage?.id === "network_files"
         ? "files"
         : "networks"
     : activePage?.id === "network_discovery"
@@ -2091,17 +2089,14 @@ function AppShell({
                           ) : null}
                         </details>
                       ) : null}
-                      {activePage.actions.some((action) =>
+                      {activePage.id === "exit_node" &&
+                      activePage.actions.some((action) =>
                         TRAFFIC_POLICY_ACTION_IDS.has(action.id),
                       ) ? (
-                        <section className="surface-card routing-rules-card">
-                          <div className="card-heading">
-                            <div>
-                              <h3>
-                                {label(locale, "routing.workspace.rules")}
-                              </h3>
-                            </div>
-                          </div>
+                        <details className="surface-card advanced-disclosure">
+                          <summary>
+                            {label(locale, "network.exit.advanced")}
+                          </summary>
                           <TrafficRoutingWorkflow
                             actions={activePage.actions.filter((action) =>
                               TRAFFIC_POLICY_ACTION_IDS.has(action.id),
@@ -2118,7 +2113,7 @@ function AppShell({
                             onSubmit={submitConfigurationAction}
                             onNavigate={navigate}
                           />
-                        </section>
+                        </details>
                       ) : null}
                     </>
                   }

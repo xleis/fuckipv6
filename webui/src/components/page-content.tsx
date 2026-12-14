@@ -2304,6 +2304,68 @@ function NodeRuntime({
 
   return (
     <div className="page-stack runtime-stack">
+      {/* 中继是节点身份而不是某个网络的功能，开关放在节点设置里，逐网络启用或停用。 */}
+      <section className="surface-card" aria-labelledby="relay-identity-title">
+        <div className="card-heading">
+          <h3 id="relay-identity-title">{label(locale, "runtime.relay_identity.title")}</h3>
+          <span>{label(locale, "runtime.relay_identity.hint")}</span>
+        </div>
+        {(snapshot.networks ?? []).length === 0 ? (
+          <p className="empty-copy">{label(locale, "runtime.relay_identity.empty")}</p>
+        ) : (
+          <div className="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{label(locale, "field.network_name")}</th>
+                  <th scope="col">{label(locale, "runtime.relay_identity.role")}</th>
+                  <th scope="col">{label(locale, "common.operation")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(snapshot.networks ?? []).map((network) => {
+                  const relayEnabled = network.roles.includes("relay");
+                  return (
+                    <tr key={network.name}>
+                      <td>{network.name}</td>
+                      <td>
+                        <span className={`status-pill ${relayEnabled ? "good" : "neutral"}`}>
+                          {label(
+                            locale,
+                            relayEnabled
+                              ? "runtime.relay_identity.on"
+                              : "runtime.relay_identity.off",
+                          )}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() =>
+                            onRequestAction("set_relay_role", {
+                              network_name: network.name,
+                              role: "relay",
+                              enabled: !relayEnabled,
+                            })
+                          }
+                        >
+                          {label(
+                            locale,
+                            relayEnabled
+                              ? "runtime.relay_identity.disable"
+                              : "runtime.relay_identity.enable",
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
       <section className={`hero-status ${statusTone(status.id)}`}>
         <div className="hero-status-icon">
           {status.id === "running" ? (
@@ -6676,8 +6738,9 @@ function RelayCapabilityDetails({
                       ) : null}
                     </td>
                     <td className="numeric">
-                      {network.relay_port
-                        ? String(network.relay_port)
+                      {/* 中继端口来自内嵌服务快照，网络快照本身不带该字段。 */}
+                      {(network as { relay_port?: number }).relay_port
+                        ? String((network as { relay_port?: number }).relay_port)
                         : label(locale, "common.not_available")}
                     </td>
                     <td>
@@ -8037,7 +8100,11 @@ function NetworkDetailWorkspace(props: PageContentProps) {
               locale={locale}
               kind="relay"
             />
-            <RelayCapabilityDetails snapshot={scoped} locale={locale} />
+            <RelayCapabilityDetails
+              snapshot={scoped}
+              locale={locale}
+              onRequestAction={props.onRequestAction}
+            />
           </>
         );
         break;

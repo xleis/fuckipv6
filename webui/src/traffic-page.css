@@ -1,0 +1,807 @@
+/*
+ * 流量分析面板样式（traffic-analytics.tsx 独占）。
+ * 只使用既有主题变量：--text / --text-muted / --text-dim / --accent / --info /
+ * --danger / --warning / --border / --border-soft / --card-bg / --bg / --surface-* /
+ * --space-* / --radius-* / --shadow-panel / --mono。
+ * 类名统一 tf- 前缀，避免与 styles.css / workspace.css 冲突。
+ */
+
+.tf-panel {
+  display: grid;
+  gap: var(--space-4);
+  margin: 4px 0 var(--space-5);
+  padding: 16px 0 2px;
+}
+
+.tf-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.tf-eyebrow {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tf-title {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.tf-subtitle {
+  margin: 4px 0 0;
+  max-width: 74ch;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.tf-session {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.tf-session-badge {
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.tf-session-protected,
+.tf-session-online {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.tf-session-connecting,
+.tf-session-migrating {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+
+.tf-session-fail_closed,
+.tf-session-failed {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.tf-session-meta {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+/* ── 总览指标行 ─────────────────────────────────────────────── */
+
+.tf-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 1px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--border-soft);
+  overflow: hidden;
+}
+
+.tf-metric {
+  display: grid;
+  gap: 3px;
+  align-content: center;
+  min-height: 72px;
+  padding: 10px 12px;
+  background: var(--panel-solid);
+}
+
+.tf-metric-label {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.tf-metric-value {
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.tf-metric-foot {
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+
+.tf-tone-upload {
+  color: var(--accent);
+}
+
+.tf-tone-download {
+  color: var(--info);
+}
+
+.tf-tone-error {
+  color: var(--danger);
+}
+
+/* ── 区块通用 ──────────────────────────────────────────────── */
+
+.tf-block {
+  display: grid;
+  gap: var(--space-3);
+  padding: 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.tf-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.tf-block-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.tf-block-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.tf-chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.tf-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 84px;
+  margin: 0;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-faint);
+  font-size: 12.5px;
+  text-align: center;
+  padding: 12px;
+}
+
+.tf-grid-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(260px, 0.72fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .tf-grid-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── 趋势图 ───────────────────────────────────────────────── */
+
+.tf-trend-body {
+  display: grid;
+  grid-template-columns: minmax(190px, 226px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: stretch;
+}
+
+@media (max-width: 900px) {
+  .tf-trend-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tf-rate-tiles {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+
+.tf-rate-tile {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-solid);
+}
+
+.tf-rate-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.tf-rate-tile.tf-tone-upload .tf-rate-value {
+  color: var(--accent);
+}
+
+.tf-rate-tile.tf-tone-download .tf-rate-value {
+  color: var(--info);
+}
+
+.tf-spark {
+  display: block;
+  width: 108px;
+  height: 26px;
+}
+
+.tf-spark-line {
+  fill: none;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.tf-spark-area {
+  stroke: none;
+  opacity: 0.18;
+}
+
+.tf-spark-upload .tf-spark-line,
+.tf-spark-upload .tf-spark-area {
+  stroke: var(--accent);
+  fill: var(--accent);
+}
+
+.tf-spark-download .tf-spark-line,
+.tf-spark-download .tf-spark-area {
+  stroke: var(--info);
+  fill: var(--info);
+}
+
+.tf-chart-wrap {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-solid);
+  padding: 6px 8px 2px;
+}
+
+.tf-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 720 / 190;
+  overflow: visible;
+}
+
+.tf-grid {
+  stroke: var(--border-soft);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.tf-grid-base {
+  stroke: var(--border);
+}
+
+.tf-grid-vertical {
+  stroke-dasharray: 2 4;
+  opacity: 0.7;
+}
+
+.tf-axis {
+  fill: var(--text-faint);
+  font-size: 10.5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.tf-series {
+  fill: none;
+}
+
+.tf-series .tf-line {
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.tf-series .tf-area {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0.16;
+}
+
+.tf-series-download {
+  color: var(--info);
+}
+
+.tf-series-upload {
+  color: var(--accent);
+}
+
+.tf-dot {
+  fill: currentColor;
+  stroke: var(--panel-solid);
+  stroke-width: 1.4;
+}
+
+.tf-dot-download {
+  color: var(--info);
+}
+
+.tf-dot-upload {
+  color: var(--accent);
+}
+
+.tf-chart-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 150px;
+}
+
+.tf-chart-placeholder-text {
+  color: var(--text-faint);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* ── 节点排行（横向堆叠条） ─────────────────────────────────── */
+
+.tf-peer-list,
+.tf-flow-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tf-peer-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 210px) minmax(0, 1fr) minmax(150px, 186px);
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.tf-peer-row:hover {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.tf-peer-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tf-peer-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-faint) 18%, transparent);
+}
+
+.tf-peer-dot.is-online {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.tf-peer-label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tf-peer-addr {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tf-peer-bar {
+  display: flex;
+  align-items: center;
+  height: 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-faint) 12%, transparent);
+  overflow: hidden;
+}
+
+.tf-peer-seg {
+  height: 100%;
+  min-width: 0;
+}
+
+.tf-peer-seg.tf-peer-upload {
+  background: var(--accent);
+}
+
+.tf-peer-seg.tf-peer-download {
+  background: var(--info);
+}
+
+.tf-peer-nums {
+  display: grid;
+  gap: 1px;
+  justify-items: end;
+  text-align: right;
+}
+
+.tf-peer-total {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-peer-split {
+  display: flex;
+  gap: 10px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+/* ── 直连 / 中继占比 ───────────────────────────────────────── */
+
+.tf-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.tf-donut {
+  width: 132px;
+  height: 132px;
+  flex: none;
+}
+
+.tf-donut-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-faint) 14%, transparent);
+}
+
+.tf-donut-seg {
+  fill: none;
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+  stroke-linecap: butt;
+}
+
+.tf-donut-direct {
+  stroke: var(--accent);
+}
+
+.tf-donut-relay {
+  stroke: var(--info);
+}
+
+.tf-donut-unknown {
+  stroke: var(--text-faint);
+}
+
+.tf-donut-total {
+  fill: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-donut-caption {
+  fill: var(--text-faint);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.tf-legend {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 150px;
+  flex: 1 1 150px;
+}
+
+.tf-legend-item {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  font-size: 12.5px;
+}
+
+.tf-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--text-faint);
+}
+
+.tf-legend-direct .tf-legend-swatch {
+  background: var(--accent);
+}
+
+.tf-legend-relay .tf-legend-swatch {
+  background: var(--info);
+}
+
+.tf-legend-label {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tf-legend-value {
+  color: var(--text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-legend-bytes {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  min-width: 62px;
+  text-align: right;
+}
+
+/* ── 观测流 ───────────────────────────────────────────────── */
+
+.tf-flow-row {
+  display: grid;
+  grid-template-columns: 54px minmax(140px, 260px) minmax(0, 1fr) 54px;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.tf-flow-row:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.tf-flow-proto {
+  justify-self: start;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.tf-flow-tcp {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  color: var(--accent);
+}
+
+.tf-flow-udp {
+  border-color: color-mix(in srgb, var(--info) 40%, var(--border));
+  color: var(--info);
+}
+
+.tf-flow-icmp {
+  border-color: color-mix(in srgb, var(--warning) 40%, var(--border));
+  color: var(--warning);
+}
+
+.tf-flow-dest {
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tf-flow-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-faint) 12%, transparent);
+  overflow: hidden;
+}
+
+.tf-flow-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--info) 70%, var(--accent)));
+}
+
+.tf-flow-hits {
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-flow-foot {
+  margin: 2px 0 0;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+
+/* ── 分网络表格 ───────────────────────────────────────────── */
+
+.tf-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.tf-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.tf-table th,
+.tf-table td {
+  height: 40px;
+  padding: 0 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tf-table thead th {
+  height: 34px;
+  background: var(--surface);
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.tf-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.tf-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.tf-table .tf-num {
+  text-align: right;
+}
+
+.tf-table .tf-cell-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tf-muted {
+  color: var(--text-faint);
+}
+
+.tf-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+}
+
+.tf-status-online {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.tf-status-connecting,
+.tf-status-degraded {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+
+.tf-status-offline,
+.tf-status-failed,
+.tf-status-stopping {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.tf-pathcell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tf-pathcell-bar {
+  display: flex;
+  width: 74px;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-faint) 12%, transparent);
+  overflow: hidden;
+}
+
+.tf-pathcell-direct {
+  height: 100%;
+  background: var(--accent);
+}
+
+.tf-pathcell-relay {
+  height: 100%;
+  background: var(--info);
+}
+
+.tf-pathcell-text {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tf-peer-row,
+  .tf-flow-row,
+  .tf-table tbody tr,
+  .tf-legend-swatch {
+    transition: background-color 120ms ease;
+  }
+}

@@ -1,0 +1,441 @@
+/* 路由 Tab 平铺布局（rt- 前缀）。
+   约定：直角、无渐变、无阴影、只用 design_tokens 令牌阶梯；面板不加底色/描边，
+   分组靠间距 + 2px 起始轨 + 1px --border-soft 细线（与 styles.css 既有语言一致）。 */
+
+.rt-flat-section {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+}
+
+.rt-flat-heading {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rt-flat-heading h3 {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-lg);
+}
+
+.rt-flat-heading > span {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+
+.rt-flat-note {
+  max-width: var(--content-measure);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+}
+
+/* 模式平铺卡片 */
+
+.rt-mode-grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-3);
+}
+
+.rt-mode-card {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-inline-start: 2px solid var(--border-soft);
+}
+
+.rt-mode-card[data-active="true"] {
+  border-inline-start-color: var(--accent);
+}
+
+.rt-mode-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rt-mode-card-head h4 {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+}
+
+.rt-mode-card[data-active="true"] .rt-mode-card-head h4 {
+  color: var(--accent);
+}
+
+.rt-mode-code {
+  margin-inline-start: auto;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+
+.rt-mode-facts {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.rt-mode-facts > div {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(72px, 0.32fr) minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.rt-mode-facts dt {
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.rt-mode-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+}
+
+.rt-mode-scope {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rt-mode-scope li {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  color: var(--text-secondary);
+}
+
+.rt-mode-scope li::before {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+  content: "";
+}
+
+.rt-mode-scope li[data-tone="mesh"]::before {
+  background: var(--accent);
+}
+
+.rt-mode-scope li[data-tone="proxy"]::before {
+  background: var(--warning);
+}
+
+.rt-mode-scope li[data-tone="direct"]::before {
+  background: var(--success);
+}
+
+/* 关联规则（只读镜像，编辑入口在下方规则列表） */
+
+.rt-mode-rules {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rt-mode-rules li {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding-block: 2px;
+  border-block-end: 1px solid var(--border-soft);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.rt-mode-rules li:last-child {
+  border-block-end: 0;
+}
+
+.rt-mode-rules li > b {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.rt-mode-rules li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-mode-rules li > em {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.rt-mode-rules li[data-enabled="false"] {
+  opacity: var(--disabled-opacity);
+}
+
+.rt-mode-rule-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.rt-mode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+/* 平铺单选（替代下拉） */
+
+.rt-choice-group {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.rt-choice {
+  display: inline-flex;
+  min-width: 0;
+  min-height: var(--control-sm-h);
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.rt-choice input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.rt-choice:hover:not(.rt-choice-disabled) {
+  color: var(--text);
+}
+
+.rt-choice-selected {
+  color: var(--accent);
+}
+
+.rt-choice-disabled {
+  opacity: var(--disabled-opacity);
+}
+
+.rt-choice-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-choice-code {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+
+/* 例外网段 */
+
+.rt-exception-grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-3);
+}
+
+.rt-exception-column {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.rt-exception-column > h5 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.rt-exception-column > h5 > b {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.rt-exception-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rt-exception-values li {
+  padding: 2px var(--space-1);
+  border-inline-start: 2px solid var(--border-soft);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.rt-exception-values li[data-tone="proxy"] {
+  border-inline-start-color: var(--warning);
+}
+
+/* 目标平铺 */
+
+.rt-target-groups {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+}
+
+.rt-target-group {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.rt-target-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.rt-target-group-head > b {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.rt-target-list {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rt-target-list li {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--border-soft);
+}
+
+.rt-target-list li > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.rt-target-list strong {
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.rt-target-list span {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+/* 历史平铺（自动载入 + 行内 diff） */
+
+.rt-diff-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.rt-diff-list li {
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-inline-start: 2px solid var(--border-soft);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.rt-diff-list li > b {
+  color: var(--text-faint);
+  font-weight: var(--font-weight-medium);
+}
+
+.rt-history-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+@media (max-width: 760px) {
+  .rt-mode-grid,
+  .rt-exception-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rt-mode-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}

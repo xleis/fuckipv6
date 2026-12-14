@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowUpFromLine,
+  Check,
   File as FileIcon,
   Folder,
   FolderPlus,
@@ -18,8 +20,8 @@ import {
   Trash2,
   Upload,
   Users,
-  ArrowLeftRight,
   X,
+  Zap,
 } from "lucide-react";
 import {
   useCallback,
@@ -28,6 +30,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type DragEvent,
   type JSX,
 } from "react";
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
@@ -39,6 +42,7 @@ import {
 } from "../api/client";
 import { label } from "../contract/invariants";
 import { tr } from "../i18n";
+import "../files-page.css";
 
 const FILE_TARGETS_PATH = "/api/v1/file/targets";
 const FILE_DIRECTORY_PATH = "/api/v1/file/directory";
@@ -83,8 +87,8 @@ type FileOperationResult =
 
 type FileOperationDialog =
   | { kind: "create_directory" }
-  | { kind: "rename"; entry: FileDirectoryEntry }
-  | { kind: "delete"; entry: FileDirectoryEntry };
+  | { kind: "rename"; entry: FileDirectoryEntry; target: FilePeerTarget }
+  | { kind: "delete"; entry: FileDirectoryEntry; target: FilePeerTarget };
 
 type FileDirectoryListing = {
   entries: FileDirectoryEntry[];
@@ -137,6 +141,29 @@ type FileError = {
 
 type LoadState = "idle" | "loading" | "ready" | "error";
 
+type TargetDirectoryState = {
+  listing: FileDirectoryListing | null;
+  error: FileError | null;
+};
+
+/** Unified row across every shared directory in the selected network. */
+type MergedFileRow = {
+  key: string;
+  path: string;
+  name: string;
+  isDirectory: boolean;
+  size: number;
+  modifiedAt: number | null;
+  sources: FilePeerTarget[];
+};
+
+/** Locally remembered origin for a transfer, keyed by operation_id. */
+type TransferOrigin = {
+  direction: FileTransferDirection;
+  path: string;
+  peer: string;
+};
+
 export type FilesPageProps = {
   snapshot: NodeSnapshot;
   locale: Locale;
@@ -188,6 +215,14 @@ function formatBytes(locale: Locale, value: number): string {
   }
 }
 
+function shortTime(unixMs: number): string {
+  const d = new Date(unixMs);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return `${sameYear ? "" : `${d.getFullYear()}-`}${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function formatTimestamp(locale: Locale, unixMs: number): string {
   try {
     return (
@@ -223,6 +258,20 @@ function isActiveTransfer(status: FileTransferStatus): boolean {
   return !["completed", "failed", "cancelled", "expired"].includes(
     status.state,
   );
+}
+
+/** Two-letter avatar initials for a node display name. */
+function initialsOf(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "?";
+  if (/[㐀-䶿一-鿿぀-ヿ]/.test(trimmed)) {
+    return [...trimmed].slice(0, 2).join("");
+  }
+  const words = trimmed.split(/[\s._\-/]+/).filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+  return trimmed.slice(0, 2).toUpperCase();
 }
 
 function fileError(locale: Locale, error: unknown): FileError {
@@ -290,36 +339,6 @@ function fileError(locale: Locale, error: unknown): FileError {
     titleKey: "file.page.error.generic",
     detail: label(locale, "common.operation_failed_generic"),
   };
-}
-
-function fileStatusMessage(
-  locale: Locale,
-  state: LoadState,
-  error: FileError | null,
-): JSX.Element | null {
-  if (state === "loading") {
-    return (
-      <div className="loading-panel" role="status">
-        <LoaderCircle className="spin" size={18} />
-        <div>
-          <strong>{label(locale, "file.page.loading")}</strong>
-          <p>{label(locale, "file.page.loading_detail")}</p>
-        </div>
-      </div>
-    );
-  }
-  if (state === "error" && error) {
-    return (
-      <div className="file-error" role="alert">
-        <AlertTriangle size={18} />
-        <div>
-          <strong>{label(locale, error.titleKey)}</strong>
-          <p>{error.detail}</p>
-        </div>
-      </div>
-    );
-  }
-  return null;
 }
 
 function parseTargets(payload: unknown): FilePeerTarget[] {
@@ -487,10 +506,10 @@ export function FilesPage({
   const [targets, setTargets] = useState<FilePeerTarget[]>([]);
   const [targetsState, setTargetsState] = useState<LoadState>("loading");
   const [targetsError, setTargetsError] = useState<FileError | null>(null);
-  const [selectedTargetKey, setSelectedTargetKey] = useState("");
+  const [activeNetwork, setActiveNetwork] = useState("");
   const [directoryPath, setDirectoryPath] = useState("");
   const [directoryFilter, setDirectoryFilter] = useState("");
-  const [listing, setListing] = useState<FileDirectoryListing | null>(null);
+  const [dirMap, setDirMap] = useState<Record<string, TargetDirectoryState>>({});
   const [directoryState, setDirectoryState] = useState<LoadState>("idle");
   const [directoryError, setDirectoryError] = useState<FileError | null>(null);
   const [directoryRefresh, setDirectoryRefresh] = useState(0);
@@ -501,10 +520,11 @@ export function FilesPage({
   const [transfersError, setTransfersError] = useState<FileError | null>(null);
   const [transferRefresh, setTransferRefresh] = useState(0);
   const [controlBusy, setControlBusy] = useState<string | null>(null);
-  const [networkFilter, setNetworkFilter] = useState("");
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadTargetKeyState, setUploadTargetKeyState] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<FileError | null>(null);
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
@@ -515,19 +535,15 @@ export function FilesPage({
   const [operationError, setOperationError] = useState<FileError | null>(null);
   const [operationNotice, setOperationNotice] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const speedRef = useRef(new Map<string, { bytes: number; at: number; speed: number | null }>());
+  const transferOriginRef = useRef(new Map<string, TransferOrigin>());
 
-  const selectedTarget = useMemo(
-    () =>
-      targets.find((target) => targetKey(target) === selectedTargetKey) ?? null,
-    [selectedTargetKey, targets],
-  );
   const localFileState =
     snapshot.file_capability?.state ??
     snapshot.capabilities?.capabilities.find(
       (capability) => capability.kind === "file",
     )?.state ??
     "unknown";
-  const activeTransfers = transfers.filter(isActiveTransfer).length;
 
   const loadTargets = useCallback(
     async (signal: AbortSignal) => {
@@ -541,24 +557,21 @@ export function FilesPage({
         const nextTargets = parseTargets(payload).filter((target) => networkScopeId
           ? target.network_id === networkScopeId : !networkScopeName || target.network_name === networkScopeName);
         setTargets(nextTargets);
-        setSelectedTargetKey((current) => {
-          if (nextTargets.some((target) => targetKey(target) === current)) {
-            return current;
-          }
+        setActiveNetwork((current) => {
+          const names = new Set(nextTargets.map((target) => target.network_name));
+          if (names.has(current)) return current;
           const preferred = nextTargets.find(
             (target) =>
               target.network_name === selectedNetwork ||
               target.network_id === selectedNetwork,
           );
-          return nextTargets.length
-            ? targetKey(preferred ?? nextTargets[0])
-            : "";
+          return (preferred ?? nextTargets[0])?.network_name ?? "";
         });
         setTargetsState("ready");
       } catch (error) {
         if (signal.aborted) return;
         setTargets([]);
-        setSelectedTargetKey("");
+        setActiveNetwork("");
         setTargetsError(fileError(locale, error));
         setTargetsState("error");
       }
@@ -577,35 +590,106 @@ export function FilesPage({
     };
   }, [loadTargets]);
 
+  const networkNames = useMemo(
+    () => [...new Set(targets.map((target) => target.network_name))],
+    [targets],
+  );
+  const effectiveNetwork =
+    activeNetwork && networkNames.includes(activeNetwork)
+      ? activeNetwork
+      : networkNames[0] ?? "";
+  const networkTargets = useMemo(
+    () => targets.filter((target) => target.network_name === effectiveNetwork),
+    [targets, effectiveNetwork],
+  );
+  const networkIdForDisplay = useMemo(() => {
+    const first = targets.find(
+      (target) => target.network_name === effectiveNetwork,
+    );
+    return first?.network_id ?? "";
+  }, [targets, effectiveNetwork]);
+
+  const peerLabel = useCallback(
+    (target: FilePeerTarget) => {
+      // 名称优先：拓扑自报名 → peer 自报名 → 成员表报名，最后才退回地址，
+      // 避免文件列表把 IP 当成节点名铺出来。
+      const named =
+        snapshot.topology?.nodes.find(
+          (node) =>
+            node.node_id === target.peer || node.node_id === `node_${target.peer}`,
+        )?.display_name?.trim() ||
+        snapshot.peers.find((peer) => peer.peer_id === target.peer)?.display_name?.trim() ||
+        snapshot.memberships?.find(
+          (member) => member.node_id === target.peer,
+        )?.display_name?.trim();
+      if (named) return named;
+      const peer = snapshot.peers.find((item) => item.peer_id === target.peer);
+      return (
+        peer?.virtual_ipv4 ||
+        peer?.virtual_ipv6 ||
+        label(locale, "file.page.target.unknown_peer")
+      );
+    },
+    [locale, snapshot],
+  );
+
+  const shareSuffix = useCallback(
+    (target: FilePeerTarget) =>
+      networkTargets.filter((item) => item.peer === target.peer).length > 1
+        ? ` · ${label(locale, "file.page.target.share_short")} ${target.share_id.slice(0, 8)}`
+        : "",
+    [locale, networkTargets],
+  );
+
+  /* Fetch the same directory from every share in the network, then merge. */
   useEffect(() => {
-    if (!selectedTarget) return;
+    if (!networkTargets.length) {
+      setDirMap({});
+      setDirectoryState(targetsState === "loading" ? "loading" : "idle");
+      setDirectoryError(null);
+      return;
+    }
     const controller = new AbortController();
-    const query = targetQuery(selectedTarget);
-    query.set("path", directoryPath);
-    query.set("limit", String(DIRECTORY_PAGE_LIMIT));
-    void apiRequest<unknown>(`${FILE_DIRECTORY_PATH}?${query}`, {
-      signal: controller.signal,
-    })
-      .then((payload) => {
-        if (controller.signal.aborted) return;
-        setLoadingMore(false);
-        setListing(parseDirectory(payload));
-        setDirectoryError(null);
-        setDirectoryState("ready");
+    setDirectoryState("loading");
+    setDirectoryError(null);
+    const results: Record<string, TargetDirectoryState> = {};
+    let settled = 0;
+    for (const target of networkTargets) {
+      const query = targetQuery(target);
+      query.set("path", directoryPath);
+      query.set("limit", String(DIRECTORY_PAGE_LIMIT));
+      apiRequest<unknown>(`${FILE_DIRECTORY_PATH}?${query}`, {
+        signal: controller.signal,
       })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoadingMore(false);
-        setListing(null);
-        setDirectoryError(fileError(locale, error));
-        setDirectoryState("error");
-      });
+        .then((payload) => {
+          results[targetKey(target)] = { listing: parseDirectory(payload), error: null };
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          results[targetKey(target)] = { listing: null, error: fileError(locale, error) };
+        })
+        .finally(() => {
+          if (controller.signal.aborted) return;
+          settled += 1;
+          if (settled < networkTargets.length) return;
+          const states = Object.values(results);
+          const failed = states.filter((state) => state.error !== null);
+          setDirMap(results);
+          if (states.length > 0 && failed.length === states.length) {
+            setDirectoryError(failed[0].error);
+            setDirectoryState("error");
+          } else {
+            setDirectoryError(null);
+            setDirectoryState("ready");
+          }
+        });
+    }
     return () => {
       controller.abort();
       pagination.current?.abort();
       pagination.current = null;
     };
-  }, [directoryPath, directoryRefresh, locale, selectedTarget]);
+  }, [directoryPath, directoryRefresh, locale, networkTargets, targetsState]);
 
   const loadTransfers = useCallback(
     async (signal: AbortSignal) => {
@@ -654,55 +738,134 @@ export function FilesPage({
     };
   }, [loadTransfers, restricted, transferRefresh]);
 
-  const selectTarget = (key: string) => {
-    setSelectedTargetKey(key);
+  /* Sample-based speed estimate; resets when transfers disappear. */
+  useEffect(() => {
+    const now = Date.now();
+    const samples = speedRef.current;
+    const live = new Set<string>();
+    for (const status of transfers) {
+      const id = `${status.transfer_id}\u0000${status.operation_id}`;
+      live.add(id);
+      const previous = samples.get(id);
+      if (previous && now > previous.at && isActiveTransfer(status)) {
+        const elapsed = (now - previous.at) / 1000;
+        const delta = status.transferred_bytes - previous.bytes;
+        const speed =
+          elapsed > 0 && delta >= 0 ? delta / elapsed : previous.speed;
+        samples.set(id, { bytes: status.transferred_bytes, at: now, speed });
+      } else if (!previous) {
+        samples.set(id, { bytes: status.transferred_bytes, at: now, speed: null });
+      }
+    }
+    for (const id of [...samples.keys()]) {
+      if (!live.has(id)) samples.delete(id);
+    }
+  }, [transfers]);
+
+  const rows = useMemo<MergedFileRow[]>(() => {
+    const merged = new Map<string, MergedFileRow>();
+    for (const target of networkTargets) {
+      const listing = dirMap[targetKey(target)]?.listing;
+      if (!listing) continue;
+      for (const entry of listing.entries) {
+        const groupKey = `${entry.is_directory ? "d" : "f"}\u0000${entry.path}\u0000${entry.is_directory ? "" : entry.size}`;
+        const existing = merged.get(groupKey);
+        if (existing) {
+          if (!existing.sources.some(
+            (source) =>
+              source.peer === target.peer && source.share_id === target.share_id,
+          )) {
+            existing.sources.push(target);
+          }
+          continue;
+        }
+        merged.set(groupKey, {
+          key: groupKey,
+          path: entry.path,
+          name: entryName(entry.path),
+          isDirectory: entry.is_directory,
+          size: entry.size,
+          modifiedAt: entry.modified_at_unix_ms ?? null,
+          sources: [target],
+        });
+      }
+    }
+    const list = [...merged.values()];
+    list.sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.localeCompare(b.name, locale);
+    });
+    return list;
+  }, [dirMap, locale, networkTargets]);
+
+  const navigateDirectory = useCallback((path: string) => {
+    setDirectoryPath(path);
     setDirectoryFilter("");
-    setDirectoryPath("");
-    setListing(null);
-    setDirectoryState("loading");
-    setDirectoryError(null);
-    setUploadFile(null);
     setUploadNotice(null);
     setUploadError(null);
     setDownloadError(null);
-    if (uploadInputRef.current) uploadInputRef.current.value = "";
+  }, []);
+
+  const switchNetwork = (name: string) => {
+    setActiveNetwork(name);
+    setDirectoryPath("");
+    setDirectoryFilter("");
+    setUploadFile(null);
+    setUploadTargetKeyState("");
+    setUploadNotice(null);
+    setUploadError(null);
+    setDownloadError(null);
   };
 
-  const navigateDirectory = (path: string) => {
-    if (path === directoryPath) return;
-    setDirectoryPath(path);
-    setDirectoryFilter("");
-    setListing(null);
-    setDirectoryState("loading");
-    setDirectoryError(null);
-  };
+  const hasMore = networkTargets.some(
+    (target) => dirMap[targetKey(target)]?.listing?.next_cursor,
+  );
+  const anyTruncated = networkTargets.some(
+    (target) => dirMap[targetKey(target)]?.listing?.truncated,
+  );
 
   const loadMore = async () => {
-    if (!selectedTarget || !listing?.next_cursor || pagination.current) return;
+    const pending = networkTargets.filter(
+      (target) => dirMap[targetKey(target)]?.listing?.next_cursor,
+    );
+    if (!pending.length || pagination.current) return;
     const controller = new AbortController();
     pagination.current = controller;
-    const query = targetQuery(selectedTarget);
-    query.set("path", directoryPath);
-    query.set("limit", String(DIRECTORY_PAGE_LIMIT));
-    query.set("cursor", listing.next_cursor);
     setLoadingMore(true);
-    setDirectoryError(null);
     try {
-      const page = parseDirectory(
-        await apiRequest<unknown>(`${FILE_DIRECTORY_PATH}?${query}`, { signal: controller.signal }),
+      const pages = await Promise.all(
+        pending.map(async (target) => {
+          const query = targetQuery(target);
+          query.set("path", directoryPath);
+          query.set("limit", String(DIRECTORY_PAGE_LIMIT));
+          query.set("cursor", dirMap[targetKey(target)].listing!.next_cursor!);
+          const payload = await apiRequest<unknown>(
+            `${FILE_DIRECTORY_PATH}?${query}`,
+            { signal: controller.signal },
+          );
+          return [targetKey(target), parseDirectory(payload)] as const;
+        }),
       );
       if (controller.signal.aborted) return;
-      setListing((current) =>
-        current
-          ? {
+      setDirMap((current) => {
+        const next = { ...current };
+        for (const [key, page] of pages) {
+          const previous = next[key];
+          if (!previous?.listing) continue;
+          next[key] = {
+            ...previous,
+            listing: {
               ...page,
-              entries: [...current.entries, ...page.entries],
-            }
-          : page,
-      );
-      setDirectoryState("ready");
+              entries: [...previous.listing.entries, ...page.entries],
+            },
+          };
+        }
+        return next;
+      });
     } catch (error) {
-      if (!controller.signal.aborted) setDirectoryError(fileError(locale, error));
+      if (!controller.signal.aborted) {
+        setDirectoryError(fileError(locale, error));
+      }
     } finally {
       if (pagination.current === controller) {
         pagination.current = null;
@@ -712,8 +875,6 @@ export function FilesPage({
   };
 
   const refreshDirectory = () => {
-    setDirectoryState("loading");
-    setDirectoryError(null);
     setDirectoryRefresh((value) => value + 1);
   };
 
@@ -721,9 +882,15 @@ export function FilesPage({
     setTransferRefresh((value) => value + 1);
   };
 
-  const uploadSelectedFile = async () => {
-    if (!selectedTarget || !uploadFile || uploading) return;
-    if (uploadFile.size > MAX_WEB_FILE_BYTES) {
+  const uploadTarget: FilePeerTarget | null =
+    networkTargets.find((target) => targetKey(target) === uploadTargetKeyState) ??
+    networkTargets[0] ??
+    null;
+
+  const uploadFileToNetwork = async (file: File) => {
+    const target = uploadTarget;
+    if (!target || uploading) return;
+    if (file.size > MAX_WEB_FILE_BYTES) {
       setUploadError({
         titleKey: "file.page.error.upload_too_large",
         detail: tr(locale, "file.page.error.upload_too_large_detail", {
@@ -732,7 +899,7 @@ export function FilesPage({
       });
       return;
     }
-    const path = childPath(directoryPath, uploadFile.name);
+    const path = childPath(directoryPath, file.name);
     if (!path) {
       setUploadError({
         titleKey: "file.page.error.invalid_filename",
@@ -740,7 +907,7 @@ export function FilesPage({
       });
       return;
     }
-    const query = targetQuery(selectedTarget);
+    const query = targetQuery(target);
     query.set("path", path);
     setUploading(true);
     setUploadError(null);
@@ -751,16 +918,19 @@ export function FilesPage({
         {
           method: "POST",
           headers: { "Content-Type": "application/octet-stream" },
-          body: uploadFile,
+          body: file,
         },
       );
       if (!response.ok || payload === null) {
         throw new HttpError(response.status, null);
       }
+      transferOriginRef.current.set(payload.operation_id, {
+        direction: "upload",
+        path,
+        peer: target.peer,
+      });
       setUploadNotice(
-        tr(locale, "file.page.upload_started", {
-          name: entryName(path),
-        }),
+        tr(locale, "file.page.upload_started", { name: entryName(path) }),
       );
       setUploadFile(null);
       if (uploadInputRef.current) uploadInputRef.current.value = "";
@@ -773,15 +943,36 @@ export function FilesPage({
     }
   };
 
-  const sendFileOperation = async (operation: FileOperation): Promise<FileOperationResult> => {
-    if (!selectedTarget) throw new Error("File target is unavailable");
+  const onUploadInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    setUploadNotice(null);
+    setUploadError(null);
+    if (file) {
+      void uploadFileToNetwork(file);
+      if (uploadInputRef.current) uploadInputRef.current.value = "";
+      return;
+    }
+    setUploadFile(null);
+  };
+
+  const onTableDrop = (event: DragEvent) => {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0] ?? null;
+    if (file) void uploadFileToNetwork(file);
+  };
+
+  const sendFileOperation = async (
+    target: FilePeerTarget,
+    operation: FileOperation,
+  ): Promise<FileOperationResult> => {
     const result = await apiRequest<unknown>(FILE_OPERATIONS_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        peer: selectedTarget.peer,
-        network_id: selectedTarget.network_id,
-        share_id: selectedTarget.share_id,
+        peer: target.peer,
+        network_id: target.network_id,
+        share_id: target.share_id,
         operation,
       }),
     });
@@ -796,7 +987,9 @@ export function FilesPage({
   };
 
   const submitFileOperation = async () => {
-    if (!selectedTarget || !operationDialog || operationBusy) return;
+    if (!operationDialog || operationBusy) return;
+    const target = operationDialog.kind === "create_directory" ? uploadTarget : operationDialog.target;
+    if (!target) return;
     setOperationBusy(true);
     setOperationError(null);
     setOperationNotice(null);
@@ -804,7 +997,7 @@ export function FilesPage({
       if (operationDialog.kind === "create_directory") {
         const path = childPath(directoryPath, operationName.trim());
         if (!path) throw new Error("invalid_file_name");
-        await sendFileOperation({ kind: "create_directory", path });
+        await sendFileOperation(target, { kind: "create_directory", path });
         setOperationNotice(tr(locale, "file.page.operation.created", { name: entryName(path) }));
       } else if (operationDialog.kind === "rename") {
         const name = operationName.trim();
@@ -814,7 +1007,7 @@ export function FilesPage({
           setOperationDialog(null);
           return;
         }
-        await sendFileOperation({
+        await sendFileOperation(target, {
           kind: "rename",
           source: operationDialog.entry.path,
           destination,
@@ -824,12 +1017,12 @@ export function FilesPage({
           to: entryName(destination),
         }));
       } else {
-        const result = await sendFileOperation({
+        const result = await sendFileOperation(target, {
           kind: "read_version",
           path: operationDialog.entry.path,
         });
         if (result.kind !== "version") throw new Error("File version is missing");
-        await sendFileOperation({
+        await sendFileOperation(target, {
           kind: "delete",
           path: operationDialog.entry.path,
           is_directory: operationDialog.entry.is_directory,
@@ -856,9 +1049,10 @@ export function FilesPage({
     }
   };
 
-  const downloadEntry = async (entry: FileDirectoryEntry) => {
-    if (!selectedTarget || entry.is_directory || downloadingPath) return;
-    if (entry.size > MAX_WEB_FILE_BYTES) {
+  const downloadRow = async (row: MergedFileRow) => {
+    const target = row.sources[0];
+    if (!target || row.isDirectory || downloadingPath) return;
+    if (row.size > MAX_WEB_FILE_BYTES) {
       setDownloadError({
         titleKey: "file.page.error.download_too_large",
         detail: tr(locale, "file.page.error.download_too_large_detail", {
@@ -867,21 +1061,26 @@ export function FilesPage({
       });
       return;
     }
-    setDownloadingPath(entry.path);
+    setDownloadingPath(row.path);
     setDownloadError(null);
     try {
       const pending = await apiRequest<PendingDownload>(FILE_DOWNLOADS_PATH, {
         method: "POST",
         body: JSON.stringify({
-          peer: selectedTarget.peer,
-          network_id: selectedTarget.network_id,
-          share_id: selectedTarget.share_id,
-          path: entry.path,
+          peer: target.peer,
+          network_id: target.network_id,
+          share_id: target.share_id,
+          path: row.path,
         }),
+      });
+      transferOriginRef.current.set(pending.operation_id, {
+        direction: "download",
+        path: row.path,
+        peer: target.peer,
       });
       newDownloadAnchor(
         `${FILE_DOWNLOADS_PATH}/${encodeURIComponent(pending.token)}`,
-        entryName(entry.path),
+        row.name,
       );
       refreshTransfers();
     } catch (error) {
@@ -915,191 +1114,199 @@ export function FilesPage({
 
   const segments = pathSegments(directoryPath);
   const filter = directoryFilter.trim().toLocaleLowerCase(locale);
-  const entries = (listing?.entries ?? []).filter(({ path }) =>
-    entryName(path).toLocaleLowerCase(locale).includes(filter),
-  );
+  const visibleRows = filter
+    ? rows.filter((row) => row.name.toLocaleLowerCase(locale).includes(filter))
+    : rows;
+  const activeTransfers = transfers.filter(isActiveTransfer).length;
+  const targetsLoading = targetsState === "loading";
+  const tableBusy =
+    targetsLoading ||
+    (directoryState === "loading" && Object.keys(dirMap).length === 0);
+  const singlePeerShares =
+    networkTargets.length > 0 &&
+    new Set(networkTargets.map((target) => target.peer)).size === 1;
 
-  const networkNames = [...new Set(targets.map((target) => target.network_name))];
-  const activeNetwork =
-    networkFilter && networkNames.includes(networkFilter)
-      ? networkFilter
-      : networkNames[0] ?? "";
-  const visibleTargets = targets.filter(
-    (target) => target.network_name === activeNetwork,
-  );
-  const peerLabel = (target: FilePeerTarget) =>
-    snapshot.topology?.nodes.find(
-      (node) =>
-        node.node_id === target.peer ||
-        node.node_id === `node_${target.peer}`,
-    )?.display_name?.trim() ||
-    snapshot.peers.find((peer) => peer.peer_id === target.peer)?.virtual_ipv4 ||
-    snapshot.peers.find((peer) => peer.peer_id === target.peer)?.virtual_ipv6 ||
-    label(locale, "file.page.target.unknown_peer");
-  const shareLabel = (target: FilePeerTarget) =>
-    visibleTargets.filter((item) => item.peer === target.peer).length > 1
-      ? ` · ${label(locale, "file.page.target.share_short")} ${target.share_id.slice(0, 8)}`
-      : "";
+  const nodeChip = (target: FilePeerTarget, compact = false): JSX.Element => {
+    const name = peerLabel(target);
+    const title = singlePeerShares
+      ? `${name} · node ${target.peer}${target.share_id ? ` · ${label(locale, "file.page.target.share_short")} ${target.share_id}` : ""}`
+      : `${name} · node ${target.peer}`;
+    return (
+      <span className="fp-node-chip" title={title}>
+        <span className="fp-node-avatar" aria-hidden="true">
+          {initialsOf(name)}
+        </span>
+        {!compact && <span>{name}</span>}
+      </span>
+    );
+  };
 
-  return (
-    <div className="page-content-stack files-page">
-      <section className="surface-card files-local-state">
-        <div className="card-heading">
-          <h3>{label(locale, "file.page.local_state.title")}</h3>
-          <span
-            className={`status-pill ${localFileState === "enabled" ? "good" : localFileState === "degraded" ? "warn" : "neutral"}`}
-          >
-            {label(locale, `status.capability.${localFileState}`)}
-          </span>
-        </div>
-        <p className="muted-copy">
-          {label(locale, "file.page.local_state.detail")}
-        </p>
-        <p className="field-help">
-          {label(locale, "file.page.local_state.note")}
-        </p>
-      </section>
+  const transferDisplayName = (status: FileTransferStatus): string => {
+    const origin = transferOriginRef.current.get(status.operation_id);
+    return origin ? entryName(origin.path) : status.operation_id.slice(0, 10);
+  };
 
-      {fileStatusMessage(locale, targetsState, targetsError)}
-      {targetsState === "error" ? (
-        <button
-          className="secondary-button"
-          type="button"
-          onClick={() => {
+  const transferPeerLabel = (status: FileTransferStatus): string | null => {
+    const origin = transferOriginRef.current.get(status.operation_id);
+    if (!origin) return null;
+    const target = targets.find((item) => item.peer === origin.peer);
+    return target ? peerLabel(target) : origin.peer.slice(0, 8);
+  };
+
+  const renderStatusLine = (): JSX.Element | null => {
+    if (targetsState === "error") {
+      return (
+        <div className="fp-alert" role="alert">
+          <AlertTriangle size={15} />
+          <strong>{label(locale, targetsError?.titleKey ?? "file.page.error.generic")}</strong>
+          <span>{targetsError?.detail}</span>
+          <button className="icon-button" type="button" onClick={() => {
             const controller = new AbortController();
             void loadTargets(controller.signal);
-          }}
+          }} title={label(locale, "file.page.retry")}>
+            <RefreshCw size={15} />
+          </button>
+        </div>
+      );
+    }
+    if (directoryState === "error" && directoryError) {
+      return (
+        <div className="fp-alert" role="alert">
+          <AlertTriangle size={15} />
+          <strong>{label(locale, directoryError.titleKey)}</strong>
+          <span>{directoryError.detail}</span>
+          <button className="icon-button" type="button" onClick={refreshDirectory} title={label(locale, "file.page.retry")}>
+            <RefreshCw size={15} />
+          </button>
+        </div>
+      );
+    }
+    if (uploadError) {
+      return (
+        <div className="fp-alert" role="alert">
+          <AlertTriangle size={15} />
+          <strong>{label(locale, uploadError.titleKey)}</strong>
+          <span>{uploadError.detail}</span>
+        </div>
+      );
+    }
+    if (downloadError) {
+      return (
+        <div className="fp-alert" role="alert">
+          <AlertTriangle size={15} />
+          <strong>{label(locale, downloadError.titleKey)}</strong>
+          <span>{downloadError.detail}</span>
+        </div>
+      );
+    }
+    if (operationError) {
+      return (
+        <div className="fp-alert" role="alert">
+          <AlertTriangle size={15} />
+          <strong>{label(locale, operationError.titleKey)}</strong>
+          <span>{operationError.detail}</span>
+        </div>
+      );
+    }
+    if (uploadNotice || operationNotice) {
+      return (
+        <div className="fp-notice" role="status">
+          <Check size={15} />
+          <span>{uploadNotice ?? operationNotice}</span>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <div className="fp-page" data-files-page>
+      <div className="fp-toolbar">
+        <select
+          className="fp-net-select"
+          value={effectiveNetwork}
+          onChange={(event) => switchNetwork(event.target.value)}
+          disabled={targetsLoading || networkNames.length === 0}
+          title={networkIdForDisplay ? `network ${networkIdForDisplay}` : undefined}
+          aria-label={label(locale, "file.page.network.label")}
         >
-          <RefreshCw size={16} />
-          {label(locale, "file.page.retry")}
+          {networkNames.length === 0 ? (
+            <option value="">{label(locale, "files.no_networks")}</option>
+          ) : null}
+          {networkNames.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <button
+          className="primary-button fp-upload-btn"
+          type="button"
+          disabled={targetsState !== "ready" || !uploadTarget || uploading}
+          onClick={() => uploadInputRef.current?.click()}
+          title={uploadTarget ? `${label(locale, "files.upload_to")} ${peerLabel(uploadTarget)}` : undefined}
+        >
+          {uploading ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}
+          {uploading ? label(locale, "file.page.uploading") : label(locale, "file.page.upload")}
         </button>
-      ) : null}
+        <div className="fp-spacer" />
+        <span
+          className={`fp-cap-pill ${localFileState === "enabled" ? "good" : "warn"}`}
+          title={label(locale, "file.page.local_state.detail")}
+        >
+          <HardDrive size={13} />
+          {label(locale, `status.capability.${localFileState}`)}
+        </span>
+        {!restricted ? (
+          <button
+            className="icon-button fp-transfers-btn"
+            type="button"
+            onClick={() => setTransfersOpen(true)}
+            aria-label={label(locale, "file.page.transfers.title")}
+            title={label(locale, "file.page.transfers.title")}
+          >
+            <ArrowLeftRight size={17} />
+            {activeTransfers > 0 ? (
+              <span className="fp-count-badge">{activeTransfers}</span>
+            ) : null}
+          </button>
+        ) : null}
+      </div>
+
+      <input
+        ref={uploadInputRef}
+        type="file"
+        onChange={onUploadInputChange}
+        disabled={uploading}
+        hidden
+      />
 
       {targetsState === "ready" && targets.length === 0 ? (
-        <section
-          className="surface-card files-empty"
-        >
-          <Users size={22} />
+        <div className="fp-state-line center" role="status">
+          <Users size={18} />
           <div>
-            <h3>{label(locale, "file.page.no_targets.title")}</h3>
-            <p>{label(locale, "file.page.no_targets.detail")}</p>
+            <strong>{label(locale, "file.page.no_targets.title")}</strong>{" "}
+            <span>{label(locale, "file.page.no_targets.detail")}</span>
           </div>
-        </section>
+        </div>
       ) : null}
 
-      {targets.length > 0 ? (
-        <section className="surface-card file-target-card">
-          <div className="card-heading">
-            <h3>{label(locale, "file.page.target.title")}</h3>
-            <div className="file-target-tools">
-              <button
-                className="icon-button file-transfers-trigger"
-                type="button"
-                onClick={() => setTransfersOpen(true)}
-                aria-label={label(locale, "file.page.transfers.title")}
-                title={label(locale, "file.page.transfers.title")}
-              >
-                <ArrowLeftRight size={17} />
-                <span className="sr-only">
-                  {label(locale, "file.page.transfers.title")}
-                </span>
-                {activeTransfers > 0 ? (
-                  <span className="file-transfers-badge">{activeTransfers}</span>
-                ) : null}
-              </button>
-              <HardDrive size={18} />
-            </div>
-          </div>
-          <div className="file-target-pickers">
-            <label className="form-field">
-              <span>{label(locale, "file.page.network.label")}</span>
-              <select
-                value={activeNetwork}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setNetworkFilter(next);
-                  const first = targets.find(
-                    (target) => target.network_name === next,
-                  );
-                  if (first) selectTarget(targetKey(first));
-                }}
-              >
-                {networkNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="form-field">
-              <span>{label(locale, "file.page.target.label")}</span>
-              <select
-                value={selectedTargetKey}
-                onChange={(event) => selectTarget(event.target.value)}
-              >
-                {visibleTargets.map((target) => (
-                  <option key={targetKey(target)} value={targetKey(target)}>
-                    {peerLabel(target)}
-                    {shareLabel(target)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {selectedTarget ? (
-            <p className="file-target-summary">
-              {peerLabel(selectedTarget)} · {selectedTarget.network_name}
-            </p>
-          ) : null}
-        </section>
-      ) : null}
-
-      {selectedTarget ? (
-        <section
-          className="surface-card file-browser"
-          aria-labelledby="file-browser-title"
-        >
-          <div className="card-heading file-browser-heading">
-            <div>
-              <h3 id="file-browser-title">
-                {label(locale, "file.page.directory.title")}
-              </h3>
-              <p>{label(locale, "file.page.directory.detail")}</p>
-            </div>
+      {networkTargets.length > 0 ? (
+        <>
+          <div className="fp-crumb-row">
             <button
               className="icon-button"
               type="button"
-              onClick={refreshDirectory}
-              disabled={directoryState === "loading"}
-            >
-              <RefreshCw
-                className={directoryState === "loading" ? "spin" : ""}
-                size={16}
-              />
-              <span className="sr-only">
-                {label(locale, "file.page.refresh")}
-              </span>
-            </button>
-          </div>
-
-          <div className="file-browser-toolbar">
-            <button
-              className="secondary-button"
-              type="button"
               onClick={() =>
-                navigateDirectory(
-                  directoryPath.split("/").slice(0, -1).join("/"),
-                )
+                navigateDirectory(directoryPath.split("/").slice(0, -1).join("/"))
               }
               disabled={!directoryPath}
+              aria-label={label(locale, "file.page.up")}
+              title={label(locale, "file.page.up")}
             >
               <ArrowLeft size={15} />
-              {label(locale, "file.page.up")}
             </button>
-            <nav
-              className="file-breadcrumb"
-              aria-label={label(locale, "file.page.breadcrumb")}
-            >
+            <nav className="fp-crumb" aria-label={label(locale, "file.page.breadcrumb")}>
               <button
                 type="button"
                 onClick={() => navigateDirectory("")}
@@ -1108,14 +1315,12 @@ export function FilesPage({
                 {label(locale, "file.page.root")}
               </button>
               {segments.map((segment, index) => (
-                <span key={segment.path}>
-                  <span aria-hidden="true">/</span>
+                <span key={segment.path} style={{ display: "inline-flex", alignItems: "center", minWidth: 0 }}>
+                  <span className="fp-crumb-sep" aria-hidden="true">/</span>
                   <button
                     type="button"
                     onClick={() => navigateDirectory(segment.path)}
-                    aria-current={
-                      index === segments.length - 1 ? "page" : undefined
-                    }
+                    aria-current={index === segments.length - 1 ? "page" : undefined}
                   >
                     {segment.name}
                   </button>
@@ -1123,259 +1328,265 @@ export function FilesPage({
               ))}
             </nav>
             <button
-              className="secondary-button"
+              className="icon-button"
               type="button"
               onClick={() => openOperationDialog({ kind: "create_directory" })}
-              disabled={directoryState !== "ready" || operationBusy}
+              disabled={directoryState !== "ready" || operationBusy || !uploadTarget}
+              aria-label={label(locale, "file.page.create_directory")}
+              title={label(locale, "file.page.create_directory")}
             >
               <FolderPlus size={15} />
-              {label(locale, "file.page.create_directory")}
             </button>
-          </div>
-
-          {operationNotice ? <p className="form-success" role="status">{operationNotice}</p> : null}
-          {operationError ? (
-            <div className="file-inline-error" role="alert">
-              <strong>{label(locale, operationError.titleKey)}</strong>
-              <span>{operationError.detail}</span>
-            </div>
-          ) : null}
-
-          {listing && ((listing.entries.length > 0) || filter) ? (
-            <label className="file-directory-filter">
-              <Search size={16} aria-hidden="true" />
-              <input type="search" value={directoryFilter}
+            <button
+              className="icon-button"
+              type="button"
+              onClick={refreshDirectory}
+              disabled={directoryState === "loading"}
+              aria-label={label(locale, "file.page.refresh")}
+              title={label(locale, "file.page.refresh")}
+            >
+              <RefreshCw className={directoryState === "loading" ? "spin" : ""} size={15} />
+            </button>
+            <label className="fp-filter">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={directoryFilter}
                 onChange={(event) => setDirectoryFilter(event.target.value)}
                 aria-label={label(locale, "file.page.directory.filter")}
-                placeholder={label(locale, "file.page.directory.filter")} />
-            </label>
-          ) : null}
-          <div className="file-upload-row">
-            <label className="file-picker">
-              <Upload size={15} />
-              <span>
-                {uploadFile?.name ?? label(locale, "file.page.choose_file")}
-              </span>
-              <input
-                ref={uploadInputRef}
-                type="file"
-                onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                  setUploadFile(event.target.files?.[0] ?? null);
-                  setUploadNotice(null);
-                  setUploadError(null);
-                }}
-                disabled={uploading}
+                placeholder={label(locale, "file.page.directory.filter")}
               />
             </label>
-            <button
-              className="primary-button"
-              type="button"
-              onClick={() => void uploadSelectedFile()}
-              disabled={!uploadFile || uploading}
-            >
-              {uploading ? (
-                <LoaderCircle className="spin" size={16} />
-              ) : (
-                <ArrowUpFromLine size={16} />
-              )}
+          </div>
+
+          <div
+            className={`fp-upload-bar${dragging ? " is-drag" : ""}`}
+            role="presentation"
+            onClick={() => uploadInputRef.current?.click()}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onTableDrop}
+          >
+            <Upload size={14} />
+            <span className="fp-upload-hint">
               {uploading
                 ? label(locale, "file.page.uploading")
-                : label(locale, "file.page.upload")}
-            </button>
+                : label(locale, "files.upload_hint")}
+            </span>
+            <span className="fp-upload-target">
+              {networkTargets.length > 1 ? (
+                <select
+                  value={uploadTarget ? targetKey(uploadTarget) : ""}
+                  onChange={(event) => {
+                    event.stopPropagation();
+                    setUploadTargetKeyState(event.target.value);
+                  }}
+                  onClick={(event) => event.stopPropagation()}
+                  aria-label={label(locale, "files.upload_target_node")}
+                >
+                  {networkTargets.map((target) => (
+                    <option key={targetKey(target)} value={targetKey(target)} title={`node ${target.peer}`}>
+                      {peerLabel(target)}{shareSuffix(target)}
+                    </option>
+                  ))}
+                </select>
+              ) : uploadTarget ? (
+                nodeChip(uploadTarget)
+              ) : null}
+            </span>
           </div>
-          <p className="field-help">
-            {tr(locale, "file.page.upload_limit", {
-              limit: formatBytes(locale, MAX_WEB_FILE_BYTES),
-            })}
-          </p>
 
-          {uploadNotice ? (
-            <p className="form-success" role="status">
-              {uploadNotice}
-            </p>
-          ) : null}
-          {uploadError ? (
-            <div className="file-inline-error" role="alert">
-              <strong>{label(locale, uploadError.titleKey)}</strong>
-              <span>{uploadError.detail}</span>
-            </div>
-          ) : null}
-          {downloadError ? (
-            <div className="file-inline-error" role="alert">
-              <strong>{label(locale, downloadError.titleKey)}</strong>
-              <span>{downloadError.detail}</span>
-            </div>
-          ) : null}
-
-          {directoryState === "loading" ? (
-            <div className="loading-panel" role="status">
-              <LoaderCircle className="spin" size={18} />
-              <div>
-                <strong>{label(locale, "file.page.directory.loading")}</strong>
-                <p>{label(locale, "file.page.directory.loading_detail")}</p>
+          <div
+            className={`fp-table-wrap${dragging ? " is-drag" : ""}`}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onTableDrop}
+          >
+            {tableBusy ? (
+              <div className="fp-state-line center" role="status">
+                <LoaderCircle className="spin" size={16} />
+                <span>{label(locale, "file.page.directory.loading")}</span>
               </div>
-            </div>
-          ) : null}
-          {directoryState === "error"
-            ? fileStatusMessage(locale, directoryState, directoryError)
-            : null}
-          {directoryState === "ready" &&
-          entries.length === 0 &&
-          !directoryError ? (
-            <div
-              className="file-directory-empty"
-            >
-              <FolderOpen size={24} />
-              <div>
-                <strong>{label(locale, filter ? "file.page.directory.no_matches" : "file.page.directory.empty")}</strong>
-                <p>{label(locale, filter && listing?.truncated ? "file.page.directory.filter_partial" : filter ? "file.page.directory.clear_filter" : "file.page.directory.empty_detail")}</p>
-              </div>
-            </div>
-          ) : null}
-
-          {entries.length > 0 ? (
-            <div className="table-shell file-table-shell">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{label(locale, "file.page.table.name")}</th>
-                    <th>{label(locale, "file.page.table.size")}</th>
-                    <th>{label(locale, "file.page.table.modified")}</th>
-                    <th>
-                      <span className="sr-only">
-                        {label(locale, "file.page.table.actions")}
-                      </span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {entries.map((entry) => {
-                    const name = entryName(entry.path);
-                    return (
-                      <tr key={entry.path} data-file-path={entry.path}>
-                        <td className="file-entry-primary">
-                          <button
-                            className="file-entry-name"
-                            type="button"
-                            onClick={() => {
-                              if (entry.is_directory) {
-                                navigateDirectory(entry.path);
-                                setUploadNotice(null);
-                                setUploadError(null);
-                                setDownloadError(null);
-                              }
-                            }}
-                            disabled={!entry.is_directory}
-                          >
-                            {entry.is_directory ? (
-                              <Folder size={16} />
-                            ) : (
-                              <FileIcon size={16} />
-                            )}
-                            <span>{name}</span>
-                          </button>
-                        </td>
-                        <td className="file-entry-size" data-label={label(locale, "file.page.table.size")}>
-                          {entry.is_directory
-                            ? label(locale, "file.page.folder")
-                            : formatBytes(locale, entry.size)}
-                        </td>
-                        <td className="file-entry-modified" data-label={label(locale, "file.page.table.modified")}>
-                          {entry.modified_at_unix_ms
-                            ? formatTimestamp(locale, entry.modified_at_unix_ms)
-                            : label(locale, "common.unknown")}
-                        </td>
-                        <td className="file-entry-controls">
-                          <div className="file-entry-actions">
-                            {!entry.is_directory ? (
-                              <button
-                                className="secondary-button file-row-action"
-                                type="button"
-                                onClick={() => void downloadEntry(entry)}
-                                disabled={
-                                  downloadingPath !== null ||
-                                  entry.size > MAX_WEB_FILE_BYTES ||
-                                  operationBusy
-                                }
-                                data-file-action="download"
-                                aria-label={tr(locale, "file.page.download_aria", { name })}
-                              >
-                                {downloadingPath === entry.path ? (
-                                  <LoaderCircle className="spin" size={15} />
-                                ) : (
-                                  <ArrowDownToLine size={15} />
-                                )}
-                                {downloadingPath === entry.path
-                                  ? label(locale, "file.page.downloading")
-                                  : label(locale, "file.page.download")}
-                              </button>
-                            ) : null}
-                            <button
-                              className="secondary-button file-row-action"
-                              type="button"
-                              onClick={() => openOperationDialog({ kind: "rename", entry })}
-                              disabled={operationBusy}
-                              data-file-action="rename"
-                              aria-label={tr(locale, "file.page.rename_aria", { name })}
-                              title={label(locale, "file.page.rename")}
-                            >
-                              <Pencil size={15} />
-                              {label(locale, "file.page.rename")}
-                            </button>
-                            <button
-                              className="danger-button file-row-action"
-                              type="button"
-                              onClick={() => openOperationDialog({ kind: "delete", entry })}
-                              disabled={operationBusy}
-                              data-file-action="delete"
-                              aria-label={tr(locale, "file.page.delete_aria", { name })}
-                              title={label(locale, "file.page.delete")}
-                            >
-                              <Trash2 size={15} />
-                              {label(locale, "file.page.delete")}
-                            </button>
-                          </div>
-                        </td>
+            ) : directoryState === "error" && rows.length === 0 ? null : (
+              <>
+                {visibleRows.length === 0 ? (
+                  <div className="fp-state-line center" role="status">
+                    <FolderOpen size={18} />
+                    <span>
+                      {label(locale, filter ? "file.page.directory.no_matches" : "file.page.directory.empty")}
+                      {filter && anyTruncated ? ` · ${label(locale, "file.page.directory.filter_partial")}` : ""}
+                    </span>
+                  </div>
+                ) : (
+                  <table className="fp-table">
+                    <thead>
+                      <tr>
+                        <th>{label(locale, "file.page.table.name")}</th>
+                        <th className="fp-col-size">{label(locale, "file.page.table.size")}</th>
+                        <th className="fp-col-time">{label(locale, "file.page.table.modified")}</th>
+                        <th className="fp-col-source">{label(locale, "files.source_node")}</th>
+                        <th className="fp-col-actions">
+                          <span className="sr-only">
+                            {label(locale, "file.page.table.actions")}
+                          </span>
+                        </th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-
-          {listing?.next_cursor ? (
-            <button
-              className="secondary-button file-load-more"
-              type="button"
-              onClick={() => void loadMore()}
-              disabled={loadingMore}
-            >
-              {loadingMore ? (
-                <LoaderCircle className="spin" size={15} />
-              ) : (
-                <Folder size={15} />
-              )}
-              {loadingMore
-                ? label(locale, "file.page.loading")
-                : label(locale, "file.page.load_more")}
-            </button>
-          ) : null}
-        </section>
+                    </thead>
+                    <tbody>
+                      {visibleRows.map((row) => (
+                        <tr key={row.key} data-file-path={row.path}>
+                          <td className="fp-name-cell">
+                            <button
+                              className="fp-name-btn"
+                              type="button"
+                              onClick={() => {
+                                if (row.isDirectory) navigateDirectory(row.path);
+                              }}
+                              disabled={!row.isDirectory}
+                              title={row.path}
+                            >
+                              {row.isDirectory ? <Folder size={15} /> : <FileIcon size={15} />}
+                              <span>{row.name}</span>
+                            </button>
+                          </td>
+                          <td className="fp-col-size" title={label(locale, "file.page.table.size")}>
+                            {row.isDirectory ? label(locale, "file.page.folder") : formatBytes(locale, row.size)}
+                          </td>
+                          <td
+                            className="fp-col-time"
+                            title={
+                              row.modifiedAt
+                                ? formatTimestamp(locale, row.modifiedAt)
+                                : label(locale, "file.page.table.modified")
+                            }
+                          >
+                            {row.modifiedAt ? shortTime(row.modifiedAt) : label(locale, "common.unknown")}
+                          </td>
+                          <td className="fp-col-source">
+                            <div className="fp-node-chips">
+                              {row.sources.slice(0, 2).map((source) => (
+                                <span key={targetKey(source)}>{nodeChip(source)}</span>
+                              ))}
+                              {row.sources.length > 2 ? (
+                                <span
+                                  className="fp-node-more"
+                                  title={row.sources
+                                    .slice(2)
+                                    .map((source) => `${peerLabel(source)} (${source.peer})`)
+                                    .join("\n")}
+                                >
+                                  +{row.sources.length - 2}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="fp-col-actions">
+                            <div className="fp-row-actions">
+                              {!row.isDirectory ? (
+                                <button
+                                  className="icon-button"
+                                  type="button"
+                                  onClick={() => void downloadRow(row)}
+                                  disabled={downloadingPath !== null || row.size > MAX_WEB_FILE_BYTES || operationBusy}
+                                  data-file-action="download"
+                                  aria-label={tr(locale, "file.page.download_aria", { name: row.name })}
+                                  title={label(locale, "file.page.download")}
+                                >
+                                  {downloadingPath === row.path ? (
+                                    <LoaderCircle className="spin" size={14} />
+                                  ) : (
+                                    <ArrowDownToLine size={14} />
+                                  )}
+                                </button>
+                              ) : null}
+                              <button
+                                className="icon-button"
+                                type="button"
+                                onClick={() =>
+                                  openOperationDialog({
+                                    kind: "rename",
+                                    entry: {
+                                      path: row.path,
+                                      is_directory: row.isDirectory,
+                                      size: row.size,
+                                      modified_at_unix_ms: row.modifiedAt,
+                                    },
+                                    target: row.sources[0],
+                                  })
+                                }
+                                disabled={operationBusy}
+                                data-file-action="rename"
+                                aria-label={tr(locale, "file.page.rename_aria", { name: row.name })}
+                                title={label(locale, "file.page.rename")}
+                              >
+                                <Pencil size={14} />
+                              </button>
+                              <button
+                                className="icon-button danger"
+                                type="button"
+                                onClick={() =>
+                                  openOperationDialog({
+                                    kind: "delete",
+                                    entry: {
+                                      path: row.path,
+                                      is_directory: row.isDirectory,
+                                      size: row.size,
+                                      modified_at_unix_ms: row.modifiedAt,
+                                    },
+                                    target: row.sources[0],
+                                  })
+                                }
+                                disabled={operationBusy}
+                                data-file-action="delete"
+                                aria-label={tr(locale, "file.page.delete_aria", { name: row.name })}
+                                title={label(locale, "file.page.delete")}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {hasMore ? (
+                  <div className="fp-load-more-row">
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={() => void loadMore()}
+                      disabled={loadingMore}
+                    >
+                      {loadingMore ? <LoaderCircle className="spin" size={14} /> : <Folder size={14} />}
+                      {label(locale, loadingMore ? "file.page.loading" : "file.page.load_more")}
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        </>
       ) : null}
+
+      {renderStatusLine()}
 
       {!restricted ? (
         <Dialog.Root open={transfersOpen} onOpenChange={setTransfersOpen}>
           {transfersOpen ? (
             <Dialog.Portal>
               <Dialog.Overlay className="dialog-overlay" />
-              <Dialog.Content className="dialog-content file-transfers-dialog">
-                <div className="card-heading file-transfers-heading">
+              <Dialog.Content className="dialog-content fp-transfers-dialog">
+                <div className="card-heading">
                   <div>
                     <Dialog.Title asChild>
-                      <h3 id="file-transfers-title">
-                        {label(locale, "file.page.transfers.title")}
-                      </h3>
+                      <h3>{label(locale, "file.page.transfers.title")}</h3>
                     </Dialog.Title>
                     <p>
                       {tr(locale, "file.page.transfers.detail", {
@@ -1383,20 +1594,16 @@ export function FilesPage({
                       })}
                     </p>
                   </div>
-                  <div className="file-transfers-tools">
+                  <div className="file-transfers-tools" style={{ display: "inline-flex", gap: 4 }}>
                     <button
                       className="icon-button"
                       type="button"
                       onClick={refreshTransfers}
                       disabled={transfersState === "loading"}
+                      aria-label={label(locale, "file.page.refresh")}
+                      title={label(locale, "file.page.refresh")}
                     >
-                      <RefreshCw
-                        className={transfersState === "loading" ? "spin" : ""}
-                        size={16}
-                      />
-                      <span className="sr-only">
-                        {label(locale, "file.page.refresh")}
-                      </span>
+                      <RefreshCw className={transfersState === "loading" ? "spin" : ""} size={16} />
                     </button>
                     <Dialog.Close asChild>
                       <button
@@ -1410,141 +1617,145 @@ export function FilesPage({
                   </div>
                 </div>
 
-        {fileStatusMessage(locale, transfersState, transfersError)}
-        {transfersState === "ready" &&
-        transfers.length === 0 &&
-        !transfersError ? (
-          <div
-            className="file-directory-empty"
-          >
-            <ArrowDownToLine size={24} />
-            <div>
-              <strong>{label(locale, "file.page.transfers.empty")}</strong>
-              <p>{label(locale, "file.page.transfers.empty_detail")}</p>
-            </div>
-          </div>
-        ) : null}
+                {transfersState === "error" && transfersError ? (
+                  <div className="fp-alert" role="alert">
+                    <AlertTriangle size={15} />
+                    <strong>{label(locale, transfersError.titleKey)}</strong>
+                    <span>{transfersError.detail}</span>
+                  </div>
+                ) : null}
 
-        {transfers.length > 0 ? (
-          <div className="file-transfer-list">
-            {transfers.map((status) => {
-              const paused = status.state === "paused";
-              const canPause =
-                status.state === "active" || status.state === "queued";
-              const terminal = !isActiveTransfer(status);
-              const busyPrefix = `${status.transfer_id}\u0000${status.operation_id}\u0000`;
-              const busy = controlBusy?.startsWith(busyPrefix) ?? false;
-              const progress = transferProgress(status);
-              return (
-                <article
-                  className="file-transfer-card"
-                  key={`${status.transfer_id}:${status.operation_id}`}
-                >
-                  <div className="file-transfer-heading">
-                    <div>
-                      {status.direction === "upload" ? (
-                        <ArrowUpFromLine size={17} />
-                      ) : (
-                        <ArrowDownToLine size={17} />
-                      )}
-                      <strong>
-                        {label(
-                          locale,
-                          `file.page.transfer.direction.${status.direction}`,
-                        )}
-                      </strong>
-                    </div>
-                    <span
-                      className={`status-pill ${transferStateTone(status.state)}`}
-                    >
-                      {label(locale, transferStateKey(status.state))}
-                    </span>
+                {transfers.length === 0 ? (
+                  <div className="fp-state-line center" role="status">
+                    <ArrowDownToLine size={18} />
+                    <span>{label(locale, "file.page.transfers.empty")}</span>
                   </div>
-                  <div className="file-transfer-progress">
-                    <progress
-                      max={100}
-                      value={progress}
-                      aria-label={tr(
-                        locale,
-                        "file.page.transfer.progress_aria",
-                        {
-                          direction: label(
-                            locale,
-                            `file.page.transfer.direction.${status.direction}`,
-                          ),
-                        },
-                      )}
-                    />
-                    <span>
-                      {tr(locale, "file.page.transfer.progress", {
-                        transferred: formatBytes(
-                          locale,
-                          status.transferred_bytes,
-                        ),
-                        total: formatBytes(locale, status.total_bytes),
+                ) : (
+                  <div className="fp-tx-list">
+                    {[...transfers]
+                      .sort((a, b) => {
+                        const aActive = isActiveTransfer(a) ? 0 : 1;
+                        const bActive = isActiveTransfer(b) ? 0 : 1;
+                        if (aActive !== bActive) return aActive - bActive;
+                        return b.updated_at_unix_ms - a.updated_at_unix_ms;
+                      })
+                      .map((status) => {
+                        const paused = status.state === "paused";
+                        const canPause = status.state === "active" || status.state === "queued";
+                        const terminal = !isActiveTransfer(status);
+                        const busyPrefix = `${status.transfer_id}\u0000${status.operation_id}\u0000`;
+                        const busy = controlBusy?.startsWith(busyPrefix) ?? false;
+                        const progress = transferProgress(status);
+                        const sample = speedRef.current.get(
+                          `${status.transfer_id}\u0000${status.operation_id}`,
+                        );
+                        const speed =
+                          !terminal && sample?.speed != null
+                            ? `${formatBytes(locale, Math.round(sample.speed))}/s`
+                            : null;
+                        const peerName = transferPeerLabel(status);
+                        const name = transferDisplayName(status);
+                        return (
+                          <article className="fp-tx-row" key={`${status.transfer_id}:${status.operation_id}`}>
+                            <div className={`fp-tx-dir${status.direction === "download" ? " download" : ""}`}>
+                              {status.direction === "upload" ? (
+                                <ArrowUpFromLine size={16} />
+                              ) : (
+                                <ArrowDownToLine size={16} />
+                              )}
+                            </div>
+                            <div className="fp-tx-main">
+                              <div className="fp-tx-title">
+                                <strong title={name}>{name}</strong>
+                                <span
+                                  className={`status-pill ${transferStateTone(status.state)}`}
+                                  title={status.error_code ?? undefined}
+                                >
+                                  {label(locale, transferStateKey(status.state))}
+                                </span>
+                              </div>
+                              <div className="fp-tx-meta">
+                                <span>
+                                  {label(
+                                    locale,
+                                    `file.page.transfer.direction.${status.direction}`,
+                                  )}
+                                </span>
+                                {peerName ? (
+                                  <span className="fp-node-chip" title={`node ${transferOriginRef.current.get(status.operation_id)?.peer ?? ""}`}>
+                                    <span className="fp-node-avatar" aria-hidden="true">
+                                      {initialsOf(peerName)}
+                                    </span>
+                                    <span>{peerName}</span>
+                                  </span>
+                                ) : null}
+                                {speed ? (
+                                  <span title={label(locale, "files.throughput")}>
+                                    <Zap size={11} style={{ verticalAlign: -1 }} /> {speed}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="fp-tx-bar">
+                              <progress
+                                max={100}
+                                value={progress}
+                                aria-label={tr(locale, "file.page.transfer.progress_aria", {
+                                  direction: label(locale, `file.page.transfer.direction.${status.direction}`),
+                                })}
+                              />
+                              <span title={formatTimestamp(locale, status.updated_at_unix_ms)}>
+                                {tr(locale, "file.page.transfer.progress", {
+                                  transferred: formatBytes(locale, status.transferred_bytes),
+                                  total: formatBytes(locale, status.total_bytes),
+                                })}
+                                {" · "}
+                                {shortTime(status.updated_at_unix_ms)}
+                              </span>
+                            </div>
+                            {!terminal ? (
+                              <div className="fp-tx-actions">
+                                {canPause ? (
+                                  <button
+                                    className="icon-button"
+                                    type="button"
+                                    onClick={() => void controlTransfer(status, "pause")}
+                                    disabled={busy}
+                                    aria-label={label(locale, "file.page.pause")}
+                                    title={label(locale, "file.page.pause")}
+                                  >
+                                    {busy ? <LoaderCircle className="spin" size={14} /> : <Pause size={14} />}
+                                  </button>
+                                ) : null}
+                                {paused ? (
+                                  <button
+                                    className="icon-button"
+                                    type="button"
+                                    onClick={() => void controlTransfer(status, "resume")}
+                                    disabled={busy}
+                                    aria-label={label(locale, "file.page.resume")}
+                                    title={label(locale, "file.page.resume")}
+                                  >
+                                    {busy ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}
+                                  </button>
+                                ) : null}
+                                <button
+                                  className="icon-button danger"
+                                  type="button"
+                                  onClick={() => void controlTransfer(status, "cancel")}
+                                  disabled={busy}
+                                  aria-label={label(locale, "file.page.cancel")}
+                                  title={label(locale, "file.page.cancel")}
+                                >
+                                  {busy ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}
+                                </button>
+                              </div>
+                            ) : null}
+                          </article>
+                        );
                       })}
-                    </span>
                   </div>
-                  <dl className="file-transfer-meta">
-                    <div>
-                      <dt>{label(locale, "file.page.transfer.updated")}</dt>
-                      <dd>
-                        {formatTimestamp(locale, status.updated_at_unix_ms)}
-                      </dd>
-                    </div>
-                  </dl>
-                  {!terminal ? (
-                    <div className="file-transfer-actions">
-                      {canPause ? (
-                        <button
-                          className="secondary-button"
-                          type="button"
-                          onClick={() => void controlTransfer(status, "pause")}
-                          disabled={busy}
-                        >
-                          {busy ? (
-                            <LoaderCircle className="spin" size={15} />
-                          ) : (
-                            <Pause size={15} />
-                          )}
-                          {label(locale, "file.page.pause")}
-                        </button>
-                      ) : null}
-                      {paused ? (
-                        <button
-                          className="secondary-button"
-                          type="button"
-                          onClick={() => void controlTransfer(status, "resume")}
-                          disabled={busy}
-                        >
-                          {busy ? (
-                            <LoaderCircle className="spin" size={15} />
-                          ) : (
-                            <Play size={15} />
-                          )}
-                          {label(locale, "file.page.resume")}
-                        </button>
-                      ) : null}
-                      <button
-                        className="danger-button"
-                        type="button"
-                        onClick={() => void controlTransfer(status, "cancel")}
-                        disabled={busy}
-                      >
-                        {busy ? (
-                          <LoaderCircle className="spin" size={15} />
-                        ) : (
-                          <Trash2 size={15} />
-                        )}
-                        {label(locale, "file.page.cancel")}
-                      </button>
-                    </div>
-                  ) : null}
-                </article>
-              );
-            })}
-              </div>
-            ) : null}
+                )}
               </Dialog.Content>
             </Dialog.Portal>
           ) : null}
@@ -1600,7 +1811,7 @@ export function FilesPage({
                 </label>
               ) : null}
               {operationError ? (
-                <div className="file-inline-error" role="alert">
+                <div className="fp-alert" role="alert">
                   <strong>{label(locale, operationError.titleKey)}</strong>
                   <span>{operationError.detail}</span>
                 </div>

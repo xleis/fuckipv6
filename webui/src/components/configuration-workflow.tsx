@@ -606,6 +606,9 @@ export function ConfigurationWorkflow({
     }
   }
 
+  // 连接表单在配置尚未取到时不渲染，避免页面上只剩一个孤立刷新按钮。
+  if (connectionForm && !document) return <></>;
+
   return (
     <section
       className="configuration-workspace"

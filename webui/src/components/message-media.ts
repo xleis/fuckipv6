@@ -8,7 +8,11 @@ export class MessageMedia {
     private timer?: number;
     private playback = 0;
     private stopped = false;
+    private muted = false;
     constructor(private readonly send: (kind: number, bytes: Uint8Array) => void) { }
+    /** Local transmit mute: the microphone stops sending, playback keeps running. */
+    setMuted(next: boolean) { this.muted = next; }
+    get isMuted() { return this.muted; }
     async microphone() {
         const context = new AudioContext({ sampleRate: 16000 });
         this.context = context;
@@ -23,6 +27,8 @@ export class MessageMedia {
         const processor = context.createScriptProcessor(1024, 1, 1);
         this.mic = processor;
         processor.onaudioprocess = e => {
+            if (this.muted)
+                return;
             const input = e.inputBuffer.getChannelData(0);
             const samples = Int16Array.from(input, x => Math.round(Math.max(-1, Math.min(1, x)) * 32767));
             this.send(6, new Uint8Array(samples.buffer));

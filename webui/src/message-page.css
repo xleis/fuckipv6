@@ -1,0 +1,730 @@
+/* Messages page (P13 redesign): fluid two-pane messenger layout.
+   Everything is scoped under .mp-* so the shared stylesheets stay untouched.
+   Design constitution: square structure (radius 0), no card backgrounds,
+   spacing + hairlines only where §1 allows, tokens for every literal. */
+
+.mp-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  /* --mp-h is measured against the real scroll shell so the composer always
+     sits inside the viewport; the calc() is only the pre-measurement fallback. */
+  min-height: var(--mp-h, calc(100dvh - 172px));
+}
+
+/* ---------- toolbar: network picker + scope switch + status ---------- */
+
+.mp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mp-network-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.mp-network-field > span {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.mp-network {
+  height: var(--control-md-h);
+  min-width: 132px;
+  max-width: 260px;
+  padding: 0 var(--space-3);
+  border: var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  color: var(--text);
+  font-size: var(--font-size-base);
+  text-overflow: ellipsis;
+}
+
+.mp-network:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.mp-switch {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-md-h);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--control-radius);
+  overflow: hidden;
+}
+
+.mp-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 100%;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+}
+
+.mp-switch button + button {
+  border-inline-start: 1px solid var(--border-soft);
+}
+
+.mp-switch button[aria-pressed="true"] {
+  background: var(--bg-soft);
+  color: var(--accent-strong);
+}
+
+.mp-spacer {
+  flex: 1 1 auto;
+  min-width: var(--space-2);
+}
+
+.mp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.mp-status svg {
+  color: var(--text-muted);
+}
+
+.mp-status.is-online {
+  color: var(--success);
+}
+
+.mp-status.is-online svg {
+  color: var(--success);
+}
+
+.mp-status.is-listening {
+  color: var(--accent-strong);
+}
+
+/* ---------- body: members rail + conversation ---------- */
+
+.mp-body {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: var(--content-wide);
+  margin-inline: auto;
+}
+
+.mp-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.mp-rail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-sm-h);
+  padding-inline: var(--space-2);
+}
+
+.mp-rail-head h3 {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.mp-count {
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: var(--space-1);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mp-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-inline-start: 2px solid transparent;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.mp-row:hover {
+  background: var(--surface-hover);
+}
+
+.mp-row.is-selected {
+  border-inline-start-color: var(--accent);
+}
+
+.mp-row.is-selected .mp-row-name {
+  color: var(--accent-strong);
+}
+
+.mp-row-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mp-row-name {
+  color: var(--text);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-row-meta {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-dot {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.mp-dot.is-online {
+  color: var(--success);
+}
+
+.mp-dot.is-voice {
+  color: var(--info);
+}
+
+.mp-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.mp-note svg {
+  flex: none;
+  color: var(--success);
+}
+
+/* ---------- avatars (node-derived, same recipe as commit 638e7d4) ---------- */
+
+.mp-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  color: var(--accent-strong);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+.mp-avatar.has-initials {
+  background: color-mix(in oklab, hsl(var(--avatar-hue, 152) 58% 52%) 22%, var(--surface));
+  color: color-mix(in oklab, hsl(var(--avatar-hue, 152) 56% 40%) 78%, var(--text));
+}
+
+.mp-avatar.is-lg {
+  width: var(--control-lg-h);
+  height: var(--control-lg-h);
+  font-size: var(--font-size-md);
+}
+
+/* ---------- conversation column ---------- */
+
+.mp-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.mp-chat-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-lg-h);
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.mp-chat-head .mp-back {
+  display: none;
+  flex: none;
+}
+
+.mp-chat-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mp-chat-title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-chat-sub {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- voice room strip ---------- */
+
+.mp-voice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  min-height: var(--control-lg-h);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--control-radius);
+}
+
+.mp-voice.is-live {
+  background: var(--bg-soft);
+}
+
+.mp-voice-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.mp-voice.is-live .mp-voice-state {
+  color: var(--info);
+}
+
+.mp-voice-timer {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-voice-peers {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mp-voice-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 180px;
+  padding: 0 var(--space-1) 0 0;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.mp-voice-chip .mp-avatar {
+  width: var(--control-sm-h);
+  height: var(--control-sm-h);
+  font-size: var(--font-size-xs);
+}
+
+.mp-voice-chip span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-voice-chip.is-muted {
+  color: var(--warning);
+}
+
+.mp-voice-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+}
+
+.mp-voice-actions .mp-btn {
+  height: var(--control-sm-h);
+}
+
+.mp-voice-actions .danger-icon {
+  color: var(--danger);
+}
+
+.mp-voice-actions .is-on {
+  color: var(--warning);
+}
+
+.mp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-md-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.mp-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.mp-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.mp-btn.is-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mp-btn:disabled {
+  opacity: var(--disabled-opacity);
+}
+
+/* ---------- message list ---------- */
+
+.mp-history {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 120px;
+  padding: var(--space-2) var(--space-2) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mp-bubble {
+  max-width: min(72%, var(--content-measure));
+  padding: var(--space-2);
+  border-radius: var(--control-radius);
+}
+
+.mp-bubble.from-self {
+  align-self: flex-end;
+  border-inline-end: 2px solid var(--accent-soft);
+  text-align: end;
+}
+
+.mp-bubble.from-peer {
+  align-self: flex-start;
+  border-inline-start: 2px solid var(--border-soft);
+}
+
+.mp-bubble-author {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.mp-bubble-text {
+  margin: var(--space-1) 0 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mp-bubble.from-self .mp-bubble-text {
+  margin-top: 0;
+}
+
+.mp-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-1);
+  max-width: 360px;
+  margin: auto;
+  text-align: center;
+}
+
+.mp-empty-icon {
+  display: grid;
+  place-items: center;
+  width: var(--control-lg-h);
+  height: var(--control-lg-h);
+  border-radius: var(--radius-full);
+  color: var(--accent-strong);
+}
+
+.mp-empty h4 {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
+
+.mp-empty p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+}
+
+.mp-error {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--danger);
+  font-size: var(--font-size-sm);
+}
+
+.mp-screen {
+  display: grid;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+  margin: 0;
+  max-width: min(72%, var(--content-wide));
+}
+
+.mp-screen img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: var(--control-radius);
+  background: var(--bg-deep);
+}
+
+.mp-screen figcaption {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* ---------- composer ---------- */
+
+.mp-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  padding-bottom: var(--space-1);
+}
+
+.mp-composer textarea {
+  width: 100%;
+  min-height: var(--control-lg-h);
+  max-height: 140px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: auto;
+}
+
+.mp-composer textarea:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.mp-send {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-lg-h);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--accent);
+  font-weight: var(--font-weight-medium);
+}
+
+.mp-send:disabled {
+  opacity: var(--disabled-opacity);
+}
+
+.mp-send:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.mp-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  grid-column: 1 / -1;
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+}
+
+.mp-composer-foot .mp-counter.is-over {
+  color: var(--danger);
+}
+
+/* ---------- no-network / no-members states ---------- */
+
+.mp-blank {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  padding: var(--space-6);
+  text-align: center;
+}
+
+.mp-blank h3 {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.mp-blank p {
+  margin: 0;
+  max-width: var(--content-measure);
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+}
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 1180px) {
+  .mp-body {
+    grid-template-columns: 232px minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+}
+
+@media (max-width: 900px) {
+  .mp-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mp-body[data-pane="chat"] .mp-rail {
+    display: none;
+  }
+
+  .mp-body[data-pane="list"] .mp-chat {
+    display: none;
+  }
+
+  .mp-chat-head .mp-back {
+    display: inline-flex;
+  }
+
+  .mp-network {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .mp-bubble {
+    max-width: 86%;
+  }
+
+  .mp-screen {
+    max-width: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .mp-toolbar {
+    gap: var(--space-1);
+  }
+
+  .mp-network-field {
+    flex: 1 1 100%;
+  }
+
+  .mp-switch {
+    flex: 1 1 auto;
+  }
+
+  .mp-switch button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 0 var(--space-2);
+  }
+
+  .mp-voice-actions {
+    margin-inline-start: 0;
+    width: 100%;
+  }
+
+  .mp-composer textarea {
+    min-height: var(--control-md-h);
+  }
+
+  .mp-send {
+    height: var(--control-md-h);
+    padding: 0 var(--space-3);
+  }
+}

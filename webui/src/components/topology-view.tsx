@@ -12,6 +12,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type CSSProperties,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -39,7 +40,11 @@ import type {
   CapabilityKind,
   MemberLifecycleAction,
   NetworkMember,
+  NodeNetworkSnapshot,
+  NodePeerSnapshot,
+  NodeRelayTrafficConnection,
   TopologyConnection,
+  TopologyConnectionState,
   TopologyNode,
   TopologySnapshot,
 } from "../../../contracts/typescript/node-contract-v1";
@@ -61,7 +66,15 @@ import {
   topologyGraphBudget,
   topologyLayoutKey,
   topologyListRows,
+  buildTopologyGraphHints,
+  buildTopologyGraphLinks,
+  TOPOLOGY_NODE_H,
+  TOPOLOGY_NODE_W,
   type HealthEncoding,
+  type NetworkVisual,
+  type TopologyGraphHints,
+  type TopologyLinkKind,
+  type TopologyNodeHint,
   type TopologyColorMode,
   type TopologyConnectionCounts,
   type TopologyIndex,
@@ -90,6 +103,8 @@ import {
   type TopologyPresentation,
   type TopologyPresentationSignals,
 } from "../topology-presentation";
+import { nodeAvatar } from "../node-avatar";
+import "../topology-styles.css";
 
 type Props = {
   topology: TopologySnapshot | null;
@@ -108,6 +123,18 @@ type Props = {
   onClearSelection?: () => void;
   onSelectNetwork?: (networkId: string) => void;
   selectionNotice?: string;
+  /// 本机传输证据（peers / relay 会话 / 自身网段地址），供连线标签与节点 IP 使用。
+  peers?: readonly NodePeerSnapshot[] | null;
+  relayConnections?: readonly NodeRelayTrafficConnection[] | null;
+  networks?: readonly NodeNetworkSnapshot[] | null;
+};
+
+const EMPTY_GRAPH_HINTS: TopologyGraphHints = {
+  selfNodeId: null,
+  nodes: new Map<string, TopologyNodeHint>(),
+  links: new Map<string, TopologyLinkKind>(),
+  linkLatency: new Map<string, number | null>(),
+  linkVia: new Map<string, string[]>(),
 };
 
 function TopologyPresentationNotices({
@@ -181,7 +208,9 @@ const MEMBERSHIP_ROLES = ["owner", "administrator", "member"] as const;
 const NARROW_VIEWPORT_QUERY = "(max-width: 600px)";
 const TOUCH_LONG_PRESS_MS = 450;
 const TOUCH_MOVE_TOLERANCE_PX = 8;
-const ZOOM_LEVELS = [0.75, 1, 1.25, 1.5, 2] as const;
+const ZOOM_MIN = 0.35;
+const ZOOM_MAX = 2.6;
+const ZOOM_STEP = 1.25;
 const EMPTY_SELECTED_NODE_IDS: ReadonlySet<string> = new Set();
 
 type TopologyViewMode = "graph" | "list";
@@ -451,6 +480,7 @@ function NodeHoverCard({
   member,
   locale,
   networkId,
+  hint,
   x,
   y,
 }: {
@@ -458,6 +488,7 @@ function NodeHoverCard({
   member: NetworkMember | undefined;
   locale: Locale;
   networkId: string | null;
+  hint?: TopologyNodeHint | null;
   x: number;
   y: number;
 }) {
@@ -484,6 +515,37 @@ function NodeHoverCard({
           <dt>{label(locale, "topology.hover.capabilities")}</dt>
           <dd>{nodeCapabilityText(locale, node, member)}</dd>
         </div>
+        {hint?.ipv6 ? (
+          <div>
+            <dt>IPv6</dt>
+            <dd>
+              <code>{hint.ipv6}</code>
+            </dd>
+          </div>
+        ) : null}
+        {hint?.ipv4 ? (
+          <div>
+            <dt>IPv4</dt>
+            <dd>
+              <code>{hint.ipv4}</code>
+            </dd>
+          </div>
+        ) : null}
+        {hint && (hint.rttMs ?? 0) > 0 ? (
+          <div>
+            <dt>{label(locale, "overview.connections.latency")}</dt>
+            <dd>
+              {formatLatencyText(locale, hint.rttMs) ?? ""}
+              {hint.lossRate
+                ? ` · ${label(locale, "exit_quality.p2p_health")}: ${
+                    hint.p2pHealthy
+                      ? label(locale, "status.peer.online")
+                      : label(locale, "common.not_available")
+                  }`
+                : ""}
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt>{label(locale, "topology.hover.health")}</dt>
           <dd>
@@ -846,6 +908,330 @@ function useTopologyLayout(topology: TopologySnapshot): TopologyLayoutState {
   return { layout: currentWorkerLayout, pending: currentWorkerLayout === null };
 }
 
+/* --- 分层拓扑画布：HTML 节点卡 + SVG 连接线，原生滚动平移 + 滚轮/双指缩放 --- */
+
+const MIN_SCALE = 0.35;
+const MAX_SCALE = 2.6;
+const FIT_INSET = 36;
+const DRAG_THRESHOLD_PX = 5;
+const CARD_W = TOPOLOGY_NODE_W;
+const CARD_H = TOPOLOGY_NODE_H;
+const CARD_NETWORK_LIMIT = 2;
+const LABEL_LINK_LIMIT = 60;
+
+type ViewFallback = { zh: string; en: string };
+type CanvasPoint = { x: number; y: number };
+
+const VIEW_TEXT: Record<string, ViewFallback> = {
+  fit: { zh: "适应视图", en: "Fit view" },
+  canvasHint: {
+    zh: "拖拽空白处平移 · 滚轮或双指缩放 · 双击适应视图 · 拖动节点即固定其位置",
+    en: "Drag empty space to pan · scroll or pinch to zoom · double-click to fit · drag a node to pin it",
+  },
+  deriveHint: {
+    zh: "连线按本机 peer 传输信息判定直连或中继",
+    en: "Links are labelled direct or relay from local peer transport data",
+  },
+  graphTitle: { zh: "分层网络拓扑", en: "Layered network topology" },
+  latencyValue: { zh: "延迟 {value} ms", en: "{value} ms" },
+  lossValue: { zh: "丢包 {value}%", en: "{value}% loss" },
+  networksValue: { zh: "{count} 个网络", en: "{count} networks" },
+  noAddress: { zh: "暂无内网地址", en: "No tunnel address" },
+  viaName: { zh: "经 {name}", en: "via {name}" },
+  linkKind: { zh: "{kind} 链路", en: "{kind} link" },
+  linkPair: { zh: "{from} 到 {to}", en: "{from} to {to}" },
+  linkWord: { zh: "连接", en: "Link" },
+  nodesGroup: { zh: "拓扑节点", en: "Topology nodes" },
+  linksGroup: { zh: "拓扑连线", en: "Topology links" },
+  zoomWord: { zh: "当前缩放 {percent}%", en: "Zoom {percent}%" },
+  hiddenMembers: { zh: "还有 {count} 位成员未显示", en: "{count} more members hidden" },
+};
+
+function textOr(
+  locale: Locale,
+  key: string,
+  fallback: ViewFallback,
+  params?: Record<string, string | number>,
+): string {
+  const resolved = params ? tr(locale, key, params) : label(locale, key);
+  let value =
+    resolved && resolved !== key
+      ? resolved
+      : locale === "zh-CN"
+        ? fallback.zh
+        : fallback.en;
+  if (!params) return value;
+  for (const [name, replacement] of Object.entries(params)) {
+    value = value.split(`{${name}}`).join(String(replacement));
+  }
+  return value;
+}
+
+function fallbackText(locale: Locale, fallback: ViewFallback, params?: Record<string, string | number>): string {
+  let value = locale === "zh-CN" ? fallback.zh : fallback.en;
+  if (!params) return value;
+  for (const [name, replacement] of Object.entries(params)) {
+    value = value.split(`{${name}}`).join(String(replacement));
+  }
+  return value;
+}
+
+function clampScale(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
+}
+
+function cubicPath(start: CanvasPoint, c1: CanvasPoint, c2: CanvasPoint, end: CanvasPoint): string {
+  return `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} C ${c1.x.toFixed(1)} ${c1.y.toFixed(1)}, ${c2.x.toFixed(1)} ${c2.y.toFixed(1)}, ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+}
+
+function cubicMidpoint(start: CanvasPoint, c1: CanvasPoint, c2: CanvasPoint, end: CanvasPoint): CanvasPoint {
+  return {
+    x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8,
+    y: (start.y + 3 * c1.y + 3 * c2.y + end.y) / 8,
+  };
+}
+
+// 连线从卡片边缘出发：跨层走上下端口，同层走左右端口。
+function linkGeometry(from: CanvasPoint, to: CanvasPoint): { d: string; mid: CanvasPoint } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.abs(dy) >= CARD_H * 0.7) {
+    const down = dy > 0;
+    const start = { x: from.x, y: from.y + (down ? CARD_H / 2 : -CARD_H / 2) };
+    const finish = { x: to.x, y: to.y + (down ? -CARD_H / 2 : CARD_H / 2) };
+    const span = Math.max(Math.abs(finish.y - start.y) * 0.45, 26);
+    const c1 = { x: start.x, y: start.y + (down ? span : -span) };
+    const c2 = { x: finish.x, y: finish.y - (down ? span : -span) };
+    return { d: cubicPath(start, c1, c2, finish), mid: cubicMidpoint(start, c1, c2, finish) };
+  }
+  const right = dx >= 0;
+  const start = { x: from.x + (right ? CARD_W / 2 : -CARD_W / 2), y: from.y };
+  const finish = { x: to.x + (right ? -CARD_W / 2 : CARD_W / 2), y: to.y };
+  const span = Math.max(Math.abs(finish.x - start.x) * 0.4, 22);
+  const c1 = { x: start.x + (right ? span : -span), y: start.y };
+  const c2 = { x: finish.x - (right ? span : -span), y: finish.y };
+  return { d: cubicPath(start, c1, c2, finish), mid: cubicMidpoint(start, c1, c2, finish) };
+}
+
+function linkKindText(locale: Locale, kind: TopologyLinkKind): string {
+  if (kind === "p2p") return textOr(locale, "peer.transport.p2p", { zh: "P2P", en: "P2P" });
+  if (kind === "relay") return textOr(locale, "peer.transport.relay", { zh: "中继", en: "Relay" });
+  return textOr(locale, "common.not_available", { zh: "未知", en: "unknown" });
+}
+
+function linkStateText(locale: Locale, state: TopologyConnectionState): string {
+  if (state === "active") return label(locale, "topology.connection.active");
+  if (state === "idle") return label(locale, "topology.connection.idle");
+  return label(locale, "topology.connection.stale");
+}
+
+function formatLatencyText(locale: Locale, ms: number | null | undefined): string | null {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return null;
+  const value = ms >= 10 ? Math.round(ms) : Math.round(ms * 10) / 10;
+  return textOr(locale, "peer.rtt", VIEW_TEXT.latencyValue, { value });
+}
+
+type TopologyNodeCardProps = {
+  node: TopologyNode;
+  point: CanvasPoint;
+  hint: TopologyNodeHint | undefined;
+  locale: Locale;
+  boundaryNames: Map<string, string>;
+  visuals: Map<string, NetworkVisual>;
+  ariaLabel: string;
+  selected: boolean;
+  pinned: boolean;
+  focused: boolean;
+  dimmed: boolean;
+  tabIndex: number;
+  onPointerDown(event: ReactPointerEvent<HTMLElement>, nodeId: string): void;
+  onClick(event: ReactMouseEvent<HTMLElement>, nodeId: string): void;
+  onContextMenu(event: ReactMouseEvent<HTMLElement>, nodeId: string): void;
+  onKeyDown(event: ReactKeyboardEvent<HTMLElement>, nodeId: string): void;
+  onHover(nodeId: string, rect: DOMRect | null): void;
+  setNodeRef(nodeId: string, element: HTMLElement | null): void;
+};
+
+const TopologyNodeCard = memo(function TopologyNodeCard({
+  node,
+  point,
+  hint,
+  locale,
+  boundaryNames,
+  visuals,
+  ariaLabel,
+  selected,
+  pinned,
+  focused,
+  dimmed,
+  tabIndex,
+  onPointerDown,
+  onClick,
+  onContextMenu,
+  onKeyDown,
+  onHover,
+  setNodeRef,
+}: TopologyNodeCardProps): JSX.Element {
+  const name = nodeName(node);
+  const avatar = nodeAvatar(name, node.node_id);
+  const isSelf = node.is_self || hint?.isSelf === true;
+  const ipv4 = hint?.ipv4 ?? null;
+  const ipv6 = hint?.ipv6 ?? null;
+  const latency = formatLatencyText(locale, hint?.rttMs);
+  const loss =
+    hint?.lossRate != null && hint.lossRate > 0
+      ? fallbackText(locale, VIEW_TEXT.lossValue, {
+          value: Math.round(hint.lossRate * 1000) / 10,
+        })
+      : null;
+  const networks = node.networks.slice(0, CARD_NETWORK_LIMIT);
+  const extraNetworks = Math.max(0, node.networks.length - networks.length);
+  const primaryColor =
+    visuals.get(node.networks[0]?.network_id ?? "")?.color ?? designTokens()["--neutral"];
+  return (
+    <div
+      ref={(element) => setNodeRef(node.node_id, element)}
+      className="topo-node"
+      data-node-id={node.node_id}
+      data-self={isSelf ? "true" : undefined}
+      data-selected={selected ? "true" : undefined}
+      data-focused={focused ? "true" : undefined}
+      data-dimmed={dimmed ? "true" : undefined}
+      data-pinned={pinned ? "true" : undefined}
+      data-health={healthEncoding(node.health).tone}
+      style={
+        {
+          left: point.x - CARD_W / 2,
+          top: point.y - CARD_H / 2,
+          width: CARD_W,
+          height: CARD_H,
+          "--avatar-hue": String(avatar.hue),
+          "--net-color": primaryColor,
+        } as CSSProperties
+      }
+      role="option"
+      aria-selected={selected}
+      tabIndex={tabIndex}
+      aria-label={ariaLabel}
+      onPointerDown={(event) => onPointerDown(event, node.node_id)}
+      onClick={(event) => onClick(event, node.node_id)}
+      onContextMenu={(event) => onContextMenu(event, node.node_id)}
+      onKeyDown={(event) => onKeyDown(event, node.node_id)}
+      onPointerEnter={(event) => onHover(node.node_id, event.currentTarget.getBoundingClientRect())}
+      onPointerLeave={() => onHover(node.node_id, null)}
+      onFocus={(event) => onHover(node.node_id, event.currentTarget.getBoundingClientRect())}
+    >
+      <div className="topo-node-head">
+        <span className="topo-avatar has-initials" aria-hidden="true">
+          {avatar.initials}
+        </span>
+        <span className="topo-node-title">
+          <strong className="topo-node-name">{name}</strong>
+          <span className="topo-node-meta">
+            {nodeRoleText(locale, node, node.networks[0]?.network_id)}
+            {isSelf ? ` · ${label(locale, "topology.list.self")}` : ""}
+          </span>
+        </span>
+        <HealthBadgeInline health={node.health} />
+      </div>
+      <div className="topo-node-addr">
+        {ipv6 ? (
+          <code className="topo-ip topo-ip--v6" title={`IPv6 ${ipv6}`}>
+            {ipv6}
+          </code>
+        ) : null}
+        {ipv4 ? (
+          <code className="topo-ip topo-ip--v4" title={`IPv4 ${ipv4}`}>
+            {ipv4}
+          </code>
+        ) : null}
+        {!ipv6 && !ipv4 ? (
+          <span className="topo-ip topo-ip--none">{VIEW_TEXT.noAddress[locale === "zh-CN" ? "zh" : "en"]}</span>
+        ) : null}
+      </div>
+      <div className="topo-node-foot">
+        <span className="topo-node-networks">
+          {networks.map((membership) => (
+            <span
+              key={membership.network_id}
+              className="topo-net-chip"
+              style={
+                {
+                  "--net-color": visuals.get(membership.network_id)?.color ?? primaryColor,
+                } as CSSProperties
+              }
+              title={boundaryNames.get(membership.network_id) ?? membership.network_id}
+            >
+              <i aria-hidden="true" />
+              {boundaryNames.get(membership.network_id) ?? membership.network_id}
+            </span>
+          ))}
+          {extraNetworks > 0 ? (
+            <span className="topo-net-chip topo-net-chip--more">
+              {textOr(
+                locale,
+                "topology.node.networks_count",
+                VIEW_TEXT.networksValue,
+                { count: node.networks.length },
+              )}
+            </span>
+          ) : null}
+        </span>
+        {latency || loss ? (
+          <span className="topo-node-latency">{[latency, loss].filter(Boolean).join(" · ")}</span>
+        ) : null}
+        {pinned ? <Pin size={12} aria-hidden="true" /> : null}
+      </div>
+    </div>
+  );
+});
+
+type TopologyLinkShape = {
+  id: string;
+  d: string;
+  mid: CanvasPoint;
+  label: string;
+  color: string;
+  tone: string;
+  title: string;
+  dimmed: boolean;
+  focused: boolean;
+};
+
+const TopologyLink = memo(function TopologyLink({
+  shape,
+  onHover,
+}: {
+  shape: TopologyLinkShape;
+  onHover(linkId: string | null): void;
+}): JSX.Element {
+  const labelWidth = shape.label ? Math.min(190, shape.label.length * 6.6 + 16) : 0;
+  return (
+    <g
+      className={`topo-link ${shape.tone}${shape.focused ? " is-focused" : ""}${shape.dimmed ? " is-dimmed" : ""}`}
+      style={{ "--net-color": shape.color } as CSSProperties}
+      onPointerEnter={() => onHover(shape.id)}
+      onPointerLeave={() => onHover(null)}
+    >
+      <title>{shape.title}</title>
+      <path className="topo-link-hit" d={shape.d} />
+      <path className="topo-link-line" d={shape.d} />
+      {shape.label ? (
+        <g
+          className="topo-link-label"
+          transform={`translate(${shape.mid.x.toFixed(1)} ${shape.mid.y.toFixed(1)})`}
+        >
+          <rect x={-labelWidth / 2} y={-9} width={labelWidth} height={18} rx={9} />
+          <text textAnchor="middle" dominantBaseline="middle">
+            {shape.label}
+          </text>
+        </g>
+      ) : null}
+    </g>
+  );
+});
+
 const GraphView = memo(function GraphView({
   topology,
   index,
@@ -856,12 +1242,14 @@ const GraphView = memo(function GraphView({
   focusRequest,
   focusTargetNodeId,
   selectedNodeIds,
+  hints,
   onOpenNode,
   onToggleNode,
   onPinNode,
   onShowHover,
   onHideHover,
   onShowMenu,
+  onZoomChange,
 }: {
   topology: TopologySnapshot;
   index: TopologyIndex;
@@ -872,6 +1260,7 @@ const GraphView = memo(function GraphView({
   focusRequest: number;
   focusTargetNodeId: string | null;
   selectedNodeIds: ReadonlySet<string>;
+  hints: TopologyGraphHints;
   onOpenNode?: (nodeId: string) => void;
   onToggleNode?: (nodeId: string) => void;
   onPinNode(nodeId: string, position: TopologyNodePosition): void;
@@ -883,6 +1272,7 @@ const GraphView = memo(function GraphView({
     y: number,
     layoutPosition?: TopologyNodePosition,
   ): void;
+  onZoomChange(scale: number): void;
 }): JSX.Element {
   const budget = useMemo(
     () => topologyGraphBudget(topology, selectedNodeIds),
@@ -898,10 +1288,43 @@ const GraphView = memo(function GraphView({
   );
   const { layout: automaticLayout, pending: layoutPending } =
     useTopologyLayout(graphTopology);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const nodeRefs = useRef(new Map<string, HTMLElement>());
+  const scaleRef = useRef(clampScale(zoom));
+  const [scale, setScale] = useState(scaleRef.current);
+  const [highlightNodeId, setHighlightNodeId] = useState<string | null>(null);
+  const [hoveredLinkId, setHoveredLinkId] = useState<string | null>(null);
   const [dragPreview, setDragPreview] = useState<{
     nodeId: string;
     position: TopologyNodePosition;
   } | null>(null);
+  const dragPreviewRef = useRef<{
+    nodeId: string;
+    position: TopologyNodePosition;
+  } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    nodeId: string;
+    startX: number;
+    startY: number;
+    moved: boolean;
+    target: HTMLElement;
+  } | null>(null);
+  const panRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const pinchRef = useRef<number | null>(null);
+  const scrollIntentRef = useRef<
+    | { mode: "center" }
+    | { mode: "anchor"; worldX: number; worldY: number; cx: number; cy: number }
+    | null
+  >(null);
+  const suppressClickRef = useRef<string | null>(null);
+  const didFitRef = useRef(false);
   const effectiveFixedPositions = useMemo(() => {
     if (!dragPreview) return fixedPositions;
     const positions = new Map(fixedPositions);
@@ -915,67 +1338,30 @@ const GraphView = memo(function GraphView({
         : null,
     [automaticLayout, effectiveFixedPositions],
   );
-  const previewNodeDrag = useCallback(
-    (nodeId: string, position: TopologyNodePosition): void => {
-      if (!layout) return;
-      setDragPreview({
-        nodeId,
-        position: clampTopologyNodePosition(position, layout),
-      });
-    },
-    [layout],
-  );
-  const commitNodeDrag = useCallback(
-    (nodeId: string, position: TopologyNodePosition): void => {
-      setDragPreview(null);
-      if (!layout) return;
-      onPinNode(nodeId, clampTopologyNodePosition(position, layout));
-    },
-    [layout, onPinNode],
-  );
-  const cancelNodeDrag = useCallback((): void => setDragPreview(null), []);
-  const visuals = useMemo(
-    () => networkVisuals(topology, mode),
-    [mode, topology],
-  );
+  const visuals = useMemo(() => networkVisuals(topology, mode), [mode, topology]);
   const placements = useMemo(
     () =>
       new Map(
-        (layout?.placements ?? []).map((placement) => [
-          placement.nodeId,
-          placement,
-        ]),
+        (layout?.placements ?? []).map((placement) => [placement.nodeId, placement]),
       ),
     [layout],
   );
-  const placementsByNetwork = useMemo(() => {
-    const grouped = new Map<string, TopologyPlacement[]>();
-    for (const placement of layout?.placements ?? []) {
-      const networkPlacements = grouped.get(placement.anchorNetworkId) ?? [];
-      networkPlacements.push(placement);
-      grouped.set(placement.anchorNetworkId, networkPlacements);
-    }
-    return grouped;
-  }, [layout]);
   const renderedNodes = useMemo(
     () => graphTopology.nodes.filter((node) => placements.has(node.node_id)),
     [graphTopology.nodes, placements],
   );
-  const renderedConnections = useMemo(
-    () =>
-      graphTopology.connections.filter(
-        (connection) =>
-          placements.has(connection.from) && placements.has(connection.to),
-      ),
-    [graphTopology.connections, placements],
+  const links = useMemo(
+    () => buildTopologyGraphLinks(graphTopology, hints),
+    [graphTopology, hints],
+  );
+  const renderedLinks = useMemo(
+    () => links.filter((link) => placements.has(link.from) && placements.has(link.to)),
+    [links, placements],
   );
   const boundaryNames = useMemo(
     () =>
       new Map(
-        topology.boundaries.map((boundary) => [
-          boundary.network_id,
-          boundary.name,
-        ]),
+        topology.boundaries.map((boundary) => [boundary.network_id, boundary.name]),
       ),
     [topology.boundaries],
   );
@@ -991,23 +1377,190 @@ const GraphView = memo(function GraphView({
   );
   const nodeIds = graphTopology.nodes.map((node) => node.node_id);
   const nodeIdsRef = useRef(nodeIds);
-  const nodeRefs = useRef(new Map<string, SVGGElement>());
-  const focusedNodeIdRef = useRef<string | null>(null);
-  const [activeNodeId, setActiveNodeId] = useState<string | null>(
-    () =>
-      graphTopology.nodes.find((node) => node.is_self)?.node_id ??
-      graphTopology.nodes[0]?.node_id ??
-      null,
-  );
+  useEffect(() => {
+    nodeIdsRef.current = nodeIds;
+  }, [nodeIds]);
   const fallbackNodeId =
     graphTopology.nodes.find((node) => node.is_self)?.node_id ??
     graphTopology.nodes[0]?.node_id ??
     null;
-  const resolvedActiveNodeId = graphTopology.nodes.some(
-    (node) => node.node_id === activeNodeId,
+  const resolvedActiveNodeId = renderedNodes.some(
+    (node) => node.node_id === focusTargetNodeId,
   )
-    ? activeNodeId
+    ? focusTargetNodeId
     : fallbackNodeId;
+  const neighborIds = useMemo(() => {
+    if (!highlightNodeId) return null;
+    const set = new Set<string>([highlightNodeId]);
+    for (const link of renderedLinks) {
+      if (link.from === highlightNodeId) set.add(link.to);
+      else if (link.to === highlightNodeId) set.add(link.from);
+    }
+    return set;
+  }, [highlightNodeId, renderedLinks]);
+  const showLinkLabels = renderedLinks.length <= LABEL_LINK_LIMIT;
+
+  const applyScale = useCallback(
+    (
+      next: number,
+      anchor?: { worldX: number; worldY: number; cx: number; cy: number },
+    ): void => {
+      const value = clampScale(next);
+      if (Math.abs(value - scaleRef.current) < 0.001) return;
+      scaleRef.current = value;
+      setScale(value);
+      onZoomChange(value);
+      scrollIntentRef.current = anchor ? { mode: "anchor", ...anchor } : { mode: "center" };
+    },
+    [onZoomChange],
+  );
+
+  const zoomAt = useCallback(
+    (clientX: number, clientY: number, factor: number): void => {
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const cx = clientX - rect.left;
+      const cy = clientY - rect.top;
+      const prev = scaleRef.current;
+      const next = clampScale(prev * factor);
+      if (Math.abs(next - prev) < 0.001) return;
+      const off = centerOffsetRef.current;
+      applyScale(next, {
+        worldX: (el.scrollLeft + cx - off.x) / prev,
+        worldY: (el.scrollTop + cy - off.y) / prev,
+        cx,
+        cy,
+      });
+    },
+    [applyScale],
+  );
+
+  // 画布可视尺寸：内容比画布小时把世界居中，避免大片空白。
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = (): void => setViewport({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const centerOffset = useMemo(() => {
+    const contentWidth = (layout?.width ?? 0) * scaleRef.current;
+    const contentHeight = (layout?.height ?? 0) * scaleRef.current;
+    return {
+      x: Math.max(0, (viewport.width - contentWidth) / 2),
+      y: Math.max(0, (viewport.height - contentHeight) / 2),
+    };
+  }, [layout, scale, viewport]);
+  const centerOffsetRef = useRef(centerOffset);
+  centerOffsetRef.current = centerOffset;
+
+  const fitView = useCallback((): void => {
+    const el = containerRef.current;
+    if (!el || !layout) return;
+    const availableWidth = el.clientWidth - FIT_INSET * 2;
+    const availableHeight = el.clientHeight - FIT_INSET * 2;
+    if (availableWidth <= 0 || availableHeight <= 0) return;
+    applyScale(Math.min(availableWidth / layout.width, availableHeight / layout.height, 1.1));
+    scrollIntentRef.current = { mode: "center" };
+  }, [applyScale, layout]);
+
+  useEffect(() => {
+    if (didFitRef.current || !layout) return;
+    didFitRef.current = true;
+    const timer = window.setTimeout(fitView, 0);
+    return () => window.clearTimeout(timer);
+  }, [fitView, layout]);
+
+  // 工具栏的缩放按钮改变 zoom 时保持视口中心不动。
+  useEffect(() => {
+    const next = clampScale(zoom);
+    if (Math.abs(next - scaleRef.current) < 0.001) return;
+    const el = containerRef.current;
+    if (!el) {
+      applyScale(next);
+      return;
+    }
+    const prev = scaleRef.current;
+    const off = centerOffsetRef.current;
+    applyScale(next, {
+      worldX: (el.scrollLeft + el.clientWidth / 2 - off.x) / prev,
+      worldY: (el.scrollTop + el.clientHeight / 2 - off.y) / prev,
+      cx: el.clientWidth / 2,
+      cy: el.clientHeight / 2,
+    });
+  }, [applyScale, zoom]);
+
+  // 缩放之后按锚点意图修正滚动位置。
+  useEffect(() => {
+    const el = containerRef.current;
+    const intent = scrollIntentRef.current;
+    if (!el || !intent || !layout) return;
+    scrollIntentRef.current = null;
+    if (intent.mode === "center") {
+      el.scrollLeft = Math.max(0, (layout.width * scale - el.clientWidth) / 2);
+      el.scrollTop = Math.max(0, (layout.height * scale - el.clientHeight) / 2);
+      return;
+    }
+    const off = centerOffsetRef.current;
+    el.scrollLeft = Math.max(0, intent.worldX * scale + off.x - intent.cx);
+    el.scrollTop = Math.max(0, intent.worldY * scale + off.y - intent.cy);
+  }, [layout, scale]);
+
+  // 滚轮/双指缩放需要非 passive 监听器才能拦下页面滚动。
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    function handleWheel(event: WheelEvent): void {
+      if (event.ctrlKey) {
+        event.preventDefault();
+        zoomAt(event.clientX, event.clientY, Math.exp(-event.deltaY * 0.01));
+        return;
+      }
+      if (event.shiftKey) return;
+      event.preventDefault();
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      zoomAt(event.clientX, event.clientY, Math.exp(-delta * 0.0016));
+    }
+    function handleTouchMove(event: TouchEvent): void {
+      if (event.touches.length < 2) {
+        pinchRef.current = null;
+        return;
+      }
+      event.preventDefault();
+      const first = event.touches[0];
+      const second = event.touches[1];
+      const distance = Math.hypot(
+        first.clientX - second.clientX,
+        first.clientY - second.clientY,
+      );
+      const previous = pinchRef.current;
+      pinchRef.current = distance;
+      if (!previous || previous <= 0 || distance <= 0) return;
+      zoomAt(
+        (first.clientX + second.clientX) / 2,
+        (first.clientY + second.clientY) / 2,
+        distance / previous,
+      );
+    }
+    function handleTouchEnd(): void {
+      pinchRef.current = null;
+    }
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    el.addEventListener("touchmove", handleTouchMove, { passive: false });
+    el.addEventListener("touchend", handleTouchEnd);
+    el.addEventListener("touchcancel", handleTouchEnd);
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("touchmove", handleTouchMove);
+      el.removeEventListener("touchend", handleTouchEnd);
+      el.removeEventListener("touchcancel", handleTouchEnd);
+    };
+  }, [zoomAt]);
+
   const showNodeMenu = useCallback(
     (nodeId: string, x: number, y: number): void => {
       const placement = placements.get(nodeId);
@@ -1021,105 +1574,320 @@ const GraphView = memo(function GraphView({
     [onShowMenu, placements],
   );
   const longPress = useTouchLongPress(showNodeMenu);
-  const focusTargetNodeRef = useRef(focusTargetNodeId);
-  const handledFocusRequest = useRef(focusRequest);
-  const focusNode = useCallback((nodeId: string): void => {
-    setActiveNodeId(nodeId);
-    focusedNodeIdRef.current = nodeId;
-  }, []);
+
   const setNodeRef = useCallback(
-    (nodeId: string, element: SVGGElement | null): void => {
+    (nodeId: string, element: HTMLElement | null): void => {
       if (element) nodeRefs.current.set(nodeId, element);
       else nodeRefs.current.delete(nodeId);
     },
     [],
   );
-  const menuFromFocus = useCallback(
-    (event: ReactKeyboardEvent<SVGGElement>, nodeId: string): void => {
-      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
-        return;
-      }
-      event.preventDefault();
-      const position = rectPosition(event.currentTarget.getBoundingClientRect());
-      const placement = placements.get(nodeId);
-      onShowMenu(
-        nodeId,
-        position.x,
-        position.y,
-        placement ? { x: placement.x, y: placement.y } : undefined,
-      );
-    },
-    [onShowMenu, placements],
-  );
-  const navigateNode = useCallback(
-    (event: ReactKeyboardEvent<SVGGElement>, nodeId: string): void => {
-      if (
-        !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(
-          event.key,
-        )
-      ) {
-        return;
-      }
-      event.preventDefault();
-      const nodeIds = nodeIdsRef.current;
-      const currentIndex = Math.max(0, nodeIds.indexOf(nodeId));
-      let nextIndex = 0;
-      if (event.key === "End") nextIndex = nodeIds.length - 1;
-      else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-        nextIndex = (currentIndex + 1) % nodeIds.length;
-      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-        nextIndex = (currentIndex - 1 + nodeIds.length) % nodeIds.length;
-      }
-      const nextNodeId = nodeIds[nextIndex];
-      if (!nextNodeId) return;
-      setActiveNodeId(nextNodeId);
-      focusedNodeIdRef.current = nextNodeId;
-      nodeRefs.current.get(nextNodeId)?.focus();
-    },
-    [],
-  );
 
-  useEffect(() => {
-    nodeIdsRef.current = nodeIds;
-  }, [nodeIds]);
+  const focusNode = useCallback((nodeId: string): void => {
+    const element = nodeRefs.current.get(nodeId);
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: "center", inline: "center" });
+  }, []);
 
-  useEffect(() => {
-    focusTargetNodeRef.current = focusTargetNodeId;
-  }, [focusTargetNodeId]);
-
-  useEffect(() => {
-    const focusedNodeId = focusedNodeIdRef.current;
-    const activeElement = document.activeElement;
-    const focusLostToDocument =
-      activeElement === document.body ||
-      activeElement == null ||
-      !activeElement.isConnected;
-    if (
-      !focusedNodeId ||
-      !focusLostToDocument ||
-      graphTopology.nodes.some((node) => node.node_id === focusedNodeId)
-    ) {
-      return;
-    }
-    focusedNodeIdRef.current = resolvedActiveNodeId;
-    const fallback = resolvedActiveNodeId
-      ? nodeRefs.current.get(resolvedActiveNodeId)
-      : undefined;
-    fallback?.focus();
-    fallback?.scrollIntoView?.({ block: "center", inline: "center" });
-  }, [graphTopology.nodes, resolvedActiveNodeId]);
-
+  const handledFocusRequest = useRef(focusRequest);
   useEffect(() => {
     if (focusRequest === handledFocusRequest.current) return;
-    const nodeId = focusTargetNodeRef.current;
-    const element = nodeId ? nodeRefs.current.get(nodeId) : undefined;
-    if (!nodeId || !element) return;
+    const nodeId = focusTargetNodeId ?? fallbackNodeId;
+    if (!nodeId) return;
     handledFocusRequest.current = focusRequest;
-    setActiveNodeId(nodeId);
-    focusedNodeIdRef.current = nodeId;
-    element.focus({ preventScroll: true });
-    element.scrollIntoView?.({ block: "center", inline: "center" });
-  }, [focusRequest, layout]);
+    setHighlightNodeId(nodeId);
+    focusNode(nodeId);
+  }, [fallbackNodeId, focusNode, focusRequest, focusTargetNodeId, layout]);
+
+  const handleNodePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, nodeId: string): void => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.stopPropagation();
+      const el = containerRef.current;
+      if (!el) return;
+      dragRef.current = {
+        pointerId: event.pointerId,
+        nodeId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        target: event.currentTarget,
+      };
+      setHighlightNodeId(nodeId);
+      // 捕获放在节点元素上：画布才能在拖出节点后继续收到 move/up，
+      // 而 click 事件仍会派发给节点本身（捕获到画布会把 click 吞掉）。
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // 合成事件可能不允许捕获，忽略。
+      }
+      longPress.start(event, nodeId);
+    },
+    [longPress],
+  );
+
+  const handleCanvasPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>): void => {
+      const target = event.target as HTMLElement;
+      if (target.closest("[data-node-id]") || target.closest(".topo-canvas-tools")) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      const el = containerRef.current;
+      if (!el) return;
+      panRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop,
+      };
+      // 捕获指针：拖到画布外也要继续平移并收到 pointerup，否则 is-panning 会卡住。
+      try {
+        el.setPointerCapture(event.pointerId);
+      } catch {
+        // 合成事件可能不允许捕获，忽略。
+      }
+      el.classList.add("is-panning");
+      setHighlightNodeId(null);
+      onHideHover();
+    },
+    [onHideHover],
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>): void => {
+      const el = containerRef.current;
+      if (!el || !layout) return;
+      const drag = dragRef.current;
+      if (drag && drag.pointerId === event.pointerId) {
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+        drag.moved = true;
+        longPress.move(event);
+        const rect = el.getBoundingClientRect();
+        const current = scaleRef.current;
+        const off = centerOffsetRef.current;
+        const clamped = clampTopologyNodePosition(
+          {
+            x: (event.clientX - rect.left + el.scrollLeft - off.x) / current,
+            y: (event.clientY - rect.top + el.scrollTop - off.y) / current,
+          },
+          layout,
+        );
+        dragPreviewRef.current = { nodeId: drag.nodeId, position: clamped };
+        setDragPreview(dragPreviewRef.current);
+        return;
+      }
+      const pan = panRef.current;
+      if (!pan || pan.pointerId !== event.pointerId) return;
+      el.scrollLeft = pan.scrollLeft - (event.clientX - pan.startX);
+      el.scrollTop = pan.scrollTop - (event.clientY - pan.startY);
+    },
+    [layout, longPress],
+  );
+
+  const endCanvasGesture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>): void => {
+      const el = containerRef.current;
+      const drag = dragRef.current;
+      if (drag && drag.pointerId === event.pointerId) {
+        dragRef.current = null;
+        longPress.end();
+        if (drag.target?.hasPointerCapture?.(event.pointerId)) {
+          try {
+            drag.target.releasePointerCapture(event.pointerId);
+          } catch {
+            // 重复释放忽略。
+          }
+        }
+        if (drag.moved) {
+          suppressClickRef.current = drag.nodeId;
+          const preview = dragPreviewRef.current;
+          if (preview) onPinNode(preview.nodeId, preview.position);
+        }
+        dragPreviewRef.current = null;
+        setDragPreview(null);
+      }
+      const pan = panRef.current;
+      if (pan && pan.pointerId === event.pointerId) {
+        panRef.current = null;
+        el?.classList.remove("is-panning");
+      }
+      if (el?.hasPointerCapture?.(event.pointerId)) {
+        try {
+          el.releasePointerCapture(event.pointerId);
+        } catch {
+          // 重复释放忽略。
+        }
+      }
+    },
+    [longPress, onPinNode],
+  );
+
+  const handleNodeClick = useCallback(
+    (event: ReactMouseEvent<HTMLElement>, nodeId: string): void => {
+      event.stopPropagation();
+      if (longPress.consumeActivation(nodeId)) return;
+      if (suppressClickRef.current === nodeId) {
+        suppressClickRef.current = null;
+        return;
+      }
+      setHighlightNodeId(nodeId);
+      if (event.ctrlKey || event.metaKey || event.shiftKey) onToggleNode?.(nodeId);
+      else onOpenNode?.(nodeId);
+    },
+    [longPress, onOpenNode, onToggleNode],
+  );
+
+  const handleNodeContextMenu = useCallback(
+    (event: ReactMouseEvent<HTMLElement>, nodeId: string): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      showNodeMenu(nodeId, event.clientX, event.clientY);
+    },
+    [showNodeMenu],
+  );
+
+  const handleNodeHover = useCallback(
+    (nodeId: string, rect: DOMRect | null): void => {
+      if (!rect) {
+        setHighlightNodeId(null);
+        onHideHover();
+        return;
+      }
+      setHighlightNodeId(nodeId);
+      onShowHover(nodeId, rect);
+    },
+    [onHideHover, onShowHover],
+  );
+
+  const handleNodeKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>, nodeId: string): void => {
+      const ordered = nodeIdsRef.current;
+      const currentIndex = Math.max(0, ordered.indexOf(nodeId));
+      const moveTo = (nextIndex: number): void => {
+        const nextNodeId = ordered[nextIndex];
+        if (!nextNodeId) return;
+        setHighlightNodeId(nextNodeId);
+        focusNode(nextNodeId);
+      };
+      switch (event.key) {
+        case "Enter":
+          event.preventDefault();
+          if (event.shiftKey) onToggleNode?.(nodeId);
+          else onOpenNode?.(nodeId);
+          return;
+        case " ":
+          event.preventDefault();
+          onToggleNode?.(nodeId);
+          return;
+        case "ContextMenu":
+        case "F10": {
+          if (event.key === "F10" && !event.shiftKey) return;
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          showNodeMenu(nodeId, rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return;
+        }
+        case "ArrowRight":
+        case "ArrowDown":
+          event.preventDefault();
+          moveTo((currentIndex + 1) % ordered.length);
+          return;
+        case "ArrowLeft":
+        case "ArrowUp":
+          event.preventDefault();
+          moveTo((currentIndex - 1 + ordered.length) % ordered.length);
+          return;
+        case "Home":
+          event.preventDefault();
+          moveTo(0);
+          return;
+        case "End":
+          event.preventDefault();
+          moveTo(Math.max(0, ordered.length - 1));
+          return;
+        case "Escape":
+          onHideHover();
+          return;
+        default:
+          return;
+      }
+    },
+    [focusNode, onHideHover, onOpenNode, onToggleNode, showNodeMenu],
+  );
+
+  const linkShapes = useMemo(() => {
+    if (!layout) return [];
+    const shapes: TopologyLinkShape[] = [];
+    for (const link of renderedLinks) {
+      const from = placements.get(link.from);
+      const to = placements.get(link.to);
+      if (!from || !to) continue;
+      const geometry = linkGeometry(from, to);
+      const visual = visuals.get(link.networkIds[0] ?? "");
+      const latency = formatLatencyText(locale, link.rttMs);
+      const kindText = linkKindText(locale, link.kind);
+      const fromNode = index.nodesById.get(link.from);
+      const toNode = index.nodesById.get(link.to);
+      const fromName = fromNode ? nodeName(fromNode) : link.from;
+      const toName = toNode ? nodeName(toNode) : link.to;
+      const via = link.viaNodeIds
+        .map((viaId) => {
+          const viaNode = index.nodesById.get(viaId);
+          return viaNode ? nodeName(viaNode) : viaId;
+        })
+        .join(" / ");
+      const titleParts = [
+        fallbackText(locale, VIEW_TEXT.linkWord),
+        fallbackText(locale, VIEW_TEXT.linkPair, { from: fromName, to: toName }),
+        fallbackText(locale, VIEW_TEXT.linkKind, { kind: kindText }),
+        linkStateText(locale, link.state),
+      ];
+      if (latency) titleParts.push(latency);
+      if (via) titleParts.push(fallbackText(locale, VIEW_TEXT.viaName, { name: via }));
+      const touches =
+        highlightNodeId !== null && (link.from === highlightNodeId || link.to === highlightNodeId);
+      shapes.push({
+        id: link.id,
+        d: geometry.d,
+        mid: geometry.mid,
+        label: showLinkLabels || touches || hoveredLinkId === link.id
+          ? [kindText, latency].filter(Boolean).join(" · ")
+          : "",
+        color: visual?.color ?? designTokens()["--neutral"],
+        tone: `is-${link.kind} is-${link.state}${link.derived ? " is-derived" : ""}`,
+        title: titleParts.join(" · "),
+        dimmed: highlightNodeId !== null && !touches,
+        focused: touches || hoveredLinkId === link.id,
+      });
+    }
+    return shapes;
+  }, [
+    highlightNodeId,
+    hoveredLinkId,
+    index.nodesById,
+    layout,
+    locale,
+    placements,
+    renderedLinks,
+    showLinkLabels,
+    visuals,
+  ]);
+
+  const hiddenClusters = useMemo(
+    () =>
+      (topology.clusters ?? [])
+        .filter((cluster) => cluster.hidden_member_count > 0)
+        .map((cluster) => ({
+          networkId: cluster.network_id,
+          name: boundaryNames.get(cluster.network_id) ?? cluster.network_id,
+          hidden: cluster.hidden_member_count,
+          color: visuals.get(cluster.network_id)?.color ?? designTokens()["--neutral"],
+        })),
+    [boundaryNames, topology.clusters, visuals],
+  );
 
   if (!layout) {
     return (
@@ -1134,176 +1902,131 @@ const GraphView = memo(function GraphView({
     );
   }
 
+  const layoutWidth = Math.max(layout.width, CARD_W);
+  const layoutHeight = Math.max(layout.height, CARD_H);
+
   return (
-    <div
-      className="topology-canvas"
-      id="topology-object-navigation"
-      data-layout-pending={layoutPending ? "true" : "false"}
-      data-rendered-nodes={renderedNodes.length}
-      data-rendered-connections={renderedConnections.length}
-    >
-      <svg
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
+    <div className="topo-graph" data-color-mode={mode}>
+      <div
+        ref={containerRef}
+        className="topology-canvas topo-canvas"
+        id="topology-object-navigation"
         role="group"
-        aria-labelledby="topology-svg-title"
-        aria-describedby="topology-svg-desc"
+        aria-label={textOr(locale, "topology.aria.graph_title", VIEW_TEXT.graphTitle)}
         aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Space Shift+F10 ContextMenu"
-        data-color-mode={mode}
-        data-zoom={zoom}
-        style={{ width: `${zoom * 100}%`, minWidth: `${620 * zoom}px` }}
+        data-layout-pending={layoutPending ? "true" : "false"}
+        data-rendered-nodes={renderedNodes.length}
+        data-rendered-connections={renderedLinks.length}
+        data-zoom={scale.toFixed(2)}
+        data-labels={scale < 0.45 ? "hidden" : "visible"}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={endCanvasGesture}
+        onPointerCancel={endCanvasGesture}
+        onDoubleClick={fitView}
       >
-        <title id="topology-svg-title">
-          {label(locale, "topology.aria.graph_title")}
-        </title>
-        <desc id="topology-svg-desc">
-          {label(locale, "topology.aria.graph_description")
-            .replace("{networks}", String(topology.boundaries.length))
-            .replace("{nodes}", String(renderedNodes.length))
-            .replace(
-              "{links}",
-              String(
-                renderedConnections.filter(
-                  (connection) => connection.state === "active",
-                ).length,
-              ),
-            )}
-        </desc>
-        {layout.anchors.map((anchor) => {
-          const boundary = index.boundariesById.get(anchor.networkId);
-          const visual = visuals.get(anchor.networkId);
-          if (!boundary || !visual) return null;
-          const memberSlots = placementsByNetwork.get(anchor.networkId) ?? [];
-          const rx = Math.max(
-            86,
-            ...memberSlots.map(
-              (placement) => Math.abs(placement.x - anchor.x) + 88,
-            ),
-          );
-          const ry = Math.max(
-            76,
-            ...memberSlots.map(
-              (placement) => Math.abs(placement.y - anchor.y) + 36,
-            ),
-          );
-          const hidden = hiddenMemberCount(topology, anchor.networkId, index);
-          return (
-            <g key={`boundary-${anchor.networkId}`} className="topology-boundary">
-              <ellipse
-                cx={anchor.x}
-                cy={anchor.y}
-                rx={rx}
-                ry={ry}
-                fill="none"
-                stroke={visual.color}
-                strokeWidth={1.5}
-                strokeDasharray={visual.dash}
-              />
-              <title>
-                {boundary.name} · {tr(locale, "topology.boundary.members", {
-                  count: boundary.member_count,
-                })}
-                {hidden > 0
-                  ? ` · ${label(locale, "topology.cluster.hidden").replace("{count}", String(hidden))}`
-                  : ""}
-              </title>
-              <text
-                x={anchor.x - rx + 14}
-                y={Math.max(12, anchor.y - ry - 7)}
-                className="topology-boundary-label"
-                fill={visual.color}
-              >
-                {boundary.name}
-              </text>
-            </g>
-          );
-        })}
-        {renderedConnections.map((connection) => (
-          <ConnectionLine
-            key={connection.connection_id}
-            connection={connection}
-            placements={placements}
-            locale={locale}
-            fromName={
-              index.nodesById.get(connection.from)?.display_name ??
-              connection.from
-            }
-            toName={
-              index.nodesById.get(connection.to)?.display_name ??
-              connection.to
-            }
-            boundaryNames={boundaryNames}
-          />
-        ))}
-        <g
-          role="listbox"
-          aria-label={label(locale, "topology.aria.nodes")}
-          aria-multiselectable="true"
-          aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End"
+        <div
+          className="topo-sizer"
+          style={{
+            width: Math.max(layoutWidth * scale, viewport.width),
+            height: Math.max(layoutHeight * scale, viewport.height),
+          }}
         >
-          {renderedNodes.map((node, nodeIndex) => {
-            const placement = placements.get(node.node_id);
-            if (!placement) return null;
-            const visual = visuals.get(placement.anchorNetworkId);
-            return (
-              <TopologyNodeGlyph
-                key={node.node_id}
-                itemIndex={nodeIndex}
-                itemCount={renderedNodes.length}
-                node={node}
-                ariaLabel={nodeLabels.get(node.node_id) ?? ""}
-                x={placement.x}
-                y={placement.y}
-                mode={mode}
-                locale={locale}
-                networkColor={visual?.color ?? designTokens()["--neutral"]}
-                selected={selectedNodeIds.has(node.node_id)}
-                layoutPinned={fixedPositions.has(node.node_id)}
-                tabIndex={resolvedActiveNodeId === node.node_id ? 0 : -1}
-                onOpenNode={onOpenNode}
-                onToggleNode={onToggleNode}
-                onShowHover={onShowHover}
-                onHideHover={onHideHover}
-                onShowMenu={onShowMenu}
-                onDragPreview={previewNodeDrag}
-                onCommitDrag={commitNodeDrag}
-                onCancelDrag={cancelNodeDrag}
-                onMenuKey={menuFromFocus}
-                onNavigate={navigateNode}
-                onFocusNode={focusNode}
-                onLongPressStart={longPress.start}
-                onLongPressMove={longPress.move}
-                onLongPressEnd={longPress.end}
-                consumeLongPress={longPress.consumeActivation}
-                setNodeRef={setNodeRef}
-              />
-            );
-          })}
-        </g>
-        {(topology.clusters ?? []).map((cluster) => {
-          const anchor = layout.anchors.find(
-            (candidate) => candidate.networkId === cluster.network_id,
-          );
-          if (!anchor) return null;
-          return (
-            <g
-              key={`cluster-${cluster.network_id}`}
-              transform={`translate(${anchor.x} ${anchor.y})`}
-              className="topology-cluster"
+          <div
+            className="topo-world"
+            style={{
+              width: layoutWidth,
+              height: layoutHeight,
+              transform: `translate(${centerOffset.x}px, ${centerOffset.y}px) scale(${scale})`,
+            }}
+          >
+            <svg
+              className="topo-links"
+              viewBox={`0 0 ${layoutWidth} ${layoutHeight}`}
+              width={layoutWidth}
+              height={layoutHeight}
+              aria-hidden="true"
             >
-              <title>
-                {label(locale, "topology.cluster.hidden").replace(
-                  "{count}",
-                  String(cluster.hidden_member_count),
-                )}
-              </title>
-              <rect x="-30" y="6" width="60" height="18" rx="9" />
-              <text x="0" y="19" textAnchor="middle">
-                +{cluster.hidden_member_count}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+              {linkShapes.map((shape) => (
+                <TopologyLink key={shape.id} shape={shape} onHover={setHoveredLinkId} />
+              ))}
+            </svg>
+            <div
+              className="topo-node-layer"
+              role="listbox"
+              aria-label={fallbackText(locale, VIEW_TEXT.nodesGroup)}
+              aria-multiselectable="true"
+            >
+              {renderedNodes.map((node) => {
+                const placement = placements.get(node.node_id);
+                if (!placement) return null;
+                return (
+                  <TopologyNodeCard
+                    key={node.node_id}
+                    node={node}
+                    point={{ x: placement.x, y: placement.y }}
+                    hint={hints.nodes.get(node.node_id)}
+                    locale={locale}
+                    boundaryNames={boundaryNames}
+                    visuals={visuals}
+                    ariaLabel={nodeLabels.get(node.node_id) ?? ""}
+                    selected={selectedNodeIds.has(node.node_id)}
+                    pinned={fixedPositions.has(node.node_id)}
+                    focused={highlightNodeId === node.node_id}
+                    dimmed={neighborIds !== null && !neighborIds.has(node.node_id)}
+                    tabIndex={resolvedActiveNodeId === node.node_id ? 0 : -1}
+                    onPointerDown={handleNodePointerDown}
+                    onClick={handleNodeClick}
+                    onContextMenu={handleNodeContextMenu}
+                    onKeyDown={handleNodeKeyDown}
+                    onHover={handleNodeHover}
+                    setNodeRef={setNodeRef}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+        {layoutPending ? (
+          <div className="topo-pending" role="status">
+            <LoaderCircle size={14} aria-hidden="true" />
+            <span>{label(locale, "topology.layout.pending")}</span>
+          </div>
+        ) : null}
+        <div className="topo-canvas-meta">
+        <div
+          className="topo-canvas-tools"
+          role="group"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <button type="button" onClick={fitView}>
+            <LocateFixed size={14} aria-hidden="true" />
+            <span>{fallbackText(locale, VIEW_TEXT.fit)}</span>
+          </button>
+        </div>
+        <p className="topo-canvas-hint">
+          {fallbackText(locale, VIEW_TEXT.canvasHint)}
+        </p>
+        </div>
+      {hiddenClusters.length > 0 ? (
+        <div className="topo-cluster-strip" role="list">
+          {hiddenClusters.map((cluster) => (
+            <span
+              key={cluster.networkId}
+              className="topo-cluster-chip"
+              role="listitem"
+              style={{ "--net-color": cluster.color } as CSSProperties}
+            >
+              <i aria-hidden="true" />
+              <strong>{cluster.name}</strong>
+              {textOr(locale, "topology.cluster.hidden", VIEW_TEXT.hiddenMembers, {
+                count: cluster.hidden,
+              })}
+            </span>
+          ))}
+        </div>
+      ) : null}
       {budget.hiddenNodes > 0 || budget.hiddenConnections > 0 ? (
         <p className="topology-graph-budget" role="status">
           {label(locale, "topology.graph.compact")
@@ -1313,513 +2036,32 @@ const GraphView = memo(function GraphView({
             .replace("{totalConnections}", String(topology.connections.length))}
         </p>
       ) : null}
+      {renderedLinks.length === 0 && renderedNodes.length > 1 ? (
+        <p className="topo-no-links" role="note">
+          {label(locale, "topology.connection.status.empty")}
+        </p>
+      ) : null}
     </div>
   );
-});
-
-const ConnectionLine = memo(function ConnectionLine({
-  connection,
-  placements,
-  locale,
-  fromName,
-  toName,
-  boundaryNames,
-}: {
-  connection: TopologyConnection;
-  placements: Map<string, { x: number; y: number }>;
-  locale: Locale;
-  fromName: string;
-  toName: string;
-  boundaryNames: Map<string, string>;
-}): JSX.Element | null {
-  const from = placements.get(connection.from);
-  const to = placements.get(connection.to);
-  if (!from || !to) return null;
-  const stateLabel = label(locale, `topology.connection.${connection.state}`);
-  const networks = (connection.networks ?? [])
-    .map((networkId) => boundaryNames.get(networkId) ?? networkId)
-    .join(", ");
-  return (
-    <g
-      className={`topology-connection ${connection.state}`}
-      data-connection-id={connection.connection_id}
-      data-from={connection.from}
-      data-to={connection.to}
-      data-networks={(connection.networks ?? []).join(",")}
-      data-observed-at={connection.observed_at_unix_ms ?? ""}
-    >
-      <title>
-        {`${fromName} → ${toName} · ${stateLabel}${networks ? ` · ${networks}` : ""}`}
-      </title>
-      <line
-        x1={from.x}
-        y1={from.y}
-        x2={to.x}
-        y2={to.y}
-        strokeDasharray={connectionDash(connection.state)}
-      />
-    </g>
-  );
-}, areConnectionLinePropsEqual);
-
-function samePlacement(
-  left: { x: number; y: number } | undefined,
-  right: { x: number; y: number } | undefined,
-): boolean {
-  return left === right || (left?.x === right?.x && left?.y === right?.y);
-}
-
-function sameConnectionNetworks(
-  left: TopologyConnection,
-  right: TopologyConnection,
-  boundaryNames: Map<string, string>,
-): boolean {
-  const leftNetworks = left.networks ?? [];
-  const rightNetworks = right.networks ?? [];
-  return (
-    leftNetworks.length === rightNetworks.length &&
-    leftNetworks.every(
-      (networkId, index) =>
-        networkId === rightNetworks[index] &&
-        boundaryNames.get(networkId) === boundaryNames.get(rightNetworks[index] ?? ""),
-    )
-  );
-}
-
-function areConnectionLinePropsEqual(
-  previous: {
-    connection: TopologyConnection;
-    placements: Map<string, { x: number; y: number }>;
-    locale: Locale;
-    fromName: string;
-    toName: string;
-    boundaryNames: Map<string, string>;
-  },
-  next: {
-    connection: TopologyConnection;
-    placements: Map<string, { x: number; y: number }>;
-    locale: Locale;
-    fromName: string;
-    toName: string;
-    boundaryNames: Map<string, string>;
-  },
-): boolean {
-  if (
-    previous.connection === next.connection &&
-    previous.placements === next.placements &&
-    previous.locale === next.locale &&
-    previous.fromName === next.fromName &&
-    previous.toName === next.toName &&
-    previous.boundaryNames === next.boundaryNames
-  ) {
-    return true;
-  }
-  if (
-    previous.locale !== next.locale ||
-    previous.connection.connection_id !== next.connection.connection_id ||
-    previous.connection.from !== next.connection.from ||
-    previous.connection.to !== next.connection.to ||
-    previous.connection.state !== next.connection.state ||
-    previous.fromName !== next.fromName ||
-    previous.toName !== next.toName ||
-    !sameConnectionNetworks(
-      previous.connection,
-      next.connection,
-      next.boundaryNames,
-    ) ||
-    !samePlacement(
-      previous.placements.get(previous.connection.from),
-      next.placements.get(next.connection.from),
-    ) ||
-    !samePlacement(
-      previous.placements.get(previous.connection.to),
-      next.placements.get(next.connection.to),
-    )
-  ) {
-    return false;
-  }
-  return true;
-}
-
-type TopologyNodeGlyphProps = {
-  itemIndex: number;
-  itemCount: number;
-  node: TopologyNode;
-  ariaLabel: string;
-  x: number;
-  y: number;
-  mode: TopologyColorMode;
-  locale: Locale;
-  networkColor: string;
-  selected: boolean;
-  layoutPinned: boolean;
-  tabIndex: number;
-  onOpenNode?: (nodeId: string) => void;
-  onToggleNode?: (nodeId: string) => void;
-  onShowHover(nodeId: string, rect: DOMRect): void;
-  onHideHover(): void;
-  onShowMenu(
-    nodeId: string,
-    x: number,
-    y: number,
-    layoutPosition?: TopologyNodePosition,
-  ): void;
-  onDragPreview(nodeId: string, position: TopologyNodePosition): void;
-  onCommitDrag(nodeId: string, position: TopologyNodePosition): void;
-  onCancelDrag(): void;
-  onMenuKey(event: ReactKeyboardEvent<SVGGElement>, nodeId: string): void;
-  onNavigate(event: ReactKeyboardEvent<SVGGElement>, nodeId: string): void;
-  onFocusNode(nodeId: string): void;
-  onLongPressStart(
-    event: ReactPointerEvent<SVGGElement>,
-    nodeId: string,
-  ): void;
-  onLongPressMove(event: ReactPointerEvent<SVGGElement>): void;
-  onLongPressEnd(): void;
-  consumeLongPress(nodeId: string): boolean;
-  setNodeRef(nodeId: string, element: SVGGElement | null): void;
-};
-
-const TopologyNodeGlyph = memo(function TopologyNodeGlyph({
-  itemIndex,
-  itemCount,
-  node,
-  ariaLabel,
-  x,
-  y,
-  mode,
-  locale,
-  networkColor,
-  selected,
-  layoutPinned,
-  tabIndex,
-  onOpenNode,
-  onToggleNode,
-  onShowHover,
-  onHideHover,
-  onShowMenu,
-  onDragPreview,
-  onCommitDrag,
-  onCancelDrag,
-  onMenuKey,
-  onNavigate,
-  onFocusNode,
-  onLongPressStart,
-  onLongPressMove,
-  onLongPressEnd,
-  consumeLongPress,
-  setNodeRef,
-}: TopologyNodeGlyphProps): JSX.Element {
-  const segments = capabilitySegments(node, mode);
-  const health = healthEncoding(node.health);
-  const shared = node.networks.length > 1;
-  const rawName = node.display_name?.trim() || node.node_id;
-  const displayName =
-    rawName.length > 12 ? `${rawName.slice(0, 11)}…` : rawName;
-  const roleText = nodeRoleText(locale, node, undefined);
-  const metaText = `${roleText} · ${healthLabel(locale, node.health)}`;
-  const dragRef = useRef<{
-    pointerId: number;
-    startClientX: number;
-    startClientY: number;
-    startX: number;
-    startY: number;
-    active: boolean;
-  } | null>(null);
-  const suppressClickRef = useRef(false);
-  const [dragging, setDragging] = useState(false);
-
-  function pointerDeltaInSvg(
-    event: ReactPointerEvent<SVGGElement>,
-    startClientX: number,
-    startClientY: number,
-  ): TopologyNodePosition {
-    const svg = event.currentTarget.ownerSVGElement;
-    const matrix = svg?.getScreenCTM?.();
-    if (!svg || !matrix || typeof svg.createSVGPoint !== "function") {
-      return {
-        x: event.clientX - startClientX,
-        y: event.clientY - startClientY,
-      };
-    }
-    try {
-      const start = svg.createSVGPoint();
-      start.x = startClientX;
-      start.y = startClientY;
-      const current = svg.createSVGPoint();
-      current.x = event.clientX;
-      current.y = event.clientY;
-      const inverse = matrix.inverse();
-      const localStart = start.matrixTransform(inverse);
-      const localCurrent = current.matrixTransform(inverse);
-      return {
-        x: localCurrent.x - localStart.x,
-        y: localCurrent.y - localStart.y,
-      };
-    } catch {
-      return {
-        x: event.clientX - startClientX,
-        y: event.clientY - startClientY,
-      };
-    }
-  }
-
-  function draggedPosition(
-    event: ReactPointerEvent<SVGGElement>,
-    drag: NonNullable<typeof dragRef.current>,
-  ): TopologyNodePosition {
-    const delta = pointerDeltaInSvg(
-      event,
-      drag.startClientX,
-      drag.startClientY,
-    );
-    return { x: drag.startX + delta.x, y: drag.startY + delta.y };
-  }
-
-  function startDrag(event: ReactPointerEvent<SVGGElement>): void {
-    onLongPressStart(event, node.node_id);
-    if (event.pointerType !== "mouse" || event.button !== 0) return;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startX: x,
-      startY: y,
-      active: false,
-    };
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Pointer capture is an enhancement; pointerup still commits the drag.
-    }
-  }
-
-  function moveDrag(event: ReactPointerEvent<SVGGElement>): void {
-    onLongPressMove(event);
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!drag.active) {
-      if (
-        Math.hypot(
-          event.clientX - drag.startClientX,
-          event.clientY - drag.startClientY,
-        ) < 4
-      ) {
-        return;
-      }
-      drag.active = true;
-      setDragging(true);
-    }
-    event.preventDefault();
-    onDragPreview(node.node_id, draggedPosition(event, drag));
-  }
-
-  function finishDrag(
-    event: ReactPointerEvent<SVGGElement>,
-    commit: boolean,
-  ): void {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    dragRef.current = null;
-    setDragging(false);
-    if (drag.active) {
-      suppressClickRef.current = true;
-      if (commit) onCommitDrag(node.node_id, draggedPosition(event, drag));
-      else onCancelDrag();
-    }
-    try {
-      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch {
-      // The browser may already have released capture during pointer cancel.
-    }
-  }
-
-  function openOrToggle(event: ReactMouseEvent<SVGGElement>): void {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
-      event.preventDefault();
-      return;
-    }
-    if (consumeLongPress(node.node_id)) return;
-    if (event.ctrlKey || event.metaKey || event.shiftKey) {
-      event.preventDefault();
-      onToggleNode?.(node.node_id);
-      return;
-    }
-    onOpenNode?.(node.node_id);
-  }
-
-  function onKeyDown(event: ReactKeyboardEvent<SVGGElement>): void {
-    if (
-      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(
-        event.key,
-      )
-    ) {
-      onNavigate(event, node.node_id);
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      onOpenNode?.(node.node_id);
-      return;
-    }
-    if (event.key === " ") {
-      event.preventDefault();
-      onToggleNode?.(node.node_id);
-      return;
-    }
-    onMenuKey(event, node.node_id);
-  }
-
-  return (
-    <g
-      ref={(element) => setNodeRef(node.node_id, element)}
-      transform={`translate(${x} ${y})`}
-      className={`topology-node ${node.is_self ? "self" : ""} ${node.health} ${selected ? "selected" : ""} ${dragging ? "dragging" : ""}`}
-      data-node-id={node.node_id}
-      data-selected={selected ? "true" : "false"}
-      data-layout-pinned={layoutPinned ? "true" : "false"}
-      data-dragging={dragging ? "true" : "false"}
-      tabIndex={tabIndex}
-      role="option"
-      aria-selected={selected}
-      aria-posinset={itemIndex + 1}
-      aria-setsize={itemCount}
-      aria-keyshortcuts="Enter Space Shift+F10 ContextMenu"
-      aria-label={ariaLabel}
-      onClick={openOrToggle}
-      onKeyDown={onKeyDown}
-      onMouseEnter={(event) =>
-        onShowHover(node.node_id, event.currentTarget.getBoundingClientRect())
-      }
-      onMouseLeave={onHideHover}
-      onFocus={(event) => {
-        onFocusNode(node.node_id);
-        onShowHover(node.node_id, event.currentTarget.getBoundingClientRect());
-      }}
-      onBlur={onHideHover}
-      onPointerDown={startDrag}
-      onPointerMove={moveDrag}
-      onPointerUp={(event) => {
-        onLongPressEnd();
-        finishDrag(event, true);
-      }}
-      onPointerCancel={(event) => {
-        onLongPressEnd();
-        finishDrag(event, false);
-      }}
-      onPointerLeave={onLongPressEnd}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onShowMenu(node.node_id, event.clientX, event.clientY, { x, y });
-      }}
-    >
-      <title>{ariaLabel}</title>
-      <rect
-        x="-82"
-        y="-32"
-        width="164"
-        height="64"
-        rx="0"
-        className="topology-node-card"
-        stroke={networkColor}
-      />
-      {selected ? (
-        <g className="topology-node-selection-mark" transform="translate(-74 -23)">
-          <circle r="8" />
-          <text x="0" y="2.6" textAnchor="middle">
-            ✓
-          </text>
-        </g>
-      ) : null}
-      <g className="topology-node-status" transform="translate(-59 -10)">
-        {segments.map((segment) => (
-          <path
-            key={segment.capability}
-            d={arcPath(
-              0,
-              0,
-              NODE_STATUS_RADIUS,
-              segment.startAngle,
-              segment.endAngle,
-            )}
-            fill="none"
-            stroke={segment.enabled ? segment.color : "var(--border)"}
-            strokeWidth={segment.enabled ? 3 : 1.5}
-            strokeDasharray={segment.enabled ? undefined : "2 2"}
-            strokeLinecap="round"
-            className={
-              segment.enabled ? "capability-enabled" : "capability-disabled"
-            }
-          />
-        ))}
-        <circle r="5" className={`topology-node-core ${health.tone}`} />
-      </g>
-      <text x="-38" y="-6" className="topology-node-name">
-        {displayName}
-      </text>
-      <text x="-38" y="14" className="topology-node-meta">
-        {metaText}
-      </text>
-      <HealthBadge encoding={health} x={59} y={-20} />
-      {shared ? (
-        <g className="topology-node-shared" transform="translate(59 18)">
-          <title>
-            {label(locale, "topology.node.networks_count").replace(
-              "{count}",
-              String(node.networks.length),
-            )}
-          </title>
-          <circle r="8" />
-          <text x="0" y="2.7" textAnchor="middle">
-            ×{node.networks.length}
-          </text>
-        </g>
-      ) : node.is_self ? (
-        <text x="59" y="21" textAnchor="middle" className="topology-node-self-tag">
-          {label(locale, "topology.list.self")}
-        </text>
-      ) : null}
-    </g>
-  );
-}, areTopologyNodeGlyphPropsEqual);
-
-function areTopologyNodeGlyphPropsEqual(
-  previous: TopologyNodeGlyphProps,
-  next: TopologyNodeGlyphProps,
-): boolean {
-  return (
-    previous.itemIndex === next.itemIndex &&
-    previous.itemCount === next.itemCount &&
-    previous.ariaLabel === next.ariaLabel &&
-    previous.x === next.x &&
-    previous.y === next.y &&
-    previous.mode === next.mode &&
-    previous.locale === next.locale &&
-    previous.networkColor === next.networkColor &&
-    previous.selected === next.selected &&
-    previous.layoutPinned === next.layoutPinned &&
-    previous.tabIndex === next.tabIndex &&
-    previous.onOpenNode === next.onOpenNode &&
-    previous.onToggleNode === next.onToggleNode &&
-    previous.onShowHover === next.onShowHover &&
-    previous.onHideHover === next.onHideHover &&
-    previous.onShowMenu === next.onShowMenu &&
-    previous.onDragPreview === next.onDragPreview &&
-    previous.onCommitDrag === next.onCommitDrag &&
-    previous.onCancelDrag === next.onCancelDrag &&
-    previous.onMenuKey === next.onMenuKey &&
-    previous.onNavigate === next.onNavigate &&
-    previous.onFocusNode === next.onFocusNode &&
-    previous.onLongPressStart === next.onLongPressStart &&
-    previous.onLongPressMove === next.onLongPressMove &&
-    previous.onLongPressEnd === next.onLongPressEnd &&
-    previous.consumeLongPress === next.consumeLongPress &&
-    previous.setNodeRef === next.setNodeRef
-  );
-}
+}, (previous, next) =>
+  previous.topology === next.topology &&
+  previous.index === next.index &&
+  previous.locale === next.locale &&
+  previous.mode === next.mode &&
+  previous.zoom === next.zoom &&
+  previous.hints === next.hints &&
+  previous.fixedPositions === next.fixedPositions &&
+  previous.focusRequest === next.focusRequest &&
+  previous.focusTargetNodeId === next.focusTargetNodeId &&
+  previous.selectedNodeIds === next.selectedNodeIds &&
+  previous.onOpenNode === next.onOpenNode &&
+  previous.onToggleNode === next.onToggleNode &&
+  previous.onPinNode === next.onPinNode &&
+  previous.onShowHover === next.onShowHover &&
+  previous.onHideHover === next.onHideHover &&
+  previous.onShowMenu === next.onShowMenu &&
+  previous.onZoomChange === next.onZoomChange,
+);
 
 function ListView({
   topology,
@@ -2340,6 +2582,9 @@ export function TopologyView({
   onClearSelection,
   onSelectNetwork,
   selectionNotice = "",
+  peers = null,
+  relayConnections = null,
+  networks = null,
 }: Props): JSX.Element {
   const presentation = topologyPresentation(topology, presentationSignals);
   const narrowViewport = useNarrowViewport();
@@ -2399,6 +2644,18 @@ export function TopologyView({
     if (displayed === sourceTopology && sourceIndex) return sourceIndex;
     return createTopologyIndex(displayed, sourceIndex);
   }, [displayed, sourceIndex, sourceTopology]);
+  const transportHints = useMemo(
+    () =>
+      displayed
+        ? buildTopologyGraphHints({
+            topology: displayed,
+            peers,
+            relayConnections,
+            networks,
+          })
+        : EMPTY_GRAPH_HINTS,
+    [displayed, networks, peers, relayConnections],
+  );
   const focusTargetNodeId =
     visible?.nodes.find((node) => node.is_self)?.node_id ?? null;
   const visibleTopologyRef = useRef(visible);
@@ -2538,14 +2795,8 @@ export function TopologyView({
 
   function zoomBy(direction: -1 | 1): void {
     setZoom((current) => {
-      const currentIndex = ZOOM_LEVELS.indexOf(
-        current as (typeof ZOOM_LEVELS)[number],
-      );
-      const nextIndex = Math.max(
-        0,
-        Math.min(ZOOM_LEVELS.length - 1, currentIndex + direction),
-      );
-      return ZOOM_LEVELS[nextIndex] ?? current;
+      const next = direction === 1 ? current * ZOOM_STEP : current / ZOOM_STEP;
+      return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
     });
   }
 
@@ -2584,9 +2835,6 @@ export function TopologyView({
   const selectionCount = [...selectedNodeIds].filter((nodeId) =>
     sourceIndex?.nodesById.has(nodeId),
   ).length;
-  const zoomIndex = ZOOM_LEVELS.indexOf(
-    zoom as (typeof ZOOM_LEVELS)[number],
-  );
   const percentage = Math.round(zoom * 100);
 
   return (
@@ -2615,7 +2863,7 @@ export function TopologyView({
             className="topology-icon-button"
             aria-label={label(locale, "topology.zoom.out")}
             title={label(locale, "topology.zoom.out")}
-            disabled={view !== "graph" || zoomIndex <= 0}
+            disabled={view !== "graph" || zoom <= ZOOM_MIN}
             onClick={() => zoomBy(-1)}
           >
             <Minus size={16} aria-hidden="true" />
@@ -2634,9 +2882,7 @@ export function TopologyView({
             className="topology-icon-button"
             aria-label={label(locale, "topology.zoom.in")}
             title={label(locale, "topology.zoom.in")}
-            disabled={
-              view !== "graph" || zoomIndex === ZOOM_LEVELS.length - 1
-            }
+            disabled={view !== "graph" || zoom >= ZOOM_MAX}
             onClick={() => zoomBy(1)}
           >
             <Plus size={16} aria-hidden="true" />
@@ -2804,6 +3050,8 @@ export function TopologyView({
             onShowHover={showHover}
             onHideHover={hideHover}
             onShowMenu={showMenu}
+            hints={transportHints}
+            onZoomChange={setZoom}
           />
         ) : (
           <ListView
@@ -2875,6 +3123,7 @@ export function TopologyView({
           member={membersByNodeId.get(hoverNode.node_id)}
           locale={locale}
           networkId={networkId}
+          hint={transportHints.nodes.get(hoverNode.node_id)}
           x={hover?.x ?? 0}
           y={hover?.y ?? 0}
         />

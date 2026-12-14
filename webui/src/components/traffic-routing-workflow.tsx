@@ -5,9 +5,12 @@ import {
   CheckCircle2,
   ExternalLink,
   FlaskConical,
+  Globe,
   GripVertical,
   History,
   LoaderCircle,
+  Map as MapIcon,
+  Network,
   Plus,
   RotateCcw,
   Search,
@@ -15,10 +18,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type DragEvent,
   type JSX,
@@ -28,9 +33,11 @@ import type {
   ApplicationIdentity,
   NetworkId,
   NodeCommandOutcome,
+  NodeRoutingMode,
   NodeSnapshot,
   NodeId,
   NodeUiAction,
+  NodeUiManifest,
   PortRange,
   TrafficAction,
   TrafficMatch,
@@ -52,6 +59,7 @@ import type {
   TrafficRule,
   TrafficRuleId,
 } from "../../../contracts/typescript/node-contract-v1";
+import { NODE_ROUTING_MODE_VALUES } from "../../../contracts/typescript/node-contract-v1";
 import {
   blockReasonText,
   executionBlockReason,
@@ -61,6 +69,9 @@ import {
   type ActionValues,
 } from "../contract/invariants";
 import { tr } from "../i18n";
+import { TrafficAnalyticsPanel, type TrafficRatePoint } from "./traffic-analytics";
+import "../traffic-page.css";
+import "../routing-page.css";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import { AdvancedFields, COMMON_PORTS, numericOptions, PresetNumber, ValueChecks } from "./form-options";
 
@@ -102,6 +113,8 @@ type TrafficRoutingWorkflowProps = {
   pendingAction: string | null;
   interactionBlocked?: PageStateKind | null;
   draft?: TrafficPolicyDraftMemo | null;
+  /** 流量分析历史序列扩展位：客户端历史接口就绪后传入（字节/秒，升序）。 */
+  rateHistory?: TrafficRatePoint[];
   onDraftChange?(draft: TrafficPolicyDraftMemo): void;
   onSubmit(
     action: NodeUiAction,
@@ -110,7 +123,7 @@ type TrafficRoutingWorkflowProps = {
   onNavigate(pageId: string, networkName?: string): void;
 };
 
-type BusyState = "test" | "preview" | "apply" | "history" | "rollback";
+type BusyState = "test" | "preview" | "apply" | "history" | "rollback" | "mode";
 type RollbackConfirmation = {
   targetRevision: number;
   preview: TrafficPolicyPreview;
@@ -725,6 +738,240 @@ function MatcherEditor({
   );
 }
 
+type RoutingScopeLine = {
+  text: string;
+  tone: "direct" | "mesh" | "proxy";
+};
+
+function RoutingModeIcon({ mode, size }: { mode: NodeRoutingMode; size: number }): JSX.Element {
+  if (mode === "mesh_only") return <Network size={size} />;
+  if (mode === "bypass_mainland") return <MapIcon size={size} />;
+  return <Globe size={size} />;
+}
+
+function routingScopeLines(locale: Locale, mode: NodeRoutingMode): Array<RoutingScopeLine> {
+  const lines: Array<RoutingScopeLine> = [
+    { text: label(locale, "routing.flat.scope.mesh"), tone: "mesh" },
+    { text: label(locale, "routing.flat.scope.private"), tone: "direct" },
+  ];
+  if (mode === "mesh_only") {
+    lines.push({ text: label(locale, "routing.flat.scope.public_direct"), tone: "direct" });
+  } else if (mode === "bypass_mainland") {
+    lines.push(
+      { text: label(locale, "routing.flat.scope.mainland_direct"), tone: "direct" },
+      { text: label(locale, "routing.flat.scope.oversea_proxy"), tone: "proxy" },
+    );
+  } else {
+    lines.push({ text: label(locale, "routing.flat.scope.all_proxy"), tone: "proxy" });
+  }
+  return lines;
+}
+
+const RULE_ACTION_KINDS: Array<TrafficAction["kind"]> = ["direct", "network", "exit", "reject"];
+
+function ruleKindCounts(rules: Array<TrafficRule>): Record<TrafficAction["kind"], number> {
+  const counts: Record<TrafficAction["kind"], number> = {
+    direct: 0,
+    exit: 0,
+    network: 0,
+    reject: 0,
+  };
+  for (const rule of rules) counts[rule.action.kind] += 1;
+  return counts;
+}
+
+// 模式卡片只列与该模式判定相关的规则：仅网格不会走出口转发，出口模式关注出口与直连/阻断例外。
+function modeRules(mode: NodeRoutingMode, rules: Array<TrafficRule>): Array<TrafficRule> {
+  return rules.filter((rule) =>
+    mode === "mesh_only"
+      ? rule.action.kind !== "exit"
+      : rule.action.kind === "exit" || rule.action.kind === "direct" || rule.action.kind === "reject",
+  );
+}
+
+function matcherSummary(matcher: TrafficMatch | undefined, locale: Locale): string {
+  if (!matcher) return label(locale, "routing.flat.mode.rule_any");
+  const parts: Array<string> = [];
+  if (matcher.protocols?.length) parts.push(matcher.protocols.join("/"));
+  const domains = [...(matcher.exact_domains ?? []), ...(matcher.domain_suffixes ?? [])];
+  if (domains.length) parts.push(domains.join(" "));
+  if (matcher.destination_cidrs?.length) parts.push(matcher.destination_cidrs.join(" "));
+  if (matcher.destination_ports?.length) parts.push(matcher.destination_ports.map((range) => portText(range)).join(" "));
+  if (matcher.applications?.length) parts.push(matcher.applications.map((app) => applicationChip(app)).join(" "));
+  return parts.length ? parts.join(" · ") : label(locale, "routing.flat.mode.rule_any");
+}
+
+type RoutingModeCardProps = {
+  actionAvailable: boolean;
+  active: boolean;
+  blockedReason: string;
+  busy: boolean;
+  configExit: string;
+  exitDraft: string;
+  exitOptions: Array<{ id: string; label: string }>;
+  locale: Locale;
+  mode: NodeRoutingMode;
+  onEditRules: () => void;
+  onEnable: (mode: NodeRoutingMode) => void;
+  onExitChange: (exitId: string) => void;
+  page: TrafficRoutingPageModel;
+  pendingExit: boolean;
+  rules: Array<TrafficRule>;
+};
+
+function RoutingModeCard({
+  actionAvailable,
+  active,
+  blockedReason,
+  busy,
+  configExit,
+  exitDraft,
+  exitOptions,
+  locale,
+  mode,
+  onEditRules,
+  onEnable,
+  onExitChange,
+  page,
+  pendingExit,
+  rules,
+}: RoutingModeCardProps): JSX.Element {
+  const scopedRules = modeRules(mode, rules);
+  const counts = ruleKindCounts(rules);
+  const exitLabel = exitOptions.find((option) => option.id === exitDraft)?.label ?? exitDraft;
+  const radioName = `rt-mode-exit-${mode}`;
+  return (
+    <article className="rt-mode-card" data-active={active ? "true" : "false"} data-routing-mode={mode}>
+      <header className="rt-mode-card-head">
+        <RoutingModeIcon mode={mode} size={16} />
+        <h4>{label(locale, `choice.routing.${mode}`)}</h4>
+        <span className={`status-pill ${active ? "good" : "neutral"}`}>
+          {label(locale, active ? "routing.flat.mode.current" : "routing.flat.mode.inactive")}
+        </span>
+        <code className="rt-mode-code">{mode}</code>
+      </header>
+      <dl className="rt-mode-facts">
+        <div className="rt-mode-fact">
+          <dt>{label(locale, "routing.flat.mode.scope_title")}</dt>
+          <dd>
+            <ul className="rt-mode-scope">
+              {routingScopeLines(locale, mode).map((line) => (
+                <li className={`rt-scope-${line.tone}`} key={line.text}>
+                  <span>{line.text}</span>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </div>
+        <div className="rt-mode-fact">
+          <dt>{label(locale, "routing.flat.mode.exit_label")}</dt>
+          <dd>
+            {mode === "mesh_only" ? (
+              <p className="rt-mode-note">{label(locale, "routing.flat.mode.exit_none_required")}</p>
+            ) : exitOptions.length ? (
+              <div className="rt-choice-group" role="radiogroup" aria-label={label(locale, "routing.flat.mode.exit_label")}>
+                {exitOptions.map((option) => (
+                  <label
+                    className={`rt-choice ${option.id === exitDraft ? "rt-choice-selected" : ""}${active ? "" : " rt-choice-locked"}`}
+                    key={option.id}
+                  >
+                    <input
+                      type="radio"
+                      name={radioName}
+                      value={option.id}
+                      checked={option.id === exitDraft}
+                      disabled={!active || busy || !actionAvailable}
+                      onChange={() => onExitChange(option.id)}
+                    />
+                    <span className="rt-choice-name">{option.label}</span>
+                    <span className="rt-choice-code">{option.id}</span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="rt-mode-note">{label(locale, "routing.flat.mode.exit_unavailable")}</p>
+            )}
+            <p className="rt-mode-note">
+              {label(locale, "routing.flat.mode.exit_current")}
+              {configExit ? exitOptions.find((option) => option.id === configExit)?.label ?? configExit : label(locale, "routing.flat.mode.exit_none")}
+            </p>
+          </dd>
+        </div>
+        <div className="rt-mode-fact">
+          <dt>{label(locale, "routing.flat.mode.rules_title")}</dt>
+          <dd>
+            <p className="rt-rule-counts">
+              {RULE_ACTION_KINDS.map((kind) => (
+                <span className={`rt-rule-count rt-rule-${kind}`} key={kind}>
+                  {label(locale, `routing.flat.action.${kind}`)} {counts[kind]}
+                </span>
+              ))}
+            </p>
+            <p className="rt-mode-note">{label(locale, "routing.flat.mode.rules_note")}</p>
+            {scopedRules.length ? (
+              <ol className="rt-rule-list">
+                {scopedRules.map((rule) => (
+                  <li className="rt-rule-row" data-enabled={rule.enabled === false ? "false" : "true"} key={rule.rule_id}>
+                    <span className="rt-rule-priority">{rule.priority}</span>
+                    <span className="rt-rule-main">
+                      <b>{rule.description || rule.rule_id}</b>
+                      <em>{matcherSummary(rule.matcher, locale)}</em>
+                    </span>
+                    <span className={`rt-rule-action rt-rule-${rule.action.kind}`}>
+                      {policyActionLabel(rule.action, page)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="rt-mode-rule-empty">{label(locale, "routing.flat.mode.rules_empty")}</p>
+            )}
+            <button className="text-button" onClick={onEditRules} type="button">
+              {label(locale, "routing.flat.mode.edit_rules")}
+            </button>
+          </dd>
+        </div>
+        <div className="rt-mode-fact">
+          <dt>{label(locale, "routing.flat.mode.priority_title")}</dt>
+          <dd>
+            <p className="rt-mode-rule">{label(locale, "routing.flat.mode.priority")}</p>
+            <p className="rt-mode-rule">{label(locale, `routing.flat.mode.priority_${mode}`)}</p>
+          </dd>
+        </div>
+      </dl>
+      <div className="rt-mode-actions">
+        {active ? (
+          pendingExit ? (
+            <button
+              className="primary-button compact"
+              disabled={busy || !actionAvailable}
+              onClick={() => onEnable(mode)}
+              type="button"
+            >
+              {label(locale, "routing.flat.mode.save_exit")}
+            </button>
+          ) : (
+            <span className="rt-mode-active-hint">
+              <CheckCircle2 size={14} />
+              {label(locale, "routing.flat.mode.applied")}
+            </span>
+          )
+        ) : (
+          <button
+            className="primary-button compact"
+            disabled={busy || !actionAvailable || Boolean(blockedReason)}
+            onClick={() => onEnable(mode)}
+            type="button"
+          >
+            {label(locale, "routing.flat.mode.enable")}
+          </button>
+        )}
+        {blockedReason ? <small className="control-reason">{blockedReason}</small> : null}
+      </div>
+    </article>
+  );
+}
+
 export function TrafficRoutingWorkflow({
   actions,
   snapshot,
@@ -733,6 +980,7 @@ export function TrafficRoutingWorkflow({
   pendingAction,
   interactionBlocked = null,
   draft,
+  rateHistory,
   onDraftChange,
   onSubmit,
   onNavigate,
@@ -747,6 +995,28 @@ export function TrafficRoutingWorkflow({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [targetQuery, setTargetQuery] = useState("");
+  // 目标搜索：按名称或 ID 在本机已知节点与网络里找，点选后跳到对应页。
+  const targetResults = useMemo(() => {
+    const query = targetQuery.trim().toLocaleLowerCase();
+    if (!query) return [];
+    const nodes = (snapshot.topology?.nodes ?? []).map((node) => ({
+      kind: label(locale, "traffic.routing.targets.kind_node"),
+      id: node.node_id,
+      label: node.display_name?.trim() || node.node_id,
+      pageId: "topology",
+      networkName: undefined as string | undefined,
+      haystack: `${node.display_name ?? ""} ${node.node_id}`.toLocaleLowerCase(),
+    }));
+    const networks = (snapshot.networks ?? []).map((network) => ({
+      kind: label(locale, "traffic.routing.targets.kind_network"),
+      id: network.name,
+      label: network.name,
+      pageId: "networks",
+      networkName: undefined as string | undefined,
+      haystack: network.name.toLocaleLowerCase(),
+    }));
+    return [...networks, ...nodes].filter((item) => item.haystack.includes(query)).slice(0, 8);
+  }, [locale, snapshot.networks, snapshot.topology, targetQuery]);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [matcherErrors, setMatcherErrors] = useState<Record<string, string>>({});
   const [rollbackConfirmation, setRollbackConfirmation] =
@@ -776,17 +1046,96 @@ export function TrafficRoutingWorkflow({
   }, [onDraftChange, state]);
 
   const targets = useMemo(() => page?.targets ?? [], [page?.targets]);
-  const targetResults = useMemo(() => {
+  // 目标对象平铺：按 kind 分组全部展示，搜索只做过滤，不再是“先输入才出结果”。
+  const targetGroups = useMemo(() => {
     const query = targetQuery.trim().toLocaleLowerCase();
-    if (!query) return [];
-    return targets
-      .filter((target) =>
-        (target.search_terms ?? []).some((term) =>
-          term.toLocaleLowerCase().includes(query),
-        ),
-      )
-      .slice(0, 20);
+    const matched = query
+      ? targets.filter((target) =>
+          (target.search_terms ?? []).some((term) =>
+            term.toLocaleLowerCase().includes(query),
+          ),
+        )
+      : targets;
+    const capped = matched.slice(0, 60);
+    const groups = new Map<TrafficRoutingTarget["kind"], Array<TrafficRoutingTarget>>();
+    for (const target of capped) {
+      const list = groups.get(target.kind) ?? [];
+      list.push(target);
+      groups.set(target.kind, list);
+    }
+    return {
+      truncated: matched.length > capped.length,
+      total: matched.length,
+      groups: [...groups.entries()].sort((left, right) => left[0].localeCompare(right[0])),
+    };
   }, [targetQuery, targets]);
+
+  const queryClient = useQueryClient();
+  // 路由模式动作不在本页动作组里，从清单缓存取回，保证模式卡片可以直接提交。
+  const routingModeAction = useMemo<NodeUiAction | null>(() => {
+    try {
+      for (const entry of queryClient.getQueryCache().getAll()) {
+        const manifest = entry.state.data as NodeUiManifest | undefined;
+        if (!manifest || !Array.isArray(manifest.pages)) continue;
+        for (const item of manifest.pages) {
+          const found = (item.actions ?? []).find(
+            (action) => action.id === "update_routing",
+          );
+          if (found) return found;
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }, [queryClient]);
+  const routingConfigs = snapshot.configuration?.networks ?? [];
+  const routingConfig =
+    routingConfigs.find((item) => item.network_name === selectedNetwork) ??
+    routingConfigs[0] ??
+    null;
+  const currentRoutingMode: NodeRoutingMode =
+    routingConfig?.routing_mode ?? "mesh_only";
+  const currentExitNode = routingConfig?.exit_node ?? "";
+  const [modeDraft, setModeDraft] = useState<{
+    exit: string;
+    mode: NodeRoutingMode | null;
+  }>({ exit: "", mode: null });
+  const routingDraftKey = `${selectedNetwork}:${currentRoutingMode}:${currentExitNode}`;
+  const lastRoutingDraftKey = useRef(routingDraftKey);
+  useEffect(() => {
+    if (lastRoutingDraftKey.current === routingDraftKey) return;
+    lastRoutingDraftKey.current = routingDraftKey;
+    setModeDraft({ exit: "", mode: null });
+  }, [routingDraftKey]);
+  const exitOptions = useMemo(() => {
+    const membership = (snapshot.memberships ?? []).find(
+      (item) => item.network_name === selectedNetwork,
+    );
+    const resolution = (snapshot.exit_selections ?? []).find(
+      (item) => item.network_id === membership?.network_id,
+    )?.resolution;
+    const peers = snapshot.peers ?? [];
+    const nodes = snapshot.topology?.nodes ?? [];
+    return (resolution?.selectable_exits ?? []).map((id) => {
+      const peer = peers.find(
+        (item) => item.peer_id === id || `node_${item.peer_id}` === id,
+      );
+      return {
+        id,
+        label:
+          nodes.find((node) => node.node_id === id)?.display_name ||
+          peer?.display_name ||
+          id,
+      };
+    });
+  }, [
+    selectedNetwork,
+    snapshot.exit_selections,
+    snapshot.memberships,
+    snapshot.peers,
+    snapshot.topology,
+  ]);
 
   const pageBlocked = interactionBlocked
     ? pageStateDefinition(interactionBlocked)
@@ -813,9 +1162,23 @@ export function TrafficRoutingWorkflow({
       ...extra,
     );
 
+  const historyBlockedReason = actionReason(historyAction);
+  const historyLoaded = useRef(false);
+  useEffect(() => {
+    if (historyLoaded.current) return;
+    if (!historyAction || historyBlockedReason) return;
+    historyLoaded.current = true;
+    void loadHistory();
+  }, [historyAction, historyBlockedReason, loadHistory]);
+
   if (!page || !state) {
     return (
       <section className="traffic-routing-workspace" aria-labelledby={titleId}>
+      <TrafficAnalyticsPanel
+        snapshot={snapshot}
+        locale={locale}
+        rateHistory={rateHistory}
+      />
         <header className="policy-heading">
           <div className="policy-heading-mark" aria-hidden="true">
             <ShieldAlert size={22} />
@@ -888,7 +1251,6 @@ export function TrafficRoutingWorkflow({
     Boolean(activeState.preview && !activeState.preview.has_changes) &&
       label(locale, "traffic.routing.preview.no_changes"),
   ]);
-  const historyBlockedReason = actionReason(historyAction);
   const rollbackBlockedReason = actionReason(rollbackAction, [
     authoringBlocked,
     !rollbackConfirmation &&
@@ -1258,6 +1620,11 @@ export function TrafficRoutingWorkflow({
 
   return (
     <section className="traffic-routing-workspace" aria-labelledby={titleId}>
+      <TrafficAnalyticsPanel
+        snapshot={snapshot}
+        locale={locale}
+        rateHistory={rateHistory}
+      />
       <header className="policy-heading">
         <div className="policy-heading-mark" aria-hidden="true">
           <ShieldAlert size={22} />
@@ -1362,15 +1729,12 @@ export function TrafficRoutingWorkflow({
                     <strong>{target.label}</strong>
                     <span>{target.kind} · <code>{target.id}</code></span>
                   </div>
-                  {target.navigation ? (
+                  {target.pageId ? (
                     <button
                       className="secondary-button compact"
                       type="button"
                       onClick={() =>
-                        onNavigate(
-                          target.navigation?.page_id ?? "",
-                          target.navigation?.network_name ?? undefined,
-                        )
+                        onNavigate(target.pageId, target.networkName)
                       }
                     >
                       <ExternalLink size={13} />
@@ -1641,7 +2005,15 @@ export function TrafficRoutingWorkflow({
               onChange={(event) => changeTest({ networkId: event.target.value })}
             >
               <option value="">{label(locale, "traffic.routing.test.network.select")}</option>
-              {(snapshot.memberships ?? []).map((membership) => (
+              {/* 同一网络可能有多条成员记录，选择器按 network_id 去重，避免重复项与重复 key。 */}
+              {Array.from(
+                new Map(
+                  (snapshot.memberships ?? []).map((membership) => [
+                    membership.network_id,
+                    membership,
+                  ]),
+                ).values(),
+              ).map((membership) => (
                 <option value={membership.network_id} key={membership.network_id}>
                   {membership.network_name}
                 </option>

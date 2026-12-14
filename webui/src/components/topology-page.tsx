@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   Network,
@@ -16,6 +17,10 @@ import type {
 import type {
   MemberLifecycleAction,
   NetworkMember,
+  NodeNetworkSnapshot,
+  NodePeerSnapshot,
+  NodeRelayTrafficConnection,
+  NodeSnapshot,
   NodeUiAction,
   TopologyNode,
   TopologySnapshot,
@@ -53,7 +58,14 @@ type Props = {
   allNetworks?: boolean;
   embedded?: boolean;
   onOpenNetwork?: (id: string) => void;
+  /// 调用方可显式传入本机传输证据；缺省时从节点快照缓存读取。
+  peers?: readonly NodePeerSnapshot[] | null;
+  relayConnections?: readonly NodeRelayTrafficConnection[] | null;
+  networks?: readonly NodeNetworkSnapshot[] | null;
 };
+
+/// App.tsx 用同一个 key 缓存节点快照，这里只读不请求。
+const SNAPSHOT_QUERY_KEY = ["node-snapshot", 1] as const;
 
 function validNetworkId(
   topology: TopologySnapshot | null,
@@ -357,7 +369,27 @@ export function TopologyPage({
   allNetworks = false,
   embedded = false,
   onOpenNetwork,
+  peers,
+  relayConnections,
+  networks,
 }: Props) {
+  const queryClient = useQueryClient();
+  const transportPeers = peers ?? null;
+  const transportRelays = relayConnections ?? null;
+  const transportNetworks = networks ?? null;
+  // peers/networks 与 topology 来自同一次快照：只读缓存引用，不新增请求，
+  // 也不改变数组标识，子组件的 memo 依赖因此保持稳定。
+  let cachedSnapshot: NodeSnapshot | null = null;
+  try {
+    cachedSnapshot = queryClient.getQueryData<NodeSnapshot>(SNAPSHOT_QUERY_KEY) ?? null;
+  } catch {
+    cachedSnapshot = null;
+  }
+  const transport = {
+    peers: transportPeers ?? cachedSnapshot?.peers ?? null,
+    relayConnections: transportRelays ?? cachedSnapshot?.relay_connections ?? null,
+    networks: transportNetworks ?? cachedSnapshot?.networks ?? null,
+  };
   const [selectedNetworkId, setSelectedNetworkId] = useState<string | null>(null);
   const networkId = validNetworkId(
     topology,
@@ -740,6 +772,9 @@ export function TopologyPage({
         onClearSelection={clearSelection}
         onSelectNetwork={selectNetwork}
         selectionNotice={selectionNotice}
+        peers={transport.peers}
+        relayConnections={transport.relayConnections}
+        networks={transport.networks}
       />
 
       {afterStage}

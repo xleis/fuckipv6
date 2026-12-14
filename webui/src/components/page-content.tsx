@@ -4995,6 +4995,10 @@ function Routing(props: PageContentProps) {
   const summary = (snapshot.routing_summaries ?? []).find(
     (item) => item.network_name === networkName,
   );
+  const routes = [
+    ...config.direct_cidrs.map((cidr) => ({ cidr, kind: "direct" as const })),
+    ...config.proxy_cidrs.map((cidr) => ({ cidr, kind: "proxy" as const })),
+  ];
   const exitLabel =
     config.exit_node || label(locale, "network.exit.no_exit");
   return (
@@ -5096,6 +5100,39 @@ function Routing(props: PageContentProps) {
           </div>
         </dl>
       </section>
+      <details className="surface-card advanced-disclosure">
+        <summary>{label(locale, "network.exit.custom_routes")}</summary>
+        {routes.length ? (
+          <div className="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th>{label(locale, "routing.workspace.destination")}</th>
+                  <th>{label(locale, "routing.workspace.action")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {routes.map(({ cidr, kind }, index) => (
+                  <tr key={`${kind}-${cidr}-${index}`}>
+                    <td>
+                      <code>{cidr}</code>
+                    </td>
+                    <td>
+                      <span className={`routing-kind routing-kind-${kind}`}>
+                        {label(locale, `routing.workspace.${kind}`)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="routing-empty-routes">
+            {label(locale, "routing.workspace.no_custom_routes")}
+          </p>
+        )}
+      </details>
       <p className="muted-copy">
         {label(locale, "routing.workspace.details_note")}
       </p>

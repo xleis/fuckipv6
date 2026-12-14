@@ -3761,6 +3761,18 @@ function resolveNodeDisplayName(
       item.peer_id === bare ||
       `node_${item.peer_id}` === raw,
   );
+  // 节点上报的显示名优先；只有确实拿不到名字时才退回地址，
+  // 避免"节点名称"位置出现一串 IP。
+  if (peer?.display_name?.trim()) return peer.display_name.trim();
+  const membership = (snapshot.memberships ?? []).find(
+    (item) =>
+      item.node_id === raw ||
+      item.node_id === bare ||
+      `node_${item.node_id}` === raw,
+  );
+  if (membership?.display_name?.trim()) {
+    return membership.display_name.trim();
+  }
   if (peer) return peer.virtual_ipv4 || peer.virtual_ipv6 || null;
   return null;
 }
@@ -3779,10 +3791,14 @@ function activityActorName(
   snapshot: NodeSnapshot,
   actor: string | null | undefined,
   locale: Locale,
+  reportedName?: string | null,
 ): string {
+  const reported = reportedName?.trim();
+  if (reported) return reported;
   const raw = actor?.trim();
   if (!raw) return label(locale, "common.unknown");
-  return resolveNodeDisplayName(snapshot, raw) ?? raw;
+  // 解析不出名字时留空由调用方显示"未知"，不把裸 node_id 铺进表格。
+  return resolveNodeDisplayName(snapshot, raw) ?? label(locale, "common.unknown");
 }
 
 function ActivityPage({
@@ -4233,7 +4249,7 @@ function ActivityPage({
                       </td>
                       <td>
                         <span className="activity-cell-actor">
-                          {activityActorName(snapshot, entry.actor, locale)}
+                          {activityActorName(snapshot, entry.actor, locale, entry.actor_display_name)}
                           <small
                             className={`activity-origin ${
                               isLocalActivityActor(snapshot, entry.actor)

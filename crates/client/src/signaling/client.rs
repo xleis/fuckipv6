@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use fuckipv6_common::domain::{
-    AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView, ContentHash,
+    AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView, AuditEntry, ContentHash,
     CoordinatorCandidateConfig, CoordinatorCandidateDeclaration, CoordinatorCandidateStatus,
     CoordinatorElectionProposal, CoordinatorElectionVote, CoordinatorEmergencyLeaderResponse,
     CoordinatorEmergencyWriteCredential, CoordinatorRecoveryReport, CoordinatorRecoveryResponse,
@@ -135,6 +135,7 @@ pub(crate) struct JoinRequestStatusSnapshot {
 pub(crate) enum JoinRequestResponse {
     Status(JoinRequestStatusSnapshot),
     List(Vec<JoinRequest>),
+    Activity(Vec<AuditEntry>),
     MemberDirectory(NetworkMemberDirectory),
     Groups(Vec<u8>),
     Review {
@@ -181,6 +182,7 @@ impl JoinRequestControlError {
 enum PendingJoinRequest {
     Status(JoinRequestId),
     List(NetworkId),
+    Activity(NetworkId),
     MemberDirectory(NetworkId),
     Groups(NetworkId, [u8; 16]),
     Review {
@@ -258,6 +260,9 @@ impl JoinRequestResponseHub {
             SignalingMessage::JoinRequestListResponse { .. } => {
                 self.matches(|expected| matches!(expected, PendingJoinRequest::List(_)))
             }
+            SignalingMessage::NetworkActivityListAck { network_id, .. } => self.matches(|expected| {
+                matches!(expected, PendingJoinRequest::Activity(id) if id == network_id)
+            }),
             SignalingMessage::MemberDirectoryListAck { directory } => self.matches(|expected| {
                 matches!(
                     expected,
@@ -306,6 +311,7 @@ impl JoinRequestResponseHub {
             message,
             SignalingMessage::JoinRequestStatus { .. }
                 | SignalingMessage::JoinRequestListResponse { .. }
+                | SignalingMessage::NetworkActivityListAck { .. }
                 | SignalingMessage::MemberDirectoryListAck { .. }
                 | SignalingMessage::NetworkGroupsAck { .. }
                 | SignalingMessage::JoinRequestReviewAck { .. }
@@ -330,6 +336,9 @@ impl JoinRequestResponseHub {
             }),
             SignalingMessage::JoinRequestListResponse { requests } => {
                 JoinRequestResponse::List(requests.clone())
+            }
+            SignalingMessage::NetworkActivityListAck { entries, .. } => {
+                JoinRequestResponse::Activity(entries.clone())
             }
             SignalingMessage::MemberDirectoryListAck { directory } => {
                 JoinRequestResponse::MemberDirectory(directory.clone())
@@ -1640,6 +1649,29 @@ impl SignalingClient {
             .await?
         {
             JoinRequestResponse::List(requests) => Ok(requests),
+            _ => Err(JoinRequestControlError::InvalidResponse),
+        }
+    }
+
+    /// Fetch the bounded network-wide audit replay from the Coordinator. A
+    /// Coordinator that predates this message never answers, so callers must
+    /// handle `TimedOut` as "network activity is not available yet".
+    pub(crate) async fn list_network_activity(
+        &self,
+        network_id: NetworkId,
+        limit: u32,
+    ) -> std::result::Result<Vec<AuditEntry>, JoinRequestControlError> {
+        match self
+            .send_join_request_operation(
+                SignalingMessage::NetworkActivityList {
+                    network_id: network_id.clone(),
+                    limit,
+                },
+                PendingJoinRequest::Activity(network_id),
+            )
+            .await?
+        {
+            JoinRequestResponse::Activity(entries) => Ok(entries),
             _ => Err(JoinRequestControlError::InvalidResponse),
         }
     }

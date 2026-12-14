@@ -1409,6 +1409,18 @@ async fn run_diagnostic_collection<T>(
     }
 }
 
+/// Per-tick cap for the network-wide activity replay fetched from the
+/// Coordinator. The activity view keeps a short window, so a wider replay only
+/// costs bandwidth without adding visible rows.
+const NETWORK_ACTIVITY_LIMIT: u32 = 60;
+/// One activity round must not delay the local exit refresh tick.
+const NETWORK_ACTIVITY_TIMEOUT: Duration = Duration::from_secs(4);
+/// A Coordinator that predates the activity message never answers, so every
+/// request burns the timeout. After this many fully failing rounds the actor
+/// stops asking for a while and says so once.
+const NETWORK_ACTIVITY_FAILURE_THRESHOLD: u32 = 2;
+const NETWORK_ACTIVITY_RETRY_AFTER_MS: u64 = 10 * 60 * 1000;
+
 fn unix_time_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2711,6 +2723,8 @@ impl NetworkRuntimeManager {
                 services,
                 launcher,
                 sessions: HashMap::new(),
+                network_activity_failures: std::sync::atomic::AtomicU32::new(0),
+                network_activity_paused_until_ms: AtomicU64::new(0),
                 retained_owners: HashMap::new(),
                 cleanup_failures: BTreeMap::new(),
                 completed_cleanup: BTreeMap::new(),
@@ -3788,6 +3802,7 @@ async fn run_actor(
             }
             _ = refresh.tick() => {
                 actor.refresh_local_exit_client_counts().await;
+                actor.refresh_network_activity().await;
             }
             _ = sleep_until(takeover_deadline) => {
                 if matches!(
@@ -3833,6 +3848,10 @@ struct NetworkRuntimeActor {
     services: EmbeddedServiceManager,
     launcher: Arc<dyn NetworkRuntimeLauncher>,
     sessions: HashMap<String, NetworkRuntimeSession>,
+    /// Consecutive activity rounds where every reachable Coordinator failed.
+    network_activity_failures: std::sync::atomic::AtomicU32,
+    /// Epoch milliseconds until which network activity fetching stays paused.
+    network_activity_paused_until_ms: AtomicU64,
     retained_owners: HashMap<String, Box<dyn ResidualRuntimeOwner>>,
     cleanup_failures: BTreeMap<String, RuntimeCleanupOutcome>,
     completed_cleanup: BTreeMap<String, RuntimeCleanupOutcome>,
@@ -4102,6 +4121,70 @@ impl NetworkRuntimeActor {
     /// Exit packet. Refresh only the observed counters here; lifecycle and
     /// owner intent remain owned by the command path and must not be inferred
     /// from a periodic observation.
+    /// Merge the Coordinator-side audit replay of every reachable network into
+    /// the canonical activity feed, so the activity view shows what other nodes
+    /// did in the network instead of only this node's own operations.
+    async fn refresh_network_activity(&self) {
+        let sessions: Vec<(NetworkId, Arc<SignalingClient>)> = self
+            .sessions
+            .values()
+            .filter_map(|session| {
+                let signaling = session.signaling.as_ref()?;
+                let network_id = session.network_id.as_deref()?;
+                Some((NetworkId::parse(network_id).ok()?, Arc::clone(signaling)))
+            })
+            .collect();
+        if sessions.is_empty() {
+            return;
+        }
+        if self
+            .network_activity_paused_until_ms
+            .load(Ordering::Relaxed)
+            > unix_time_ms()
+        {
+            return;
+        }
+
+        let mut entries = Vec::new();
+        let mut failures = 0usize;
+        for (network_id, signaling) in &sessions {
+            let request = signaling.list_network_activity(network_id.clone(), NETWORK_ACTIVITY_LIMIT);
+            match timeout(NETWORK_ACTIVITY_TIMEOUT, request).await {
+                Ok(Ok(batch)) => entries.extend(batch.into_iter().map(|entry| entry.project_activity())),
+                Ok(Err(error)) => {
+                    failures += 1;
+                    tracing::debug!(%error, network_id = %network_id, "拉取网络活动失败");
+                }
+                Err(_) => {
+                    failures += 1;
+                    tracing::debug!(network_id = %network_id, "拉取网络活动超时");
+                }
+            }
+        }
+
+        if !entries.is_empty() {
+            self.state.merge_recent_activity(entries).await;
+        }
+        if failures == 0 {
+            self.network_activity_failures.store(0, Ordering::Relaxed);
+            return;
+        }
+        if failures < sessions.len() {
+            return;
+        }
+        let streak = self.network_activity_failures.fetch_add(1, Ordering::Relaxed) + 1;
+        if streak < NETWORK_ACTIVITY_FAILURE_THRESHOLD {
+            return;
+        }
+        self.network_activity_failures.store(0, Ordering::Relaxed);
+        self.network_activity_paused_until_ms
+            .store(unix_time_ms() + NETWORK_ACTIVITY_RETRY_AFTER_MS, Ordering::Relaxed);
+        tracing::info!(
+            diagnostic_id = "network.activity.unsupported",
+            "协调者未返回网络活动，已暂停拉取十分钟（升级协调者后自动恢复）"
+        );
+    }
+
     async fn refresh_local_exit_client_counts(&self) {
         if self.sessions.is_empty() {
             return;

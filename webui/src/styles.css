@@ -1463,6 +1463,16 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.activity-origin {
+  margin-inline-start: var(--space-2);
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+}
+
+.activity-origin.is-network {
+  color: var(--accent);
+}
+
 
 .activity-cell-link {
   width: 48px;

@@ -3757,6 +3757,16 @@ function resolveNodeDisplayName(
   return null;
 }
 
+function isLocalActivityActor(
+  snapshot: NodeSnapshot,
+  actor: string | null | undefined,
+): boolean {
+  const raw = actor?.trim();
+  const local = snapshot.identity?.node_id?.trim();
+  if (!raw || !local) return false;
+  return raw === local || raw === `node_${local}`;
+}
+
 function activityActorName(
   snapshot: NodeSnapshot,
   actor: string | null | undefined,
@@ -4236,6 +4246,20 @@ function ActivityPage({
                       <td>
                         <span className="activity-cell-actor">
                           {activityActorName(snapshot, entry.actor, locale)}
+                          <small
+                            className={`activity-origin ${
+                              isLocalActivityActor(snapshot, entry.actor)
+                                ? "is-local"
+                                : "is-network"
+                            }`}
+                          >
+                            {label(
+                              locale,
+                              isLocalActivityActor(snapshot, entry.actor)
+                                ? "activity.origin.local"
+                                : "activity.origin.network",
+                            )}
+                          </small>
                         </span>
                         {entry.actor_role ? (
                           <small className="activity-cell-detail">

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use crate::domain::{
-    AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView, ContentHash,
+    AdminRecoveryRequest, AdminRecoveryRequestId, AdminRecoveryStatusView, AuditEntry, ContentHash,
     CoordinatorCandidateConfig, CoordinatorCandidateDeclaration, CoordinatorCandidateStatus,
     CoordinatorElectionProposal, CoordinatorElectionStage, CoordinatorElectionVote,
     CoordinatorEmergencyLeaderResponse, CoordinatorEmergencyWriteCredential,
@@ -529,6 +529,22 @@ pub enum SignalingMessage {
         network_id: NetworkId,
         request_nonce: [u8; 16],
         payload: Vec<u8>,
+    },
+
+    // Network-wide activity replay. Appended after every earlier variant so
+    // postcard tags remain stable. The Coordinator answers with a bounded audit
+    // replay for one network; the request never grants governance write
+    // authority, and free-form detail maps are withheld from members without
+    // administrator rights. An older Coordinator cannot decode this variant and
+    // ignores the frame, so clients must treat the missing answer as an
+    // unsupported capability instead of a session failure.
+    NetworkActivityList {
+        network_id: NetworkId,
+        limit: u32,
+    },
+    NetworkActivityListAck {
+        network_id: NetworkId,
+        entries: Vec<AuditEntry>,
     },
 }
 

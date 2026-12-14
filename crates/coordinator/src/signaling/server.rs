@@ -1,12 +1,13 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use fuckipv6_common::domain::{
-    AdminRecoveryRequest, AdminRecoveryRequestId, ContentHash, CoordinatorElectionProposal,
+    AdminRecoveryRequest, AdminRecoveryRequestId, AuditEntry, ContentHash, CoordinatorElectionProposal,
     CoordinatorElectionVote, CoordinatorRecoveryReport, CoordinatorTerm,
     CoordinatorWriteCredential, ExitContributionRequest, ExitContributionRequestId,
     ExitContributionReviewAction, InvitationId, InvitationState, JoinRequest, JoinRequestId,
     JoinRequestState, MemberLifecycleChange, MemberLifecycleChangeRequest,
-    MemberRemovalPreviewRequest, NetworkGroupError, NetworkGroupOperation, NetworkGroupReply,
+    MemberRemovalPreviewRequest, MembershipRole, NetworkGroupError, NetworkGroupOperation,
+    NetworkGroupReply,
     NetworkId, NetworkJoinPreview, NetworkMemberPresence, NetworkRecord, NodeId,
 };
 use fuckipv6_common::{
@@ -1021,6 +1022,23 @@ async fn handle_signaling_message(
                 join_request_store,
                 invitation_store,
                 member_lifecycle_store,
+                exit_availability,
+            )
+            .await?;
+        }
+        SignalingMessage::NetworkActivityList { network_id, limit } => {
+            handle_network_activity_list(
+                network_id,
+                limit,
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                invitation_store,
+                member_lifecycle_store,
+                admin_recovery_store,
+                exit_contribution_store,
+                coordinator_candidate_store,
                 exit_availability,
             )
             .await?;
@@ -2692,6 +2710,130 @@ async fn handle_member_directory_list(
         tx,
         session_manager,
         SignalingMessage::MemberDirectoryListAck { directory },
+    )
+}
+
+/// Collect the network-scoped audit replay from every store that records
+/// coordinator-side activity. Entries are already sanitized on append, and the
+/// caller additionally withholds free-form detail maps from plain members.
+fn collect_network_audit_entries(
+    network_id: &NetworkId,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    admin_recovery_store: Option<&AdminRecoveryStore>,
+    exit_contribution_store: Option<&ExitContributionRequestStore>,
+    coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
+) -> Vec<AuditEntry> {
+    let batches = [
+        member_lifecycle_store.and_then(|store| store.audit_entries().ok()),
+        admin_recovery_store.and_then(|store| store.audit_entries().ok()),
+        exit_contribution_store.and_then(|store| store.audit_entries().ok()),
+        coordinator_candidate_store.and_then(|store| store.audit_entries().ok()),
+    ];
+    let mut entries: Vec<AuditEntry> = batches
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.network_id.as_ref() == Some(network_id))
+        .collect();
+    entries.sort_by(|left, right| {
+        right
+            .occurred_at_unix_ms
+            .cmp(&left.occurred_at_unix_ms)
+            .then_with(|| right.audit_id.cmp(&left.audit_id))
+    });
+    entries.dedup_by(|left, right| left.audit_id == right.audit_id);
+    entries
+}
+
+/// Answer one member's request for network-wide activity. Membership comes from
+/// the authoritative roster projection, so a node that is not a member of the
+/// network receives the same denial as for the member directory. Plain members
+/// get the action, outcome and actor only; administrators also receive the
+/// structured detail map.
+#[allow(clippy::too_many_arguments)]
+async fn handle_network_activity_list(
+    network_id: NetworkId,
+    limit: u32,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+    client_id: &Option<String>,
+    join_request_store: Option<&JoinRequestStore>,
+    invitation_store: Option<&InvitationStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    admin_recovery_store: Option<&AdminRecoveryStore>,
+    exit_contribution_store: Option<&ExitContributionRequestStore>,
+    coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
+    exit_availability: &ExitAvailabilityObservationRegistry,
+) -> Result<()> {
+    let Some((actor, _public_key)) =
+        authenticated_join_actor(session_manager, tx, client_id).await?
+    else {
+        return Ok(());
+    };
+    let Some(store) = require_join_request_store(join_request_store, session_manager, tx)? else {
+        return Ok(());
+    };
+    let directory = match build_member_directory(
+        &network_id,
+        &actor,
+        unix_time_ms(),
+        store,
+        invitation_store,
+        member_lifecycle_store,
+        session_manager,
+        exit_availability,
+    )
+    .await
+    {
+        Ok(directory) => directory,
+        Err(error) => {
+            tracing::debug!(
+                %error,
+                "网络活动请求未通过成员目录授权，拒绝返回审计记录"
+            );
+            send_binary(
+                tx,
+                session_manager,
+                member_directory_error_message(&error.to_string()),
+            )?;
+            return Ok(());
+        }
+    };
+    let is_manager = directory.can_manage_members
+        || matches!(
+            directory.viewer_role,
+            MembershipRole::Owner | MembershipRole::Administrator
+        );
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX).clamp(1, 100);
+    let mut entries = collect_network_audit_entries(
+        &network_id,
+        member_lifecycle_store,
+        admin_recovery_store,
+        exit_contribution_store,
+        coordinator_candidate_store,
+    );
+    entries.truncate(limit);
+    if !is_manager {
+        for entry in entries.iter_mut() {
+            entry.details.clear();
+        }
+    }
+    // Shrink until the bounded replay fits one signaling frame.
+    loop {
+        let payload = codec::encode(&SignalingMessage::NetworkActivityListAck {
+            network_id: network_id.clone(),
+            entries: entries.clone(),
+        })?;
+        if payload.len() <= MAX_SIGNALING_MESSAGE_SIZE - 256 || entries.is_empty() {
+            break;
+        }
+        let half = entries.len() / 2;
+        entries.truncate(half);
+    }
+    send_binary(
+        tx,
+        session_manager,
+        SignalingMessage::NetworkActivityListAck { network_id, entries },
     )
 }
 

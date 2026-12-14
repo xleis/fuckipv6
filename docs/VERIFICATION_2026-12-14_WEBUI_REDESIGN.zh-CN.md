@@ -27,6 +27,7 @@
 | 筛选压缩为一行、删除"对象类型" | `5560cbb` | 真机筛选条 7 项 + 清除筛选，一行排布，无对象类型 |
 | 对象 ID 改节点名称 | `983daa5`/`7a7a7ed`/`46064d3` | 活动行、协调者候选、中继授权均显示名称；事件名缺文案时回退 `action.*` |
 | 节点默认名取操作系统用户名（全平台） | `983daa5`/`7a7a7ed` | 真机身份页显示 `xlei-archlinux`；取名顺序 USER/USERNAME/LOGNAME → 家目录名（通用名如 `home` 回退）→ getpwuid_r |
+| Windows 目标可编译（含取名代码） | `e58cdfb` | `cargo check -p fuckipv6-client --target x86_64-pc-windows-gnu` → Finished in 37.09s；顺带修掉该目标自 `4366010` 起的 `ReplaceIfExists` u8/i32 类型错误 |
 | 活动覆盖全网 + 来源标注 | `e1e0e09` | 操作者列显示"本机/网络"徽标；后端转发见 `crates/client/src/node/mesh/activity.rs` |
 | 删除应用目录 | `d5865e0` | 真机导航 15 项，无应用目录 |
 | 代理上网改开关 | `d153b36` | 开关 + 开启后选分流规则；`direct` 归入路由细节 |
@@ -49,6 +50,7 @@
 2. **xlei.cc 协调节点**：`relay.xlei.cc` 公钥认证被拒，`scripts/deploy_remote.sh` 需要 `SSHPASS`；且该脚本只升级 `fuckipv6.service`，公网入口 `fuckipv6-home.service` 需另行替换其 ExecStart 指向的二进制并重启（Caddy 保留节点身份/配置/代理设置）。
 3. **真实多节点端到端**（群聊互通、文件共享、P2P 隧道、全网活动回传的数据面行为）：无 root 无法建 TUN，预览实例为免认证单机实例；后端逻辑经 `cargo check` + 契约审核，行为待双节点实测。
 4. **桌面壳/Android/iOS/macOS/Windows 实机**：桌面壳仍是 12-06 构建（UI 由服务端内嵌 dist 提供，升级服务后自动生效）；其余平台仅代码级审核（getpwuid/USER/家目录回退链路）与 `cargo check`，未上设备。
+   跨平台编译边界（本轮实测）：Android 侧 `libfuckipv6_android.so` 已用 `cargo-ndk` 风格的 aarch64-linux-android 目标编出（14m 02s，25M，已 stage 到 `android/app/src/main/jniLibs/arm64-v8a/`），说明 `getpwuid_r` 分支在 Android 可用；Windows 见上表；macOS 在本机无法验证——`--target aarch64-apple-darwin` 停在 `objc2-exception-helper`、`ring`、`aws-lc-sys` 的 C/ObjC 构建脚本（缺 Apple SDK 与交叉工具链），与取名代码无关，故 macOS 只按 `cfg(unix)` 同源实现审查，记为未验收；iOS 无对应进程环境，仍依赖用户自填显示名。
 5. **390/2560 深色只在真实二进制上核了布局与中心化**；表格内容数据（多行、长 ID、溢出省略）依赖 fixture 渲染器验证。
 
 ## 遗留

@@ -895,8 +895,12 @@ function AppShell({
     queryKey: ["message-support"],
     staleTime: Infinity,
     queryFn: async () => {
-      const response = await fetch("/api/v1/message/support");
-      return response.ok && (await response.json()) === true;
+      try {
+        const response = await fetch("/api/v1/message/support");
+        return response.ok && (await response.json()) === true;
+      } catch {
+        return false;
+      }
     },
     retry: false,
   });

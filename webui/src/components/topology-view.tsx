@@ -1469,10 +1469,29 @@ const GraphView = memo(function GraphView({
   }, [applyScale, layout]);
 
   useEffect(() => {
-    if (didFitRef.current || !layout) return;
-    didFitRef.current = true;
-    const timer = window.setTimeout(fitView, 0);
-    return () => window.clearTimeout(timer);
+    if (!layout) return;
+    // 首帧容器可能还是 0×0（绝对定位 + 高度依赖父级），
+    // 直接 fit 会得到 40% 这种下限值且不再重算。这里轮询到有尺寸再 fit，
+    // 并额外补一次延时 fit 兜底字体/换行引起的尺寸抖动。
+    let tries = 0;
+    let raf = 0;
+    const tick = (): void => {
+      const el = containerRef.current;
+      if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+        fitView();
+        return;
+      }
+      if (tries++ < 60) raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    const timer = window.setTimeout(() => {
+      didFitRef.current = true;
+      fitView();
+    }, 400);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
   }, [fitView, layout]);
 
   // 工具栏的缩放按钮改变 zoom 时保持视口中心不动。

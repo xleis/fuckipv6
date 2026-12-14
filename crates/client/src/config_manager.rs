@@ -1778,7 +1778,10 @@ fn os_username() -> Option<String> {
                 .and_then(|name| name.to_str())
             {
                 if let Some(name) = clean_text(name) {
-                    return Some(name);
+                    // 移动端家目录常是通用目录名，不能当作账号名。
+                    if !is_privileged_account(&name) && !is_generic_account(&name) {
+                        return Some(name);
+                    }
                 }
             }
         }
@@ -1842,6 +1845,13 @@ fn clean_text(value: &str) -> Option<String> {
 
 /// Service and built-in administrator accounts do not identify a person, so
 /// the host name alone is a better node label.
+fn is_generic_account(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "home" | "data" | "storage" | "users" | "rootfs" | "sdcard" | "0"
+    )
+}
+
 fn is_privileged_account(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),

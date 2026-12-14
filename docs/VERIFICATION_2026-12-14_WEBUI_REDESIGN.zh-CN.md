@@ -57,6 +57,7 @@
 
 - 待部署后复核：桌面壳打开 http://127.0.0.1:41868/ 的 15 页视觉（1440/2560/390 + 暗色）。
 - `docs/PRODUCT_UI_REDESIGN_TODO.zh-CN.md` 的对应勾选需按 0.2 的完成定义（部署 + 实测证据）另行签核，本记录不代勾。
+- 内嵌 dist 的构建标签只在 WebUI 变更时重打（`fa55e32` 起无 UI 改动），纯 Rust 或文档提交不再触发重打，因此二进制自报标签会落后于 HEAD 一两个提交；核对界面版本以 `git log -- crates/client/src/webui/dist` 为准。
 
 ## 附：拓扑库调研（2026-12-14，bundlephobia + npm registry 实测数据）
 

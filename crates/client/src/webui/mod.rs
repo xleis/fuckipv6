@@ -850,7 +850,7 @@ async fn apply_security_headers(
     headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     headers.insert(
         "permissions-policy",
-        HeaderValue::from_static("camera=(), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"),
+        HeaderValue::from_static("camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"),
     );
     headers.insert(
         "cross-origin-opener-policy",

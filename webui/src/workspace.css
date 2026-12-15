@@ -379,7 +379,7 @@ a {
   transform: translateX(-50%);
 }
 
-/* 网络拓扑（React Flow）：主题跟随应用令牌，容器自适应。 */
+/* 网络拓扑（AntV G6）：主题跟随应用令牌，容器自适应。 */
 .network-topology-flow {
   position: relative;
   height: 100%;
@@ -390,38 +390,122 @@ a {
   overflow: hidden;
 }
 
-.network-topology-flow .react-flow {
-  --xy-background-color: transparent;
-  --xy-edge-stroke: var(--border-strong);
-  --xy-edge-stroke-width: 1.5;
-  --xy-edge-stroke-selected: var(--accent);
-  --xy-minimap-background-color: var(--bg-soft);
-  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 62%, transparent);
-  --xy-minimap-node-background-color: var(--border-strong);
-  --xy-minimap-node-stroke-color: transparent;
+.network-topology-canvas {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--text-faint) 22%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 18px 18px;
+  background-position: 0 0;
 }
 
-.network-topology-flow .react-flow__attribution {
-  display: none;
+.network-topology-canvas canvas {
+  display: block;
+  cursor: grab;
 }
 
-/* React Flow 给 group 节点自带的内边距/底色/居中文本，这里还原成普通容器。 */
-.network-topology-flow .react-flow__node-group {
-  padding: 0;
+.network-topology-canvas canvas:active {
+  cursor: grabbing;
+}
+
+.topo-canvas-hint {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 2;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  pointer-events: none;
+}
+
+.network-topology-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+
+.topo-list-network {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.topo-list-network-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
   border: 0;
-  border-radius: 0;
+  border-radius: var(--control-radius);
   background: transparent;
-  color: inherit;
-  font-size: inherit;
+  color: var(--text);
+  font: inherit;
   text-align: start;
+  cursor: pointer;
 }
 
-.network-topology-flow .react-flow__node-group.selectable:hover {
-  box-shadow: none;
+.topo-list-network-head:hover {
+  background: var(--surface-hover);
 }
 
-.network-topology-flow .react-flow__node-member {
-  cursor: default;
+.topo-list-network-name {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.topo-list-network-count {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.topo-list-members {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0 0 var(--space-1);
+  list-style: none;
+}
+
+.topo-list-members > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-radius: var(--control-radius);
+}
+
+.topo-list-members > li:nth-child(odd) {
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.topo-list-member-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topo-list-member-meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
 }
 
 .network-topology-empty {
@@ -435,180 +519,15 @@ a {
   font-size: var(--font-size-sm);
 }
 
-/* 网络组：背景透明，连线从成员卡之间穿过时不被遮挡。 */
-.topo-group-node {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-lg);
-  background: transparent;
-  cursor: pointer;
-}
-
-.topo-group-node:hover {
-  border-color: var(--border-strong);
-}
-
-.topo-group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-block-end: 1px solid var(--border-soft);
-}
-
-.topo-group-name {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.topo-group-count {
-  flex: 0 0 auto;
-  margin-inline-start: auto;
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-}
-
-.topo-group-open {
-  display: inline-grid;
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--control-radius);
-  background: transparent;
-  color: var(--text-muted);
-  place-items: center;
-  cursor: pointer;
-}
-
-.topo-group-open:hover,
-.topo-group-open:focus-visible {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.topo-group-empty {
-  margin: 0;
-  padding: var(--space-3);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-}
-
-.topo-member-node {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--space-1);
-  width: 196px;
-  height: 78px;
-  box-sizing: border-box;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--text);
-}
-
-.topo-member-node.is-self {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
-}
-
-.topo-member-node.health-degraded {
-  border-color: color-mix(in srgb, var(--warning) 55%, var(--border-soft));
-}
-
-.topo-member-node.health-unreachable {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--border-soft));
-}
-
-.topo-member-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.topo-member-head strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.topo-member-head em {
-  flex: 0 0 auto;
-  margin-inline-start: auto;
-  white-space: nowrap;
-  padding: 0 6px;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-  font-size: var(--font-size-xs);
-  font-style: normal;
-}
-
-.topo-member-meta {
-  display: flex;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-}
-
-.topo-member-sep {
-  opacity: 0.6;
-}
-
-.topo-health-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-faint);
-  flex: 0 0 auto;
-}
-
-.topo-health-dot.healthy { background: var(--success); }
-.topo-health-dot.degraded { background: var(--warning); }
-.topo-health-dot.unreachable { background: var(--danger); }
-
-.topo-handle {
-  width: 6px;
-  height: 6px;
-  border: 0;
-  background: var(--text-faint);
-  opacity: 0;
-}
-
-.topo-edge path {
-  stroke: var(--border-strong);
-  stroke-width: 1.5;
-}
-
-.topo-edge.active path {
-  stroke: var(--success);
-}
-
-.topo-edge.stale path {
-  stroke-dasharray: 4 4;
-  opacity: 0.6;
-}
-
 /* 画布工具条与状态栏：跟随应用浮层令牌，不遮挡节点。 */
 .network-topology-flow .topo-toolbar {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 2px;
-  margin: var(--space-3);
   padding: 2px;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
@@ -649,12 +568,15 @@ a {
 }
 
 .network-topology-flow .topo-status {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
   max-width: min(calc(100% - 2 * var(--space-3)), 520px);
-  margin: var(--space-3);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
@@ -688,20 +610,22 @@ a {
   background: var(--success);
 }
 
-.network-topology-flow .react-flow__minimap {
+.topo-health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex: 0 0 auto;
+}
+
+.topo-health-dot.healthy { background: var(--success); }
+.topo-health-dot.degraded { background: var(--warning); }
+.topo-health-dot.unreachable { background: var(--danger); }
+
+.network-topology-flow .network-topology-minimap {
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
-  background: var(--bg-soft);
-}
-
-.network-topology-flow .react-flow__minimap-mask {
-  fill: color-mix(in srgb, var(--bg) 62%, transparent);
-}
-
-@container (max-width: 640px) {
-  .network-topology-minimap {
-    display: none;
-  }
+  overflow: hidden;
 }
 
 /* 窄屏下表格转为卡片行：每行一张卡，列名来自表头同步的 data-label。 */

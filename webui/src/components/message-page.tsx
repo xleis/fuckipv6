@@ -1052,7 +1052,11 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                       </span>
                       <span className="mp-row-bottom">
                         <span className="mp-row-preview">
-                          {preview ? preview.text : peer.virtual_ipv4 || peer.virtual_ipv6 || "—"}
+                          {preview
+                            ? preview.text
+                            : peer.online
+                              ? t("message.peer_online")
+                              : t("message.peer_offline")}
                         </span>
                         {count > 0 && <span className="mp-badge">{count > 99 ? "99+" : count}</span>}
                       </span>

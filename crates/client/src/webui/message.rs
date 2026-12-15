@@ -28,6 +28,18 @@ const TEXT_ID_LEN: usize = 16;
 const PENDING_LIMIT: usize = 512;
 const CONTROL_CAPACITY: usize = 1024;
 const MEDIA_CAPACITY: usize = 128;
+const TCP_KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
+const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(3);
+const TCP_KEEPALIVE_RETRIES: u32 = 3;
+
+fn configure_keepalive(stream: &TcpStream) -> Result<()> {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(TCP_KEEPALIVE_IDLE)
+        .with_interval(TCP_KEEPALIVE_INTERVAL)
+        .with_retries(TCP_KEEPALIVE_RETRIES);
+    socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive)?;
+    Ok(())
+}
 const LINK_CAPACITY: usize = 256;
 
 // Frame kinds on both browser sockets and node links.
@@ -550,6 +562,7 @@ async fn accept_one(hub: Arc<Hub>, id: Identity, stream: TcpStream, addr: Socket
         return;
     }
     let _ = stream.set_nodelay(true);
+    let _ = configure_keepalive(&stream);
     let mut stream = stream;
     let Ok(Some(line)) = read_hello(&mut stream).await else {
         return;
@@ -624,6 +637,7 @@ async fn dial_one(hub: Arc<Hub>, id: Identity, peer: PeerRoute) {
         )
         .await??;
         stream.set_nodelay(true)?;
+        configure_keepalive(&stream)?;
         let hello = format!("FKMESSAGE2 {} {}\n", id.network_id, id.self_id);
         stream.write_all(hello.as_bytes()).await?;
         let line = read_hello(&mut stream)

@@ -46,6 +46,24 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const TCP_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const UDP_PROBES_BEFORE_TCP: u32 = 3;
+// A direct P2P TCP link is long-lived and can sit idle between messages.
+// NAT mappings expire while idle and a peer restart can leave a half-open
+// socket whose writes still succeed into the kernel buffer. Keepalive both
+// refreshes the mapping and lets the kernel fail the dead socket so the
+// reader task can clear the link and re-establish it.
+const TCP_KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
+const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(3);
+const TCP_KEEPALIVE_RETRIES: u32 = 3;
+
+fn configure_tcp_keepalive(stream: &TcpStream) -> Result<()> {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(TCP_KEEPALIVE_IDLE)
+        .with_interval(TCP_KEEPALIVE_INTERVAL)
+        .with_retries(TCP_KEEPALIVE_RETRIES);
+    socket2::SockRef::from(stream)
+        .set_tcp_keepalive(&keepalive)
+        .context("无法设置 P2P TCP keepalive")
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum P2pShutdownError {
@@ -767,6 +785,7 @@ impl P2pEngine {
         stream
             .set_nodelay(true)
             .context("无法设置 P2P TCP_NODELAY")?;
+        configure_tcp_keepalive(&stream).context("无法设置 P2P TCP keepalive")?;
 
         let (reader, writer) = stream.into_split();
         let link = Arc::new(TcpLink {
@@ -817,6 +836,9 @@ impl P2pEngine {
     ) {
         if let Err(error) = stream.set_nodelay(true) {
             tracing::debug!("无法设置入站 P2P TCP_NODELAY: {error}");
+        }
+        if let Err(error) = configure_tcp_keepalive(&stream) {
+            tracing::debug!("无法设置入站 P2P TCP keepalive: {error}");
         }
         let (reader, writer) = stream.into_split();
         let writer = Arc::new(Mutex::new(writer));

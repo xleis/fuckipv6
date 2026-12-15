@@ -10561,10 +10561,10 @@ button:disabled {
 }
 .mesh-network-card {
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-4);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-lg);
-  background: var(--surface-raised);
+  background: transparent;
 }
 .mesh-network-peer-heading {
   margin-top: var(--space-5);
@@ -10575,17 +10575,12 @@ button:disabled {
   margin: 0;
   font-size: var(--font-size-md);
 }
-.mesh-network-toolbar,
 .mesh-network-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
-.mesh-network-toolbar > div > strong {
-  font-size: var(--font-size-md);
-}
-.mesh-network-toolbar p,
 .mesh-network-peers .card-heading p {
   margin: 4px 0 0;
   color: var(--text-muted);
@@ -10721,14 +10716,19 @@ button:disabled {
 .mesh-network-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--space-4) var(--space-5);
-  margin: var(--space-4) 0 0;
+  gap: 0;
+  margin: var(--space-3) 0 0;
+  border-top: 1px solid var(--border-soft);
+  border-left: 1px solid var(--border-soft);
 }
 .mesh-network-fact {
   display: grid;
-  align-content: start;
+  align-content: center;
   min-width: 0;
-  gap: var(--space-1);
+  gap: 2px;
+  padding: 6px 10px;
+  border-right: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
 }
 .mesh-network-fact dt {
   color: var(--text-muted);
@@ -10739,10 +10739,23 @@ button:disabled {
   min-width: 0;
   margin: 0;
   color: var(--text);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+.mesh-network-capabilities {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 20px;
+}
+.mesh-network-capability {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
 }
 .mesh-network-fact dd code {
   font-family: var(--font-mono);
@@ -10753,10 +10766,6 @@ button:disabled {
   margin-top: 12px;
 }
 @media (max-width: 760px) {
-  .mesh-network-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
   .network-switcher-trigger {
     width: 100%;
     min-width: 0;

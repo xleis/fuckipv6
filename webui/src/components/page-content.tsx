@@ -36,6 +36,7 @@ import {
   Database,
   DoorOpen,
   Ellipsis,
+  FileText,
   Globe2,
   Image as ImageIcon,
   Inbox,
@@ -58,6 +59,7 @@ import {
   UserPlus,
   Wifi,
   WifiOff,
+  Waypoints,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -5081,12 +5083,6 @@ function MeshNetworkPage(props: PageContentProps) {
 
   return (
     <div className="page-stack mesh-network-workspace">
-      <header className="mesh-network-toolbar">
-        <div>
-          <strong>{label(locale, "mesh_network.local_link")}</strong>
-          <p>{label(locale, "mesh_network.local_link_detail")}</p>
-        </div>
-      </header>
       <div className="mesh-network-list">
         {inventory.map((entry) => (
           <MeshNetworkCard
@@ -5138,9 +5134,7 @@ function MeshNetworkCard({
   const role = context.role
     ? label(locale, `join_request.role.${context.role}`)
     : "—";
-  const capabilities = [...context.capabilities]
-    .map((kind) => label(locale, `capability.${kind}`))
-    .join(" · ");
+  const capabilities = [...context.capabilities];
 
   return (
     <section className="surface-card mesh-network-card">
@@ -5203,27 +5197,31 @@ function MeshNetworkCard({
           <dd>{role}</dd>
         </div>
         <div className="mesh-network-fact">
-          <dt>{label(locale, "field.visibility")}</dt>
-          <dd>
-            {context.profile?.visibility
-              ? label(
-                  locale,
-                  `choice.visibility.${context.profile.visibility}`,
-                )
-              : "—"}
-          </dd>
-        </div>
-        <div className="mesh-network-fact">
-          <dt>{label(locale, "field.join_mode")}</dt>
-          <dd>
-            {context.profile?.join_mode
-              ? label(locale, `choice.join_mode.${context.profile.join_mode}`)
-              : "—"}
-          </dd>
-        </div>
-        <div className="mesh-network-fact">
           <dt>{label(locale, "discovery.result.capabilities")}</dt>
-          <dd>{capabilities || "—"}</dd>
+          <dd className="mesh-network-capabilities">
+            {capabilities.length
+              ? capabilities.map((kind) => {
+                  const Icon =
+                    {
+                      coordinator: RadioTower,
+                      relay: Waypoints,
+                      exit: DoorOpen,
+                      file: FileText,
+                    }[kind] ?? Server;
+                  const text = label(locale, `capability.${kind}`);
+                  return (
+                    <span
+                      key={kind}
+                      className="mesh-network-capability"
+                      title={text}
+                      aria-label={text}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                    </span>
+                  );
+                })
+              : "—"}
+          </dd>
         </div>
         <div className="mesh-network-fact">
           <dt>{label(locale, "overview.metric.uptime")}</dt>

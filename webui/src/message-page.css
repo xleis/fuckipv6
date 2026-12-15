@@ -765,3 +765,44 @@
     max-width: 88%;
   }
 }
+
+/* Flat surface: one background, no outer card outline, no divider strokes. */
+.mp-shell {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.mp-sidebar {
+  border-right: 0;
+  background: transparent;
+}
+.mp-sidebar-head,
+.mp-chat-head,
+.mp-composer,
+.mp-voice,
+.mp-notice,
+.mp-stage,
+.mp-messages,
+.mp-search,
+.mp-chat {
+  border-color: transparent;
+}
+.mp-chat-head,
+.mp-composer {
+  border-bottom: 0;
+  border-top: 0;
+}
+.mp-sidebar-head {
+  border-bottom: 0;
+}
+.mp-network {
+  border: 0;
+  background: var(--surface-hover);
+}
+.mp-input {
+  border: 0;
+  background: var(--surface-hover);
+}
+.mp-row.is-active {
+  background: var(--surface-hover);
+}

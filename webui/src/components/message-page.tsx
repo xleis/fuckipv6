@@ -287,7 +287,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       for (const [key, entries] of Object.entries(prev)) {
         let listChanged = false;
         const updated = entries.map((m) => {
-          if (m.id === id && m.status === "pending") {
+          if (m.id === id && m.status !== status && m.status !== "sent") {
             listChanged = true;
             return { ...m, status };
           }
@@ -547,15 +547,41 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     nearBottomRef.current = true;
     appendMessage(activeKey, { id, from: "self", text, at: Date.now(), status: "pending" });
     pendingRef.current.set(id, { key: activeKey, to: directOf(activeKey) });
+    // The node keeps retransmitting for a while, so give it more time than a
+    // single link handshake before showing a failure.
     ackTimers.current.set(
       id,
       window.setTimeout(() => {
         ackTimers.current.delete(id);
         markStatus(id, "failed");
-      }, 15_000),
+      }, 65_000),
     );
     sendOrQueue(encodeFrame(KIND_TEXT, directOf(activeKey), payload));
     setDraft("");
+  }
+
+  function resend(id: string) {
+    if (!activeNetwork || !activeKey) return;
+    const message = (messages[activeKey] ?? []).find((m) => m.id === id);
+    if (!message || message.status === "sent") return;
+    const bytes = encoder.encode(message.text);
+    if (bytes.length > MAX_BYTES) {
+      notify(t("message.too_long"));
+      return;
+    }
+    const payload = new Uint8Array(16 + bytes.length);
+    payload.set(encoder.encode(message.id).slice(0, 16), 0);
+    payload.set(bytes, 16);
+    markStatus(id, "pending");
+    pendingRef.current.set(id, { key: activeKey, to: directOf(activeKey) });
+    ackTimers.current.set(
+      id,
+      window.setTimeout(() => {
+        ackTimers.current.delete(id);
+        markStatus(id, "failed");
+      }, 65_000),
+    );
+    sendOrQueue(encodeFrame(KIND_TEXT, directOf(activeKey), payload));
   }
 
   function notifyTyping() {
@@ -605,7 +631,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   // Effect events always see the latest render's state.
   const handleFrame = useEffectEvent((data: string | ArrayBuffer) => {
     if (typeof data === "string") {
-      let payload: { type?: string; peers?: unknown; id?: unknown };
+      let payload: { type?: string; peers?: unknown; id?: unknown; messages?: unknown };
       try {
         payload = JSON.parse(data) as typeof payload;
       } catch {
@@ -613,13 +639,47 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       }
       if (payload.type === "presence" && Array.isArray(payload.peers)) {
         applyPresence(payload.peers.filter((p): p is string => typeof p === "string"));
+      } else if (payload.type === "history" && Array.isArray(payload.messages) && activeNetwork) {
+        const network = activeNetwork;
+        const items = payload.messages.filter(
+          (item): item is { id: string; from: string; to: string; text: string; ts: number } =>
+            typeof item === "object" &&
+            item !== null &&
+            typeof (item as { id?: unknown }).id === "string" &&
+            typeof (item as { from?: unknown }).from === "string" &&
+            typeof (item as { to?: unknown }).to === "string" &&
+            typeof (item as { text?: unknown }).text === "string" &&
+            typeof (item as { ts?: unknown }).ts === "number",
+        );
+        if (!items.length) return;
+        setMessages((prev) => {
+          const next = { ...prev };
+          for (const item of items) {
+            const key = item.to
+              ? directKey(network, item.from || item.to)
+              : groupKey(network);
+            const list = next[key] ?? [];
+            if (list.some((m) => m.id === item.id)) continue;
+            next[key] = [
+              ...list,
+              {
+                id: item.id,
+                from: item.from || "self",
+                text: item.text,
+                at: item.ts,
+                status: "sent" as ChatStatus,
+              },
+            ]
+              .sort((a, b) => a.at - b.at)
+              .slice(-MAX_PER_CONV);
+          }
+          return next;
+        });
       } else if (payload.type === "ack" && typeof payload.id === "string") {
         const delivered = Array.isArray(payload.peers)
           ? payload.peers.filter((p): p is string => typeof p === "string")
           : [];
-        const meta = pendingRef.current.get(payload.id);
-        const ok = meta && meta.to ? delivered.includes(meta.to) : delivered.length > 0 || onlinePeersRef.current === 0;
-        markStatus(payload.id, ok ? "sent" : "failed");
+        markStatus(payload.id, delivered.length ? "sent" : "failed");
       }
       return;
     }
@@ -963,7 +1023,22 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
               <span className="mp-bubble-text">{message.text}</span>
               <span className="mp-bubble-meta">
                 {lastInGroup && <time className="mp-bubble-time">{timeLabel(message.at, locale)}</time>}
-                {mine && lastInGroup && statusIcon(message.status)}
+                {mine && lastInGroup && (
+                  <span
+                    role={message.status === "failed" ? "button" : undefined}
+                    tabIndex={message.status === "failed" ? 0 : undefined}
+                    onClick={message.status === "failed" ? () => resend(message.id) : undefined}
+                    onKeyDown={
+                      message.status === "failed"
+                        ? (event) => {
+                            if (event.key === "Enter" || event.key === " ") resend(message.id);
+                          }
+                        : undefined
+                    }
+                  >
+                    {statusIcon(message.status)}
+                  </span>
+                )}
               </span>
             </div>
           </div>

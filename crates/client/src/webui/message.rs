@@ -7,8 +7,10 @@ use super::*;
 use crate::node::{NodeControlHealth, NodeNetworkStatus};
 use anyhow::ensure;
 use futures::{SinkExt, StreamExt};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
+use std::time::Instant;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -52,6 +54,13 @@ const KIND_SCREEN_START: u8 = 5;
 const KIND_SCREEN_FRAME: u8 = 6;
 const KIND_SCREEN_STOP: u8 = 7;
 const KIND_TYPING: u8 = 8;
+const KIND_TEXT_ACK: u8 = 9;
+const KIND_HEARTBEAT: u8 = 10;
+
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+const RETRY_WINDOW: Duration = Duration::from_secs(60);
+const HISTORY_LIMIT: usize = 300;
 
 #[derive(Deserialize)]
 pub(super) struct StreamTarget {
@@ -80,6 +89,24 @@ enum ControlEvent {
     Ack { id: String, peers: Vec<String> },
 }
 
+#[derive(Clone, Serialize)]
+struct HistoryItem {
+    id: String,
+    from: String,
+    to: String,
+    text: String,
+    ts: u64,
+}
+
+/// A text frame that is waiting for the peer to confirm it.
+struct Sent {
+    wire: Arc<[u8]>,
+    targets: HashSet<String>,
+    attempts: u32,
+    next_at: Instant,
+    started: Instant,
+}
+
 struct Link {
     generation: u64,
     tx: mpsc::Sender<Arc<[u8]>>,
@@ -95,6 +122,9 @@ struct Hub {
     media: broadcast::Sender<Arc<[u8]>>,
     pending: Mutex<VecDeque<Arc<[u8]>>>,
     outbox: Mutex<VecDeque<Arc<[u8]>>>,
+    sent: Mutex<HashMap<String, Sent>>,
+    history: Mutex<VecDeque<HistoryItem>>,
+    seen: Mutex<VecDeque<String>>,
     subscribers: AtomicUsize,
     generation: AtomicU64,
     shutdown: watch::Sender<bool>,
@@ -115,6 +145,9 @@ impl Hub {
             media,
             pending: Mutex::new(VecDeque::new()),
             outbox: Mutex::new(VecDeque::new()),
+            sent: Mutex::new(HashMap::new()),
+            history: Mutex::new(VecDeque::new()),
+            seen: Mutex::new(VecDeque::new()),
             subscribers: AtomicUsize::new(0),
             generation: AtomicU64::new(0),
             shutdown,
@@ -124,6 +157,7 @@ impl Hub {
     fn start(self: &Arc<Self>) {
         tokio::spawn(accept_loop(self.clone()));
         tokio::spawn(dial_loop(self.clone()));
+        tokio::spawn(retry_loop(self.clone()));
     }
 
     async fn update(self: &Arc<Self>, identity: Option<Identity>, peers: Vec<PeerRoute>) {
@@ -173,8 +207,11 @@ impl Hub {
         let hub = self.clone();
         let peer = peer_id.clone();
         let reader_task = tokio::spawn(async move {
-            while let Ok(Some(frame)) = read_frame(&mut reader).await {
-                hub.forward_from_peer(&peer, frame).await;
+            loop {
+                match timeout(LINK_IDLE_TIMEOUT, read_frame(&mut reader)).await {
+                    Ok(Ok(Some(frame))) => hub.forward_from_peer(&peer, frame).await,
+                    _ => break,
+                }
             }
             let removed = {
                 let mut links = hub.links.lock().await;
@@ -187,6 +224,29 @@ impl Hub {
             };
             if removed {
                 hub.publish_presence().await;
+            }
+        });
+        let heartbeat = self.shutdown.subscribe();
+        let heartbeat_tx = tx.clone();
+        tokio::spawn(async move {
+            let mut tick = interval(HEARTBEAT_INTERVAL);
+            let mut heartbeat = heartbeat;
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {
+                        if heartbeat_tx
+                            .try_send(Arc::<[u8]>::from(link_frame(KIND_HEARTBEAT, "", &[])))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    _ = heartbeat.changed() => {
+                        if *heartbeat.borrow() {
+                            break;
+                        }
+                    }
+                }
             }
         });
         let old = {
@@ -224,6 +284,15 @@ impl Hub {
         let out: Arc<[u8]> = Arc::from(with_from(kind, peer, scope, payload));
         match kind {
             KIND_TEXT => {
+                let id = String::from_utf8_lossy(&payload[..TEXT_ID_LEN]).into_owned();
+                // The sender retransmits until it sees an ack; a duplicate id
+                // must not be shown twice.
+                if !self.mark_seen(&id).await {
+                    // Already handled: still confirm so the sender stops retrying.
+                    self.ack_upstream(peer, &payload[..TEXT_ID_LEN]).await;
+                    return;
+                }
+                self.record_history(peer, to, &id, &payload[TEXT_ID_LEN..]).await;
                 let mut pending = self.pending.lock().await;
                 if self.subscribers.load(Ordering::SeqCst) == 0 {
                     if pending.len() >= PENDING_LIMIT {
@@ -233,6 +302,8 @@ impl Hub {
                     // A browser may have subscribed between the check and the
                     // enqueue and already drained an empty queue.
                     if self.subscribers.load(Ordering::SeqCst) == 0 {
+                        drop(pending);
+                        self.ack_upstream(peer, &payload[..TEXT_ID_LEN]).await;
                         return;
                     }
                     let drained: Vec<_> = pending.drain(..).collect();
@@ -244,6 +315,17 @@ impl Hub {
                     drop(pending);
                     let _ = self.control.send(ControlEvent::Frame(out));
                 }
+                self.ack_upstream(peer, &payload[..TEXT_ID_LEN]).await;
+            }
+            KIND_TEXT_ACK => {
+                if payload.len() != TEXT_ID_LEN {
+                    return;
+                }
+                let id = String::from_utf8_lossy(payload).into_owned();
+                self.settle_ack(peer, &id).await;
+            }
+            KIND_HEARTBEAT => {
+                // The read loop already saw traffic; nothing else to do.
             }
             KIND_AUDIO | KIND_SCREEN_FRAME => {
                 let _ = self.media.send(out);
@@ -252,6 +334,71 @@ impl Hub {
                 let _ = self.control.send(ControlEvent::Frame(out));
             }
         }
+    }
+
+    /// Reply on the same link so the sender can stop retransmitting.
+    async fn ack_upstream(self: &Arc<Self>, peer: &str, id: &[u8]) {
+        let Some(self_id) = self.identity.borrow().as_ref().map(|id| id.self_id.clone()) else {
+            return;
+        };
+        let ack: Arc<[u8]> = Arc::from(link_frame(KIND_TEXT_ACK, &self_id, id));
+        let tx = self.links.lock().await.get(peer).map(|link| link.tx.clone());
+        if let Some(tx) = tx {
+            let _ = tx.try_send(ack);
+        }
+    }
+
+    async fn settle_ack(self: &Arc<Self>, peer: &str, id: &str) {
+        let mut sent = self.sent.lock().await;
+        let Some(entry) = sent.get_mut(id) else {
+            return;
+        };
+        entry.targets.remove(peer);
+        if !entry.targets.is_empty() {
+            return;
+        }
+        sent.remove(id);
+        drop(sent);
+        let _ = self.control.send(ControlEvent::Ack {
+            id: id.to_string(),
+            peers: vec![peer.to_string()],
+        });
+    }
+
+    /// Remember recently seen text ids; false means "already handled".
+    async fn mark_seen(self: &Arc<Self>, id: &str) -> bool {
+        const SEEN_LIMIT: usize = 1024;
+        let mut seen = self.seen.lock().await;
+        if seen.iter().any(|known| known == id) {
+            return false;
+        }
+        if seen.len() >= SEEN_LIMIT {
+            seen.pop_front();
+        }
+        seen.push_back(id.to_string());
+        true
+    }
+
+    async fn record_history(self: &Arc<Self>, from: &str, to: &str, id: &str, text: &[u8]) {
+        let Ok(text) = std::str::from_utf8(text) else {
+            return;
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or_default();
+        let item = HistoryItem {
+            id: id.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            text: text.to_string(),
+            ts,
+        };
+        let mut history = self.history.lock().await;
+        if history.len() >= HISTORY_LIMIT {
+            history.pop_front();
+        }
+        history.push_back(item);
     }
 
     async fn dispatch(self: &Arc<Self>, data: &[u8]) {
@@ -290,12 +437,38 @@ impl Hub {
                 delivered.push(target.clone());
             }
         }
-        if kind == KIND_TEXT {
-            let id = String::from_utf8_lossy(&payload[..TEXT_ID_LEN]).into_owned();
-            let _ = self.control.send(ControlEvent::Ack {
-                id,
-                peers: delivered,
-            });
+        if kind != KIND_TEXT {
+            return;
+        }
+        if delivered.is_empty() {
+            let mut outbox = self.outbox.lock().await;
+            if outbox.len() >= OUTBOX_LIMIT {
+                outbox.pop_front();
+            }
+            outbox.push_back(wire);
+            return;
+        }
+        let id = String::from_utf8_lossy(&payload[..TEXT_ID_LEN]).into_owned();
+        self.record_history("", to, &id, &payload[TEXT_ID_LEN..]).await;
+        let mut sent = self.sent.lock().await;
+        sent.insert(
+            id,
+            Sent {
+                wire,
+                targets: delivered.into_iter().collect(),
+                attempts: 1,
+                next_at: Instant::now() + Duration::from_secs(2),
+                started: Instant::now(),
+            },
+        );
+        if sent.len() > 256 {
+            if let Some(oldest) = sent
+                .iter()
+                .min_by_key(|(_, entry)| entry.started)
+                .map(|(id, _)| id.clone())
+            {
+                sent.remove(&oldest);
+            }
         }
     }
 
@@ -330,10 +503,18 @@ impl Hub {
             }
             if kind == KIND_TEXT && !delivered.is_empty() {
                 let id = String::from_utf8_lossy(&payload[..TEXT_ID_LEN]).into_owned();
-                let _ = self.control.send(ControlEvent::Ack {
+                self.record_history("", to, &id, &payload[TEXT_ID_LEN..]).await;
+                let mut sent = self.sent.lock().await;
+                sent.insert(
                     id,
-                    peers: delivered,
-                });
+                    Sent {
+                        wire: wire.clone(),
+                        targets: delivered.into_iter().collect(),
+                        attempts: 1,
+                        next_at: Instant::now() + Duration::from_secs(2),
+                        started: Instant::now(),
+                    },
+                );
             } else if delivered.is_empty() {
                 keep.push(wire);
             }
@@ -343,6 +524,78 @@ impl Hub {
             for wire in keep.into_iter().rev() {
                 outbox.push_front(wire);
             }
+        }
+    }
+}
+
+/// Re-send texts that the peer has not confirmed yet. A link that is still
+/// dialing must not turn a message into a failure after a few seconds, so the
+/// browser is only told "failed" once the whole retry window is spent.
+async fn retry_loop(hub: Arc<Hub>) {
+    let mut stop = hub.shutdown.subscribe();
+    loop {
+        tokio::select! {
+            _ = sleep(Duration::from_millis(500)) => {}
+            _ = stop.changed() => {
+                if *stop.borrow() {
+                    return;
+                }
+            }
+        }
+        let links: HashMap<String, mpsc::Sender<Arc<[u8]>>> = {
+            let links = hub.links.lock().await;
+            links
+                .iter()
+                .map(|(peer, link)| (peer.clone(), link.tx.clone()))
+                .collect()
+        };
+        if hub.sent.lock().await.is_empty() {
+            continue;
+        }
+        let now = Instant::now();
+        let mut resend: Vec<(Arc<[u8]>, Vec<String>)> = Vec::new();
+        let mut gave_up: Vec<String> = Vec::new();
+        {
+            let mut sent = hub.sent.lock().await;
+            let mut done: Vec<String> = Vec::new();
+            for (id, entry) in sent.iter_mut() {
+                if now < entry.next_at {
+                    continue;
+                }
+                if now.duration_since(entry.started) >= RETRY_WINDOW {
+                    gave_up.push(id.clone());
+                    done.push(id.clone());
+                    continue;
+                }
+                let alive: Vec<String> = entry
+                    .targets
+                    .iter()
+                    .filter(|target| links.contains_key(*target))
+                    .cloned()
+                    .collect();
+                if alive.is_empty() {
+                    continue;
+                }
+                resend.push((entry.wire.clone(), alive));
+                entry.attempts = entry.attempts.saturating_add(1);
+                entry.next_at = now + Duration::from_secs(1u64 << entry.attempts.min(3));
+            }
+            for id in done {
+                sent.remove(&id);
+            }
+        }
+        for (wire, targets) in resend {
+            for target in targets {
+                if let Some(tx) = links.get(&target) {
+                    let _ = tx.try_send(wire.clone());
+                }
+            }
+        }
+        for id in gave_up {
+            let _ = hub.control.send(ControlEvent::Ack {
+                id,
+                peers: Vec::new(),
+            });
         }
     }
 }
@@ -525,6 +778,13 @@ async fn stream_session(hub: Arc<Hub>, socket: WebSocket) {
     let _ = sink
         .send(Message::Text(presence_json(&online).into()))
         .await;
+    // Replay the conversation stored on the node so a browser that has never
+    // seen this network still shows recent messages.
+    let history: Vec<HistoryItem> = hub.history.lock().await.iter().cloned().collect();
+    if !history.is_empty() && sink.send(Message::Text(history_json(&history).into())).await.is_err() {
+        hub.subscribers.fetch_sub(1, Ordering::SeqCst);
+        return;
+    }
     let mut ping = interval(Duration::from_secs(20));
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping.tick().await;
@@ -858,6 +1118,10 @@ fn valid_payload(kind: u8, payload: &[u8]) -> bool {
         }
         KIND_VOICE_JOIN | KIND_VOICE_LEAVE | KIND_SCREEN_START | KIND_SCREEN_STOP
         | KIND_TYPING => payload.is_empty(),
+        KIND_HEARTBEAT => payload.is_empty(),
+        KIND_TEXT_ACK => {
+            payload.len() == TEXT_ID_LEN && payload.iter().all(|b| b.is_ascii_graphic())
+        }
         KIND_AUDIO => {
             !payload.is_empty() && payload.len() <= MAX_AUDIO && payload.len() % 2 == 0
         }
@@ -878,12 +1142,28 @@ fn with_from(kind: u8, from: &str, scope: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Frame layout used between nodes: there is no "from" field because the link
+/// already identifies the peer, and no scope byte because the target field
+/// carries that information.
+fn link_frame(kind: u8, to: &str, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + to.len() + payload.len());
+    out.push(kind);
+    out.push(to.len() as u8);
+    out.extend_from_slice(to.as_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
 fn presence_json(peers: &[String]) -> String {
     serde_json::json!({ "type": "presence", "peers": peers }).to_string()
 }
 
 fn ack_json(id: &str, peers: &[String]) -> String {
     serde_json::json!({ "type": "ack", "id": id, "peers": peers }).to_string()
+}
+
+fn history_json(items: &[HistoryItem]) -> String {
+    serde_json::json!({ "type": "history", "messages": items }).to_string()
 }
 
 fn same_origin(headers: &HeaderMap) -> bool {

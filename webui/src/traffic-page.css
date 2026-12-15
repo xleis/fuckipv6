@@ -93,11 +93,7 @@
 .tf-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
-  gap: 1px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-md);
-  background: var(--border-soft);
-  overflow: hidden;
+  gap: var(--space-3) var(--space-4);
 }
 
 .tf-metric {
@@ -106,7 +102,6 @@
   align-content: center;
   min-height: 72px;
   padding: 10px 12px;
-  background: var(--panel-solid);
 }
 
 .tf-metric-label {
@@ -195,9 +190,6 @@
   justify-content: center;
   min-height: 84px;
   margin: 0;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
   color: var(--text-faint);
   font-size: 12.5px;
   text-align: center;
@@ -208,7 +200,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1.28fr) minmax(260px, 0.72fr);
   gap: var(--space-4);
-  align-items: start;
+  align-items: stretch;
+}
+
+.tf-grid-two > .tf-block {
+  height: 100%;
+  align-content: start;
 }
 
 @media (max-width: 980px) {
@@ -241,10 +238,7 @@
 .tf-rate-tile {
   display: grid;
   gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-sm);
-  background: var(--panel-solid);
+  padding: 4px 2px;
 }
 
 .tf-rate-value {
@@ -296,10 +290,7 @@
 .tf-chart-wrap {
   position: relative;
   min-width: 0;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-sm);
-  background: var(--panel-solid);
-  padding: 6px 8px 2px;
+  padding: 2px 0 0;
 }
 
 .tf-chart {
@@ -359,7 +350,7 @@
 
 .tf-dot {
   fill: currentColor;
-  stroke: var(--panel-solid);
+  stroke: var(--bg);
   stroke-width: 1.4;
 }
 
@@ -678,6 +669,18 @@
 }
 
 /* ── 分网络表格 ───────────────────────────────────────────── */
+
+/* 表格区块只保留内层表格边框，外层区块不再画描边；表格撑满区块宽度以与其他区块边线对齐。 */
+.tf-block-table {
+  border-color: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.tf-block-table > .tf-block-head {
+  padding-left: 14px;
+  padding-right: 14px;
+}
 
 .tf-table-wrap {
   max-width: 100%;

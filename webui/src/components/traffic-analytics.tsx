@@ -920,7 +920,7 @@ export function TrafficAnalyticsPanel({
         )}
       </div>
 
-      <div className="tf-block">
+      <div className="tf-block tf-block-table">
         <div className="tf-block-head">
           <h4 className="tf-block-title">{t.tableTitle}</h4>
           <p className="tf-block-hint">{fill(t.networksFoot, { count: networks.length })}</p>

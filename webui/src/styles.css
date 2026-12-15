@@ -10559,12 +10559,35 @@ button:disabled {
   align-items: start;
   gap: var(--space-4);
 }
+.mesh-network-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
 .mesh-network-card {
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-lg);
   background: transparent;
+}
+.routing-diagnostics {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  width: 100%;
+}
+.routing-diagnostics .surface-card {
+  min-width: 0;
+}
+.routing-diagnostics .card-heading {
+  align-items: flex-start;
+  gap: 16px;
+}
+.routing-diagnostics .card-heading h3 {
+  margin: 4px 0 0;
+  font-size: var(--font-size-lg);
 }
 .mesh-network-peer-heading {
   margin-top: var(--space-5);

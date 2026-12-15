@@ -95,7 +95,9 @@ export function desktopPages(
   ): NodeUiPage => adjust(page(id, pageActions), key);
   const rendered = [
     ...manifest.pages
-      .filter((original) => original.id !== "peers")
+      .filter(
+        (original) => original.id !== "peers" && original.id !== "routing",
+      )
       .map((original) => {
         switch (original.id) {
           case "networks":

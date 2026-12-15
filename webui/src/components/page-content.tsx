@@ -5096,7 +5096,7 @@ function InternetExit({
 type NetworkInventoryEntry = ReturnType<typeof networkInventory>[number];
 
 function MeshNetworkPage(props: PageContentProps) {
-  const { snapshot, locale } = props;
+  const { snapshot, locale, onSubmitAction, manifestActions } = props;
   const inventory = networkInventory(snapshot);
   if (!inventory.length) return empty(label(locale, "common.no_data"));
 
@@ -5104,12 +5104,20 @@ function MeshNetworkPage(props: PageContentProps) {
     <div className="page-stack mesh-network-workspace">
       <div className="mesh-network-list">
         {inventory.map((entry) => (
-          <MeshNetworkCard
-            key={entry.name}
-            snapshot={snapshot}
-            locale={locale}
-            entry={entry}
-          />
+          <div className="mesh-network-entry" key={entry.name}>
+            <MeshNetworkCard
+              snapshot={snapshot}
+              locale={locale}
+              entry={entry}
+            />
+            <RoutingDiagnostics
+              snapshot={snapshot}
+              locale={locale}
+              networkName={entry.name}
+              onSubmitAction={onSubmitAction}
+              manifestActions={manifestActions}
+            />
+          </div>
         ))}
       </div>
     </div>
@@ -5539,15 +5547,19 @@ type RoutingProbeState =
   | { state: "result"; rttMs: number | null; direct: boolean; timedOut: boolean }
   | { state: "message"; text: string };
 
-function NetworkRoutingPage(props: PageContentProps) {
-  const {
-    snapshot,
-    locale,
-    selectedNetwork,
-    onSelectNetwork,
-    onSubmitAction,
-    manifestActions,
-  } = props;
+function RoutingDiagnostics({
+  snapshot,
+  locale,
+  networkName,
+  onSubmitAction,
+  manifestActions,
+}: {
+  snapshot: NodeSnapshot;
+  locale: Locale;
+  networkName: string;
+  onSubmitAction?: PageContentProps["onSubmitAction"];
+  manifestActions?: PageContentProps["manifestActions"];
+}) {
   const [routeFilter, setRouteFilter] = useState<
     "all" | "virtual" | "interface" | "peer"
   >("all");
@@ -5556,15 +5568,8 @@ function NetworkRoutingPage(props: PageContentProps) {
   >({});
   const [probingAll, setProbingAll] = useState(false);
 
-  const inventory = networkInventory(snapshot);
-  const names = inventory.map(({ name }) => name);
-  const networkName = names.includes(selectedNetwork)
-    ? selectedNetwork
-    : (names[0] ?? "");
-  if (!networkName) return empty(label(locale, "common.no_data"));
-
   const { network } =
-    inventory.find(({ name }) => name === networkName) ?? {};
+    networkInventory(snapshot).find(({ name }) => name === networkName) ?? {};
   const context = networkContext(snapshot, networkName);
   const config = context.config;
   const interfaceName = network?.tun_name || config?.tun_name || "—";
@@ -5639,14 +5644,6 @@ function NetworkRoutingPage(props: PageContentProps) {
     ["interface", "routing.workspace.route_interface"],
     ["peer", "routing.workspace.route_peer"],
   ];
-  const directCount = peers.filter(
-    (peer) => peerConnectionPath(snapshot, peer) === "direct",
-  ).length;
-  const relayCount = peers.filter(
-    (peer) => peerConnectionPath(snapshot, peer) === "relay",
-  ).length;
-  const offlineCount = peers.filter((peer) => !peer.online).length;
-  const onlineCount = directCount + relayCount;
   const probeAction = manifestActions?.find(({ id }) => id === "probe_peer");
   const probeBlock = probeAction
     ? executionBlockReason(probeAction, snapshot, networkName)
@@ -5658,7 +5655,6 @@ function NetworkRoutingPage(props: PageContentProps) {
       ? ""
       : label(locale, "routing.workspace.probe_unavailable");
   const noOnlinePeer = peers.every((peer) => !peer.online);
-  const networkStatusKey = network?.status ?? "unknown";
 
   async function probePeer(peer: NodePeerSnapshot) {
     if (!probeAction || !onSubmitAction || probeBlock) return;
@@ -5726,81 +5722,7 @@ function NetworkRoutingPage(props: PageContentProps) {
   }
 
   return (
-    <div className="page-stack routing-workspace">
-      <header className="routing-workspace-header">
-        <div>
-          <p>{label(locale, "routing.workspace.description")}</p>
-        </div>
-        <label className="form-field routing-network-picker">
-          <span>{label(locale, "common.choose_network")}</span>
-          <Select
-            value={networkName}
-            onChange={(event) => onSelectNetwork(event.target.value)}
-            aria-label={label(locale, "common.choose_network")}
-          >
-            {inventory.map((item) => (
-              <option key={item.name} value={item.name}>
-                {item.name}
-              </option>
-            ))}
-          </Select>
-        </label>
-      </header>
-
-      <div className="metric-grid">
-        <div className="metric-card">
-          <Activity size={20} />
-          <span>{label(locale, "routing.workspace.summary.network")}</span>
-          <strong>
-            {label(locale, `routing.workspace.status.${networkStatusKey}`)}
-          </strong>
-          <small>
-            {network
-              ? tr(locale, "routing.workspace.uptime", {
-                  value: formatDuration(locale, network.uptime_secs),
-                })
-              : label(locale, "common.not_available")}
-          </small>
-        </div>
-        <div className="metric-card">
-          <Network size={20} />
-          <span>{label(locale, "routing.workspace.summary.interface")}</span>
-          <strong>{interfaceName}</strong>
-          <small>
-            {config
-              ? `${label(locale, "routing.workspace.mtu")} ${config.mtu}`
-              : label(locale, "common.not_available")}
-          </small>
-        </div>
-        <div className="metric-card">
-          <Waypoints size={20} />
-          <span>{label(locale, "routing.workspace.summary.routes")}</span>
-          <strong>{formatInteger(locale, routes.length)}</strong>
-          <small>
-            {tr(locale, "routing.workspace.summary.route_breakdown", {
-              virtual: formatInteger(locale, routeCounts.virtual),
-              interface: formatInteger(locale, routeCounts.interface),
-              peer: formatInteger(locale, routeCounts.peer),
-            })}
-          </small>
-        </div>
-        <div className="metric-card">
-          <Link2 size={20} />
-          <span>{label(locale, "routing.workspace.summary.paths")}</span>
-          <strong>
-            {formatInteger(locale, onlineCount)} /{" "}
-            {formatInteger(locale, peers.length)}
-          </strong>
-          <small>
-            {tr(locale, "routing.workspace.summary.path_breakdown", {
-              direct: formatInteger(locale, directCount),
-              relay: formatInteger(locale, relayCount),
-              offline: formatInteger(locale, offlineCount),
-            })}
-          </small>
-        </div>
-      </div>
-
+    <div className="routing-diagnostics">
       <section
         className="surface-card routing-table-card"
         aria-labelledby="network-routing-table-title"
@@ -9265,9 +9187,6 @@ export function PageContent(props: PageContentProps) {
       break;
     case "activity":
       content = <ActivityPage {...props} />;
-      break;
-    case "routing":
-      content = <NetworkRoutingPage {...props} />;
       break;
     case "exit_node":
       content = <NetworkExitPage {...props} />;

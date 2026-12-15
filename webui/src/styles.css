@@ -11160,6 +11160,28 @@ button:disabled {
   gap: 8px;
   margin: 14px 0 4px;
 }
+.routing-filter {
+  margin-bottom: var(--space-3);
+}
+.routing-filter-count {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.routing-path-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.routing-probe {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.routing-probe-result {
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
 .routing-proxy-note .card-heading {
   align-items: center;
 }

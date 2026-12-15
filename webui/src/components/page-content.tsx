@@ -147,6 +147,7 @@ import {
   executionBlockReason,
   i18n,
   label,
+  outcomeSummary,
   primaryStatus,
   problemText,
   problemTextWithRecovery,
@@ -5539,9 +5540,28 @@ function ExitGovernanceCard({
 }
 
 
+type RoutingProbeState =
+  | { state: "pending" }
+  | { state: "result"; rttMs: number | null; direct: boolean; timedOut: boolean }
+  | { state: "message"; text: string };
+
 function NetworkRoutingPage(props: PageContentProps) {
-  const { snapshot, locale, selectedNetwork, onSelectNetwork, onNavigate } =
-    props;
+  const {
+    snapshot,
+    locale,
+    selectedNetwork,
+    onSelectNetwork,
+    onSubmitAction,
+    manifestActions,
+  } = props;
+  const [routeFilter, setRouteFilter] = useState<
+    "all" | "virtual" | "interface" | "peer"
+  >("all");
+  const [probeStates, setProbeStates] = useState<
+    Record<string, RoutingProbeState>
+  >({});
+  const [probingAll, setProbingAll] = useState(false);
+
   const inventory = networkInventory(snapshot);
   const names = inventory.map(({ name }) => name);
   const networkName = names.includes(selectedNetwork)
@@ -5607,6 +5627,24 @@ function NetworkRoutingPage(props: PageContentProps) {
       });
     }
   }
+  const routeCounts = {
+    all: routes.length,
+    virtual: routes.filter(({ kind }) => kind === "virtual").length,
+    interface: routes.filter(({ kind }) => kind === "interface").length,
+    peer: routes.filter(({ kind }) => kind === "peer").length,
+  };
+  const visibleRoutes =
+    routeFilter === "all"
+      ? routes
+      : routes.filter(({ kind }) => kind === routeFilter);
+  const routeFilters: Array<
+    ["all" | "virtual" | "interface" | "peer", string]
+  > = [
+    ["all", "routing.workspace.filter.all"],
+    ["virtual", "routing.workspace.route_virtual"],
+    ["interface", "routing.workspace.route_interface"],
+    ["peer", "routing.workspace.route_peer"],
+  ];
   const directCount = peers.filter(
     (peer) => peerConnectionPath(snapshot, peer) === "direct",
   ).length;
@@ -5614,14 +5652,89 @@ function NetworkRoutingPage(props: PageContentProps) {
     (peer) => peerConnectionPath(snapshot, peer) === "relay",
   ).length;
   const offlineCount = peers.filter((peer) => !peer.online).length;
+  const onlineCount = directCount + relayCount;
+  const probeAction = manifestActions?.find(({ id }) => id === "probe_peer");
+  const probeBlock = probeAction
+    ? executionBlockReason(probeAction, snapshot, networkName)
+    : null;
+  const canProbe = Boolean(probeAction && onSubmitAction && !probeBlock);
+  const probeBlockedText = probeBlock
+    ? blockReasonText(probeBlock, locale)
+    : probeAction
+      ? ""
+      : label(locale, "routing.workspace.probe_unavailable");
+  const noOnlinePeer = peers.every((peer) => !peer.online);
+  const networkStatusKey = network?.status ?? "unknown";
+
+  async function probePeer(peer: NodePeerSnapshot) {
+    if (!probeAction || !onSubmitAction || probeBlock) return;
+    const target = peer.virtual_ipv4 || peer.virtual_ipv6 || peer.peer_id;
+    const key = `${peer.network_name}:${peer.peer_id}`;
+    setProbeStates((current) => ({ ...current, [key]: { state: "pending" } }));
+    try {
+      const submission = await onSubmitAction(
+        probeAction,
+        { network_name: networkName, target, timeout_ms: "1500" },
+        () => {},
+      );
+      const outcome = submission.outcome;
+      if (!outcome) {
+        setProbeStates((current) => ({
+          ...current,
+          [key]: {
+            state: "message",
+            text: label(locale, "routing.workspace.probe_failed"),
+          },
+        }));
+        return;
+      }
+      if (outcome.status === "probe") {
+        const { rtt_us, p2p_active, timed_out } = outcome.data;
+        setProbeStates((current) => ({
+          ...current,
+          [key]: {
+            state: "result",
+            rttMs: rtt_us == null ? null : rtt_us / 1000,
+            direct: p2p_active,
+            timedOut: timed_out,
+          },
+        }));
+        return;
+      }
+      setProbeStates((current) => ({
+        ...current,
+        [key]: { state: "message", text: outcomeSummary(outcome, locale) },
+      }));
+    } catch (error) {
+      setProbeStates((current) => ({
+        ...current,
+        [key]: {
+          state: "message",
+          text:
+            error instanceof Error && error.message
+              ? error.message
+              : label(locale, "routing.workspace.probe_failed"),
+        },
+      }));
+    }
+  }
+
+  async function probeAll() {
+    if (probingAll) return;
+    setProbingAll(true);
+    try {
+      for (const peer of peers) {
+        if (peer.online) await probePeer(peer);
+      }
+    } finally {
+      setProbingAll(false);
+    }
+  }
 
   return (
     <div className="page-stack routing-workspace">
       <header className="routing-workspace-header">
         <div>
-          <span className="eyebrow">
-            {label(locale, "routing.workspace.routes_eyebrow")}
-          </span>
           <h2>{label(locale, "routing.workspace.title")}</h2>
           <p>{label(locale, "routing.workspace.description")}</p>
         </div>
@@ -5641,6 +5754,60 @@ function NetworkRoutingPage(props: PageContentProps) {
         </label>
       </header>
 
+      <div className="metric-grid">
+        <div className="metric-card">
+          <Activity size={20} />
+          <span>{label(locale, "routing.workspace.summary.network")}</span>
+          <strong>
+            {label(locale, `routing.workspace.status.${networkStatusKey}`)}
+          </strong>
+          <small>
+            {network
+              ? tr(locale, "routing.workspace.uptime", {
+                  value: formatDuration(locale, network.uptime_secs),
+                })
+              : label(locale, "common.not_available")}
+          </small>
+        </div>
+        <div className="metric-card">
+          <Network size={20} />
+          <span>{label(locale, "routing.workspace.summary.interface")}</span>
+          <strong>{interfaceName}</strong>
+          <small>
+            {config
+              ? `${label(locale, "routing.workspace.mtu")} ${config.mtu}`
+              : label(locale, "common.not_available")}
+          </small>
+        </div>
+        <div className="metric-card">
+          <Waypoints size={20} />
+          <span>{label(locale, "routing.workspace.summary.routes")}</span>
+          <strong>{formatInteger(locale, routes.length)}</strong>
+          <small>
+            {tr(locale, "routing.workspace.summary.route_breakdown", {
+              virtual: formatInteger(locale, routeCounts.virtual),
+              interface: formatInteger(locale, routeCounts.interface),
+              peer: formatInteger(locale, routeCounts.peer),
+            })}
+          </small>
+        </div>
+        <div className="metric-card">
+          <Link2 size={20} />
+          <span>{label(locale, "routing.workspace.summary.paths")}</span>
+          <strong>
+            {formatInteger(locale, onlineCount)} /{" "}
+            {formatInteger(locale, peers.length)}
+          </strong>
+          <small>
+            {tr(locale, "routing.workspace.summary.path_breakdown", {
+              direct: formatInteger(locale, directCount),
+              relay: formatInteger(locale, relayCount),
+              offline: formatInteger(locale, offlineCount),
+            })}
+          </small>
+        </div>
+      </div>
+
       <section
         className="surface-card routing-table-card"
         aria-labelledby="network-routing-table-title"
@@ -5652,9 +5819,34 @@ function NetworkRoutingPage(props: PageContentProps) {
             </h3>
             <p>{label(locale, "routing.workspace.routes_description")}</p>
           </div>
-          <span className="count-badge">{routes.length}</span>
+          <span className="count-badge">
+            {formatInteger(locale, visibleRoutes.length)}
+          </span>
         </div>
-        {routes.length ? (
+        <div
+          className="policy-mode-switch routing-filter"
+          role="group"
+          aria-label={label(locale, "routing.workspace.filter.label")}
+        >
+          {routeFilters.map(([value, key]) => {
+            const active = routeFilter === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                className={active ? "active" : ""}
+                aria-pressed={active}
+                onClick={() => setRouteFilter(value)}
+              >
+                {label(locale, key)}
+                <span className="routing-filter-count">
+                  {formatInteger(locale, routeCounts[value])}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {visibleRoutes.length ? (
           <div className="table-shell">
             <table>
               <thead>
@@ -5666,7 +5858,7 @@ function NetworkRoutingPage(props: PageContentProps) {
                 </tr>
               </thead>
               <tbody>
-                {routes.map((route, index) => (
+                {visibleRoutes.map((route, index) => (
                   <tr key={`${route.kind}-${route.destination}-${index}`}>
                     <td>
                       <code>{route.destination}</code>
@@ -5703,48 +5895,109 @@ function NetworkRoutingPage(props: PageContentProps) {
             </h3>
             <p>{label(locale, "routing.workspace.path_description")}</p>
           </div>
-          <span className="status-pill neutral">
-            {label(locale, "routing.workspace.path_policy")}
-          </span>
-        </div>
-        <div className="routing-path-summary">
-          <span className="status-pill good">
-            {label(locale, "routing.workspace.path_direct")}{" "}
-            {formatInteger(locale, directCount)}
-          </span>
-          <span className="status-pill warn">
-            {label(locale, "routing.workspace.path_relay")}{" "}
-            {formatInteger(locale, relayCount)}
-          </span>
-          <span className="status-pill neutral">
-            {label(locale, "routing.workspace.path_offline")}{" "}
-            {formatInteger(locale, offlineCount)}
-          </span>
+          <div className="routing-path-actions">
+            <span className="status-pill neutral">
+              {label(locale, "routing.workspace.path_policy")}
+            </span>
+            {probeAction ? (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={!canProbe || probingAll || noOnlinePeer}
+                title={
+                  probeBlockedText ||
+                  (noOnlinePeer
+                    ? label(locale, "routing.workspace.probe_offline")
+                    : undefined)
+                }
+                onClick={() => void probeAll()}
+              >
+                <RadioTower size={14} aria-hidden="true" />
+                {label(
+                  locale,
+                  probingAll
+                    ? "routing.workspace.probing"
+                    : "routing.workspace.probe_all",
+                )}
+              </button>
+            ) : null}
+          </div>
         </div>
         {peers.length ? (
           <PeerTransportTable
             snapshot={{ ...snapshot, peers }}
             locale={locale}
+            renderAction={
+              probeAction
+                ? (peer) => {
+                    const key = `${peer.network_name}:${peer.peer_id}`;
+                    const probe = probeStates[key];
+                    const offline = !peer.online;
+                    const pending = probe?.state === "pending";
+                    return (
+                      <div className="routing-probe">
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={
+                            !canProbe || offline || pending || probingAll
+                          }
+                          title={
+                            probeBlockedText ||
+                            (offline
+                              ? label(locale, "routing.workspace.probe_offline")
+                              : undefined)
+                          }
+                          onClick={() => void probePeer(peer)}
+                        >
+                          {label(
+                            locale,
+                            pending
+                              ? "routing.workspace.probing"
+                              : "routing.workspace.probe",
+                          )}
+                        </button>
+                        {probe?.state === "result" ? (
+                          <small className="routing-probe-result">
+                            {probe.timedOut
+                              ? label(
+                                  locale,
+                                  "routing.workspace.probe_timeout",
+                                )
+                              : probe.rttMs == null
+                                ? label(
+                                    locale,
+                                    probe.direct
+                                      ? "routing.workspace.path_direct"
+                                      : "routing.workspace.path_relay",
+                                  )
+                                : tr(locale, "routing.workspace.probe_result", {
+                                    rtt: probe.rttMs.toFixed(1),
+                                    path: label(
+                                      locale,
+                                      probe.direct
+                                        ? "routing.workspace.path_direct"
+                                        : "routing.workspace.path_relay",
+                                    ),
+                                  })}
+                          </small>
+                        ) : probe?.state === "message" ? (
+                          <small className="routing-probe-result">
+                            {probe.text}
+                          </small>
+                        ) : null}
+                      </div>
+                    );
+                  }
+                : undefined
+            }
           />
         ) : (
           <p className="empty-copy">{label(locale, "mesh_network.no_peers")}</p>
         )}
-      </section>
-
-      <section className="surface-card routing-proxy-note">
-        <div className="card-heading">
-          <div>
-            <h3>{label(locale, "routing.workspace.policy_eyebrow")}</h3>
-            <p>{label(locale, "routing.workspace.proxy_hint")}</p>
-          </div>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => onNavigate("exit_node", networkName)}
-          >
-            {label(locale, "routing.workspace.go_proxy")}
-          </button>
-        </div>
+        {probeBlockedText ? (
+          <p className="muted-copy">{probeBlockedText}</p>
+        ) : null}
       </section>
     </div>
   );
@@ -7368,24 +7621,15 @@ function RelayCapabilityDetails({
 function PeerTransportTable({
   snapshot,
   locale,
+  renderAction,
 }: {
   snapshot: NodeSnapshot;
   locale: Locale;
+  renderAction?: (peer: NodePeerSnapshot) => ReactNode;
 }) {
   const peers = snapshot.peers ?? [];
   return (
-    <section
-      className="surface-card"
-      aria-labelledby="peer-transport-title"
-    >
-      <div className="card-heading">
-        <h3 id="peer-transport-title">
-          {label(locale, "surface.section.peer_transport")}
-        </h3>
-        <span>
-          {tr(locale, "peer.transport.count", { count: String(peers.length) })}
-        </span>
-      </div>
+    <>
       {peers.length === 0 ? (
         <p className="empty-copy">{label(locale, "peer.transport.empty")}</p>
       ) : (
@@ -7400,6 +7644,9 @@ function PeerTransportTable({
                 <th scope="col">{label(locale, "peer.transport.quality")}</th>
                 <th scope="col">{label(locale, "peer.transport.traffic")}</th>
                 <th scope="col">{label(locale, "common.runtime_status")}</th>
+                {renderAction ? (
+                  <th scope="col">{label(locale, "common.operation")}</th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -7494,6 +7741,7 @@ function PeerTransportTable({
                         </small>
                       ) : null}
                     </td>
+                    {renderAction ? <td>{renderAction(peer)}</td> : null}
                   </tr>
                 );
               })}
@@ -7502,7 +7750,7 @@ function PeerTransportTable({
         </div>
       )}
       <p className="muted-copy">{label(locale, "peer.transport.hint")}</p>
-    </section>
+    </>
   );
 }
 

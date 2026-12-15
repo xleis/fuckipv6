@@ -132,6 +132,10 @@ import {
   type ActivityFilters,
   type ActivityPresentationSignals,
 } from "../activity";
+import {
+  activityActionFallback,
+  activitySummaryLabel,
+} from "../activity-localization";
 import type {
   RelayAuditExportReceipt,
   RelayAuditExportRequest,
@@ -880,11 +884,11 @@ function overviewIssues(snapshot: NodeSnapshot, locale: Locale): string[] {
 }
 
 function activityTitle(entry: ActivityEntry, locale: Locale): string {
-  return label(
+  return activityActionLabel(
+    OVERVIEW_ACTIVITY_ACTIONS.has(entry.action) || entry.action === "node.command"
+      ? entry
+      : { ...entry, action: "node.command" },
     locale,
-    OVERVIEW_ACTIVITY_ACTIONS.has(entry.action)
-      ? `activity.action.${entry.action}`
-      : "activity.action.node.command",
   );
 }
 
@@ -3942,15 +3946,16 @@ function activityLocalizedValue(
 }
 
 function activityActionLabel(entry: ActivityEntry, locale: Locale): string {
-  // 远端节点可能记录协调侧的命令名，缺少专门文案时退回命令动作文案。
-  return activityLocalizedValue(
+  const translated = activityLocalizedValue(
     locale,
     [
       `activity.action.${entry.action}`,
       `action.${entry.action.replace(/\./g, "_")}`,
     ],
-    entry.action,
+    "",
   );
+  if (translated) return translated;
+  return activityActionFallback(entry.action, locale);
 }
 
 function activityObjectKindLabel(kind: string, locale: Locale): string {
@@ -4494,6 +4499,8 @@ function ActivityPage({
                       : objectName
                     : objectKind || label(locale, "common.none");
                   const target = activityObjectTarget(snapshot, entry);
+                  const actionLabel = activityActionLabel(entry, locale);
+                  const summaryLabel = activitySummaryLabel(entry, locale);
                   return (
                     <tr
                       className="activity-row"
@@ -4522,11 +4529,10 @@ function ActivityPage({
                         </time>
                       </td>
                       <td data-label={label(locale, "activity.field.action")}>
-                        <strong>{activityActionLabel(entry, locale)}</strong>
-                        {entry.summary &&
-                        entry.summary !== activityActionLabel(entry, locale) ? (
+                        <strong>{actionLabel}</strong>
+                        {summaryLabel && summaryLabel !== actionLabel ? (
                           <small className="activity-cell-detail">
-                            {entry.summary}
+                            {summaryLabel}
                           </small>
                         ) : null}
                         {entry.reason && entry.outcome !== "succeeded" ? (

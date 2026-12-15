@@ -3729,9 +3729,11 @@ function NetworkDiscovery({
 function Peers({
   snapshot,
   locale,
+  showPath = true,
 }: {
   snapshot: NodeSnapshot;
   locale: Locale;
+  showPath?: boolean;
 }) {
   const columns = useMemo<ColumnDef<NodePeerSnapshot>[]>(
     () => [
@@ -3778,17 +3780,21 @@ function Peers({
             ? "—"
             : `${(Number(cell.getValue()) / 1000).toFixed(1)} ms`,
       },
-      {
-        header: label(locale, "network.peer.path"),
-        accessorKey: "last_tx_path",
-        cell: ({ row }) => {
-          const path = peerConnectionPath(snapshot, row.original);
-          if (!path) return "—";
-          return label(locale, `network.peer.path.${path}`);
-        },
-      },
+      ...(showPath
+        ? [
+            {
+              header: label(locale, "network.peer.path"),
+              accessorKey: "last_tx_path",
+              cell: ({ row }) => {
+                const path = peerConnectionPath(snapshot, row.original);
+                if (!path) return "—";
+                return label(locale, `network.peer.path.${path}`);
+              },
+            } as ColumnDef<NodePeerSnapshot>,
+          ]
+        : []),
     ],
-    [locale, snapshot],
+    [locale, showPath, snapshot],
   );
   // TanStack Table intentionally exposes non-memoizable callbacks. The table is
   // scoped to this component instance and does not cross a memo boundary.
@@ -5226,7 +5232,11 @@ function MeshNetworkCard({
           <span className="count-badge">{peers.length}</span>
         </div>
         {peers.length ? (
-          <Peers snapshot={{ ...snapshot, peers }} locale={locale} />
+          <Peers
+            snapshot={{ ...snapshot, peers }}
+            locale={locale}
+            showPath={false}
+          />
         ) : (
           <p className="empty-copy">{label(locale, "mesh_network.no_peers")}</p>
         )}
@@ -5492,6 +5502,217 @@ function ExitGovernanceCard({
         </div>
       )}
     </section>
+  );
+}
+
+
+function NetworkRoutingPage(props: PageContentProps) {
+  const { snapshot, locale, selectedNetwork, onSelectNetwork, onNavigate } =
+    props;
+  const inventory = networkInventory(snapshot);
+  const names = inventory.map(({ name }) => name);
+  const networkName = names.includes(selectedNetwork)
+    ? selectedNetwork
+    : (names[0] ?? "");
+  if (!networkName) return empty(label(locale, "common.no_data"));
+
+  const { network } =
+    inventory.find(({ name }) => name === networkName) ?? {};
+  const context = networkContext(snapshot, networkName);
+  const config = context.config;
+  const interfaceName = network?.tun_name || config?.tun_name || "—";
+  const peers = snapshot.peers.filter(
+    ({ network_name }) => network_name === networkName,
+  );
+  const auto = label(locale, "routing.workspace.route_auto");
+  type RouteRow = {
+    destination: string;
+    kind: "virtual" | "interface" | "peer";
+    nextHop: string;
+    source: string;
+  };
+  const routes: RouteRow[] = [];
+  if (config?.virtual_network) {
+    routes.push({
+      destination: config.virtual_network,
+      kind: "virtual",
+      nextHop: interfaceName,
+      source: auto,
+    });
+  }
+  if (network?.assigned_ipv4) {
+    routes.push({
+      destination: `${network.assigned_ipv4}/32`,
+      kind: "interface",
+      nextHop: interfaceName,
+      source: auto,
+    });
+  }
+  if (network?.assigned_ipv6) {
+    routes.push({
+      destination: `${network.assigned_ipv6}/128`,
+      kind: "interface",
+      nextHop: interfaceName,
+      source: auto,
+    });
+  }
+  for (const peer of peers) {
+    if (peer.virtual_ipv4) {
+      routes.push({
+        destination: `${peer.virtual_ipv4}/32`,
+        kind: "peer",
+        nextHop: interfaceName,
+        source: auto,
+      });
+    }
+    if (peer.virtual_ipv6) {
+      routes.push({
+        destination: `${peer.virtual_ipv6}/128`,
+        kind: "peer",
+        nextHop: interfaceName,
+        source: auto,
+      });
+    }
+  }
+  const directCount = peers.filter(
+    (peer) => peerConnectionPath(snapshot, peer) === "direct",
+  ).length;
+  const relayCount = peers.filter(
+    (peer) => peerConnectionPath(snapshot, peer) === "relay",
+  ).length;
+  const offlineCount = peers.filter((peer) => !peer.online).length;
+
+  return (
+    <div className="page-stack routing-workspace">
+      <header className="routing-workspace-header">
+        <div>
+          <span className="eyebrow">
+            {label(locale, "routing.workspace.routes_eyebrow")}
+          </span>
+          <h2>{label(locale, "routing.workspace.title")}</h2>
+          <p>{label(locale, "routing.workspace.description")}</p>
+        </div>
+        <label className="form-field routing-network-picker">
+          <span>{label(locale, "common.choose_network")}</span>
+          <select
+            value={networkName}
+            onChange={(event) => onSelectNetwork(event.target.value)}
+          >
+            {inventory.map((item) => (
+              <option key={item.name} value={item.name}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </header>
+
+      <section
+        className="surface-card routing-table-card"
+        aria-labelledby="network-routing-table-title"
+      >
+        <div className="card-heading">
+          <div>
+            <h3 id="network-routing-table-title">
+              {label(locale, "routing.workspace.routes_title")}
+            </h3>
+            <p>{label(locale, "routing.workspace.routes_description")}</p>
+          </div>
+          <span className="count-badge">{routes.length}</span>
+        </div>
+        {routes.length ? (
+          <div className="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th>{label(locale, "routing.workspace.destination")}</th>
+                  <th>{label(locale, "routing.workspace.route_kind")}</th>
+                  <th>{label(locale, "routing.workspace.next_hop")}</th>
+                  <th>{label(locale, "routing.workspace.route_source")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {routes.map((route, index) => (
+                  <tr key={`${route.kind}-${route.destination}-${index}`}>
+                    <td>
+                      <code>{route.destination}</code>
+                    </td>
+                    <td>
+                      <span
+                        className={`routing-kind routing-kind-${route.kind}`}
+                      >
+                        {label(locale, `routing.workspace.route_${route.kind}`)}
+                      </span>
+                    </td>
+                    <td>
+                      <code>{route.nextHop}</code>
+                    </td>
+                    <td>{route.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="empty-copy">{label(locale, "common.no_data")}</p>
+        )}
+      </section>
+
+      <section
+        className="surface-card routing-table-card"
+        aria-labelledby="network-routing-path-title"
+      >
+        <div className="card-heading">
+          <div>
+            <h3 id="network-routing-path-title">
+              {label(locale, "routing.workspace.path_title")}
+            </h3>
+            <p>{label(locale, "routing.workspace.path_description")}</p>
+          </div>
+          <span className="status-pill neutral">
+            {label(locale, "routing.workspace.path_policy")}
+          </span>
+        </div>
+        <div className="routing-path-summary">
+          <span className="status-pill good">
+            {label(locale, "routing.workspace.path_direct")}{" "}
+            {formatInteger(locale, directCount)}
+          </span>
+          <span className="status-pill warn">
+            {label(locale, "routing.workspace.path_relay")}{" "}
+            {formatInteger(locale, relayCount)}
+          </span>
+          <span className="status-pill neutral">
+            {label(locale, "routing.workspace.path_offline")}{" "}
+            {formatInteger(locale, offlineCount)}
+          </span>
+        </div>
+        {peers.length ? (
+          <PeerTransportTable
+            snapshot={{ ...snapshot, peers }}
+            locale={locale}
+          />
+        ) : (
+          <p className="empty-copy">{label(locale, "mesh_network.no_peers")}</p>
+        )}
+      </section>
+
+      <section className="surface-card routing-proxy-note">
+        <div className="card-heading">
+          <div>
+            <h3>{label(locale, "routing.workspace.policy_eyebrow")}</h3>
+            <p>{label(locale, "routing.workspace.proxy_hint")}</p>
+          </div>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => onNavigate("exit_node", networkName)}
+          >
+            {label(locale, "routing.workspace.go_proxy")}
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -8504,11 +8725,7 @@ export function PageContent(props: PageContentProps) {
       content = <DhcpDnsPage {...props} />;
       break;
     case "configuration":
-      content = (
-        <div className="page-stack">
-          <PeerTransportTable snapshot={snapshot} locale={locale} />
-        </div>
-      );
+      content = <div className="page-stack" />;
       break;
     case "peers":
       content = <Peers {...props} />;
@@ -8523,7 +8740,7 @@ export function PageContent(props: PageContentProps) {
       content = <ActivityPage {...props} />;
       break;
     case "routing":
-      content = <NetworkExitPage {...props} />;
+      content = <NetworkRoutingPage {...props} />;
       break;
     case "exit_node":
       content = <NetworkExitPage {...props} />;

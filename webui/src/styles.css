@@ -10925,6 +10925,24 @@ button:disabled {
 .routing-kind-proxy {
   color: var(--accent-strong);
 }
+.routing-kind-virtual {
+  color: var(--text-secondary);
+}
+.routing-kind-interface {
+  color: var(--text-secondary);
+}
+.routing-kind-peer {
+  color: var(--accent-strong);
+}
+.routing-path-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+.routing-proxy-note .card-heading {
+  align-items: center;
+}
 .routing-empty-routes {
   margin: 18px 0 0;
   padding: 20px;

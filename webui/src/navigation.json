@@ -6,6 +6,7 @@
       "overview",
       "networks",
       "mesh_network",
+      "routing",
       "mesh_dns",
       "relay",
       "traffic",

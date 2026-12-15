@@ -160,11 +160,13 @@ export function TrafficGraph({ points, peak, measured, number, locale }: {
   );
 }
 
-export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, locale, onExitDetails, formatDuration, formatTimestamp }: {
+export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, locale, onExitDetails, formatDuration, formatTimestamp, natValue, natDetail }: {
   snapshot: NodeSnapshot; sampledAt: number | null; unavailable?: boolean; locale: Locale;
   onExitDetails: () => void;
   formatDuration: (seconds: number) => string;
   formatTimestamp: (ms: number) => string;
+  natValue?: string | null;
+  natDetail?: string;
 }) {
   const points = useOverviewTelemetry(snapshot, sampledAt).points;
   const latest = points.at(-1);
@@ -241,6 +243,7 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
             <div><dt title={label(locale, "overview.metric.variation.scope")}>{label(locale, "overview.metric.variation")}</dt><dd>{reading(latest?.variation ?? null, "ms", number)}</dd></div>
             <div><dt>{label(locale, duration.length <= 1 ? "overview.metric.uptime" : "overview.metric.longest_uptime")}</dt><dd>{uptime >= 0 && sampledAt !== null ? formatDuration(uptime) : "—"}</dd></div>
             <div><dt>{label(locale, "overview.metric.last_disconnected")}</dt><dd>{disconnected && !unavailable ? formatTimestamp(disconnected) : "—"}</dd></div>
+            {natValue ? <div><dt>{label(locale, "overview.nat_type")}</dt><dd title={natDetail}>{natValue}</dd></div> : null}
           </dl>
         </details>
         <div className="overview-exit">

@@ -1026,6 +1026,7 @@ struct StartedNetworkRuntime {
     p2p_listen_addr: std::net::SocketAddr,
     identity: NodeIdentitySnapshot,
     nat: NodeNatSnapshot,
+    p2p_endpoints: Vec<std::net::SocketAddr>,
     routing_control: mpsc::UnboundedSender<ipc::RuntimeCommand>,
     shutdown: watch::Sender<bool>,
     handle: JoinHandle<NetworkRuntimeExit>,
@@ -1148,6 +1149,7 @@ impl NetworkRuntimeLauncher for LiveNetworkRuntimeLauncher {
             let p2p_listen_addr = runtime.p2p.local_addr();
             let identity = runtime_metadata::identity_snapshot(&runtime.identity, None, None);
             let nat = NodeNatSnapshot::from_report(runtime.nat_report());
+            let p2p_endpoints = runtime.p2p_candidates().to_vec();
             let signaling = Some(runtime.signaling.clone());
             let p2p = runtime.p2p.clone();
             let stats = runtime.stats.clone();
@@ -1313,6 +1315,7 @@ impl NetworkRuntimeLauncher for LiveNetworkRuntimeLauncher {
                 p2p_listen_addr,
                 identity,
                 nat,
+                p2p_endpoints,
                 routing_control,
                 shutdown,
                 handle,
@@ -6086,6 +6089,7 @@ impl NetworkRuntimeActor {
             last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
             nat: None,
+            p2p_endpoints: Vec::new(),
         })
         .await;
 
@@ -6146,6 +6150,7 @@ impl NetworkRuntimeActor {
             last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
             nat: Some(started.nat),
+            p2p_endpoints: started.p2p_endpoints,
         })
         .await;
         self.state
@@ -6351,6 +6356,7 @@ impl NetworkRuntimeActor {
                 last_disconnected_at_unix_ms: None,
                 traffic: NodeTrafficSnapshot::default(),
                 nat: None,
+                p2p_endpoints: Vec::new(),
             })
             .await;
         }

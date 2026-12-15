@@ -15406,6 +15406,13 @@
           ],
           "description": "Local NAT behaviour, hidden with the node's real network addresses."
         },
+        "p2p_endpoints": {
+          "description": "Advertised P2P endpoints, hidden with the node's real network addresses.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "p2p_listen_addr": {
           "type": [
             "string",

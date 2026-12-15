@@ -175,6 +175,9 @@ pub struct ProjectedNodeNetworkSnapshot {
     /// Local NAT behaviour, hidden with the node's real network addresses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nat: Option<super::state::NodeNatSnapshot>,
+    /// Advertised P2P endpoints, hidden with the node's real network addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub p2p_endpoints: Vec<SocketAddr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
@@ -1003,6 +1006,11 @@ impl<'a> SnapshotProjector<'a> {
                 .flatten(),
             traffic: traffic.then(|| network.traffic.clone()),
             nat: real_addresses.then_some(network.nat.clone()).flatten(),
+            p2p_endpoints: if real_addresses {
+                network.p2p_endpoints.clone()
+            } else {
+                Vec::new()
+            },
         }))
     }
 

@@ -646,6 +646,8 @@ pub(crate) struct ClientRuntime {
     pub(crate) p2p: P2pEngine,
     /// NAT behaviour of this transport, observed before the first handshake.
     pub(crate) nat_report: crate::p2p::punching::NatDetectionReport,
+    /// Endpoints advertised to the coordinator for this network's P2P transport.
+    pub(crate) p2p_candidates: Vec<SocketAddr>,
     fallback: Arc<dyn FallbackTransport>,
     file_network: Option<FileNetworkDataPlane>,
     file_origin: FileNetworkOrigin,
@@ -800,6 +802,10 @@ impl ClientRuntime {
 
     pub(crate) fn nat_report(&self) -> &crate::p2p::punching::NatDetectionReport {
         &self.nat_report
+    }
+
+    pub(crate) fn p2p_candidates(&self) -> &[SocketAddr] {
+        &self.p2p_candidates
     }
 
     pub(crate) async fn run_with_shutdown(
@@ -1717,13 +1723,15 @@ pub(crate) async fn prepare_client_runtime_ext(
     );
     let relay_identity = identity.clone();
 
-    let (p2p, nat_report) = create_p2p_engine(&config).await?;
+    let (p2p, nat_report, p2p_candidates) = create_p2p_engine(&config).await?;
     let mut initializing_p2p = InitializingP2p {
         engine: Some(p2p.clone()),
         embedded: embedded.clone(),
     };
     p2p.set_identity(identity.clone()).await;
-    let signaling = Arc::new(connect_signaling(&config, identity, &p2p, &nat_report).await?);
+    let signaling = Arc::new(
+        connect_signaling(&config, identity, &p2p, &nat_report, p2p_candidates.clone()).await?,
+    );
     p2p.set_control_signaling(signaling.clone()).await;
     let assigned_ips = wait_for_assigned_ips(&signaling).await?;
     let assigned_ip = assigned_ips.primary_ipv6();
@@ -2050,6 +2058,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         local_exit_enabled,
         control_rx,
         nat_report,
+        p2p_candidates,
         node_state,
         node_state_updates: None,
         file_member_directory_refresh_attempt: Mutex::new(None),
@@ -2149,7 +2158,7 @@ fn load_identity(config: &ClientConfig) -> Result<Identity> {
 
 async fn create_p2p_engine(
     config: &ClientConfig,
-) -> Result<(P2pEngine, punching::NatDetectionReport)> {
+) -> Result<(P2pEngine, punching::NatDetectionReport, Vec<SocketAddr>)> {
     fuckipv6_secure_session::configure_crypto_workers(config.p2p.crypto_workers)
         .map_err(anyhow::Error::msg)
         .context("无法配置数据面加密 worker")?;
@@ -2181,7 +2190,10 @@ async fn create_p2p_engine(
     p2p.set_fallback_threshold(config.p2p.fallback_threshold.clone())
         .await;
     tracing::info!("P2P 引擎监听地址: {}", p2p.local_addr());
-    Ok((p2p, report))
+    let candidates =
+        punching::gather_candidate_endpoints(p2p.local_addr().port(), &report.mapped_addresses)
+            .await;
+    Ok((p2p, report, candidates))
 }
 
 async fn connect_signaling(
@@ -2189,12 +2201,10 @@ async fn connect_signaling(
     identity: Identity,
     p2p: &P2pEngine,
     report: &punching::NatDetectionReport,
+    candidates: Vec<SocketAddr>,
 ) -> Result<SignalingClient> {
     tracing::info!("NAT 类型检测结果: {}", report.nat_type.description());
 
-    let candidates =
-        punching::gather_candidate_endpoints(p2p.local_addr().port(), &report.mapped_addresses)
-            .await;
     tracing::info!(
         "本地收集到 {} 个 ICE 候选端点: {:?}",
         candidates.len(),

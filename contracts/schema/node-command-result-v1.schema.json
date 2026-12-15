@@ -8599,6 +8599,13 @@
           ],
           "description": "NAT behaviour observed for this network's P2P transport at startup.\nThis is how the node reaches the public internet, not a peer property."
         },
+        "p2p_endpoints": {
+          "description": "Local transport endpoints advertised to the coordinator for P2P\nconnections: LAN/global source addresses plus STUN-mapped addresses.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "p2p_listen_addr": {
           "type": [
             "string",

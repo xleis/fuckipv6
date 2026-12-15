@@ -8055,6 +8055,7 @@ public final class NodeContractV1 {
         public final Long last_disconnected_at_unix_ms;
         public final String name;
         public final NodeNatSnapshot nat;
+        public final List<String> p2p_endpoints;
         public final String p2p_listen_addr;
         public final Long peer_count;
         public final List<NodeNetworkRole> roles;
@@ -8063,13 +8064,14 @@ public final class NodeContractV1 {
         public final String tun_name;
         public final Long uptime_secs;
 
-        public NodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, String p2p_listen_addr, Long peer_count, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
+        public NodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, List<String> p2p_endpoints, String p2p_listen_addr, Long peer_count, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
             this.assigned_ipv4 = assigned_ipv4;
             this.assigned_ipv6 = assigned_ipv6;
             this.devices = devices;
             this.last_disconnected_at_unix_ms = last_disconnected_at_unix_ms;
             this.name = name;
             this.nat = nat;
+            this.p2p_endpoints = p2p_endpoints;
             this.p2p_listen_addr = p2p_listen_addr;
             this.peer_count = peer_count;
             this.roles = roles;
@@ -9457,6 +9459,7 @@ public final class NodeContractV1 {
         public final Long last_disconnected_at_unix_ms;
         public final String name;
         public final NodeNatSnapshot nat;
+        public final List<String> p2p_endpoints;
         public final String p2p_listen_addr;
         public final Long peer_count;
         public final List<NodeNetworkRole> roles;
@@ -9465,13 +9468,14 @@ public final class NodeContractV1 {
         public final String tun_name;
         public final Long uptime_secs;
 
-        public ProjectedNodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, String p2p_listen_addr, Long peer_count, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
+        public ProjectedNodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, List<String> p2p_endpoints, String p2p_listen_addr, Long peer_count, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
             this.assigned_ipv4 = assigned_ipv4;
             this.assigned_ipv6 = assigned_ipv6;
             this.devices = devices;
             this.last_disconnected_at_unix_ms = last_disconnected_at_unix_ms;
             this.name = name;
             this.nat = nat;
+            this.p2p_endpoints = p2p_endpoints;
             this.p2p_listen_addr = p2p_listen_addr;
             this.peer_count = peer_count;
             this.roles = roles;

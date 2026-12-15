@@ -1246,24 +1246,52 @@ function Overview({
   const nodeName =
     snapshot.identity?.display_name?.trim() ||
     label(locale, "overview.node_name_fallback");
-  const interfaceIps = [
+  const networks = networkInventory(snapshot);
+  const endpointIp = (endpoint: string) => {
+    if (endpoint.startsWith("[")) {
+      const end = endpoint.indexOf("]");
+      return end > 1 ? endpoint.slice(1, end) : null;
+    }
+    const separator = endpoint.lastIndexOf(":");
+    return separator > 0 ? endpoint.slice(0, separator) : null;
+  };
+  const endpointIps = [
     ...new Set(
-      snapshot.interfaces
-        ?.filter((iface) => iface.kind === "physical" && iface.status === "up")
-        .flatMap((iface) => iface.addresses.map(({ address }) => address)),
+      networks
+        .flatMap((entry) => entry.network?.p2p_endpoints ?? [])
+        .map(endpointIp)
+        .filter((address): address is string => address !== null),
     ),
   ];
-  const localIps = interfaceIps.filter(
+  // Only addresses this node actually advertises for P2P connections are
+  // shown, so unrelated addresses configured on the host are left out.
+  const localIps = endpointIps.filter(
     (address) => addressKind(address) === "lan",
   );
-  const publicIps = interfaceIps.filter(
-    (address) => addressKind(address) === "public",
+  // A STUN-mapped address only accepts inbound connections when the NAT
+  // permits it (no NAT or full cone); otherwise other users cannot use it.
+  const mappedIps = new Set<string>();
+  const reachableMappedIps = new Set<string>();
+  for (const entry of networks) {
+    const nat = entry.network?.nat;
+    if (!nat) continue;
+    const reachable = nat.nat_type === "open" || nat.nat_type === "full_cone";
+    for (const mapped of nat.mapped_addresses) {
+      const address = endpointIp(mapped);
+      if (!address) continue;
+      mappedIps.add(address);
+      if (reachable) reachableMappedIps.add(address);
+    }
+  }
+  const publicIps = endpointIps.filter(
+    (address) =>
+      addressKind(address) === "public" &&
+      (!mappedIps.has(address) || reachableMappedIps.has(address)),
   );
   const paths = observedPaths(snapshot.peers);
-  const networks = networkInventory(snapshot);
   const hasNetworks = networks.length > 0;
   // The NAT behaviour of the local transport explains whether direct
-  // connections are possible at all, so surface it beside the node addresses.
+  // connections are possible at all, so surface it in the connection details.
   const natCandidates = networks.filter((entry) => entry.network?.nat);
   const primaryNat =
     natCandidates.find((entry) => entry.status === "online") ??
@@ -1322,7 +1350,7 @@ function Overview({
               : null}
           </p>
         </div>
-        {(localIps.length + publicIps.length > 0 || natValue !== null) && (
+        {(localIps.length > 0 || publicIps.length > 0) && (
           <dl className="overview-node-addresses">
             {localIps.length > 0 && (
               <>
@@ -1334,12 +1362,6 @@ function Overview({
               <>
                 <dt>{label(locale, "overview.public_ips")}</dt>
                 <dd>{publicIps.join(", ")}</dd>
-              </>
-            )}
-            {natValue && (
-              <>
-                <dt>{label(locale, "overview.nat_type")}</dt>
-                <dd title={natDetail}>{natValue}</dd>
               </>
             )}
           </dl>
@@ -1370,6 +1392,8 @@ function Overview({
         }
         formatDuration={(seconds) => formatDuration(locale, seconds)}
         formatTimestamp={(ms) => formatTimestamp(locale, ms)}
+        natValue={natValue}
+        natDetail={natDetail}
       />
 
       <section className="overview-networks">

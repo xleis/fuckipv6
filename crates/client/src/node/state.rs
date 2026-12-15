@@ -1586,6 +1586,10 @@ pub struct NodeNetworkSnapshot {
     /// This is how the node reaches the public internet, not a peer property.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nat: Option<NodeNatSnapshot>,
+    /// Local transport endpoints advertised to the coordinator for P2P
+    /// connections: LAN/global source addresses plus STUN-mapped addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub p2p_endpoints: Vec<SocketAddr>,
 }
 
 /// NAT behaviour of the local P2P transport, in stable wire form.

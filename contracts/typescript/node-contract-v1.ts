@@ -2563,6 +2563,7 @@ export type NodeNetworkSnapshot = {
   "last_disconnected_at_unix_ms"?: number | null;
   "name": string;
   "nat"?: NodeNatSnapshot | null;
+  "p2p_endpoints"?: Array<string>;
   "p2p_listen_addr"?: string | null;
   "peer_count": number;
   "roles": Array<NodeNetworkRole>;
@@ -3576,6 +3577,7 @@ export type ProjectedNodeNetworkSnapshot = {
   "last_disconnected_at_unix_ms"?: number | null;
   "name": string;
   "nat"?: NodeNatSnapshot | null;
+  "p2p_endpoints"?: Array<string>;
   "p2p_listen_addr"?: string | null;
   "peer_count"?: number | null;
   "roles"?: Array<NodeNetworkRole> | null;

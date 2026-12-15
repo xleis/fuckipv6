@@ -806,3 +806,53 @@
 .mp-row.is-active {
   background: var(--surface-hover);
 }
+
+/* Single-surface messenger (Telegram/Element-style): the whole page inherits
+   the app background. Only bubbles, avatars and the composer field sit on top. */
+.mp-page .mp-chat {
+  background: transparent;
+}
+.mp-page .mp-sidebar-head {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+}
+.mp-page .mp-network-field > span:first-child {
+  display: none;
+}
+.mp-page .mp-network.ui-select {
+  flex: 1 1 auto;
+  max-width: none;
+  width: 100%;
+  min-height: var(--control-md-h);
+  padding: 0 22px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+}
+.mp-page .mp-network.ui-select:hover:not([data-disabled="true"]),
+.mp-page .mp-network.ui-select:focus-within {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.mp-page .mp-network .ui-select-chevron {
+  right: 2px;
+}
+.mp-page .mp-avatar.has-initials {
+  background: color-mix(in oklab, hsl(var(--avatar-hue, 152) 58% 52%) 20%, transparent);
+}
+.mp-page .mp-day span {
+  padding: 2px 0;
+  background: transparent;
+}
+.mp-page .mp-voice,
+.mp-page .mp-notice {
+  border-top-color: transparent;
+  background: transparent;
+}
+.mp-page .mp-notice {
+  padding-left: 0;
+  padding-right: 0;
+}

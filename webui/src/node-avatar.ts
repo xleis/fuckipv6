@@ -23,3 +23,29 @@ export function nodeAvatar(name: string | null | undefined, seed: string): NodeA
   if (words.length >= 2) return { initials: (words[0][0] + words[1][0]).toUpperCase(), hue };
   return { initials: trimmed.slice(0, Math.min(2, trimmed.length)).toUpperCase(), hue };
 }
+
+/// Preset avatar tokens accepted by the node command layer. Each token maps
+/// to one emoji rendered on every surface that shows a node avatar.
+export const NODE_AVATAR_PRESETS: ReadonlyArray<{ token: string; emoji: string }> = [
+  { token: "cat", emoji: "🐱" },
+  { token: "dog", emoji: "🐶" },
+  { token: "fox", emoji: "🦊" },
+  { token: "panda", emoji: "🐼" },
+  { token: "bear", emoji: "🐻" },
+  { token: "lion", emoji: "🦁" },
+  { token: "frog", emoji: "🐸" },
+  { token: "octopus", emoji: "🐙" },
+  { token: "whale", emoji: "🐳" },
+  { token: "unicorn", emoji: "🦄" },
+  { token: "penguin", emoji: "🐧" },
+  { token: "owl", emoji: "🦉" },
+  { token: "moon", emoji: "🌙" },
+  { token: "sun", emoji: "☀️" },
+  { token: "star", emoji: "⭐" },
+  { token: "clover", emoji: "🍀" },
+];
+
+export function nodeAvatarEmoji(token: string | null | undefined): string | null {
+  if (!token) return null;
+  return NODE_AVATAR_PRESETS.find((preset) => preset.token === token)?.emoji ?? null;
+}

@@ -302,6 +302,7 @@
     },
     "NodeUiInputKind": {
       "enum": [
+        "avatar",
         "boolean",
         "client_id",
         "configuration_json",
@@ -403,6 +404,7 @@
       "enum": [
         "none",
         "non_empty",
+        "node_avatar",
         "network_name",
         "port",
         "distinct_ports",

@@ -4287,6 +4287,13 @@
     },
     "NodeSetNodeDisplayNameCommand": {
       "properties": {
+        "avatar": {
+          "description": "Preset avatar token. Omitted means \"keep the current avatar\"; an empty\nstring clears it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "display_name": {
           "type": [
             "string",

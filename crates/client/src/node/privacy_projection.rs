@@ -142,6 +142,8 @@ pub struct ProjectedNodeIdentitySnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_key_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at_unix_ms: Option<u64>,
@@ -944,6 +946,9 @@ impl<'a> SnapshotProjector<'a> {
             node_id: identity.node_id.clone(),
             display_name: display_visible
                 .then(|| identity.display_name.clone())
+                .flatten(),
+            avatar: display_visible
+                .then(|| identity.avatar.clone())
                 .flatten(),
             public_key_fingerprint: public_key_visible
                 .then(|| identity.public_key_fingerprint.clone()),

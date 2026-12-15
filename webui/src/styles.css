@@ -2234,6 +2234,8 @@ button:disabled {
   place-items: center;
   border-radius: var(--radius-full);
   color: var(--accent);
+  font-size: 28px;
+  line-height: 1;
 }
 .identity-copy {
   min-width: 0;

@@ -1471,6 +1471,10 @@ impl NodeAccessControlSnapshot {
 pub struct NodeIdentitySnapshot {
     pub node_id: String,
     pub display_name: Option<String>,
+    /// Preset avatar token chosen by the node owner. Optional so snapshots
+    /// from older nodes decode unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
     pub public_key_fingerprint: String,
     /// Unix timestamp when the current identity key was created. This remains
     /// optional so snapshots produced by older nodes can still be decoded.

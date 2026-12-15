@@ -61,6 +61,7 @@ import type {
   NodeUiPage,
   NetworkMemberDirectory,
 } from "../../../contracts/typescript/node-contract-v1";
+import { NODE_AVATAR_PRESETS } from "../node-avatar";
 import {
   ADMIN_RECOVERY_STATE_VALUES,
   CAPABILITY_KIND_VALUES,
@@ -1273,6 +1274,7 @@ export function defaultFieldValue(
     return action.id === "set_relay_role" ? "relay" : "exit_node";
   }
   if (field.id === "display_name") return snapshot.identity?.display_name ?? "";
+  if (field.id === "avatar") return snapshot.identity?.avatar ?? "";
   if (field.id === "expected_fingerprint")
     return snapshot.identity?.public_key_fingerprint ?? "";
   return "";
@@ -3183,6 +3185,11 @@ export function validateActionValues(
       if ([...displayName].length > 80) {
         errors.push(label(locale, "validation.display_name_too_long"));
       }
+    } else if (field.validation === "node_avatar") {
+      const avatar = String(value).trim();
+      if (avatar && !NODE_AVATAR_PRESETS.some((preset) => preset.token === avatar)) {
+        errors.push(label(locale, "validation.node_avatar_invalid"));
+      }
     } else if (field.validation === "fingerprint") {
       if (!isValidFingerprint(value, field.id)) {
         errors.push(label(locale, "validation.fingerprint_invalid"));
@@ -3890,6 +3897,9 @@ export function buildCommand(
         command: "set_node_display_name",
         payload: {
           display_name: optional(values, "display_name"),
+          ...(Object.hasOwn(values, "avatar")
+            ? { avatar: String(values.avatar ?? "").trim() }
+            : {}),
         },
       };
     case "rotate_node_identity":

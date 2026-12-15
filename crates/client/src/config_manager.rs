@@ -152,6 +152,9 @@ fn is_false(value: &bool) -> bool {
 struct NodeMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     display_name: Option<String>,
+    /// Preset avatar token selected by the node owner (for example `cat`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    avatar: Option<String>,
     #[serde(default)]
     language: LanguagePreference,
     /// Unix timestamp of the current node identity. Legacy metadata is migrated
@@ -626,6 +629,19 @@ impl ConfigManager {
     pub(crate) fn set_node_display_name(&self, display_name: Option<&str>) -> Result<()> {
         let mut metadata = self.load_node_metadata()?;
         metadata.display_name = normalize_display_name(display_name.map(str::to_string))?;
+        self.save_node_metadata(&metadata)
+    }
+
+    /// Load the preset avatar token chosen by the node owner.
+    pub(crate) fn node_avatar(&self) -> Result<Option<String>> {
+        let avatar = self.load_node_metadata()?.avatar;
+        normalize_node_avatar(avatar)
+    }
+
+    /// Persist a preset avatar token. Empty or whitespace-only values clear it.
+    pub(crate) fn set_node_avatar(&self, avatar: Option<&str>) -> Result<()> {
+        let mut metadata = self.load_node_metadata()?;
+        metadata.avatar = normalize_node_avatar(avatar.map(str::to_string))?;
         self.save_node_metadata(&metadata)
     }
 
@@ -1920,6 +1936,23 @@ fn sanitize_display_name(value: &str) -> String {
         }
     }
     name.trim_matches(|ch| ch == '-' || ch == '.').to_string()
+}
+
+/// Normalize a node avatar token. Preset membership is validated by the node
+/// command layer; metadata only keeps the value trimmed and bounded so a stale
+/// or foreign token can never grow unbounded.
+fn normalize_node_avatar(avatar: Option<String>) -> Result<Option<String>> {
+    let Some(avatar) = avatar else {
+        return Ok(None);
+    };
+    let avatar = avatar.trim();
+    if avatar.is_empty() {
+        return Ok(None);
+    }
+    if avatar.chars().any(char::is_control) || avatar.chars().count() > 64 {
+        anyhow::bail!("节点头像格式无效");
+    }
+    Ok(Some(avatar.to_string()))
 }
 
 fn normalize_display_name(display_name: Option<String>) -> Result<Option<String>> {

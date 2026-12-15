@@ -123,6 +123,7 @@ impl MultiNetworkSupervisor {
         let identity = runtime_metadata::identity_snapshot(
             &node_identity,
             configs.node_display_name()?,
+            configs.node_avatar()?,
             Some(configs.node_identity_created_at_unix_ms()?),
         );
         let state =

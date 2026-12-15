@@ -1909,21 +1909,26 @@ async fn set_node_display_name(
     }
 
     let configs = configs.clone();
+    let avatar_update = command.avatar.clone();
     let persisted = tokio::task::spawn_blocking(move || {
         configs.set_node_display_name(command.display_name.as_deref())?;
-        configs.node_display_name()
+        if let Some(avatar) = avatar_update.as_deref() {
+            configs.set_node_avatar(Some(avatar))?;
+        }
+        Ok::<_, anyhow::Error>((configs.node_display_name()?, configs.node_avatar()?))
     })
     .await;
-    let display_name = match persisted {
-        Ok(Ok(display_name)) => display_name,
-        Ok(Err(_)) => return configuration_io_rejection(request_id, "保存节点显示名失败"),
-        Err(_) => return configuration_io_rejection(request_id, "保存节点显示名任务异常终止"),
+    let (display_name, avatar) = match persisted {
+        Ok(Ok(values)) => values,
+        Ok(Err(_)) => return configuration_io_rejection(request_id, "保存节点资料失败"),
+        Err(_) => return configuration_io_rejection(request_id, "保存节点资料任务异常终止"),
     };
 
     let snapshot = state
         .update(|snapshot| {
             if let Some(identity) = snapshot.identity.as_mut() {
                 identity.display_name = display_name;
+                identity.avatar = avatar;
             }
         })
         .await;

@@ -37,6 +37,7 @@ import {
   type JSX,
 } from "react";
 import { CAPABILITY_KIND_VALUES } from "../../../contracts/typescript/node-contract-v1";
+import { NODE_AVATAR_PRESETS } from "../node-avatar";
 import type {
   CoordinatorCandidate,
   ExitContributionMode,
@@ -3495,6 +3496,10 @@ function ActionCard({
     if (field.input === "icon") {
       options = ["network", "home.router_2", "users", "server", "globe"].map((value) => ({
         value, text: label(locale, `form.network_icon.${value}`),
+      }));
+    } else if (field.input === "avatar") {
+      options = NODE_AVATAR_PRESETS.map(({ token, emoji }) => ({
+        value: token, text: `${emoji} ${label(locale, `form.node_avatar.${token}`)}`,
       }));
     } else if (field.input === "language" || field.input === "region") {
       const type = field.input === "language" ? "language" : "region";

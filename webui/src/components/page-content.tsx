@@ -181,6 +181,7 @@ import {
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
+import { nodeAvatarEmoji } from "../node-avatar";
 import { FilesPage } from "./files-page";
 import { DateRangeFields } from "./form-options";
 import { OverviewMetrics } from "./overview-metrics";
@@ -8071,7 +8072,7 @@ function Identity({
       {identity ? (
         <section className="surface-card identity-card">
           <div className="identity-avatar">
-            <KeyRound size={28} />
+            {nodeAvatarEmoji(identity.avatar) ?? <KeyRound size={28} />}
           </div>
           <div className="identity-copy">
             <span>{label(locale, "nav.identity")}</span>

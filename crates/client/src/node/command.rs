@@ -2406,13 +2406,30 @@ impl NodeSetLocalExitCapabilityCommand {
     }
 }
 
+/// Preset avatar tokens a node owner can pick for this node. The token is
+/// stored in node metadata and rendered as an emoji by every UI adapter.
+pub const NODE_AVATAR_PRESETS: &[&str] = &[
+    "cat", "dog", "fox", "panda", "bear", "lion", "frog", "octopus", "whale", "unicorn",
+    "penguin", "owl", "moon", "sun", "star", "clover",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeSetNodeDisplayNameCommand {
     pub display_name: Option<String>,
+    /// Preset avatar token. Omitted means "keep the current avatar"; an empty
+    /// string clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 impl NodeSetNodeDisplayNameCommand {
     fn validate(&self) -> Result<(), NodeProblem> {
+        if let Some(avatar) = self.avatar.as_deref() {
+            let avatar = avatar.trim();
+            if !avatar.is_empty() && !NODE_AVATAR_PRESETS.contains(&avatar) {
+                return Err(invalid("节点头像预设无效"));
+            }
+        }
         let Some(display_name) = self.display_name.as_deref() else {
             return Ok(());
         };

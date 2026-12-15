@@ -1147,7 +1147,7 @@ impl NetworkRuntimeLauncher for LiveNetworkRuntimeLauncher {
             let assigned_ipv6 = runtime.assigned_ip;
             let assigned_ipv4 = runtime.assigned_ips.ipv4;
             let p2p_listen_addr = runtime.p2p.local_addr();
-            let identity = runtime_metadata::identity_snapshot(&runtime.identity, None, None);
+            let identity = runtime_metadata::identity_snapshot(&runtime.identity, None, None, None);
             let nat = NodeNatSnapshot::from_report(runtime.nat_report());
             let p2p_endpoints = runtime.p2p_candidates().to_vec();
             let signaling = Some(runtime.signaling.clone());

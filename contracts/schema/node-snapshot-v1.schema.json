@@ -3146,6 +3146,13 @@
     "NodeIdentitySnapshot": {
       "description": "Public node identity metadata. Secret key material must never enter this DTO.",
       "properties": {
+        "avatar": {
+          "description": "Preset avatar token chosen by the node owner. Optional so snapshots\nfrom older nodes decode unchanged.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "created_at_unix_ms": {
           "description": "Unix timestamp when the current identity key was created. This remains\noptional so snapshots produced by older nodes can still be decoded.",
           "format": "uint64",

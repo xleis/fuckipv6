@@ -2897,6 +2897,7 @@ public final class NodeContractV1 {
     }
 
     public enum NodeUiInputKind {
+        AVATAR("avatar"),
         BOOLEAN("boolean"),
         CLIENT_ID("client_id"),
         CONFIGURATION_JSON("configuration_json"),
@@ -3005,6 +3006,7 @@ public final class NodeContractV1 {
     public enum NodeUiValidation {
         NONE("none"),
         NON_EMPTY("non_empty"),
+        NODE_AVATAR("node_avatar"),
         NETWORK_NAME("network_name"),
         PORT("port"),
         DISTINCT_PORTS("distinct_ports"),
@@ -7435,12 +7437,14 @@ public final class NodeContractV1 {
 
     /** DTO for NodeIdentitySnapshot. */
     public static final class NodeIdentitySnapshot {
+        public final String avatar;
         public final Long created_at_unix_ms;
         public final String display_name;
         public final String node_id;
         public final String public_key_fingerprint;
 
-        public NodeIdentitySnapshot(Long created_at_unix_ms, String display_name, String node_id, String public_key_fingerprint) {
+        public NodeIdentitySnapshot(String avatar, Long created_at_unix_ms, String display_name, String node_id, String public_key_fingerprint) {
+            this.avatar = avatar;
             this.created_at_unix_ms = created_at_unix_ms;
             this.display_name = display_name;
             this.node_id = node_id;
@@ -8544,9 +8548,11 @@ public final class NodeContractV1 {
 
     /** DTO for NodeSetNodeDisplayNameCommand. */
     public static final class NodeSetNodeDisplayNameCommand {
+        public final String avatar;
         public final String display_name;
 
-        public NodeSetNodeDisplayNameCommand(String display_name) {
+        public NodeSetNodeDisplayNameCommand(String avatar, String display_name) {
+            this.avatar = avatar;
             this.display_name = display_name;
         }
     }
@@ -9383,12 +9389,14 @@ public final class NodeContractV1 {
 
     /** DTO for ProjectedNodeIdentitySnapshot. */
     public static final class ProjectedNodeIdentitySnapshot {
+        public final String avatar;
         public final Long created_at_unix_ms;
         public final String display_name;
         public final String node_id;
         public final String public_key_fingerprint;
 
-        public ProjectedNodeIdentitySnapshot(Long created_at_unix_ms, String display_name, String node_id, String public_key_fingerprint) {
+        public ProjectedNodeIdentitySnapshot(String avatar, Long created_at_unix_ms, String display_name, String node_id, String public_key_fingerprint) {
+            this.avatar = avatar;
             this.created_at_unix_ms = created_at_unix_ms;
             this.display_name = display_name;
             this.node_id = node_id;

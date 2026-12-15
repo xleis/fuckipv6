@@ -11659,6 +11659,13 @@
     },
     "NodeSetNodeDisplayNameCommand": {
       "properties": {
+        "avatar": {
+          "description": "Preset avatar token. Omitted means \"keep the current avatar\"; an empty\nstring clears it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "display_name": {
           "type": [
             "string",
@@ -12172,6 +12179,7 @@
     },
     "NodeUiInputKind": {
       "enum": [
+        "avatar",
         "boolean",
         "client_id",
         "configuration_json",
@@ -12317,6 +12325,7 @@
       "enum": [
         "none",
         "non_empty",
+        "node_avatar",
         "network_name",
         "port",
         "distinct_ports",
@@ -15231,6 +15240,12 @@
     },
     "ProjectedNodeIdentitySnapshot": {
       "properties": {
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "created_at_unix_ms": {
           "format": "uint64",
           "minimum": 0,

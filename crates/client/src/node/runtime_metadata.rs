@@ -16,11 +16,13 @@ pub(crate) const NODE_LOG_LIMIT: usize = 256;
 pub(crate) fn identity_snapshot(
     identity: &Identity,
     display_name: Option<String>,
+    avatar: Option<String>,
     created_at_unix_ms: Option<u64>,
 ) -> NodeIdentitySnapshot {
     NodeIdentitySnapshot {
         node_id: NodeId::from_public_key(&identity.public_key_bytes()).to_string(),
         display_name,
+        avatar,
         public_key_fingerprint: Identity::public_key_fingerprint(&identity.public_key_bytes()),
         created_at_unix_ms,
     }

@@ -607,6 +607,7 @@ pub enum NodeUiAvailability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeUiInputKind {
+    Avatar,
     Boolean,
     ClientId,
     ConfigurationJson,
@@ -663,6 +664,7 @@ pub enum NodeUiInputKind {
 pub enum NodeUiValidation {
     None,
     NonEmpty,
+    NodeAvatar,
     NetworkName,
     Port,
     DistinctPorts,
@@ -2776,13 +2778,22 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                         NodeUiBackendStatus::Implemented,
                         NodePermission::ManageNetworks,
                         NodeUiAvailability::Always,
-                        vec![field(
-                            "display_name",
-                            "field.display_name",
-                            NodeUiInputKind::DisplayName,
-                            false,
-                            NodeUiValidation::DisplayName,
-                        )],
+                        vec![
+                            field(
+                                "display_name",
+                                "field.display_name",
+                                NodeUiInputKind::DisplayName,
+                                false,
+                                NodeUiValidation::DisplayName,
+                            ),
+                            field(
+                                "avatar",
+                                "field.avatar",
+                                NodeUiInputKind::Avatar,
+                                false,
+                                NodeUiValidation::NodeAvatar,
+                            ),
+                        ],
                         Some(confirmation(
                             NodeCommandKind::SetNodeDisplayName,
                             "confirm.set_node_display_name.title",

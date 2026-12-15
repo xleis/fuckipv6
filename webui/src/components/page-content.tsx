@@ -5735,7 +5735,6 @@ function NetworkRoutingPage(props: PageContentProps) {
     <div className="page-stack routing-workspace">
       <header className="routing-workspace-header">
         <div>
-          <h2>{label(locale, "routing.workspace.title")}</h2>
           <p>{label(locale, "routing.workspace.description")}</p>
         </div>
         <label className="form-field routing-network-picker">

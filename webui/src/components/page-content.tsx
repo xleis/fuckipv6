@@ -23,7 +23,6 @@ import {
   CheckCircle2,
   CircleDot,
   Compass,
-  ChevronDown,
   ChevronRight,
   Copy,
   Database,
@@ -3685,10 +3684,10 @@ function NetworkDiscovery({
 function Peers({
   snapshot,
   locale,
-}: Omit<
-  PageContentProps,
-  "page" | "selectedNetwork" | "onSelectNetwork" | "onNavigate"
->) {
+}: {
+  snapshot: NodeSnapshot;
+  locale: Locale;
+}) {
   const columns = useMemo<ColumnDef<NodePeerSnapshot>[]>(
     () => [
       {
@@ -5011,118 +5010,66 @@ function InternetExit({
   );
 }
 
-function NetworkSwitcher({
-  locale,
-  networks,
-  value,
-  onChange,
-}: {
-  locale: Locale;
-  networks: ReturnType<typeof networkInventory>;
-  value: string;
-  onChange: (network: string) => void;
-}) {
-  const current = networks.find(({ name }) => name === value);
+type NetworkInventoryEntry = ReturnType<typeof networkInventory>[number];
+
+function MeshNetworkPage(props: PageContentProps) {
+  const { snapshot, locale } = props;
+  const inventory = networkInventory(snapshot);
+  if (!inventory.length) return empty(label(locale, "common.no_data"));
+
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          className="network-switcher-trigger"
-          aria-label={label(locale, "common.choose_network")}
-        >
-          <span className="network-switcher-trigger-copy">
-            <span className="network-switcher-caption">
-              {label(locale, "common.choose_network")}
-            </span>
-            <span className="network-switcher-value">
-              <span
-                className={`network-switcher-dot ${statusTone(current?.status ?? "unknown")}`}
-                aria-hidden="true"
-              />
-              <span className="network-switcher-name">{value}</span>
-            </span>
-          </span>
-          <ChevronDown
-            className="network-switcher-chevron"
-            size={16}
-            aria-hidden="true"
+    <div className="page-stack mesh-network-workspace">
+      <header className="mesh-network-toolbar">
+        <div>
+          <strong>{label(locale, "mesh_network.local_link")}</strong>
+          <p>{label(locale, "mesh_network.local_link_detail")}</p>
+        </div>
+      </header>
+      <div className="mesh-network-list">
+        {inventory.map((entry) => (
+          <MeshNetworkCard
+            key={entry.name}
+            snapshot={snapshot}
+            locale={locale}
+            entry={entry}
           />
-        </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          className="dropdown-content network-switcher-menu"
-          align="end"
-          sideOffset={8}
-        >
-          <DropdownMenu.Label className="dropdown-label">
-            {label(locale, "common.choose_network")}
-          </DropdownMenu.Label>
-          <DropdownMenu.RadioGroup value={value} onValueChange={onChange}>
-            {networks.map(({ name, status }) => (
-              <DropdownMenu.RadioItem
-                key={name}
-                value={name}
-                className="dropdown-item network-switcher-item"
-              >
-                <span
-                  className={`network-switcher-dot ${statusTone(status ?? "unknown")}`}
-                  aria-hidden="true"
-                />
-                <span className="network-switcher-option-copy">
-                  <span className="network-switcher-option-name">{name}</span>
-                  <span className="network-switcher-option-status">
-                    {label(
-                      locale,
-                      status ? `status.network.${status}` : "common.unknown",
-                    )}
-                  </span>
-                </span>
-                <DropdownMenu.ItemIndicator className="network-switcher-indicator">
-                  <Check size={14} aria-hidden="true" />
-                </DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>
-            ))}
-          </DropdownMenu.RadioGroup>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+        ))}
+      </div>
+    </div>
   );
 }
 
-function MeshNetworkPage(props: PageContentProps) {
-  const { snapshot, locale, selectedNetwork, onSelectNetwork } = props;
-  const inventory = networkInventory(snapshot);
-  const networkNames = inventory.map(({ name }) => name);
-  const networkName = networkNames.includes(selectedNetwork)
-    ? selectedNetwork
-    : (networkNames[0] ?? "");
-  if (!networkName) return empty(label(locale, "common.no_data"));
-
-  const { network, status } =
-    inventory.find(({ name }) => name === networkName) ?? {};
+function MeshNetworkCard({
+  snapshot,
+  locale,
+  entry,
+}: {
+  snapshot: NodeSnapshot;
+  locale: Locale;
+  entry: NetworkInventoryEntry;
+}) {
+  const { name: networkName, network, status } = entry;
   const context = networkContext(snapshot, networkName);
   const config = context.config;
   const peers = snapshot.peers.filter(
     ({ network_name }) => network_name === networkName,
   );
   const boundary = snapshot.topology?.boundaries.find(
-    (entry) =>
-      (context.id && entry.network_id === context.id) ||
-      entry.name === networkName,
+    (item) =>
+      (context.id && item.network_id === context.id) ||
+      item.name === networkName,
   );
   const memberNodes = context.id
     ? (snapshot.topology?.nodes ?? []).filter((node) =>
-        node.networks.some((entry) => entry.network_id === context.id),
+        node.networks.some((item) => item.network_id === context.id),
       )
     : [];
   const totalMembers = boundary?.member_count ?? (memberNodes.length || null);
   const hasPresence = memberNodes.length > 0;
   const onlineMembers = memberNodes.filter((node) =>
     node.networks.some(
-      (entry) =>
-        entry.network_id === context.id && entry.presence.state === "online",
+      (item) =>
+        item.network_id === context.id && item.presence.state === "online",
     ),
   ).length;
   const tone = statusTone(status ?? "unknown");
@@ -5134,136 +5081,112 @@ function MeshNetworkPage(props: PageContentProps) {
     .join(" · ");
 
   return (
-    <div className="page-stack mesh-network-workspace">
-      <header className="mesh-network-toolbar">
-        <div>
-          <strong>{label(locale, "mesh_network.local_link")}</strong>
-          <p>{label(locale, "mesh_network.local_link_detail")}</p>
+    <section className="surface-card mesh-network-card">
+      <div className="card-heading">
+        <div className="mesh-network-title">
+          <Network size={20} aria-hidden="true" />
+          <div className="mesh-network-title-copy">
+            <h2>{networkName}</h2>
+            {context.profile?.purpose ? (
+              <p>{context.profile.purpose}</p>
+            ) : null}
+          </div>
         </div>
-        <NetworkSwitcher
-          locale={locale}
-          networks={inventory}
-          value={networkName}
-          onChange={onSelectNetwork}
-        />
-      </header>
-
-      <section
-        className="surface-card mesh-network-summary"
-        aria-labelledby="mesh-network-summary-title"
-      >
-        <div className="card-heading">
-          <div className="mesh-network-title">
-            <Network size={20} aria-hidden="true" />
-            <div className="mesh-network-title-copy">
-              <h2 id="mesh-network-summary-title">{networkName}</h2>
-              {context.profile?.purpose ? (
-                <p>{context.profile.purpose}</p>
-              ) : null}
-            </div>
-          </div>
-          <span className={`status-pill ${tone}`}>
-            {label(
-              locale,
-              status ? `status.network.${status}` : "common.unknown",
-            )}
-          </span>
+        <span className={`status-pill ${tone}`}>
+          {label(
+            locale,
+            status ? `status.network.${status}` : "common.unknown",
+          )}
+        </span>
+      </div>
+      <dl className="mesh-network-facts">
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "routing.workspace.interface_name")}</dt>
+          <dd>
+            <code>{network?.tun_name || config?.tun_name || "—"}</code>
+          </dd>
         </div>
-        <dl className="mesh-network-facts">
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "routing.workspace.interface_name")}</dt>
-            <dd>
-              <code>{network?.tun_name || config?.tun_name || "—"}</code>
-            </dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>IPv4</dt>
-            <dd>
-              <code>{network?.assigned_ipv4 || "—"}</code>
-            </dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>IPv6</dt>
-            <dd>
-              <code>{network?.assigned_ipv6 || "—"}</code>
-            </dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "routing.workspace.mtu")}</dt>
-            <dd>{config?.mtu || "—"}</dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "network.discovery.members")}</dt>
-            <dd>
-              {totalMembers == null
-                ? "—"
-                : formatInteger(locale, totalMembers)}
-            </dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "mesh_network.connected_peers")}</dt>
-            <dd>
-              {hasPresence ? formatInteger(locale, onlineMembers) : "—"}
-            </dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "field.membership_role")}</dt>
-            <dd>{role}</dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "field.visibility")}</dt>
-            <dd>
-              {context.profile?.visibility
-                ? label(
-                    locale,
-                    `choice.visibility.${context.profile.visibility}`,
-                  )
-                : "—"}
-            </dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "field.join_mode")}</dt>
-            <dd>
-              {context.profile?.join_mode
-                ? label(locale, `choice.join_mode.${context.profile.join_mode}`)
-                : "—"}
-            </dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "discovery.result.capabilities")}</dt>
-            <dd>{capabilities || "—"}</dd>
-          </div>
-          <div className="mesh-network-fact">
-            <dt>{label(locale, "overview.metric.uptime")}</dt>
-            <dd>
-              {network
-                ? formatDuration(locale, network.uptime_secs)
-                : "—"}
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <section
-        className="surface-card mesh-network-peers"
-        aria-labelledby="mesh-network-peers-title"
-      >
-        <div className="card-heading">
+        <div className="mesh-network-fact">
+          <dt>IPv4</dt>
+          <dd>
+            <code>{network?.assigned_ipv4 || "—"}</code>
+          </dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>IPv6</dt>
+          <dd>
+            <code>{network?.assigned_ipv6 || "—"}</code>
+          </dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "routing.workspace.mtu")}</dt>
+          <dd>{config?.mtu || "—"}</dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "network.discovery.members")}</dt>
+          <dd>
+            {totalMembers == null
+              ? "—"
+              : formatInteger(locale, totalMembers)}
+          </dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "mesh_network.connected_peers")}</dt>
+          <dd>
+            {hasPresence ? formatInteger(locale, onlineMembers) : "—"}
+          </dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "field.membership_role")}</dt>
+          <dd>{role}</dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "field.visibility")}</dt>
+          <dd>
+            {context.profile?.visibility
+              ? label(
+                  locale,
+                  `choice.visibility.${context.profile.visibility}`,
+                )
+              : "—"}
+          </dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "field.join_mode")}</dt>
+          <dd>
+            {context.profile?.join_mode
+              ? label(locale, `choice.join_mode.${context.profile.join_mode}`)
+              : "—"}
+          </dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "discovery.result.capabilities")}</dt>
+          <dd>{capabilities || "—"}</dd>
+        </div>
+        <div className="mesh-network-fact">
+          <dt>{label(locale, "overview.metric.uptime")}</dt>
+          <dd>
+            {network
+              ? formatDuration(locale, network.uptime_secs)
+              : "—"}
+          </dd>
+        </div>
+      </dl>
+      <div className="mesh-network-peers">
+        <div className="card-heading mesh-network-peer-heading">
           <div>
-            <h2 id="mesh-network-peers-title">
-              {label(locale, "network.peer.title")}
-            </h2>
+            <h3>{label(locale, "network.peer.title")}</h3>
             <p>{label(locale, "mesh_network.peer_detail")}</p>
           </div>
           <span className="count-badge">{peers.length}</span>
         </div>
         {peers.length ? (
-          <Peers {...props} snapshot={{ ...snapshot, peers }} />
+          <Peers snapshot={{ ...snapshot, peers }} locale={locale} />
         ) : (
           <p className="empty-copy">{label(locale, "mesh_network.no_peers")}</p>
         )}
-      </section>
-    </div>
+      </div>
+    </section>
   );
 }
 

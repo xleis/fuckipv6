@@ -10342,6 +10342,28 @@ button:disabled {
   justify-self: start;
 }
 
+.mesh-network-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 680px), 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+.mesh-network-card {
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+.mesh-network-peer-heading {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-soft);
+}
+.mesh-network-peer-heading h3 {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
 .mesh-network-toolbar,
 .mesh-network-title {
   display: flex;

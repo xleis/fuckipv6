@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Select } from "./select";
 import { Network, RefreshCw } from "lucide-react";
 import type { NodeNetworkAllocation, NodeUiAction } from "../../../contracts/typescript/node-contract-v1";
 import { blockReasonText, executionBlockReason, label, problemTextWithRecovery } from "../contract/invariants";
@@ -123,7 +124,7 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
   return <div className="dns-overview">
     <div className="dns-network-bar">
       <label className="form-field">{label(locale, "common.choose_network")}
-        <select value={name} onChange={event => onSelectNetwork(event.target.value)}>{names.map(value => <option key={value}>{value}</option>)}</select>
+        <Select value={name} onChange={event => onSelectNetwork(event.target.value)}>{names.map(value => <option key={value}>{value}</option>)}</Select>
       </label>
       <div className="dns-assigned-address"><Network size={18} aria-hidden="true" /><span>{t("assigned")}</span><code>{[live?.assigned_ipv4, live?.assigned_ipv6].filter(Boolean).join(" / ") || "—"}</code></div>
       {restart && <button className="secondary-button" disabled={Boolean(reason(restart))} title={reason(restart)} onClick={() => props.onRequestAction(restart.id, { networks: name, all: false })}><RefreshCw size={16} aria-hidden="true" />{t("restart_network")}</button>}
@@ -133,9 +134,9 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
       <p className="muted-copy">{t("allocation_help")}</p>
       {currentDraft ? <form onSubmit={save}>
         <fieldset disabled={saving || confirming || Boolean(updateBlocked)} className="dns-allocation-fields">
-          <label className="form-field">{t("mode")}<select value={currentDraft.mode} onChange={event => { setSaved(""); setDraft({ network: name, value: { ...currentDraft, mode: event.target.value as NodeNetworkAllocation["mode"] } }); }}>
+          <label className="form-field">{t("mode")}<Select value={currentDraft.mode} onChange={event => { setSaved(""); setDraft({ network: name, value: { ...currentDraft, mode: event.target.value as NodeNetworkAllocation["mode"] } }); }}>
             {["dual_stack", "ipv4_only", "ipv6_only"].map(mode => <option key={mode} value={mode}>{label(locale, `choice.network_mode.${mode}`)}</option>)}
-          </select></label>
+          </Select></label>
           <label className="form-field">{t("ipv4_pool")}<input required={currentDraft.mode !== "ipv6_only"} disabled={currentDraft.mode === "ipv6_only"} value={currentDraft.ipv4_pool} placeholder="10.73.93.0/24" onChange={event => { setSaved(""); setDraft({ network: name, value: { ...currentDraft, ipv4_pool: event.target.value } }); }} /></label>
           <label className="form-field">{t("ipv6_pool")}<input required={currentDraft.mode !== "ipv4_only"} disabled={currentDraft.mode === "ipv4_only"} value={currentDraft.ipv6_pool} placeholder="fd73:93::/64" onChange={event => { setSaved(""); setDraft({ network: name, value: { ...currentDraft, ipv6_pool: event.target.value } }); }} /></label>
         </fieldset>

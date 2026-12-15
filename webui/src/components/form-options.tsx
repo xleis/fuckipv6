@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { Select } from "./select";
 import { i18n, label } from "../contract/invariants";
 import { tr } from "../i18n";
 
@@ -51,13 +52,13 @@ export function ValueSelect({ id, name, value, options, onChange, disabled, desc
   describedBy?: string;
 }) {
   return (
-    <select id={id} aria-label={name} aria-describedby={describedBy} value={value} disabled={disabled}
+    <Select id={id} aria-label={name} aria-describedby={describedBy} value={value} disabled={disabled}
       onChange={(event) => onChange(event.currentTarget.value)}>
       {!options.some((option) => option.value === value) ? (
         <option value={value}>{value || "-"}</option>
       ) : null}
       {options.map((option) => <option key={option.value} value={option.value}>{option.text}</option>)}
-    </select>
+    </Select>
   );
 }
 
@@ -91,10 +92,12 @@ export function AdvancedFields({ locale, children, title }: {
   title?: string;
 }) {
   return (
-    <details className="advanced-disclosure precision-fields">
-      <summary>{title ?? label(locale, "common.advanced_options")}</summary>
+    <div className="advanced-fields precision-fields">
+      <div className="advanced-fields-heading">
+        {title ?? label(locale, "common.advanced_options")}
+      </div>
       {children}
-    </details>
+    </div>
   );
 }
 

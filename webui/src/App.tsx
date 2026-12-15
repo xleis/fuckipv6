@@ -1,4 +1,6 @@
 import brandMark from "../../crates/client/assets/icons/brand-mark.svg?inline";
+import { Select } from "./components/select";
+import { BackgroundLayer } from "./components/background-layer";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   useMutation,
@@ -625,6 +627,7 @@ function AuthenticatedLoadingShell({
       data-navigation-mode={navigationLayout}
       aria-busy="true"
     >
+      <BackgroundLayer />
       <a className="skip-link" href="#page-content">
         {label(locale, "common.skip_content")}
       </a>
@@ -661,11 +664,11 @@ function AuthenticatedLoadingShell({
           </div>
           <label className="network-picker">
             <span>{label(locale, "common.current_network")}</span>
-            <select disabled value="">
+            <Select disabled value="">
               <option value="">
                 {label(locale, "state.initial_loading.title")}
               </option>
-            </select>
+            </Select>
           </label>
           <div className="global-actions">
             <button
@@ -941,7 +944,6 @@ function AppShell({
   );
   const [recentDiagnostics, setRecentDiagnostics] =
     useState<NodeDiagnosticsSnapshot | null>(null);
-  const [localPolicyExpanded, setLocalPolicyExpanded] = useState(false);
   const [manualRefreshPending, setManualRefreshPending] = useState(false);
   const navigationLayout = useNavigationLayout();
   const [navigationDrawerOpen, setNavigationDrawerOpen] = useState(false);
@@ -1726,6 +1728,7 @@ function AppShell({
 
   return (
     <div className="app-shell" data-navigation-mode={navigationLayout}>
+      <BackgroundLayer />
       <a className="skip-link" href="#page-content">
         {label(locale, "common.skip_content")}
       </a>
@@ -1867,7 +1870,12 @@ function AppShell({
             </div>
           ) : null}
         </div>
-        <main className="workspace" id="page-content" tabIndex={-1}>
+        <main
+          className="workspace"
+          id="page-content"
+          data-page={activePage?.id}
+          tabIndex={-1}
+        >
           {activePage ? (
             <>
               <div className="page-content-stack" data-ui-region="content">
@@ -2060,17 +2068,16 @@ function AppShell({
                       activePage.actions.some((action) =>
                         POLICY_ACTION_IDS.has(action.id),
                       ) ? (
-                        <details
-                          className="surface-card advanced-disclosure"
-                          open={localPolicyExpanded}
-                          onToggle={(event) =>
-                            setLocalPolicyExpanded(event.currentTarget.open)
-                          }
-                        >
-                          <summary>
-                            {label(locale, "settings.policy_bundle")}
-                          </summary>
-                          {localPolicyExpanded ? (
+                        <div className="settings-content settings-policy-content">
+                          <section
+                            className="surface-card settings-section"
+                            data-settings-group="policy-bundle"
+                          >
+                            <div className="card-heading">
+                              <h3>
+                                {label(locale, "settings.policy_bundle")}
+                              </h3>
+                            </div>
                             <PolicyWorkflow
                               actions={activePage.actions.filter((action) =>
                                 POLICY_ACTION_IDS.has(action.id),
@@ -2086,8 +2093,8 @@ function AppShell({
                               onDraftChange={handlePolicyDraftChange}
                               onSubmit={submitConfigurationAction}
                             />
-                          ) : null}
-                        </details>
+                          </section>
+                        </div>
                       ) : null}
                       {activePage.id === "exit_node" &&
                       activePage.actions.some((action) =>

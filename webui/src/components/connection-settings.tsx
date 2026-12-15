@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { Select } from "./select";
 import type { ConfigurationDocument, NodeValidationIssue } from "../../../contracts/typescript/node-contract-v1";
 import { label } from "../contract/invariants";
 import { CONNECTION_FIELDS, CONNECTION_FIELD_GROUPS, type ConnectionField } from "../settings";
@@ -113,13 +114,13 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
       return (
         <label className="form-field" key={field.id}>
           <span>{fieldLabel}</span>
-          <select value={value} onChange={(event) => update(field, event.target.value)}>
+          <Select value={value} onChange={(event) => update(field, event.target.value)}>
             {(field.options ?? []).map((option) => (
               <option key={option} value={option}>
                 {label(locale, `settings.connection.mode.${option}`)}
               </option>
             ))}
-          </select>
+          </Select>
           {trailing}
         </label>
       );
@@ -157,9 +158,9 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
     <section className="surface-card connection-settings">
       <label className="form-field">
         <span>{label(locale, "common.choose_network")}</span>
-        <select value={networkName} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
+        <Select value={networkName} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
           {names.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
+        </Select>
       </label>
       <form onSubmit={(event) => { event.preventDefault(); void onSave(networks); }}>
         <fieldset disabled={disabled} className="connection-fields">
@@ -180,13 +181,13 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
             <div className="connection-field-grid">
               <label className="form-field">
                 <span>{label(locale, "settings.connection.log_level")}</span>
-                <select
+                <Select
                   value={String(readPath(config, "log.level") ?? "info")}
                   onChange={(event) => onChange({ ...networks, [networkName]: writePath(config, "log.level", event.target.value) })}
                 >
                   {[...new Set([String(readPath(config, "log.level") ?? "info"), "error", "warn", "info", "debug", "trace"])]
                     .map((value) => <option key={value} value={value}>{value.toUpperCase()}</option>)}
-                </select>
+                </Select>
               </label>
               <label className="form-field connection-toggle">
                 <span>{label(locale, "settings.connection.nat_detection")}</span>

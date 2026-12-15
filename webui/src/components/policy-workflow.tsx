@@ -1,6 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { Select } from "./select";
 import {
   AlertTriangle,
+  ArrowLeft,
   Braces,
   CheckCircle2,
   CircleSlash2,
@@ -1002,7 +1004,7 @@ function RuleEditor({
           id={`${prefix}-effect`}
           labelText={label(locale, "policy.field.effect")}
         >
-          <select
+          <Select
             id={`${prefix}-effect`}
             value={rule.effect}
             onChange={(event) =>
@@ -1017,13 +1019,13 @@ function RuleEditor({
                 {choice(locale, "policy.choice.effect", effect)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field
           id={`${prefix}-subject-kind`}
           labelText={label(locale, "policy.field.subject_kind")}
         >
-          <select
+          <Select
             id={`${prefix}-subject-kind`}
             value={rule.subjectKind}
             onChange={(event) =>
@@ -1039,7 +1041,7 @@ function RuleEditor({
                 {choice(locale, "policy.choice.subject", kind)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field
           id={`${prefix}-subject-value`}
@@ -1105,7 +1107,7 @@ function GrantEditor({
           id={`${prefix}-subject-kind`}
           labelText={label(locale, "policy.field.subject_kind")}
         >
-          <select
+          <Select
             id={`${prefix}-subject-kind`}
             value={grant.subjectKind}
             onChange={(event) =>
@@ -1121,7 +1123,7 @@ function GrantEditor({
                 {choice(locale, "policy.choice.subject", kind)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field
           id={`${prefix}-subject-value`}
@@ -1474,6 +1476,7 @@ export function PolicyWorkflow({
   const [busy, setBusy] = useState<BusyState>(
     draft?.current ? null : getAction ? "load" : null,
   );
+  const [stage, setStage] = useState<"edit" | "publish">("edit");
   const [confirmPrivilegeExpansion, setConfirmPrivilegeExpansion] =
     useState(false);
   const [confirmingRollback, setConfirmingRollback] = useState(false);
@@ -1994,6 +1997,7 @@ export function PolicyWorkflow({
       }
       setPreview(checkedPreview(outcome.data));
       setNotice(outcomeSummary(outcome, locale));
+      setStage("publish");
     } catch (previewFailure) {
       setPreview(null);
       setTransactionError(
@@ -2138,6 +2142,7 @@ export function PolicyWorkflow({
     setNotice(label(locale, "policy.transaction.loaded_into_editor"));
     setActiveIssuePath("");
     invalidateTransactionPreview();
+    setStage("edit");
   }
 
   function reset(): void {
@@ -2152,6 +2157,7 @@ export function PolicyWorkflow({
     setSubmitError("");
     setNotice("");
     invalidateTransactionPreview();
+    setStage("edit");
   }
 
   const resultDecision = result?.decision;
@@ -2159,7 +2165,7 @@ export function PolicyWorkflow({
   const editorErrorId = `${editorId}-error`;
 
   return (
-    <section className="policy-workspace" aria-labelledby={titleId}>
+    <section className="policy-workspace" aria-labelledby={titleId} data-stage={stage}>
       <header className="policy-heading">
         <div className="policy-heading-mark" aria-hidden="true">
           <ShieldCheck size={22} />
@@ -2177,12 +2183,53 @@ export function PolicyWorkflow({
         </div>
       </header>
 
+      <nav
+        className="policy-stage-switch"
+        aria-label={label(locale, "policy.stage.label")}
+      >
+        <button
+          type="button"
+          className={stage === "edit" ? "active" : ""}
+          aria-pressed={stage === "edit"}
+          onClick={() => setStage("edit")}
+        >
+          <span className="policy-stage-index">1</span>
+          <span className="policy-stage-copy">
+            <strong>{label(locale, "policy.stage.edit")}</strong>
+            <small>{label(locale, "policy.stage.edit_hint")}</small>
+          </span>
+          {result ? (
+            <span className={`policy-stage-state ${result.decision.allowed ? "allowed" : "denied"}`}>
+              {result.decision.allowed
+                ? label(locale, "policy.stage.tested_allowed")
+                : label(locale, "policy.stage.tested_denied")}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          className={stage === "publish" ? "active" : ""}
+          aria-pressed={stage === "publish"}
+          onClick={() => setStage("publish")}
+        >
+          <span className="policy-stage-index">2</span>
+          <span className="policy-stage-copy">
+            <strong>{label(locale, "policy.stage.publish")}</strong>
+            <small>{label(locale, "policy.stage.publish_hint")}</small>
+          </span>
+          {preview ? (
+            <span className={`policy-stage-state ${preview.has_changes ? "changed" : "unchanged"}`}>
+              {preview.has_changes
+                ? label(locale, "policy.stage.preview_ready")
+                : label(locale, "policy.stage.no_changes")}
+            </span>
+          ) : null}
+        </button>
+      </nav>
+
       <div className="policy-side-effect-note" role="note">
         <ShieldAlert size={18} />
-        <div>
-          <strong>{label(locale, "policy.not_applied")}</strong>
-          <span>{label(locale, "policy.deny_priority.no_recommendation")}</span>
-        </div>
+        <span>{label(locale, "policy.not_applied")}</span>
       </div>
 
       <section
@@ -2191,13 +2238,20 @@ export function PolicyWorkflow({
       >
         <div className="policy-transaction-heading">
           <div>
-            <span>{label(locale, "policy.transaction.eyebrow")}</span>
             <h3 id={`${titleId}-transaction`}>
               {label(locale, "policy.transaction.title")}
             </h3>
             <p>{label(locale, "policy.transaction.description")}</p>
           </div>
           <div className="policy-heading-actions">
+            <button
+              className="secondary-button compact"
+              type="button"
+              onClick={() => setStage("edit")}
+            >
+              <ArrowLeft size={14} />
+              {label(locale, "policy.stage.back_to_edit")}
+            </button>
             <button
               className="secondary-button"
               type="button"
@@ -2866,8 +2920,8 @@ export function PolicyWorkflow({
         >
           <div className="policy-section-heading">
             <div>
-              <span>{label(locale, "policy.editor.eyebrow")}</span>
               <h3>{label(locale, "policy.editor.title")}</h3>
+              <p>{label(locale, "policy.editor.description")}</p>
             </div>
             <div
               className="policy-mode-switch"
@@ -2889,6 +2943,56 @@ export function PolicyWorkflow({
               >
                 <Braces size={14} />
                 {label(locale, "policy.mode.advanced")}
+              </button>
+            </div>
+          </div>
+
+          <div className="policy-current-strip">
+            <div className="policy-current-strip-copy">
+              <span>{label(locale, "policy.current.title")}</span>
+              <strong>
+                {current
+                  ? `${tr(locale, "policy.current.rules_count", {
+                      count: visibleCurrent?.local_policy?.rules?.length ?? 0,
+                    })} · ${
+                      visibleCurrent?.network_acls?.length
+                        ? visibleCurrent.network_acls
+                            .map((entry) =>
+                              tr(locale, "policy.current.acl_revision", {
+                                network: entry.network_id,
+                                revision: entry.revision,
+                              }),
+                            )
+                            .join(" · ")
+                        : label(locale, "policy.current.none")
+                    }`
+                  : busy === "load"
+                    ? label(locale, "policy.current.loading")
+                    : label(locale, "policy.current.empty")}
+              </strong>
+            </div>
+            <div className="policy-current-strip-actions">
+              <button
+                className="secondary-button compact"
+                type="button"
+                disabled={Boolean(pending || !getAction)}
+                onClick={() => void loadPolicy()}
+              >
+                {busy === "load" ? (
+                  <LoaderCircle className="spin" size={14} />
+                ) : (
+                  <RefreshCw size={14} />
+                )}
+                {label(locale, "policy.transaction.reload")}
+              </button>
+              <button
+                className="secondary-button compact"
+                type="button"
+                disabled={!current || Boolean(pending)}
+                onClick={loadCurrentIntoEditor}
+              >
+                <FileJson size={14} />
+                {label(locale, "policy.current.load_into_editor")}
               </button>
             </div>
           </div>
@@ -2939,7 +3043,7 @@ export function PolicyWorkflow({
                     id="policy-role"
                     labelText={label(locale, "policy.field.role")}
                   >
-                    <select
+                    <Select
                       id="policy-role"
                       value={structured.role}
                       onChange={(event) =>
@@ -2956,7 +3060,7 @@ export function PolicyWorkflow({
                           {choice(locale, "policy.choice.role", role)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </Field>
                   <ValueChecks name={label(locale, "policy.field.groups")} selected={csv(structured.groups)}
                     options={(groupOptions ?? []).map(({ group_id, name }) => ({ value: group_id, text: name }))}
@@ -3044,7 +3148,7 @@ export function PolicyWorkflow({
                     id="policy-action"
                     labelText={label(locale, "policy.field.action")}
                   >
-                    <select
+                    <Select
                       id="policy-action"
                       value={structured.action}
                       onChange={(event) =>
@@ -3059,13 +3163,13 @@ export function PolicyWorkflow({
                           {choice(locale, "policy.choice.action", policyAction)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </Field>
                   <Field
                     id="policy-resource"
                     labelText={label(locale, "policy.field.resource")}
                   >
-                    <select
+                    <Select
                       id="policy-resource"
                       value={structured.resource}
                       onChange={(event) =>
@@ -3080,7 +3184,7 @@ export function PolicyWorkflow({
                           {choice(locale, "policy.choice.resource", resource)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </Field>
                   <Field
                     id="policy-resource-network"
@@ -3101,7 +3205,7 @@ export function PolicyWorkflow({
                     id="policy-intent"
                     labelText={label(locale, "policy.field.intent")}
                   >
-                    <select
+                    <Select
                       id="policy-intent"
                       value={structured.intent}
                       onChange={(event) =>
@@ -3116,7 +3220,7 @@ export function PolicyWorkflow({
                           {choice(locale, "policy.choice.intent", intent)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </Field>
                 </div>
                 <AdvancedFields locale={locale}>
@@ -3180,7 +3284,7 @@ export function PolicyWorkflow({
                         id="policy-local-scope"
                         labelText={label(locale, "policy.field.network_scope")}
                       >
-                        <select
+                        <Select
                           id="policy-local-scope"
                           value={structured.networkScopeKind}
                           onChange={(event) =>
@@ -3197,7 +3301,7 @@ export function PolicyWorkflow({
                           <option value="only">
                             {label(locale, "policy.scope.only")}
                           </option>
-                        </select>
+                        </Select>
                       </Field>
                       {structured.networkScopeKind === "only" ? (
                         <ValueChecks name={label(locale, "policy.field.network_ids")} selected={csv(structured.networkIds)}
@@ -3501,6 +3605,20 @@ export function PolicyWorkflow({
                 {label(locale, "policy.import")}
               </button>
               <button
+                className="secondary-button"
+                type="button"
+                disabled={Boolean(previewReason || pending)}
+                aria-describedby={previewReason ? previewReasonId : undefined}
+                onClick={() => void previewDraft()}
+              >
+                {busy === "preview" ? (
+                  <LoaderCircle className="spin" size={15} />
+                ) : (
+                  <GitCompare size={15} />
+                )}
+                {label(locale, "policy.preview_changes")}
+              </button>
+              <button
                 className="primary-button"
                 type="submit"
                 disabled={runDisabled}
@@ -3788,6 +3906,24 @@ export function PolicyWorkflow({
               </section>
             </div>
           )}
+          {resultDecision ? (
+            <div className="policy-result-actions">
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={Boolean(previewReason || pending)}
+                aria-describedby={previewReason ? previewReasonId : undefined}
+                onClick={() => void previewDraft()}
+              >
+                {busy === "preview" ? (
+                  <LoaderCircle className="spin" size={15} />
+                ) : (
+                  <GitCompare size={15} />
+                )}
+                {label(locale, "policy.preview_changes")}
+              </button>
+            </div>
+          ) : null}
         </aside>
       </div>
 

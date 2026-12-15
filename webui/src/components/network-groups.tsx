@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { Select } from "./select";
 import type {
   CapabilityKind, GroupDefinition, NetworkGroup, NetworkGroupEdit, NetworkGroupPreview,
   NetworkGroupState, NetworkRole, NodeSnapshot, NodeUiAction,
@@ -257,11 +258,11 @@ export function NetworkGroups({ networkId, networkName, actions, snapshot, local
               <input maxLength={80} value={draft.group.name} onChange={(event) => updateDraft({ ...draft, group: { ...draft.group, name: event.target.value } })} />
             </label>
             <label className="form-field"><span>{label(locale, "groups.kind")}</span>
-              <select value={draft.group.definition.kind} onChange={(event) => updateDraft({ ...draft, group: {
+              <Select value={draft.group.definition.kind} onChange={(event) => updateDraft({ ...draft, group: {
                 ...draft.group, definition: emptyDefinition(event.target.value as GroupDefinition["kind"]),
               } })}>
                 {(["manual", "dynamic", "nested"] as const).map((kind) => <option value={kind} key={kind}>{label(locale, `groups.kind.${kind}`)}</option>)}
-              </select>
+              </Select>
             </label>
             <GroupDefinitionFields group={draft.group} catalog={state} locale={locale}
               onChange={(definition) => updateDraft({ ...draft, group: { ...draft.group, definition } })} />

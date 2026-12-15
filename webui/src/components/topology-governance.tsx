@@ -1,4 +1,5 @@
 import { AlertTriangle, Check, RefreshCw, ShieldCheck } from "lucide-react";
+import { Select } from "./select";
 import { useMemo, useState, type JSX } from "react";
 import type {
   MemberLifecycleAction,
@@ -595,7 +596,7 @@ export function TopologyGovernancePanel({
         <div className="topology-batch-heading-actions">
           <label>
             <span>{label(locale, "topology.batch.network")}</span>
-            <select
+            <Select
               value={networkId}
               disabled={busy}
               onChange={(event) => onNetworkIdChange(event.currentTarget.value)}
@@ -605,7 +606,7 @@ export function TopologyGovernancePanel({
                   {network.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <button
             type="button"
@@ -663,7 +664,7 @@ export function TopologyGovernancePanel({
       <div className="topology-batch-controls">
         <label>
           <span>{label(locale, "topology.batch.action")}</span>
-          <select
+          <Select
             value={selectedOption?.action ?? ""}
             disabled={busy || previewOpen || options.length === 0}
             onChange={(event) => {
@@ -683,7 +684,7 @@ export function TopologyGovernancePanel({
                 })}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <div className="topology-batch-counts">
           <span className="good">

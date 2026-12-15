@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   UserRound,
 } from "lucide-react";
+import { Select } from "./components/select";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ReasonSelect } from "./components/form-options";
 import {
@@ -611,7 +612,7 @@ export function MemberDirectoryCard({
       <div className="member-filter-bar" aria-label={label(locale, "member_directory.title")}>
         <label>
           <span>{label(locale, "member_directory.filter.role")}</span>
-          <select
+          <Select
             value={filters.role}
             onChange={(event) =>
               updateFilter("role", event.target.value as MemberFilters["role"])
@@ -625,11 +626,11 @@ export function MemberDirectoryCard({
                 {label(locale, `join_request.role.${role}`)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label>
           <span>{label(locale, "member_directory.filter.group")}</span>
-          <select
+          <Select
             value={filters.group}
             onChange={(event) =>
               updateFilter("group", event.target.value as MemberFilters["group"])
@@ -643,11 +644,11 @@ export function MemberDirectoryCard({
                 {label(locale, `member_directory.group.${group}`)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label>
           <span>{label(locale, "member_directory.filter.capability")}</span>
-          <select
+          <Select
             value={filters.capability}
             onChange={(event) =>
               updateFilter(
@@ -667,11 +668,11 @@ export function MemberDirectoryCard({
             <option value="unknown">
               {label(locale, "member_directory.capabilities_unknown")}
             </option>
-          </select>
+          </Select>
         </label>
         <label>
           <span>{label(locale, "member_directory.filter.health")}</span>
-          <select
+          <Select
             value={filters.health}
             onChange={(event) =>
               updateFilter("health", event.target.value as MemberHealthFilter)
@@ -682,7 +683,7 @@ export function MemberDirectoryCard({
                 {option.text}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
 

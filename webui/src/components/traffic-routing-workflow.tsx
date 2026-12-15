@@ -15,6 +15,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { Select } from "./select";
 import {
   useEffect,
   useId,
@@ -688,7 +689,7 @@ function MatcherEditor({
         </div>
         <AdvancedFields locale={locale} title={label(locale, "traffic.routing.match.add_application")}>
           <div className="traffic-application-add">
-          <select
+          <Select
             disabled={disabled}
             value={applicationKind}
             aria-label={label(locale, "traffic.routing.match.application_kind")}
@@ -700,7 +701,7 @@ function MatcherEditor({
           >
             <option value="package_id">package_id</option>
             <option value="executable_path">executable_path</option>
-          </select>
+          </Select>
           <input
             disabled={disabled}
             value={applicationValue}
@@ -1546,7 +1547,7 @@ export function TrafficRoutingWorkflow({
                     </label>
                     <label className="policy-field">
                       <span>{label(locale, "traffic.routing.rule.action")}</span>
-                      <select
+                      <Select
                         value={actionSelectValue(rule.action)}
                         disabled={Boolean(authoringBlocked) || pending}
                         onChange={(event) => {
@@ -1566,7 +1567,7 @@ export function TrafficRoutingWorkflow({
                             {option.label} · {option.kind}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   </div>
 
@@ -1653,7 +1654,7 @@ export function TrafficRoutingWorkflow({
         <div className="traffic-test-grid">
           <label className="policy-field">
             <span>{label(locale, "traffic.routing.test.network")}</span>
-            <select
+            <Select
               value={activeState.test.networkId}
               disabled={Boolean(pending)}
               onChange={(event) => changeTest({ networkId: event.target.value })}
@@ -1672,7 +1673,7 @@ export function TrafficRoutingWorkflow({
                   {membership.network_name}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="policy-field">
             <span>{label(locale, "traffic.routing.test.domain")}</span>
@@ -1707,7 +1708,7 @@ export function TrafficRoutingWorkflow({
           </div>
           <label className="policy-field">
             <span>{label(locale, "traffic.routing.test.protocol")}</span>
-            <select
+            <Select
               value={activeState.test.protocol}
               disabled={Boolean(pending)}
               onChange={(event) =>
@@ -1717,11 +1718,11 @@ export function TrafficRoutingWorkflow({
               {PROTOCOLS.map((protocol) => (
                 <option value={protocol} key={protocol}>{protocol}</option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="policy-field">
             <span>{label(locale, "traffic.routing.test.application_kind")}</span>
-            <select
+            <Select
               value={activeState.test.applicationKind}
               disabled={Boolean(pending)}
               onChange={(event) =>
@@ -1733,7 +1734,7 @@ export function TrafficRoutingWorkflow({
               <option value="unknown">unknown</option>
               <option value="package_id">package_id</option>
               <option value="executable_path">executable_path</option>
-            </select>
+            </Select>
           </label>
           <label className="policy-field">
             <span>{label(locale, "traffic.routing.test.application")}</span>

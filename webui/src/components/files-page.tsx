@@ -1,4 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { Select } from "./select";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -1218,7 +1219,7 @@ export function FilesPage({
   return (
     <div className="fp-page" data-files-page>
       <div className="fp-toolbar">
-        <select
+        <Select
           className="fp-net-select"
           value={effectiveNetwork}
           onChange={(event) => switchNetwork(event.target.value)}
@@ -1234,7 +1235,7 @@ export function FilesPage({
               {name}
             </option>
           ))}
-        </select>
+        </Select>
         <button
           className="primary-button fp-upload-btn"
           type="button"
@@ -1374,7 +1375,7 @@ export function FilesPage({
             </span>
             <span className="fp-upload-target">
               {networkTargets.length > 1 ? (
-                <select
+                <Select
                   value={uploadTarget ? targetKey(uploadTarget) : ""}
                   onChange={(event) => {
                     event.stopPropagation();
@@ -1388,7 +1389,7 @@ export function FilesPage({
                       {peerLabel(target)}{shareSuffix(target)}
                     </option>
                   ))}
-                </select>
+                </Select>
               ) : uploadTarget ? (
                 nodeChip(uploadTarget)
               ) : null}

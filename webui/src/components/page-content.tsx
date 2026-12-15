@@ -1,4 +1,12 @@
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
+import { Select } from "./select";
+import {
+  clearBackground,
+  setBackgroundImage,
+  updateBackgroundSettings,
+  useBackground,
+  type BackgroundFit,
+} from "../background";
 import { setFontScale, useFontScale, type FontScale } from "../appearance";
 import { DhcpDnsPage } from "./dhcp-dns-page";
 import { NetworkTopologyFlow } from "./network-topology-flow";
@@ -29,6 +37,7 @@ import {
   DoorOpen,
   Ellipsis,
   Globe2,
+  Image as ImageIcon,
   Inbox,
   KeyRound,
   Link2,
@@ -43,6 +52,8 @@ import {
   Search,
   Server,
   ShieldCheck,
+  Trash2,
+  Upload,
   Settings as SettingsIcon,
   UserPlus,
   Wifi,
@@ -3524,7 +3535,7 @@ function NetworkDiscovery({
           >
             <label>
               <span>{label(locale, "discovery.filter.visibility")}</span>
-              <select
+              <Select
                 value={filters.visibility}
                 onChange={(event) =>
                   updateFilter(
@@ -3542,11 +3553,11 @@ function NetworkDiscovery({
                 <option value="private">
                   {label(locale, "discovery.filter.private")}
                 </option>
-              </select>
+              </Select>
             </label>
             <label>
               <span>{label(locale, "discovery.filter.join_mode")}</span>
-              <select
+              <Select
                 value={filters.join_mode}
                 onChange={(event) =>
                   updateFilter(
@@ -3567,11 +3578,11 @@ function NetworkDiscovery({
                 <option value="invite_only">
                   {label(locale, "choice.join_mode.invite_only")}
                 </option>
-              </select>
+              </Select>
             </label>
             <label>
               <span>{label(locale, "discovery.filter.language")}</span>
-              <select
+              <Select
                 value={filters.language}
                 onChange={(event) =>
                   updateFilter("language", event.target.value)
@@ -3585,11 +3596,11 @@ function NetworkDiscovery({
                     {language}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               <span>{label(locale, "discovery.filter.region")}</span>
-              <select
+              <Select
                 value={filters.region}
                 onChange={(event) => updateFilter("region", event.target.value)}
               >
@@ -3601,7 +3612,7 @@ function NetworkDiscovery({
                     {region}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
         </div>
@@ -4227,7 +4238,7 @@ function ActivityPage({
         <div className="activity-filter-grid">
           <label>
             <span>{label(locale, "activity.filter.network")}</span>
-            <select
+            <Select
               aria-label={label(locale, "activity.filter.network")}
               value={filters.networkId}
               onChange={(event) =>
@@ -4243,11 +4254,11 @@ function ActivityPage({
                   {activityNetworkName(snapshot, networkId)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label>
             <span>{label(locale, "activity.filter.actor_role")}</span>
-            <select
+            <Select
               aria-label={label(locale, "activity.filter.actor_role")}
               value={filters.actorRole}
               onChange={(event) =>
@@ -4263,11 +4274,11 @@ function ActivityPage({
                   {activityActorRoleLabel(role, locale)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label>
             <span>{label(locale, "activity.filter.category")}</span>
-            <select
+            <Select
               aria-label={label(locale, "activity.filter.category")}
               value={filters.category}
               onChange={(event) =>
@@ -4290,11 +4301,11 @@ function ActivityPage({
                   {label(locale, `activity.category.${category}`)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label>
             <span>{label(locale, "activity.filter.severity")}</span>
-            <select
+            <Select
               aria-label={label(locale, "activity.filter.severity")}
               value={filters.severity}
               onChange={(event) =>
@@ -4312,11 +4323,11 @@ function ActivityPage({
                   </option>
                 ),
               )}
-            </select>
+            </Select>
           </label>
           <label>
             <span>{label(locale, "activity.filter.outcome")}</span>
-            <select
+            <Select
               aria-label={label(locale, "activity.filter.outcome")}
               value={filters.outcome}
               onChange={(event) =>
@@ -4332,11 +4343,11 @@ function ActivityPage({
                   {label(locale, `activity.outcome.${outcome}`)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label>
             <span>{label(locale, "activity.filter.range")}</span>
-            <select
+            <Select
               aria-label={label(locale, "activity.filter.range")}
               value={rangePreset}
               onChange={(event) => applyRangePreset(event.target.value)}
@@ -4346,7 +4357,7 @@ function ActivityPage({
                   {label(locale, `activity.range.${preset || "all"}`)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <button
             className="secondary-button activity-filter-clear"
@@ -5004,7 +5015,7 @@ function InternetExit({
           <label htmlFor="internet-exit-device">
             {label(locale, "network.exit.provider")}
           </label>
-          <select
+          <Select
             id="internet-exit-device"
             value={canSelectExit ? target : ""}
             disabled={Boolean(blocked || pending)}
@@ -5024,7 +5035,7 @@ function InternetExit({
                 {name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       ) : null}
       {enabled && options.length === 0 ? (
@@ -5594,16 +5605,17 @@ function NetworkRoutingPage(props: PageContentProps) {
         </div>
         <label className="form-field routing-network-picker">
           <span>{label(locale, "common.choose_network")}</span>
-          <select
+          <Select
             value={networkName}
             onChange={(event) => onSelectNetwork(event.target.value)}
+            aria-label={label(locale, "common.choose_network")}
           >
             {inventory.map((item) => (
               <option key={item.name} value={item.name}>
                 {item.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </header>
 
@@ -5754,7 +5766,7 @@ function NetworkExitPage(props: PageContentProps) {
         </div>
         <label className="form-field routing-network-picker">
           <span>{label(locale, "common.choose_network")}</span>
-          <select
+          <Select
             value={networkName}
             onChange={(event) => onSelectNetwork(event.target.value)}
           >
@@ -5763,7 +5775,7 @@ function NetworkExitPage(props: PageContentProps) {
                 {item.network_name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </header>
       <section className="surface-card network-exit-choice">
@@ -8078,6 +8090,250 @@ function OwnerPasswordSettings({
   );
 }
 
+function BackgroundRange({
+  id,
+  labelText,
+  value,
+  min,
+  max,
+  step,
+  disabled,
+  display,
+  onChange,
+}: {
+  id: string;
+  labelText: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  disabled: boolean;
+  display: string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label
+      className={`preference-row background-range${disabled ? " is-disabled" : ""}`}
+      htmlFor={id}
+    >
+      <span>{labelText}</span>
+      <span className="background-range-control">
+        <input
+          id={id}
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(Number(event.target.value))}
+        />
+        <output htmlFor={id}>{display}</output>
+      </span>
+    </label>
+  );
+}
+
+function BackgroundSettingsPanel({ locale }: { locale: Locale }) {
+  const { settings, imageUrl, ready } = useBackground();
+  const [error, setError] = useState<
+    "invalid" | "too_large" | "persist_failed" | null
+  >(null);
+  const hasImage = imageUrl !== null;
+
+  async function handleFile(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    try {
+      await setBackgroundImage(file);
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : "persist_failed";
+      setError(
+        code === "invalid" || code === "too_large" ? code : "persist_failed",
+      );
+    }
+  }
+
+  return (
+    <div className="background-settings">
+      <div className="background-picker">
+        <div className="background-preview" aria-hidden="true">
+          {imageUrl ? (
+            <img src={imageUrl} alt="" />
+          ) : (
+            <ImageIcon size={22} />
+          )}
+        </div>
+        <div className="background-picker-copy">
+          <strong>
+            {hasImage
+              ? settings.imageName ||
+                label(locale, "settings.background.image_selected")
+              : label(locale, "settings.background.none")}
+          </strong>
+          <small>
+            {ready
+              ? label(locale, "settings.background.hint")
+              : label(locale, "common.loading")}
+          </small>
+        </div>
+        <div className="background-picker-actions">
+          <label className="secondary-button background-upload">
+            <Upload size={15} aria-hidden="true" />
+            {label(
+              locale,
+              hasImage
+                ? "settings.background.replace"
+                : "settings.background.choose",
+            )}
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                void handleFile(file);
+              }}
+            />
+          </label>
+          {hasImage ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setError(null);
+                void clearBackground();
+              }}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+              {label(locale, "settings.background.clear")}
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {error ? (
+        <p className="form-error" role="alert">
+          {label(
+            locale,
+            error === "invalid"
+              ? "error.background_invalid"
+              : error === "too_large"
+                ? "error.background_too_large"
+                : "error.background_persist_failed",
+          )}
+        </p>
+      ) : null}
+      <div className="background-range-heading">
+        <strong>{label(locale, "settings.background.range")}</strong>
+        <small>{label(locale, "settings.background.range_hint")}</small>
+      </div>
+      <label className="preference-row">
+        <span>{label(locale, "settings.background.fit")}</span>
+        <Select
+          value={settings.fit}
+          disabled={!hasImage}
+          onChange={(event) =>
+            updateBackgroundSettings({
+              fit: event.target.value as BackgroundFit,
+            })
+          }
+        >
+          <option value="cover">
+            {label(locale, "settings.background.fit.cover")}
+          </option>
+          <option value="contain">
+            {label(locale, "settings.background.fit.contain")}
+          </option>
+          <option value="stretch">
+            {label(locale, "settings.background.fit.stretch")}
+          </option>
+        </Select>
+      </label>
+      <BackgroundRange
+        id="settings-background-scale"
+        labelText={label(locale, "settings.background.scale")}
+        value={Math.round(settings.scale * 100)}
+        min={50}
+        max={250}
+        step={5}
+        disabled={!hasImage}
+        display={`${Math.round(settings.scale * 100)}%`}
+        onChange={(value) =>
+          updateBackgroundSettings({ scale: value / 100 })
+        }
+      />
+      <BackgroundRange
+        id="settings-background-position-x"
+        labelText={label(locale, "settings.background.position_x")}
+        value={settings.positionX}
+        min={0}
+        max={100}
+        step={1}
+        disabled={!hasImage}
+        display={`${settings.positionX}%`}
+        onChange={(value) => updateBackgroundSettings({ positionX: value })}
+      />
+      <BackgroundRange
+        id="settings-background-position-y"
+        labelText={label(locale, "settings.background.position_y")}
+        value={settings.positionY}
+        min={0}
+        max={100}
+        step={1}
+        disabled={!hasImage}
+        display={`${settings.positionY}%`}
+        onChange={(value) => updateBackgroundSettings({ positionY: value })}
+      />
+      <BackgroundRange
+        id="settings-background-image-opacity"
+        labelText={label(locale, "settings.background.image_opacity")}
+        value={Math.round(settings.imageOpacity * 100)}
+        min={0}
+        max={100}
+        step={1}
+        disabled={!hasImage}
+        display={`${Math.round(settings.imageOpacity * 100)}%`}
+        onChange={(value) =>
+          updateBackgroundSettings({ imageOpacity: value / 100 })
+        }
+      />
+      <BackgroundRange
+        id="settings-background-dim"
+        labelText={label(locale, "settings.background.dim")}
+        value={Math.round(settings.dim * 100)}
+        min={0}
+        max={100}
+        step={1}
+        disabled={!hasImage}
+        display={`${Math.round(settings.dim * 100)}%`}
+        onChange={(value) => updateBackgroundSettings({ dim: value / 100 })}
+      />
+      <BackgroundRange
+        id="settings-background-blur"
+        labelText={label(locale, "settings.background.blur")}
+        value={settings.blur}
+        min={0}
+        max={32}
+        step={1}
+        disabled={!hasImage}
+        display={`${settings.blur}px`}
+        onChange={(value) => updateBackgroundSettings({ blur: value })}
+      />
+      <BackgroundRange
+        id="settings-background-mask"
+        labelText={label(locale, "settings.background.mask")}
+        value={Math.round(settings.mask * 100)}
+        min={0}
+        max={100}
+        step={1}
+        disabled={!hasImage}
+        display={`${Math.round(settings.mask * 100)}%`}
+        onChange={(value) => updateBackgroundSettings({ mask: value / 100 })}
+      />
+    </div>
+  );
+}
+
 function Settings({
   locale,
   ownerPasswordConfigured,
@@ -8098,7 +8354,7 @@ function Settings({
       >
         <label className="preference-row">
           <span>{label(locale, "settings.appearance")}</span>
-          <select
+          <Select
             value={appearance}
             onChange={(event) =>
               setAppearance(event.target.value as Appearance)
@@ -8111,11 +8367,11 @@ function Settings({
             <option value="dark">
               {label(locale, "settings.appearance.dark")}
             </option>
-          </select>
+          </Select>
         </label>
         <label className="preference-row">
           <span>{label(locale, "settings.font_scale")}</span>
-          <select
+          <Select
             value={fontScale}
             onChange={(event) =>
               setFontScale(event.target.value as FontScale)
@@ -8129,12 +8385,12 @@ function Settings({
             <option value="xl">
               {label(locale, "settings.font_scale.xl")}
             </option>
-          </select>
+          </Select>
         </label>
         {languageSettings ? (
           <label className="preference-row">
             <span>{label(locale, "common.language")}</span>
-            <select
+            <Select
               value={languageSettings.preference}
               disabled={languageSettings.pending}
               onChange={(event) =>
@@ -8146,7 +8402,7 @@ function Settings({
               <option value="system">{label(locale, "lang.system")}</option>
               <option value="zh-CN">简体中文</option>
               <option value="en">English</option>
-            </select>
+            </Select>
           </label>
         ) : null}
         {languageSettings?.failed ? (
@@ -8155,14 +8411,21 @@ function Settings({
           </p>
         ) : null}
       </SettingsSection>
+      <SettingsSection
+        group="background"
+        title={label(locale, "settings.background.title")}
+        icon={ImageIcon}
+      >
+        <BackgroundSettingsPanel locale={locale} />
+      </SettingsSection>
       {ownerPasswordConfigured !== undefined ? (
         <SettingsSection
           group="owner-security"
           title={label(locale, "owner_auth.password.label")}
           icon={ShieldCheck}
         >
-          <details className="password-settings">
-            <summary className="preference-row">
+          <div className="password-settings">
+            <div className="preference-row password-settings-heading">
               <span>
                 {label(
                   locale,
@@ -8171,21 +8434,20 @@ function Settings({
                     : "owner_auth.password.set",
                 )}
               </span>
-              <span>
+              <span className="password-settings-status">
                 {label(
                   locale,
                   ownerPasswordConfigured
                     ? "owner_auth.password.on"
                     : "owner_auth.password.off",
-                )}{" "}
-                <ChevronRight size={16} aria-hidden="true" />
+                )}
               </span>
-            </summary>
+            </div>
             <OwnerPasswordSettings
               locale={locale}
               configured={ownerPasswordConfigured}
             />
-          </details>
+          </div>
           {onLogout ? (
             <div className="preference-row">
               <button

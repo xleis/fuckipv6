@@ -14,6 +14,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type CSSProperties,
 } from "react";
+import { Select } from "./select";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
@@ -692,7 +693,7 @@ function FilterToolbar({
       </label>
       <label>
         <span>{label(locale, "topology.filters.network")}</span>
-        <select
+        <Select
           value={filters.networkId}
           onChange={(event) =>
             onChange({ ...filters, networkId: event.currentTarget.value })
@@ -704,11 +705,11 @@ function FilterToolbar({
               {boundary.name}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label>
         <span>{label(locale, "topology.filters.role")}</span>
-        <select
+        <Select
           value={filters.role}
           onChange={(event) =>
             onChange({ ...filters, role: event.currentTarget.value })
@@ -720,11 +721,11 @@ function FilterToolbar({
               {label(locale, `join_request.role.${role}`)}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label>
         <span>{label(locale, "topology.filters.capability")}</span>
-        <select
+        <Select
           value={filters.capability}
           onChange={(event) =>
             onChange({ ...filters, capability: event.currentTarget.value })
@@ -736,11 +737,11 @@ function FilterToolbar({
               {label(locale, `capability.${capability}`)}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label>
         <span>{label(locale, "topology.filters.health")}</span>
-        <select
+        <Select
           value={filters.health}
           onChange={(event) =>
             onChange({
@@ -755,7 +756,7 @@ function FilterToolbar({
               {healthLabel(locale, health)}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <span className="topology-filter-count" role="status" aria-live="polite">
         {tr(locale, "topology.filters.count", {

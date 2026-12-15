@@ -68,3 +68,23 @@
 
 - 本机 glibc 桌面壳为 915a969 构建，而本机服务为并发会话的 c5744f1 musl 构建；桌面壳只负责承载 UI，界面来自服务。同提交（c5744f1）的 glibc 桌面构建未重新制作，由并发会话自行验收。
 - 本机节点视角下 `可见性/加入方式` 仍为 `—`（快照无该字段）。
+
+## 后续交付：精简网络卡片为表格并图标化能力（4035baa）
+
+用户追加要求：删除“虚拟局域网互通”标题与说明；删除卡片背景色；恢复表格线条并压缩事实区域；删除可见性与加入方式；提供的功能用图标表示。
+
+- `4035baa fix(webui): 连通性卡片改表格样式并图标化能力 [skip ci]`：`MeshNetworkPage` 移除 `mesh-network-toolbar` 标题/说明；`MeshNetworkCard` 删除 `field.visibility`、`field.join_mode` 两项事实，能力改用 `RadioTower`（Coordinator）、`Waypoints`（Relay）、`DoorOpen`（Exit）、`FileText`（File）图标，`title`/`aria-label` 保留能力名称；`styles.css` 去掉 `.mesh-network-card` 背景、事实网格改为带边框的紧凑单元格（`padding: 6px 10px`，值字号 `--font-size-sm`）。
+- 构建：`pnpm run build`（tsc + vite）通过；musl 服务二进制 SHA-256 前缀 `93be5f51`；glibc 桌面二进制 `/home/xlei/project/fuckipv6/target/fix-gnu-915a969/release/fuckipv6`，SHA-256 前缀 `b7fd2880`。
+
+### 公网 WebUI（验收时 4035baa）
+
+- `fuckipv6-home.service` active，二进制 `/opt/fuckipv6-managed/4035baae0f6d6f239c7af9cca91b95ec87ab665d/fuckipv6`，入口 `https://xlei.cc:41868/`。
+- 1440 宽“连通性”页：无“虚拟局域网互通”标题与说明；`home` 卡片无背景色，事实网格带细线，字段为 接口名称/IPv4/IPv6/MTU/成员数/在线成员/成员角色/提供的功能/连接时长（无可见性、加入方式）；提供的功能显示 4 个图标，`aria-label` 为 Coordinator、Relay、Exit、File。
+- 截图 `/tmp/fk-conn-4035baa-public.png`。
+
+### 本机 Tauri（验收时 4035baa 同提交桌面壳 + 本机服务）
+
+- 以 `FUCKIPV6_WEBUI_URL=http://127.0.0.1:41869/` 启动 glibc 桌面二进制（窗口 `1274×1340`），点击侧栏“连通性”。
+- `home` 卡片无背景色，事实网格带线，字段与公网一致；提供的功能显示 4 个图标；节点连接 1 行（节点 `10.73.93.1`、在线、RTT 44.1 ms）。
+- 截图 `/tmp/fk-tauri-4035baa-conn.png`。
+- 未验收：本机当前只有 `home` 一个网络，`hk-share` 空数据卡片的本机展示未单独复测；公网已验证两张卡片。

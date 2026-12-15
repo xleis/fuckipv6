@@ -1556,9 +1556,16 @@ button:disabled {
 /* 够宽够高的窗口里，活动页不产生整页滚动：事件表占满剩余高度，滚动发生在表内。 */
 @media (min-width: 700px) and (min-height: 560px) {
   .app-main[data-page="activity"] .workspace {
-    align-content: start;
+    grid-template-rows: minmax(0, 1fr);
+    align-content: stretch;
     align-items: stretch;
     overflow: hidden;
+  }
+
+  .app-main[data-page="activity"]
+    .workspace
+    > .page-content-stack {
+    flex: 1 1 auto;
   }
 
   .app-main[data-page="activity"] .workspace > .page-content-stack,
@@ -1619,6 +1626,7 @@ button:disabled {
   }
 
   .activity-timeline tbody td,
+  .activity-timeline tbody td:nth-child(n),
   .activity-timeline tbody td.activity-cell-time,
   .activity-timeline tbody td.activity-cell-object,
   .activity-timeline tbody td.activity-cell-link {

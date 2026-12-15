@@ -2100,10 +2100,10 @@ function AppShell({
                       activePage.actions.some((action) =>
                         TRAFFIC_POLICY_ACTION_IDS.has(action.id),
                       ) ? (
-                        <details className="surface-card advanced-disclosure">
-                          <summary>
-                            {label(locale, "network.exit.advanced")}
-                          </summary>
+                        <section className="surface-card">
+                          <div className="card-heading">
+                            <h3>{label(locale, "network.exit.advanced")}</h3>
+                          </div>
                           <TrafficRoutingWorkflow
                             actions={activePage.actions.filter((action) =>
                               TRAFFIC_POLICY_ACTION_IDS.has(action.id),
@@ -2120,7 +2120,7 @@ function AppShell({
                             onSubmit={submitConfigurationAction}
                             onNavigate={navigate}
                           />
-                        </details>
+                        </section>
                       ) : null}
                     </>
                   }

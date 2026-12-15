@@ -5812,8 +5812,10 @@ function NetworkExitPage(props: PageContentProps) {
           selectedNetwork={networkName}
         />
       </section>
-      <details className="surface-card advanced-disclosure">
-        <summary>{label(locale, "network.exit.custom_routes")}</summary>
+      <section className="surface-card">
+        <div className="card-heading">
+          <h3>{label(locale, "network.exit.custom_routes")}</h3>
+        </div>
         {routes.length ? (
           <div className="table-shell">
             <table>
@@ -5844,9 +5846,11 @@ function NetworkExitPage(props: PageContentProps) {
             {label(locale, "routing.workspace.no_custom_routes")}
           </p>
         )}
-      </details>
-      <details className="surface-card advanced-disclosure">
-        <summary>{label(locale, "network.exit.details_title")}</summary>
+      </section>
+      <section className="surface-card">
+        <div className="card-heading">
+          <h3>{label(locale, "network.exit.details_title")}</h3>
+        </div>
         <ExitGovernanceCard snapshot={snapshot} locale={locale} />
         <ExitQualityCard
           snapshot={snapshot}
@@ -5855,7 +5859,7 @@ function NetworkExitPage(props: PageContentProps) {
           onRequestAction={onRequestAction}
         />
         <ExitActivityTimeline snapshot={snapshot} locale={locale} />
-      </details>
+      </section>
     </div>
   );
 }
@@ -8615,12 +8619,14 @@ function NetworkDetails(props: PageContentProps) {
         />
       ) : null}
       {target("leave_network") ? (
-        <details className="surface-card advanced-disclosure">
-          <summary>{label(locale, "network.other_actions")}</summary>
+        <section className="surface-card">
+          <div className="card-heading">
+            <h3>{label(locale, "network.other_actions")}</h3>
+          </div>
           <div className="management-network-actions">
             {shortcut("leave_network", DoorOpen)}
           </div>
-        </details>
+        </section>
       ) : null}
     </div>
   );

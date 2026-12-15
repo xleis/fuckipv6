@@ -44,6 +44,8 @@ async fn connect_service() -> std::io::Result<UnixStream> {
 
 struct Access {
     authority: String,
+    service_authority: String,
+    service_origin: String,
     token: String,
     exchanged: AtomicBool,
 }
@@ -54,6 +56,7 @@ enum BackendError {
     Http(hyper::Error),
     Status(StatusCode),
     Timeout,
+    Protocol(String),
 }
 
 impl BackendError {
@@ -64,7 +67,7 @@ impl BackendError {
             }
             Self::Connection(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Timeout => StatusCode::GATEWAY_TIMEOUT,
-            Self::Http(_) | Self::Status(_) => StatusCode::BAD_GATEWAY,
+            Self::Http(_) | Self::Status(_) | Self::Protocol(_) => StatusCode::BAD_GATEWAY,
         }
     }
 
@@ -85,6 +88,7 @@ impl BackendError {
                 status.as_u16()
             ),
             Self::Timeout => "等待桌面系统服务响应超时。".into(),
+            Self::Protocol(message) => format!("桌面系统服务返回了无效的端口配置（{message}）。"),
         }
     }
 }
@@ -93,7 +97,7 @@ async fn probe_service<Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     authority: &str,
     connect: impl Future<Output = io::Result<Stream>>,
     deadline: Duration,
-) -> Result<(), BackendError> {
+) -> Result<u16, BackendError> {
     tokio::time::timeout(deadline, async {
         let stream = connect.await.map_err(BackendError::Connection)?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -101,30 +105,53 @@ async fn probe_service<Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             .map_err(BackendError::Http)?;
         let task = tokio::spawn(connection);
         let request = Request::builder()
-            .uri("/")
+            .uri("/api/v1/auth/session")
             .header(header::HOST, authority)
             .header(header::CONNECTION, "close")
             .header(header::USER_AGENT, SERVICE_USER_AGENT)
             .body(Empty::<Bytes>::new())
             .expect("loopback authority is a valid header value");
         let response = sender.send_request(request).await;
+        let result = match response {
+            Ok(response) if response.status() == StatusCode::OK => {
+                let body = response
+                    .into_body()
+                    .collect()
+                    .await
+                    .map_err(BackendError::Http)?
+                    .to_bytes();
+                parse_expected_port(&body)
+            }
+            Ok(response) => Err(BackendError::Status(response.status())),
+            Err(error) => Err(BackendError::Http(error)),
+        };
         task.abort();
-        let status = response.map_err(BackendError::Http)?.status();
-        if status == StatusCode::OK {
-            Ok(())
-        } else {
-            Err(BackendError::Status(status))
-        }
+        result
     })
     .await
     .map_err(|_| BackendError::Timeout)?
 }
 
+fn parse_expected_port(body: &[u8]) -> Result<u16, BackendError> {
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|error| BackendError::Protocol(error.to_string()))?;
+    let expected_origin = value
+        .get("expected_origin")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| BackendError::Protocol("缺少 expected_origin".into()))?;
+    let url = tauri::Url::parse(expected_origin)
+        .map_err(|error| BackendError::Protocol(error.to_string()))?;
+    url.port_or_known_default()
+        .ok_or_else(|| BackendError::Protocol("expected_origin 没有端口".into()))
+}
+
 pub async fn start(port: u16) -> Result<tauri::Url, String> {
     let authority = format!("127.0.0.1:{port}");
-    probe_service(&authority, connect_service(), Duration::from_secs(3))
+    let service_port = probe_service(&authority, connect_service(), Duration::from_secs(3))
         .await
         .map_err(|error| error.message())?;
+    let service_authority = format!("127.0.0.1:{service_port}");
+    let service_origin = format!("http://{service_authority}");
 
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
         .await
@@ -140,6 +167,8 @@ pub async fn start(port: u16) -> Result<tauri::Url, String> {
         .map_err(|_| "桌面客户端地址无效")?;
     let access = Arc::new(Access {
         authority,
+        service_authority,
+        service_origin,
         token,
         exchanged: AtomicBool::new(false),
     });
@@ -217,6 +246,22 @@ async fn handle(
     request
         .headers_mut()
         .insert(header::USER_AGENT, SERVICE_USER_AGENT.parse().unwrap());
+    request.headers_mut().insert(
+        header::HOST,
+        access
+            .service_authority
+            .parse()
+            .expect("service authority is a valid header value"),
+    );
+    if request.headers().contains_key(header::ORIGIN) {
+        request.headers_mut().insert(
+            header::ORIGIN,
+            access
+                .service_origin
+                .parse()
+                .expect("service origin is a valid header value"),
+        );
+    }
     let is_api = request.uri().path().starts_with("/api/");
     Ok(match forward(request).await {
         Ok(response) => response,

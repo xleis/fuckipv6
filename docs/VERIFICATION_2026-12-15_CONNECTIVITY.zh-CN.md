@@ -42,3 +42,29 @@
 - 本机 `fuckipv6.service` 后续由并发会话升级到 `1b2044b` 的 musl 二进制（与公网相同）；musl 构建不编译 Tauri 桌面壳（`main.rs` 的桌面分支要求 `target_env = "gnu"`），因此本机 Tauri 的最终同提交复核需等待 `1b2044b` 的 glibc 桌面构建。本次 Tauri 实测使用 `0a3dd14` 的 glibc 构建，包含全部三项修复。
 - 本机成员视角下可见性/加入方式缺失是快照数据本身没有该字段，不是渲染遗漏；所有者视角（公网）可完整显示。
 - 本机网络切换器只有一个网络 `home`，多网络切换交互未实测。
+
+## 后续交付：平铺全部网络卡片（1477b77 / 915a969）
+
+用户追加要求：连通性页不再使用切换控件，改为平铺显示全部网络卡片与节点连接表。
+
+- `1477b77 fix(webui): 连通性页平铺全部网络卡片 [skip ci]`：删除 `NetworkSwitcher`，`MeshNetworkPage` 遍历 `networkInventory(snapshot)` 渲染每张 `MeshNetworkCard`；每张卡片展示网络事实网格与该网络的节点连接表（按 `network_name` 过滤 peers）；成员数取 `boundary.member_count`，在线成员按 `topology.nodes` 统计；节点列显示可读名称回退 IP，保留“实际连接方式”列（`peerConnectionPath`）。
+- `915a969 build: refresh embedded WebUI [skip ci]`：重新生成 `crates/client/src/webui/dist/assets/app.js`、`app.css`（`FUCKIPV6_BUILD_COMMIT=1477b77`）。
+- 前端检查：`vite build`、`tsc -b`、`eslint` 通过。构建产物：musl 静态二进制 SHA-256 `17b57ae5…`（47M）；glibc 桌面二进制（`target/fix-gnu-915a969/release/fuckipv6`，54M，SHA-256 前缀 `b51393de`）。
+
+### 公网 WebUI（验收时 915a969）
+
+- `fuckipv6-home.service` active，二进制 `/opt/fuckipv6-managed/915a969…/fuckipv6`，入口 `https://xlei.cc:41868/`。
+- 进入“连通性”：`home`、`hk-share` 两张卡片平铺；`home` 成员数 2、在线成员 2、IPv4 `10.73.93.1`、MTU 1280、可见性 公开、加入方式 仅限邀请、功能 Coordinator·Relay·Exit·File；节点连接 1 行：节点 `10.73.93.2`、在线、RTT 46.5 ms、实际连接方式 `直连`；`hk-share` 卡片展示空数据状态。
+- 截图 `/tmp/fk-connectivity-915a969-public.png`。
+
+### 本机 Tauri（验收时 915a969 桌面壳 + 当前本机服务）
+
+- 以 `FUCKIPV6_WEBUI_URL=http://127.0.0.1:41869/` 启动 glibc 桌面二进制（避开并发会话占用的 41868），窗口 `1274×1340`。
+- 进入“连通性”：`home` 卡片（接口 `fk-home`、IPv4 `10.73.93.2`、IPv6 `fd6f:738d:8193::2`、MTU 1280、成员数 2、在线成员 2、管理员、功能 Coordinator·Relay·Exit·File）；节点连接 1 行：节点 `10.73.93.1`、在线、RTT 49.6 ms。
+- 说明：验收时本机服务已被并发会话升级到 `c5744f1`（13:49:53，SHA-256 前缀 `f38741db`），该提交将“实际连接方式”列从连通性卡片移入“网络路由”页面，因此本机窗口的连通性表显示 5 列（无实际连接方式列），与当前主线一致；公网服务也于 13:52:55 升级到 `c5744f1`。915a969 当时部署的公网页面已确认 6 列并显示 `直连`。
+- 截图 `/tmp/fk-tauri-915a969-conn.png`。
+
+### 未验收/说明（后续）
+
+- 本机 glibc 桌面壳为 915a969 构建，而本机服务为并发会话的 c5744f1 musl 构建；桌面壳只负责承载 UI，界面来自服务。同提交（c5744f1）的 glibc 桌面构建未重新制作，由并发会话自行验收。
+- 本机节点视角下 `可见性/加入方式` 仍为 `—`（快照无该字段）。

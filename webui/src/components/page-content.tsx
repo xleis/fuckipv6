@@ -3791,23 +3791,54 @@ function Peers({
 
 // label() 对缺失键返回“暂不可用”，会盖掉原始动作/对象名；这里直接查共享目录，
 // 缺键时退回后端原值，保证活动表能读懂。
-const activityTimeFormatters = new Map<Locale, Intl.DateTimeFormat>();
+// 中文界面统一写成「2026年12月15日 10:47:17」；其它语言交给 Intl 输出本地格式。
+// 日期与时刻分开返回，表格里分行排列，窄列也不会把整串时间挤成一团。
+const activityDateFormatters = new Map<Locale, Intl.DateTimeFormat>();
+const activityClockFormatters = new Map<Locale, Intl.DateTimeFormat>();
 
-function formatActivityTime(locale: Locale, unixMs: number): string {
-  let formatter = activityTimeFormatters.get(locale);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, {
+function pair(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function activityTimeParts(
+  locale: Locale,
+  unixMs: number,
+): { date: string; clock: string } {
+  const moment = new Date(unixMs);
+  if (locale === "zh-CN") {
+    return {
+      date: `${moment.getFullYear()}年${pair(moment.getMonth() + 1)}月${pair(moment.getDate())}日`,
+      clock: `${pair(moment.getHours())}:${pair(moment.getMinutes())}:${pair(moment.getSeconds())}`,
+    };
+  }
+  let dateFormatter = activityDateFormatters.get(locale);
+  if (!dateFormatter) {
+    dateFormatter = new Intl.DateTimeFormat(locale, {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
+    });
+    activityDateFormatters.set(locale, dateFormatter);
+  }
+  let clockFormatter = activityClockFormatters.get(locale);
+  if (!clockFormatter) {
+    clockFormatter = new Intl.DateTimeFormat(locale, {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
       hourCycle: "h23",
     });
-    activityTimeFormatters.set(locale, formatter);
+    activityClockFormatters.set(locale, clockFormatter);
   }
-  return formatter.format(new Date(unixMs));
+  return {
+    date: dateFormatter.format(moment),
+    clock: clockFormatter.format(moment),
+  };
+}
+
+function formatActivityTime(locale: Locale, unixMs: number): string {
+  const parts = activityTimeParts(locale, unixMs);
+  return `${parts.date} ${parts.clock}`;
 }
 
 function activityLocalizedValue(
@@ -4119,16 +4150,6 @@ function ActivityPage({
 
   return (
     <div className="page-stack activity-page">
-      <section
-        className="activity-intro"
-        aria-label={label(locale, "activity.filters")}
-      >
-        <div>
-          <h2>{label(locale, "activity.filters")}</h2>
-          <p>{label(locale, "activity.description")}</p>
-        </div>
-      </section>
-
       <div className="metric-grid activity-metrics">
         <div className="metric-card">
           <Activity size={20} />
@@ -4366,6 +4387,10 @@ function ActivityPage({
               <tbody>
                 {filteredEntries.map((entry) => {
                   const category = activityCategory(entry);
+                  const timeParts = activityTimeParts(
+                    locale,
+                    entry.occurred_at_unix_ms,
+                  );
                   const severity = activitySeverity(entry);
                   const objectKind = activityObjectKindLabel(
                     entry.object_kind ?? "",
@@ -4394,14 +4419,18 @@ function ActivityPage({
                         data-label={label(locale, "activity.field.time")}
                       >
                         <time
+                          className="activity-time"
                           dateTime={new Date(
                             entry.occurred_at_unix_ms,
                           ).toISOString()}
+                          title={`${timeParts.date} ${timeParts.clock}`}
                         >
-                          {formatActivityTime(
-                            locale,
-                            entry.occurred_at_unix_ms,
-                          )}
+                          <span className="activity-time-date">
+                            {timeParts.date}
+                          </span>
+                          <span className="activity-time-clock">
+                            {timeParts.clock}
+                          </span>
                         </time>
                       </td>
                       <td data-label={label(locale, "activity.field.action")}>
@@ -8563,6 +8592,22 @@ export function PageContent(props: PageContentProps) {
       break;
     default:
       content = empty(label(locale, "common.unknown_page"));
+  }
+  if (page.id === "activity") {
+    // 活动页把首屏高度全部留给事件表：标题只保留给读屏，画面上不再占一行。
+    return (
+      <section
+        className="page-content page-content-activity"
+        aria-labelledby="page-title"
+      >
+        <h1 className="sr-only" id="page-title">
+          {label(locale, page.title_key)}
+        </h1>
+        {props.pageStatus}
+        {content}
+        {props.footer}
+      </section>
+    );
   }
   if (page.id === "networks") {
     return (

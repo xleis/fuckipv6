@@ -5261,13 +5261,6 @@ function MeshNetworkCard({
         </div>
       </dl>
       <div className="mesh-network-peers">
-        <div className="card-heading mesh-network-peer-heading">
-          <div>
-            <h3>{label(locale, "network.peer.title")}</h3>
-            <p>{label(locale, "mesh_network.peer_detail")}</p>
-          </div>
-          <span className="count-badge">{peers.length}</span>
-        </div>
         {peers.length ? (
           <Peers
             snapshot={{ ...snapshot, peers }}

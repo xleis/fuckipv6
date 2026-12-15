@@ -10591,25 +10591,11 @@ button:disabled {
   margin: 4px 0 0;
   font-size: var(--font-size-lg);
 }
-.mesh-network-peer-heading {
-  margin-top: var(--space-5);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border-soft);
-}
-.mesh-network-peer-heading h3 {
-  margin: 0;
-  font-size: var(--font-size-md);
-}
 .mesh-network-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-}
-.mesh-network-peers .card-heading p {
-  margin: 4px 0 0;
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
 }
 .mesh-network-title {
   justify-content: flex-start;
@@ -10788,7 +10774,14 @@ button:disabled {
   font-weight: var(--font-weight-regular);
 }
 .mesh-network-peers .table-shell {
-  margin-top: 12px;
+  margin-top: 0;
+}
+.mesh-network-peers .empty-copy {
+  margin: 0;
+  padding: 8px var(--space-3);
+  border-left: 1px solid var(--border-soft);
+  border-right: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
 }
 @media (max-width: 760px) {
   .network-switcher-trigger {

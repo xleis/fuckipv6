@@ -52,8 +52,8 @@ use super::{
     NodeEmbeddedServiceSnapshot, NodeEmbeddedServiceStatus, NodeEventBus, NodeEventKind,
     NodeIdentitySnapshot, NodeInterfaceKind, NodeInterfaceOwnership, NodeInterfaceStatus,
     NodeJoinNetworkCommand, NodeLifecycle, NodeNetworkConfigSnapshot, NodeNetworkCreationNextStep,
-    NodeNetworkMembershipSnapshot, NodeNetworkRole, NodeNetworkSelection, NodeNetworkSnapshot,
-    NodeNetworkStatus, NodePhase, NodeProblem, NodeProblemCode, NodeResidualCleanupResult,
+    NodeNatSnapshot, NodeNetworkMembershipSnapshot, NodeNetworkRole, NodeNetworkSelection,
+    NodeNetworkSnapshot, NodeNetworkStatus, NodePhase, NodeProblem, NodeProblemCode, NodeResidualCleanupResult,
     NodeRoutingDefaultAction, NodeRoutingMode, NodeRoutingSummarySnapshot,
     NodeRoutingSummaryStatus, NodeRoutingTargetSnapshot, NodeRuntimePlan,
     NodeRuntimeResidueSnapshot, NodeSetNetworkRoleCommand, NodeSnapshot, NodeStateStore,
@@ -1025,6 +1025,7 @@ struct StartedNetworkRuntime {
     assigned_ipv4: Option<std::net::Ipv4Addr>,
     p2p_listen_addr: std::net::SocketAddr,
     identity: NodeIdentitySnapshot,
+    nat: NodeNatSnapshot,
     routing_control: mpsc::UnboundedSender<ipc::RuntimeCommand>,
     shutdown: watch::Sender<bool>,
     handle: JoinHandle<NetworkRuntimeExit>,
@@ -1146,6 +1147,7 @@ impl NetworkRuntimeLauncher for LiveNetworkRuntimeLauncher {
             let assigned_ipv4 = runtime.assigned_ips.ipv4;
             let p2p_listen_addr = runtime.p2p.local_addr();
             let identity = runtime_metadata::identity_snapshot(&runtime.identity, None, None);
+            let nat = NodeNatSnapshot::from_report(runtime.nat_report());
             let signaling = Some(runtime.signaling.clone());
             let p2p = runtime.p2p.clone();
             let stats = runtime.stats.clone();
@@ -1235,6 +1237,7 @@ impl NetworkRuntimeLauncher for LiveNetworkRuntimeLauncher {
                                 network.p2p_listen_addr = None;
                                 network.uptime_secs = 0;
                                 network.peer_count = 0;
+                                network.nat = None;
                             }
                             snapshot
                                 .peers
@@ -1309,6 +1312,7 @@ impl NetworkRuntimeLauncher for LiveNetworkRuntimeLauncher {
                 assigned_ipv4,
                 p2p_listen_addr,
                 identity,
+                nat,
                 routing_control,
                 shutdown,
                 handle,
@@ -6081,6 +6085,7 @@ impl NetworkRuntimeActor {
             devices: None,
             last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
+            nat: None,
         })
         .await;
 
@@ -6140,6 +6145,7 @@ impl NetworkRuntimeActor {
             devices: None,
             last_disconnected_at_unix_ms: None,
             traffic: NodeTrafficSnapshot::default(),
+            nat: Some(started.nat),
         })
         .await;
         self.state
@@ -6344,6 +6350,7 @@ impl NetworkRuntimeActor {
                 devices: None,
                 last_disconnected_at_unix_ms: None,
                 traffic: NodeTrafficSnapshot::default(),
+                nat: None,
             })
             .await;
         }

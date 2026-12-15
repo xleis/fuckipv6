@@ -880,6 +880,17 @@ const OVERVIEW_SHORTCUTS = [
   ["join_network", "action.join_network", UserPlus],
 ] as const;
 
+// NAT vocabulary is a closed set; keep the catalog keys in one place so a new
+// wire value cannot silently render as a raw identifier.
+const NAT_TYPE_KEYS: Record<string, string> = {
+  open: "nat.type.open",
+  full_cone: "nat.type.full_cone",
+  restricted: "nat.type.restricted",
+  port_restricted: "nat.type.port_restricted",
+  symmetric: "nat.type.symmetric",
+  unknown: "nat.type.unknown",
+};
+
 function TrafficSessionDetails({
   snapshot,
   locale,
@@ -1238,6 +1249,34 @@ function Overview({
   const paths = observedPaths(snapshot.peers);
   const networks = networkInventory(snapshot);
   const hasNetworks = networks.length > 0;
+  // The NAT behaviour of the local transport explains whether direct
+  // connections are possible at all, so surface it beside the node addresses.
+  const natCandidates = networks.filter((entry) => entry.network?.nat);
+  const primaryNat =
+    natCandidates.find((entry) => entry.status === "online") ??
+    natCandidates[0] ??
+    null;
+  const nat = primaryNat?.network?.nat ?? null;
+  const natValue = nat
+    ? label(locale, NAT_TYPE_KEYS[nat.nat_type] ?? NAT_TYPE_KEYS.unknown)
+    : null;
+  const natDetail = nat
+    ? [
+        primaryNat?.name,
+        nat.mapped_addresses.length > 0
+          ? `${label(locale, "overview.nat_mapped")}: ${nat.mapped_addresses.join(", ")}`
+          : null,
+        label(
+          locale,
+          nat.filtering_allows_changed_addr
+            ? "nat.filtering.open"
+            : "nat.filtering.restricted",
+        ),
+        `${label(locale, "overview.nat_detected")}: ${formatTimestamp(locale, nat.detected_at_unix_ms)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const shortcutButtons = (
     <div className="overview-shortcuts">
@@ -1270,7 +1309,7 @@ function Overview({
               : null}
           </p>
         </div>
-        {localIps.length + publicIps.length > 0 && (
+        {(localIps.length + publicIps.length > 0 || natValue !== null) && (
           <dl className="overview-node-addresses">
             {localIps.length > 0 && (
               <>
@@ -1282,6 +1321,12 @@ function Overview({
               <>
                 <dt>{label(locale, "overview.public_ips")}</dt>
                 <dd>{publicIps.join(", ")}</dd>
+              </>
+            )}
+            {natValue && (
+              <>
+                <dt>{label(locale, "overview.nat_type")}</dt>
+                <dd title={natDetail}>{natValue}</dd>
               </>
             )}
           </dl>

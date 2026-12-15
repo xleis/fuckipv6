@@ -9810,6 +9810,72 @@
       ],
       "type": "object"
     },
+    "NodeNatSnapshot": {
+      "description": "NAT detection result captured when the network transport was established.",
+      "properties": {
+        "detected_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "filtering_allows_changed_addr": {
+          "description": "Whether inbound packets from a different address still pass (cone vs symmetric filtering).",
+          "type": "boolean"
+        },
+        "mapped_addresses": {
+          "description": "Public endpoints a STUN server observed for the transport socket.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nat_type": {
+          "$ref": "#/$defs/NodeNatType"
+        }
+      },
+      "required": [
+        "nat_type",
+        "mapped_addresses",
+        "filtering_allows_changed_addr",
+        "detected_at_unix_ms"
+      ],
+      "type": "object"
+    },
+    "NodeNatType": {
+      "description": "NAT behaviour of the local P2P transport, in stable wire form.",
+      "oneOf": [
+        {
+          "const": "open",
+          "description": "No NAT or firewall in front of the transport.",
+          "type": "string"
+        },
+        {
+          "const": "full_cone",
+          "description": "Full cone NAT: any external host can reach the mapped endpoint.",
+          "type": "string"
+        },
+        {
+          "const": "restricted",
+          "description": "Restricted cone NAT: only hosts already contacted may send inbound.",
+          "type": "string"
+        },
+        {
+          "const": "port_restricted",
+          "description": "Port restricted cone NAT: host and port must both have been contacted.",
+          "type": "string"
+        },
+        {
+          "const": "symmetric",
+          "description": "Symmetric NAT: the mapping changes per destination.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Detection disabled, failed, or inconclusive.",
+          "type": "string"
+        }
+      ]
+    },
     "NodeNetworkAllocation": {
       "description": "Transport-neutral allocation payload shared by local adapters and the\nnode command protocol. Persistence is owned by the embedded service actor,\nnever by a UI adapter.",
       "properties": {
@@ -15328,6 +15394,17 @@
         },
         "name": {
           "type": "string"
+        },
+        "nat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeNatSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Local NAT behaviour, hidden with the node's real network addresses."
         },
         "p2p_listen_addr": {
           "type": [

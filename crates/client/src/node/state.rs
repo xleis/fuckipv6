@@ -1582,6 +1582,63 @@ pub struct NodeNetworkSnapshot {
     pub devices: Option<NodeNetworkDeviceCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_disconnected_at_unix_ms: Option<u64>,
+    /// NAT behaviour observed for this network's P2P transport at startup.
+    /// This is how the node reaches the public internet, not a peer property.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nat: Option<NodeNatSnapshot>,
+}
+
+/// NAT behaviour of the local P2P transport, in stable wire form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeNatType {
+    /// No NAT or firewall in front of the transport.
+    Open,
+    /// Full cone NAT: any external host can reach the mapped endpoint.
+    FullCone,
+    /// Restricted cone NAT: only hosts already contacted may send inbound.
+    Restricted,
+    /// Port restricted cone NAT: host and port must both have been contacted.
+    PortRestricted,
+    /// Symmetric NAT: the mapping changes per destination.
+    Symmetric,
+    /// Detection disabled, failed, or inconclusive.
+    Unknown,
+}
+
+impl NodeNatType {
+    pub fn from_nat_type(nat_type: fuckipv6_common::NatType) -> Self {
+        match nat_type {
+            fuckipv6_common::NatType::Open => Self::Open,
+            fuckipv6_common::NatType::FullCone => Self::FullCone,
+            fuckipv6_common::NatType::Restricted => Self::Restricted,
+            fuckipv6_common::NatType::PortRestricted => Self::PortRestricted,
+            fuckipv6_common::NatType::Symmetric => Self::Symmetric,
+            fuckipv6_common::NatType::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// NAT detection result captured when the network transport was established.
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeNatSnapshot {
+    pub nat_type: NodeNatType,
+    /// Public endpoints a STUN server observed for the transport socket.
+    pub mapped_addresses: Vec<SocketAddr>,
+    /// Whether inbound packets from a different address still pass (cone vs symmetric filtering).
+    pub filtering_allows_changed_addr: bool,
+    pub detected_at_unix_ms: u64,
+}
+
+impl NodeNatSnapshot {
+    pub fn from_report(report: &crate::p2p::punching::NatDetectionReport) -> Self {
+        Self {
+            nat_type: NodeNatType::from_nat_type(report.nat_type),
+            mapped_addresses: report.mapped_addresses.clone(),
+            filtering_allows_changed_addr: report.filtering_allows_changed_addr,
+            detected_at_unix_ms: unix_time_ms(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]

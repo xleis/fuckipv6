@@ -172,6 +172,9 @@ pub struct ProjectedNodeNetworkSnapshot {
     pub last_disconnected_at_unix_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub traffic: Option<NodeTrafficSnapshot>,
+    /// Local NAT behaviour, hidden with the node's real network addresses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nat: Option<super::state::NodeNatSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
@@ -999,6 +1002,7 @@ impl<'a> SnapshotProjector<'a> {
                 .then_some(network.last_disconnected_at_unix_ms)
                 .flatten(),
             traffic: traffic.then(|| network.traffic.clone()),
+            nat: real_addresses.then_some(network.nat.clone()).flatten(),
         }))
     }
 

@@ -644,6 +644,8 @@ pub(crate) struct ClientRuntime {
     embedded_network: Option<crate::embedded::NetworkLease>,
     pub(crate) signaling: Arc<SignalingClient>,
     pub(crate) p2p: P2pEngine,
+    /// NAT behaviour of this transport, observed before the first handshake.
+    pub(crate) nat_report: crate::p2p::punching::NatDetectionReport,
     fallback: Arc<dyn FallbackTransport>,
     file_network: Option<FileNetworkDataPlane>,
     file_origin: FileNetworkOrigin,
@@ -794,6 +796,10 @@ impl ClientRuntime {
 
     pub(crate) fn tun_name(&self) -> &str {
         self.tun_io.name()
+    }
+
+    pub(crate) fn nat_report(&self) -> &crate::p2p::punching::NatDetectionReport {
+        &self.nat_report
     }
 
     pub(crate) async fn run_with_shutdown(
@@ -2043,6 +2049,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         config,
         local_exit_enabled,
         control_rx,
+        nat_report,
         node_state,
         node_state_updates: None,
         file_member_directory_refresh_attempt: Mutex::new(None),

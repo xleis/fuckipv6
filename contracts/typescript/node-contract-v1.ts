@@ -2374,6 +2374,15 @@ export type NodeMemberRemovalPreviewCommand = {
   "target_node_id": string;
 };
 
+export type NodeNatSnapshot = {
+  "detected_at_unix_ms": number;
+  "filtering_allows_changed_addr": boolean;
+  "mapped_addresses": Array<string>;
+  "nat_type": NodeNatType;
+};
+
+export type NodeNatType = "open" | "full_cone" | "restricted" | "port_restricted" | "symmetric" | "unknown";
+
 export type NodeNetworkAllocation = {
   "ipv4_pool": string;
   "ipv6_pool": string;
@@ -2553,6 +2562,7 @@ export type NodeNetworkSnapshot = {
   "devices"?: NodeNetworkDeviceCounts | null;
   "last_disconnected_at_unix_ms"?: number | null;
   "name": string;
+  "nat"?: NodeNatSnapshot | null;
   "p2p_listen_addr"?: string | null;
   "peer_count": number;
   "roles": Array<NodeNetworkRole>;
@@ -3565,6 +3575,7 @@ export type ProjectedNodeNetworkSnapshot = {
   "devices"?: NodeNetworkDeviceCounts | null;
   "last_disconnected_at_unix_ms"?: number | null;
   "name": string;
+  "nat"?: NodeNatSnapshot | null;
   "p2p_listen_addr"?: string | null;
   "peer_count"?: number | null;
   "roles"?: Array<NodeNetworkRole> | null;
@@ -4353,6 +4364,7 @@ export const NODE_INTERFACE_KIND_VALUES = ["loopback", "physical", "virtual", "t
 export const NODE_INTERFACE_OWNERSHIP_VALUES = ["system", "product", "unknown"] as const;
 export const NODE_INTERFACE_STATUS_VALUES = ["up", "down", "unknown"] as const;
 export const NODE_LOG_LEVEL_VALUES = ["trace", "debug", "info", "warn", "error"] as const;
+export const NODE_NAT_TYPE_VALUES = ["open", "full_cone", "restricted", "port_restricted", "symmetric", "unknown"] as const;
 export const NODE_NETWORK_CREATION_NEXT_STEP_VALUES = ["invite_members", "configure_policy", "contribute_capabilities"] as const;
 export const NODE_NETWORK_ROLE_VALUES = ["member", "discovery", "relay", "exit_node"] as const;
 export const NODE_NETWORK_STATUS_VALUES = ["offline", "connecting", "online", "degraded", "stopping", "failed"] as const;

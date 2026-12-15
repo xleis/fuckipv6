@@ -41,6 +41,7 @@ fn configure_keepalive(stream: &TcpStream) -> Result<()> {
     Ok(())
 }
 const LINK_CAPACITY: usize = 256;
+const OUTBOX_LIMIT: usize = 256;
 
 // Frame kinds on both browser sockets and node links.
 const KIND_TEXT: u8 = 1;
@@ -93,6 +94,7 @@ struct Hub {
     control: broadcast::Sender<ControlEvent>,
     media: broadcast::Sender<Arc<[u8]>>,
     pending: Mutex<VecDeque<Arc<[u8]>>>,
+    outbox: Mutex<VecDeque<Arc<[u8]>>>,
     subscribers: AtomicUsize,
     generation: AtomicU64,
     shutdown: watch::Sender<bool>,
@@ -112,6 +114,7 @@ impl Hub {
             control,
             media,
             pending: Mutex::new(VecDeque::new()),
+            outbox: Mutex::new(VecDeque::new()),
             subscribers: AtomicUsize::new(0),
             generation: AtomicU64::new(0),
             shutdown,
@@ -201,6 +204,7 @@ impl Hub {
             old.reader.abort();
         }
         self.publish_presence().await;
+        self.flush_outbox().await;
     }
 
     async fn publish_presence(self: &Arc<Self>) {
@@ -266,6 +270,16 @@ impl Hub {
             vec![to.to_string()]
         };
         let wire: Arc<[u8]> = Arc::from(data);
+        // Texts composed before the peer link is up are kept here and flushed
+        // as soon as a link registers, instead of being dropped silently.
+        if kind == KIND_TEXT && targets.is_empty() {
+            let mut outbox = self.outbox.lock().await;
+            if outbox.len() >= OUTBOX_LIMIT {
+                outbox.pop_front();
+            }
+            outbox.push_back(wire);
+            return;
+        }
         let mut delivered = Vec::new();
         for target in &targets {
             let tx = self.links.lock().await.get(target).map(|link| link.tx.clone());
@@ -282,6 +296,53 @@ impl Hub {
                 id,
                 peers: delivered,
             });
+        }
+    }
+
+    async fn flush_outbox(self: &Arc<Self>) {
+        let frames: Vec<Arc<[u8]>> = {
+            let mut outbox = self.outbox.lock().await;
+            if outbox.is_empty() {
+                return;
+            }
+            outbox.drain(..).collect()
+        };
+        let links: Vec<(String, mpsc::Sender<Arc<[u8]>>)> = {
+            let links = self.links.lock().await;
+            links
+                .iter()
+                .map(|(peer, link)| (peer.clone(), link.tx.clone()))
+                .collect()
+        };
+        let mut keep: Vec<Arc<[u8]>> = Vec::new();
+        for wire in frames {
+            let Some((kind, to, payload)) = parse_browser_frame(&wire) else {
+                continue;
+            };
+            let mut delivered = Vec::new();
+            for (target, tx) in &links {
+                if !to.is_empty() && to != target.as_str() {
+                    continue;
+                }
+                if tx.try_send(wire.clone()).is_ok() {
+                    delivered.push(target.clone());
+                }
+            }
+            if kind == KIND_TEXT && !delivered.is_empty() {
+                let id = String::from_utf8_lossy(&payload[..TEXT_ID_LEN]).into_owned();
+                let _ = self.control.send(ControlEvent::Ack {
+                    id,
+                    peers: delivered,
+                });
+            } else if delivered.is_empty() {
+                keep.push(wire);
+            }
+        }
+        if !keep.is_empty() {
+            let mut outbox = self.outbox.lock().await;
+            for wire in keep.into_iter().rev() {
+                outbox.push_front(wire);
+            }
         }
     }
 }

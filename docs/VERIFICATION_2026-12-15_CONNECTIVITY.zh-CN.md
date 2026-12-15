@@ -88,3 +88,23 @@
 - `home` 卡片无背景色，事实网格带线，字段与公网一致；提供的功能显示 4 个图标；节点连接 1 行（节点 `10.73.93.1`、在线、RTT 44.1 ms）。
 - 截图 `/tmp/fk-tauri-4035baa-conn.png`。
 - 未验收：本机当前只有 `home` 一个网络，`hk-share` 空数据卡片的本机展示未单独复测；公网已验证两张卡片。
+
+## 后续交付：节点连接表贴合事实网格（34dfdee）
+
+用户追加要求：删除“节点连接”标题、说明文案与分割线，两个表格贴到一起。
+
+- `34dfdee fix(webui): 节点连接表紧贴网络事实网格并移除标题分割线 [skip ci]`：`MeshNetworkCard` 移除 `mesh-network-peer-heading`（`network.peer.title`、`mesh_network.peer_detail`、计数徽标）；`styles.css` 删除 `.mesh-network-peer-heading` 与 `.mesh-network-peers .card-heading p` 规则，`.mesh-network-peers .table-shell` 的 `margin-top` 改为 `0`，空态 `.mesh-network-peers .empty-copy` 补左右下边框并去除外边距。
+- 前端构建：`pnpm run build` 通过；musl 服务二进制 SHA-256 前缀 `9521fe40`；glibc 桌面二进制 `/home/xlei/project/fuckipv6/target/fix-gnu-915a969/release/fuckipv6`，SHA-256 前缀 `18b9197f`。
+
+### 公网 WebUI（验收时 34dfdee）
+
+- `fuckipv6-home.service` active，二进制 `/opt/fuckipv6-managed/9521fe4017b59a2f01160dbfd49edf7d6c4a2eae169f64f3ac8aa4056035ae94/fuckipv6`，入口 `https://xlei.cc:41868/`。
+- 1440 宽“连通性”页：`home` 卡片事实网格与节点连接表之间无标题、无说明、无分割线、无间距（`factsBottom=345.47`、`tableTop=345.47`）；节点表表头紧接事实网格；`hk-share` 空数据卡片同样无标题与分割线。
+- 截图 `/tmp/fk-conn-34dfdee-public.png`。
+
+### 本机 Tauri（验收时 34dfdee 同提交桌面壳 + 本机服务）
+
+- 以 `FUCKIPV6_WEBUI_URL=http://127.0.0.1:41872/` 启动 glibc 桌面二进制（窗口 `1274×1340`），点击侧栏“连通性”。
+- `home` 卡片事实网格与节点连接表直接贴合，无“节点连接”标题/说明/分割线；节点连接 1 行（节点 `10.73.93.1`、在线、RTT 75.1 ms）。
+- 截图 `/tmp/fk-tauri-34dfdee-conn.png`。
+- 未单独复测：本机只有 `home` 一个网络，空数据卡片的本机展示未复测；公网已验证。

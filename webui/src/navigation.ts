@@ -2,7 +2,6 @@ import type {
   NodeUiManifest,
   NodeUiPage,
 } from "../../contracts/typescript/node-contract-v1";
-import { POLICY_ACTION_IDS } from "./components/policy-workflow";
 import { CONFIGURATION_ACTION_IDS } from "./settings";
 import navigation from "./navigation.json";
 
@@ -129,13 +128,7 @@ export function desktopPages(
               ],
             };
           case "settings":
-            return adjust(
-              original,
-              "nav.general",
-              original.actions.filter((action) =>
-                POLICY_ACTION_IDS.has(action.id),
-              ),
-            );
+            return adjust(original, "nav.general", []);
           default:
             return original;
         }
@@ -164,10 +157,6 @@ export function desktopPages(
                 id === "get_network_allocation" ||
                 id === "update_network_allocation",
             ),
-          ]),
-          scoped("network_security", "network.tab.security", [
-            ...settings.filter(({ id }) => POLICY_ACTION_IDS.has(id)),
-            ...networks.filter(({ id }) => id === "list_network_groups"),
           ]),
           ...(available("activity")
             ? [scoped("network_activity", "network.tab.activity")]

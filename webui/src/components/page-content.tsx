@@ -621,12 +621,6 @@ function NetworkContextMenu({
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
                     className="dropdown-item"
-                    onSelect={() => navigate("network_security")}
-                  >
-                    {label(locale, "network.tab.security")}
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    className="dropdown-item"
                     onSelect={() => navigate("network_activity")}
                   >
                     {label(locale, "network.tab.activity")}
@@ -674,12 +668,6 @@ function NetworkContextMenu({
             onSelect={() => navigate("topology")}
           >
             {label(locale, "network.tab.members")}
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            className="context-item"
-            onSelect={() => navigate("network_security")}
-          >
-            {label(locale, "network.tab.security")}
           </ContextMenu.Item>
           <ContextMenu.Item
             className="context-item"
@@ -9111,10 +9099,6 @@ function NetworkDetailWorkspace(props: PageContentProps) {
             </section>
           </>
         );
-        break;
-      case "network_security":
-        content =
-          props.footer ?? empty(label(locale, "network.security.read_only"));
         break;
       case "network_activity":
         content = <ActivityPage key={selectedNetwork} {...scopedProps} />;

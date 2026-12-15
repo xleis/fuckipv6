@@ -16,7 +16,6 @@
       "network_discovery",
       "network_details",
       "topology",
-      "network_security",
       "network_activity",
       "network_relay",
       "network_coordinator"

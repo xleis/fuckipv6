@@ -116,11 +116,6 @@ import {
   scopedNetworkSnapshot,
 } from "./network-workspace";
 import { PageContent } from "./components/page-content";
-import {
-  POLICY_ACTION_IDS,
-  PolicyWorkflow,
-  type PolicyDraftMemo,
-} from "./components/policy-workflow";
 import { StateNotice } from "./components/state-notice";
 import {
   TRAFFIC_POLICY_ACTION_IDS,
@@ -199,7 +194,6 @@ function operationResourceKey(
   if (actionIsReadOnly(id)) {
     return `read:${id}:${network ?? "local"}`;
   }
-  if (POLICY_ACTION_IDS.has(id)) return `access:${network ?? "local"}`;
   if (TRAFFIC_POLICY_ACTION_IDS.has(id) || id === "update_routing")
     return "traffic";
   if (["rotate_node_identity", "set_node_display_name"].includes(id))
@@ -249,8 +243,6 @@ type UiSessionMemo = {
   searchQuery: string;
   requestedAction: RequestedActionMemo | null;
   configurationDraft: ConfigurationDraftMemo | null;
-  policyDraft: PolicyDraftMemo | null;
-  networkPolicyDraft: { id: string; value: PolicyDraftMemo } | null;
   trafficPolicyDraft: TrafficPolicyDraftMemo | null;
 };
 
@@ -260,8 +252,6 @@ const EMPTY_UI_SESSION: UiSessionMemo = {
   searchQuery: "",
   requestedAction: null,
   configurationDraft: null,
-  policyDraft: null,
-  networkPolicyDraft: null,
   trafficPolicyDraft: null,
 };
 
@@ -986,12 +976,6 @@ function AppShell({
     },
     [onUiSessionChange],
   );
-  const handlePolicyDraftChange = useCallback(
-    (policyDraft: PolicyDraftMemo | null) => {
-      onUiSessionChange({ policyDraft });
-    },
-    [onUiSessionChange],
-  );
   const handleTrafficPolicyDraftChange = useCallback(
     (trafficPolicyDraft: TrafficPolicyDraftMemo | null) => {
       onUiSessionChange({ trafficPolicyDraft });
@@ -1012,7 +996,6 @@ function AppShell({
     () => (scopedDetail ? networkContext(snapshot, selectedNetwork) : null),
     [scopedDetail, selectedNetwork, snapshot],
   );
-  const detailNetworkId = detailContext?.id;
   const detailScopeKey = detailContext?.id ?? detailContext?.name ?? null;
   function targetNetwork(
     action: NodeUiAction,
@@ -1046,15 +1029,6 @@ function AppShell({
     )?.id ?? null;
   const visibleOperations = activeOperations.filter(({ scope }) =>
     detailContext ? scope.network === detailScopeKey : scope.pageId === pageId,
-  );
-  const setNetworkPolicyDraft = useCallback(
-    (value: PolicyDraftMemo) => {
-      if (detailNetworkId)
-        onUiSessionChange({
-          networkPolicyDraft: { id: detailNetworkId, value },
-        });
-    },
-    [detailNetworkId, onUiSessionChange],
   );
   const networkTabs = detailContext
     ? networkDetailPages(pages, detailContext)
@@ -1940,7 +1914,6 @@ function AppShell({
                       actions={activeActions.filter(
                         (action) =>
                           !CONFIGURATION_ACTION_IDS.has(action.id) &&
-                          !POLICY_ACTION_IDS.has(action.id) &&
                           !TRAFFIC_POLICY_ACTION_IDS.has(action.id) &&
                           action.id !== "update_routing" &&
                           !(
@@ -2033,68 +2006,6 @@ function AppShell({
                           onDraftChange={handleConfigurationDraftChange}
                           onSubmit={submitConfigurationAction}
                         />
-                      ) : null}
-                      {activePage.id === "network_security" &&
-                      detailContext &&
-                      detailVisible ? (
-                        activeActions.some((action) =>
-                          POLICY_ACTION_IDS.has(action.id),
-                        ) && detailContext.id ? (
-                          <PolicyWorkflow
-                            key={detailContext.id}
-                            actions={activeActions}
-                            snapshot={actionSnapshot}
-                            selectedNetwork={selectedNetwork}
-                            networkScopeId={detailContext.id}
-                            locale={locale}
-                            pendingAction={pendingActionFor(POLICY_ACTION_IDS)}
-                            interactionBlocked={interactionBlocked}
-                            draft={
-                              uiSession.networkPolicyDraft?.id ===
-                              detailContext.id
-                                ? uiSession.networkPolicyDraft.value
-                                : null
-                            }
-                            onDraftChange={setNetworkPolicyDraft}
-                            onSubmit={submitConfigurationAction}
-                          />
-                        ) : (
-                          <div className="empty-state">
-                            {label(locale, "network.security.read_only")}
-                          </div>
-                        )
-                      ) : null}
-                      {activePage.id === "settings" &&
-                      activePage.actions.some((action) =>
-                        POLICY_ACTION_IDS.has(action.id),
-                      ) ? (
-                        <div className="settings-content settings-policy-content">
-                          <section
-                            className="surface-card settings-section"
-                            data-settings-group="policy-bundle"
-                          >
-                            <div className="card-heading">
-                              <h3>
-                                {label(locale, "settings.policy_bundle")}
-                              </h3>
-                            </div>
-                            <PolicyWorkflow
-                              actions={activePage.actions.filter((action) =>
-                                POLICY_ACTION_IDS.has(action.id),
-                              )}
-                              snapshot={snapshot}
-                              selectedNetwork={selectedNetwork}
-                              locale={locale}
-                              pendingAction={pendingActionFor(
-                                POLICY_ACTION_IDS,
-                              )}
-                              interactionBlocked={interactionBlocked}
-                              draft={uiSession.policyDraft}
-                              onDraftChange={handlePolicyDraftChange}
-                              onSubmit={submitConfigurationAction}
-                            />
-                          </section>
-                        </div>
                       ) : null}
                       {activePage.id === "exit_node" &&
                       activePage.actions.some((action) =>

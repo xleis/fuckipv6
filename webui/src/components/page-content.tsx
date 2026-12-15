@@ -1257,11 +1257,21 @@ function Overview({
         .filter((address): address is string => address !== null),
     ),
   ];
-  // Only addresses this node actually advertises for P2P connections are
-  // shown, so unrelated addresses configured on the host are left out.
-  const localIps = endpointIps.filter(
-    (address) => addressKind(address) === "lan",
+  // The LAN addresses are the ones assigned to this node inside the joined
+  // networks (the overlay IPv4/IPv6), not the host's physical interfaces.
+  const onlineNetworks = networks.filter(
+    (entry) => entry.network?.status === "online",
   );
+  const localIps = [
+    ...new Set(
+      (onlineNetworks.length > 0 ? onlineNetworks : networks)
+        .flatMap((entry) => [
+          entry.network?.assigned_ipv4,
+          entry.network?.assigned_ipv6,
+        ])
+        .filter((address): address is string => Boolean(address)),
+    ),
+  ];
   // A STUN-mapped address only accepts inbound connections when the NAT
   // permits it (no NAT or full cone); otherwise other users cannot use it.
   const mappedIps = new Set<string>();

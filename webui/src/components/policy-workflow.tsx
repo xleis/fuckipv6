@@ -695,6 +695,9 @@ function errorMessage(error: unknown, locale: Locale): string {
       message: error.message,
     });
   }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message;
+  }
   return label(locale, "common.operation_failed_generic");
 }
 
@@ -1708,8 +1711,8 @@ export function PolicyWorkflow({
     let outcome: NodeCommandOutcome;
     try {
       outcome = await onSubmit(requestAction, values);
-    } catch {
-      throw new Error(label(locale, "common.operation_failed_generic"));
+    } catch (requestFailure) {
+      throw new Error(errorMessage(requestFailure, locale));
     }
     const rejected = rejectedMessage(outcome, locale);
     if (rejected) throw new Error(rejected);
@@ -1967,8 +1970,8 @@ export function PolicyWorkflow({
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
       setResult(outcome.data);
-    } catch {
-      setSubmitError(label(locale, "common.operation_failed_generic"));
+    } catch (testFailure) {
+      setSubmitError(errorMessage(testFailure, locale));
     } finally {
       setRunning(false);
     }
@@ -3002,6 +3005,9 @@ export function PolicyWorkflow({
               <p className="policy-editor-help">
                 {label(locale, "policy.editor.help")}
               </p>
+              <p className="policy-editor-help">
+                {label(locale, "policy.help.precision_fields")}
+              </p>
               <section
                 className="policy-form-section"
                 aria-labelledby={`${titleId}-context`}
@@ -3010,6 +3016,9 @@ export function PolicyWorkflow({
                   <ListChecks size={16} />
                   {label(locale, "policy.section.context")}
                 </h4>
+                <p className="policy-editor-help">
+                  {label(locale, "policy.help.context")}
+                </p>
                 {groupAction && networkScopeId ? <div className="group-buttons">
                   <button type="button" className="secondary-button" onClick={() => void loadGroups()}
                     disabled={Boolean(pageBlocked || pending || groupReadBlocked || groupLoading)}
@@ -3143,6 +3152,9 @@ export function PolicyWorkflow({
                   <Gavel size={16} />
                   {label(locale, "policy.section.request")}
                 </h4>
+                <p className="policy-editor-help">
+                  {label(locale, "policy.help.request")}
+                </p>
                 <div className="policy-context-grid">
                   <Field
                     id="policy-action"
@@ -3263,6 +3275,9 @@ export function PolicyWorkflow({
                     <span>{label(locale, "policy.include_local")}</span>
                   </label>
                 </div>
+                <p className="policy-editor-help">
+                  {label(locale, "policy.help.local")}
+                </p>
                 {structured.includeLocalPolicy ? (
                   <>
                     <AdvancedFields locale={locale}>
@@ -3422,6 +3437,9 @@ export function PolicyWorkflow({
                     <span>{label(locale, "policy.include_acl")}</span>
                   </label>
                 </div>
+                <p className="policy-editor-help">
+                  {label(locale, "policy.help.acl")}
+                </p>
                 {structured.includeNetworkAcl ? (
                   <>
                     <AdvancedFields locale={locale}>

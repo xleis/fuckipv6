@@ -3942,6 +3942,7 @@ function peerConnectionPath(
 ): "direct" | "relay" | null {
   if (!peer.online) return null;
   if (peer.last_tx_path) return peer.last_tx_path;
+  if (peer.p2p_active) return "direct";
   const network = (snapshot.networks ?? []).find(
     (item) => item.name === peer.network_name,
   );
@@ -3962,7 +3963,7 @@ function peerConnectionPath(
           peerAddresses.includes(connection.source_ip))),
   );
   if (relayed) return "relay";
-  return peer.p2p_active ? "direct" : "relay";
+  return "relay";
 }
 
 function isLocalActivityActor(

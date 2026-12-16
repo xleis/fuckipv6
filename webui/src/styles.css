@@ -10778,6 +10778,7 @@ button:disabled {
   font-weight: var(--font-weight-regular);
 }
 .mesh-network-peers .table-shell {
+  max-width: none;
   margin: 0 -1px -1px;
 }
 .mesh-network-peers .empty-copy {

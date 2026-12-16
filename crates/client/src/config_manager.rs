@@ -1938,9 +1938,9 @@ fn sanitize_display_name(value: &str) -> String {
     name.trim_matches(|ch| ch == '-' || ch == '.').to_string()
 }
 
-/// Normalize a node avatar token. Preset membership is validated by the node
-/// command layer; metadata only keeps the value trimmed and bounded so a stale
-/// or foreign token can never grow unbounded.
+/// Normalize a node avatar token or embedded image. Format membership is
+/// validated by the node command layer; metadata only keeps the value trimmed
+/// and bounded so a stale or foreign token can never grow unbounded.
 fn normalize_node_avatar(avatar: Option<String>) -> Result<Option<String>> {
     let Some(avatar) = avatar else {
         return Ok(None);
@@ -1949,7 +1949,7 @@ fn normalize_node_avatar(avatar: Option<String>) -> Result<Option<String>> {
     if avatar.is_empty() {
         return Ok(None);
     }
-    if avatar.chars().any(char::is_control) || avatar.chars().count() > 64 {
+    if avatar.chars().any(char::is_control) || avatar.chars().count() > 400_000 {
         anyhow::bail!("节点头像格式无效");
     }
     Ok(Some(avatar.to_string()))

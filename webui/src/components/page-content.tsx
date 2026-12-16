@@ -149,7 +149,8 @@ import {
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
-import { nodeAvatarEmoji } from "../node-avatar";
+import { nodeAvatarEmoji, nodeAvatarImage } from "../node-avatar";
+import { AvatarUpload } from "./avatar-upload";
 import { apiRequest } from "../api/client";
 import { FilesPage } from "./files-page";
 import { DateRangeFields } from "./form-options";
@@ -1059,8 +1060,15 @@ function NodeRuntime(props: PageContentProps) {
     onSelectNetwork,
     onNavigate,
     onRequestAction,
+    onSubmitAction,
+    manifestActions,
   } = props;
   const queryClient = useQueryClient();
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profileAvatar, setProfileAvatar] = useState("");
+  const [profileError, setProfileError] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
   const [fileRoot, setFileRoot] = useState("");
   const [fileNetwork, setFileNetwork] = useState("");
   const [fileDisplayName, setFileDisplayName] = useState("共享文件");
@@ -1105,6 +1113,48 @@ function NodeRuntime(props: PageContentProps) {
   const relayNetworks = snapshot.networks.filter((network) =>
     embeddedServices.some((service) => service.network_name === network.name),
   );
+
+  function beginProfileEdit(): void {
+    setProfileName(identity?.display_name ?? "");
+    setProfileAvatar(identity?.avatar ?? "");
+    setProfileError("");
+    setEditingProfile(true);
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const action = (manifestActions ?? props.page.actions).find(
+      (candidate) => candidate.id === "set_node_display_name",
+    );
+    if (!action || !onSubmitAction || profileSaving) return;
+    const displayName = profileName.trim();
+    if (!displayName) {
+      setProfileError(label(locale, "validation.display_name_required"));
+      return;
+    }
+    setProfileSaving(true);
+    setProfileError("");
+    try {
+      const submission = await onSubmitAction(
+        action,
+        { display_name: displayName, avatar: profileAvatar },
+        () => {},
+      );
+      if (submission.outcome?.status === "rejected") {
+        setProfileError(outcomeSummary(submission.outcome, locale));
+        return;
+      }
+      if (!submission.outcome) {
+        setProfileError(label(locale, "common.operation_failed_generic"));
+        return;
+      }
+      setEditingProfile(false);
+    } catch {
+      setProfileError(label(locale, "common.operation_failed_generic"));
+    } finally {
+      setProfileSaving(false);
+    }
+  }
 
   async function setFileSharing(enabled: boolean): Promise<void> {
     if (filePending) return;
@@ -1176,7 +1226,9 @@ function NodeRuntime(props: PageContentProps) {
         aria-labelledby="node-identity-title"
       >
         <div className="node-profile-avatar identity-avatar">
-          {identity ? (
+          {nodeAvatarImage(identity?.avatar) ? (
+            <img src={nodeAvatarImage(identity?.avatar) ?? ""} alt="" />
+          ) : identity ? (
             nodeAvatarEmoji(identity.avatar) ?? <KeyRound size={28} />
           ) : (
             <KeyRound size={28} />
@@ -1211,14 +1263,16 @@ function NodeRuntime(props: PageContentProps) {
             </p>
           ) : null}
           <div className="node-identity-actions">
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => onRequestAction("set_node_display_name")}
-            >
-              <Pencil size={15} aria-hidden="true" />
-              {label(locale, "node.identity.edit")}
-            </button>
+            {!editingProfile ? (
+              <button
+                type="button"
+                className="primary-button"
+                onClick={beginProfileEdit}
+              >
+                <Pencil size={15} aria-hidden="true" />
+                {label(locale, "node.identity.edit")}
+              </button>
+            ) : null}
             <button
               type="button"
               className="secondary-button"
@@ -1243,6 +1297,49 @@ function NodeRuntime(props: PageContentProps) {
               </button>
             ) : null}
           </div>
+          {editingProfile ? (
+            <form className="node-profile-editor" onSubmit={(event) => void saveProfile(event)}>
+              <label className="form-field">
+                <span>{label(locale, "field.display_name")}</span>
+                <input
+                  type="text"
+                  value={profileName}
+                  maxLength={80}
+                  autoComplete="off"
+                  disabled={profileSaving}
+                  onChange={(event) => setProfileName(event.currentTarget.value)}
+                />
+              </label>
+              <div className="form-field">
+                <span>{label(locale, "field.avatar")}</span>
+                <AvatarUpload
+                  value={profileAvatar}
+                  onChange={setProfileAvatar}
+                  locale={locale}
+                  disabled={profileSaving}
+                />
+              </div>
+              {profileError ? (
+                <p className="form-error" role="alert">{profileError}</p>
+              ) : null}
+              <div className="node-profile-editor-actions">
+                <button className="primary-button" type="submit" disabled={profileSaving}>
+                  {label(locale, "avatar.save")}
+                </button>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={profileSaving}
+                  onClick={() => {
+                    setEditingProfile(false);
+                    setProfileError("");
+                  }}
+                >
+                  {label(locale, "avatar.cancel")}
+                </button>
+              </div>
+            </form>
+          ) : null}
         </div>
       </section>
 
@@ -5365,7 +5462,6 @@ function RelayDurableAuditDetails({
 }) {
   const [fromValue, setFromValue] = useState("");
   const [toValue, setToValue] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
   const [pending, setPending] = useState(false);
   const [validationFailure, setValidationFailure] = useState("");
   const [exportFailure, setExportFailure] = useState("");
@@ -5384,7 +5480,7 @@ function RelayDurableAuditDetails({
 
   async function submitExport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!networkId || !onExport || !confirmed || pending) return;
+    if (!networkId || !onExport || pending) return;
     const fromUnixMs = optionalUnixMs(fromValue);
     const toUnixMs = optionalUnixMs(toValue);
     if ((fromValue && fromUnixMs == null) || (toValue && toUnixMs == null)) {
@@ -5407,7 +5503,6 @@ function RelayDurableAuditDetails({
         ...(toUnixMs != null ? { to_unix_ms: toUnixMs } : {}),
       });
       setReceipt(result);
-      setConfirmed(false);
     } catch {
       setExportFailure(label(locale, "relay.durable_audit.failed"));
     } finally {
@@ -5449,19 +5544,6 @@ function RelayDurableAuditDetails({
             clearFeedback();
           }}
         />
-        <label className="check-field">
-          <input
-            type="checkbox"
-            checked={confirmed}
-            disabled={!networkId || !onExport || pending}
-            onChange={(event) => {
-              setConfirmed(event.currentTarget.checked);
-              setValidationFailure("");
-              setExportFailure("");
-            }}
-          />
-          <span>{label(locale, "relay.durable_audit.confirm")}</span>
-        </label>
         {validationFailure ? (
           <p className="form-error" role="alert">
             {validationFailure}
@@ -5475,7 +5557,7 @@ function RelayDurableAuditDetails({
         <button
           className="primary-button"
           type="submit"
-          disabled={!networkId || !onExport || !confirmed || pending}
+          disabled={!networkId || !onExport || pending}
         >
           {pending
             ? label(locale, "relay.durable_audit.exporting")
@@ -6311,7 +6393,11 @@ function Identity({
       {identity ? (
         <section className="surface-card identity-card">
           <div className="identity-avatar">
-            {nodeAvatarEmoji(identity.avatar) ?? <KeyRound size={28} />}
+            {nodeAvatarImage(identity.avatar) ? (
+              <img src={nodeAvatarImage(identity.avatar) ?? ""} alt="" />
+            ) : (
+              nodeAvatarEmoji(identity.avatar) ?? <KeyRound size={28} />
+            )}
           </div>
           <div className="identity-copy">
             <span>{label(locale, "node.identity.title")}</span>

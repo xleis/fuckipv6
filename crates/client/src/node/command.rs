@@ -2,7 +2,7 @@ use crate::config_transaction::{
     ConfigurationApplyResult, ConfigurationDocument, ConfigurationHistoryEntry,
     ConfigurationPreview,
 };
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use fuckipv6_common::domain::{
     default_network_icon, default_network_language, default_network_purpose,
@@ -2406,18 +2406,43 @@ impl NodeSetLocalExitCapabilityCommand {
     }
 }
 
-/// Preset avatar tokens a node owner can pick for this node. The token is
-/// stored in node metadata and rendered as an emoji by every UI adapter.
+/// Legacy preset avatar tokens. Kept so existing metadata still renders.
 pub const NODE_AVATAR_PRESETS: &[&str] = &[
     "cat", "dog", "fox", "panda", "bear", "lion", "frog", "octopus", "whale", "unicorn",
     "penguin", "owl", "moon", "sun", "star", "clover",
 ];
 
+const NODE_AVATAR_IMAGE_MAX_BYTES: usize = 128 * 1024;
+
+/// Accept a small embedded raster image. The UI downscales uploads before
+/// sending them, so a bounded data URL keeps node metadata compact.
+fn valid_node_avatar(avatar: &str) -> bool {
+    if NODE_AVATAR_PRESETS.contains(&avatar) {
+        return true;
+    }
+    let Some(rest) = avatar.strip_prefix("data:image/") else {
+        return false;
+    };
+    let Some((meta, payload)) = rest.split_once(',') else {
+        return false;
+    };
+    let Some(mime) = meta.strip_suffix(";base64") else {
+        return false;
+    };
+    if !matches!(mime, "png" | "jpeg" | "jpg" | "webp") || payload.is_empty() {
+        return false;
+    }
+    STANDARD
+        .decode(payload)
+        .map(|bytes| bytes.len() <= NODE_AVATAR_IMAGE_MAX_BYTES)
+        .unwrap_or(false)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeSetNodeDisplayNameCommand {
     pub display_name: Option<String>,
-    /// Preset avatar token. Omitted means "keep the current avatar"; an empty
-    /// string clears it.
+    /// Preset avatar token or embedded image data URL. Omitted means "keep the
+    /// current avatar"; an empty string clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
 }
@@ -2426,8 +2451,8 @@ impl NodeSetNodeDisplayNameCommand {
     fn validate(&self) -> Result<(), NodeProblem> {
         if let Some(avatar) = self.avatar.as_deref() {
             let avatar = avatar.trim();
-            if !avatar.is_empty() && !NODE_AVATAR_PRESETS.contains(&avatar) {
-                return Err(invalid("节点头像预设无效"));
+            if !avatar.is_empty() && !valid_node_avatar(avatar) {
+                return Err(invalid("节点头像图片无效"));
             }
         }
         let Some(display_name) = self.display_name.as_deref() else {

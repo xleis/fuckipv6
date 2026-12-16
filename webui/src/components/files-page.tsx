@@ -983,6 +983,30 @@ export function FilesPage({
     setOperationNotice(null);
   };
 
+  const deleteEntry = async (entry: FileDirectoryEntry, target: FilePeerTarget) => {
+    if (operationBusy) return;
+    setOperationBusy(true);
+    setOperationError(null);
+    setOperationNotice(null);
+    try {
+      const result = await sendFileOperation(target, { kind: "read_version", path: entry.path });
+      if (result.kind !== "version") throw new Error("File version is missing");
+      await sendFileOperation(target, {
+        kind: "delete",
+        path: entry.path,
+        is_directory: entry.is_directory,
+        expected_version: result.version,
+      });
+      setOperationNotice(tr(locale, "file.page.operation.deleted", { name: entryName(entry.path) }));
+      refreshDirectory();
+    } catch (error) {
+      const failure = fileError(locale, error);
+      setOperationNotice(failure.detail);
+    } finally {
+      setOperationBusy(false);
+    }
+  };
+
   const submitFileOperation = async () => {
     if (!operationDialog || operationBusy) return;
     const target = operationDialog.kind === "create_directory" ? uploadTarget : operationDialog.target;
@@ -1527,18 +1551,12 @@ export function FilesPage({
                               <button
                                 className="icon-button danger"
                                 type="button"
-                                onClick={() =>
-                                  openOperationDialog({
-                                    kind: "delete",
-                                    entry: {
-                                      path: row.path,
-                                      is_directory: row.isDirectory,
-                                      size: row.size,
-                                      modified_at_unix_ms: row.modifiedAt,
-                                    },
-                                    target: row.sources[0],
-                                  })
-                                }
+                                onClick={() => void deleteEntry({
+                                  path: row.path,
+                                  is_directory: row.isDirectory,
+                                  size: row.size,
+                                  modified_at_unix_ms: row.modifiedAt,
+                                }, row.sources[0])}
                                 disabled={operationBusy}
                                 data-file-action="delete"
                                 aria-label={tr(locale, "file.page.delete_aria", { name: row.name })}

@@ -115,10 +115,6 @@ type TrafficRoutingWorkflowProps = {
 };
 
 type BusyState = "test" | "preview" | "apply" | "history" | "rollback" | "mode";
-type RollbackConfirmation = {
-  targetRevision: number;
-  preview: TrafficPolicyPreview;
-};
 
 const PROTOCOLS: TrafficProtocol[] = ["tcp", "udp", "icmp"];
 
@@ -773,10 +769,7 @@ export function TrafficRoutingWorkflow({
     }));
     return [...networks, ...nodes].filter((item) => item.haystack.includes(query)).slice(0, 8);
   }, [locale, snapshot.networks, snapshot.topology, targetQuery]);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [matcherErrors, setMatcherErrors] = useState<Record<string, string>>({});
-  const [rollbackConfirmation, setRollbackConfirmation] =
-    useState<RollbackConfirmation | null>(null);
 
   const previewAction = actions.find(
     (action) => action.id === "preview_traffic_policy",
@@ -913,8 +906,6 @@ export function TrafficRoutingWorkflow({
   ]);
   const rollbackBlockedReason = actionReason(rollbackAction, [
     authoringBlocked,
-    !rollbackConfirmation &&
-      label(locale, "traffic.routing.rollback.preview_required"),
   ]);
   const rollbackPreviewBlockedReason = actionReason(previewRollbackAction, [
     authoringBlocked,
@@ -1008,7 +999,6 @@ export function TrafficRoutingWorkflow({
           .map((rule, index) => ({ ...rule, priority: index + 1 })),
       }),
     );
-    setPendingDelete(null);
   }
 
   function changeTest(patch: Partial<TrafficRoutingTestDraft>): void {
@@ -1182,40 +1172,24 @@ export function TrafficRoutingWorkflow({
 
   async function previewRollback(targetRevision: number): Promise<void> {
     if (!previewRollbackAction || rollbackPreviewBlockedReason) return;
+    if (!rollbackAction || rollbackBlockedReason) return;
     setBusy("rollback");
     setError("");
     setNotice("");
     try {
-      const outcome = await request(previewRollbackAction, {
+      const preview = await request(previewRollbackAction, {
         expected_revision: String(activePage.authority_revision),
         target_revision: String(targetRevision),
       });
-      if (outcome.status !== "traffic_policy_preview") {
+      if (preview.status !== "traffic_policy_preview") {
         throw new Error(label(locale, "common.operation_failed_generic"));
       }
-      setRollbackConfirmation({
-        targetRevision,
-        preview: outcome.data,
-      });
-      setNotice(outcomeSummary(outcome, locale));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function rollbackPolicy(): Promise<void> {
-    if (!rollbackAction || rollbackBlockedReason || !rollbackConfirmation) return;
-    const confirmation = rollbackConfirmation;
-    setRollbackConfirmation(null);
-    setBusy("rollback");
-    setError("");
-    setNotice("");
-    try {
+      if (preview.data.revision_conflict) {
+        throw new Error(label(locale, "traffic.routing.preview.conflict"));
+      }
       const outcome = await request(rollbackAction, {
         expected_revision: String(activePage.authority_revision),
-        target_revision: String(confirmation.targetRevision),
+        target_revision: String(targetRevision),
         confirm_risk: true,
       });
       if (outcome.status !== "traffic_policy_rolled_back") {
@@ -1525,7 +1499,7 @@ export function TrafficRoutingWorkflow({
                         type="button"
                         disabled={Boolean(authoringBlocked) || pending}
                         aria-label={`${label(locale, "traffic.routing.rule.delete")} ${index + 1}`}
-                        onClick={() => setPendingDelete(rule.rule_id)}
+                        onClick={() => deleteRule(rule.rule_id)}
                       >
                         <Trash2 size={15} />
                       </button>
@@ -1592,40 +1566,13 @@ export function TrafficRoutingWorkflow({
                     </div>
                   ) : null}
 
-                  {(!rule.enabled || pendingDelete === rule.rule_id) ? (
+                  {!rule.enabled ? (
                     <RuleImpactPanel
                       locale={locale}
                       observation={activePage.observation}
                       page={activePage}
-                      view={
-                        pendingDelete === rule.rule_id
-                          ? authorityRule?.delete_impact
-                          : authorityRule?.disable_impact
-                      }
+                      view={authorityRule?.disable_impact}
                     />
-                  ) : null}
-
-                  {pendingDelete === rule.rule_id ? (
-                    <div className="traffic-delete-confirm" role="alertdialog" aria-label={label(locale, "traffic.routing.rule.delete_confirm")}>
-                      <p>{label(locale, "traffic.routing.rule.delete_confirm_detail")}</p>
-                      <div>
-                        <button
-                          className="secondary-button compact"
-                          type="button"
-                          onClick={() => setPendingDelete(null)}
-                        >
-                          {label(locale, "common.cancel")}
-                        </button>
-                        <button
-                          className="danger-button compact"
-                          type="button"
-                          onClick={() => deleteRule(rule.rule_id)}
-                        >
-                          <Trash2 size={13} />
-                          {label(locale, "traffic.routing.rule.delete")}
-                        </button>
-                      </div>
-                    </div>
                   ) : null}
                 </li>
             );
@@ -1895,47 +1842,6 @@ export function TrafficRoutingWorkflow({
         )}
         {rollbackPreviewBlockedReason ? (
           <small className="control-reason" role="status">{rollbackPreviewBlockedReason}</small>
-        ) : null}
-        {rollbackConfirmation ? (
-          <div className="traffic-rollback-confirmation" role="alertdialog" aria-label={label(locale, "traffic.routing.rollback.confirm_title")}>
-            <ShieldAlert size={17} />
-            <div>
-              <strong>{label(locale, "traffic.routing.rollback.confirm_title")}</strong>
-              <p>
-                {tr(locale, "traffic.routing.rollback.confirm_detail", {
-                  revision: rollbackConfirmation.targetRevision,
-                  current: activePage.authority_revision,
-                })}
-              </p>
-              {rollbackConfirmation.preview.revision_conflict ? (
-                <p className="form-error">{label(locale, "traffic.routing.preview.conflict")}</p>
-              ) : null}
-            </div>
-            <div className="traffic-delete-confirm-actions">
-              <button
-                className="secondary-button compact"
-                type="button"
-                onClick={() => setRollbackConfirmation(null)}
-              >
-                {label(locale, "common.cancel")}
-              </button>
-              <button
-                className="danger-button compact"
-                type="button"
-                disabled={Boolean(rollbackBlockedReason)}
-                aria-describedby={rollbackBlockedReason ? `${titleId}-rollback-reason` : undefined}
-                onClick={() => void rollbackPolicy()}
-              >
-                {busy === "rollback" ? <LoaderCircle className="spin" size={13} /> : <RotateCcw size={13} />}
-                {label(locale, "traffic.routing.rollback.run")}
-              </button>
-            </div>
-            {rollbackBlockedReason ? (
-              <small className="control-reason" id={`${titleId}-rollback-reason`} role="status">
-                {rollbackBlockedReason}
-              </small>
-            ) : null}
-          </div>
         ) : null}
       </section>
 

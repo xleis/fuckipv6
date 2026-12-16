@@ -1,4 +1,3 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
   Braces,
@@ -12,7 +11,6 @@ import {
   RotateCcw,
   ShieldAlert,
   Upload,
-  X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type JSX } from "react";
 import type {
@@ -230,9 +228,6 @@ export function ConfigurationWorkflow({
   const [activeIssuePath, setActiveIssuePath] = useState(
     draft?.activeIssuePath ?? "",
   );
-  const [confirmingApply, setConfirmingApply] = useState(false);
-  const [rollbackTarget, setRollbackTarget] =
-    useState<ConfigurationHistoryEntry | null>(null);
 
   const pageBlocked = interactionBlocked
     ? pageStateDefinition(interactionBlocked)
@@ -315,12 +310,6 @@ export function ConfigurationWorkflow({
     pageReason,
     blockReasonText(historyBlocked, locale),
     !historyAction && unavailableReason,
-  );
-  const applyConfirmReason = firstReason(
-    pendingReason,
-    applyReason,
-    !preview && unavailableReason,
-    !canApply && label(locale, "configuration.apply.blocked"),
   );
 
   async function request(
@@ -482,7 +471,6 @@ export function ConfigurationWorkflow({
 
   async function applyDraft(): Promise<void> {
     if (!applyAction || !document || !preview || !canApply) return;
-    setConfirmingApply(false);
     setBusy("apply");
     setError("");
     setNotice("");
@@ -536,7 +524,6 @@ export function ConfigurationWorkflow({
 
   async function rollbackDraft(target: ConfigurationHistoryEntry): Promise<void> {
     if (!rollbackAction || !document || rollbackBlocked) return;
-    setRollbackTarget(null);
     setBusy("rollback");
     setError("");
     setNotice("");
@@ -951,7 +938,7 @@ export function ConfigurationWorkflow({
                         className="primary-button"
                         type="button"
                         disabled={Boolean(applyReason)}
-                        onClick={() => setConfirmingApply(true)}
+                        onClick={() => void applyDraft()}
                       >
                         {busy === "apply" ? (
                           <LoaderCircle className="spin" size={15} />
@@ -1081,7 +1068,7 @@ export function ConfigurationWorkflow({
                               className="secondary-button"
                               type="button"
                               disabled={Boolean(rollbackReason)}
-                              onClick={() => setRollbackTarget(entry)}
+                              onClick={() => void rollbackDraft(entry)}
                             >
                               <RotateCcw size={14} />
                               {label(locale, "configuration.rollback.action")}
@@ -1109,133 +1096,6 @@ export function ConfigurationWorkflow({
         </>
       ) : null}
 
-      <Dialog.Root open={confirmingApply} onOpenChange={setConfirmingApply}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content className="dialog-content confirm-dialog">
-            <div className="dialog-heading">
-              <div className="dialog-icon">
-                <GitCompare size={20} />
-              </div>
-              <div>
-                <Dialog.Title>
-                  {label(locale, "configuration.apply.confirm_title")}
-                </Dialog.Title>
-                <Dialog.Description>
-                  {tr(locale, "configuration.apply.confirm_detail", {
-                    count: preview?.diffs.length ?? 0,
-                    revision: document?.revision ?? 0,
-                  })}
-                </Dialog.Description>
-              </div>
-            </div>
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <button className="secondary-button" type="button">
-                  {label(locale, "common.cancel")}
-                </button>
-              </Dialog.Close>
-              <div className="configuration-control dialog-control">
-                <button
-                  className="primary-button"
-                  type="button"
-                  disabled={Boolean(applyConfirmReason)}
-                  onClick={() => void applyDraft()}
-                >
-                  {label(locale, "configuration.apply.confirm_action")}
-                </button>
-                {applyConfirmReason ? (
-                  <small className="control-reason" role="status">
-                    {applyConfirmReason}
-                  </small>
-                ) : null}
-              </div>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                className="icon-button dialog-close"
-                type="button"
-                aria-label={label(locale, "common.close")}
-              >
-                <X size={17} />
-              </button>
-            </Dialog.Close>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      <Dialog.Root
-        open={rollbackTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setRollbackTarget(null);
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content className="dialog-content confirm-dialog">
-            <div className="dialog-heading">
-              <div className="dialog-icon danger">
-                <RotateCcw size={20} />
-              </div>
-              <div>
-                <Dialog.Title>
-                  {label(locale, "configuration.rollback.confirm_title")}
-                </Dialog.Title>
-                <Dialog.Description>
-                  {tr(locale, "configuration.rollback.confirm_detail", {
-                    target: rollbackTarget?.revision ?? 0,
-                    current: document?.revision ?? 0,
-                  })}
-                </Dialog.Description>
-              </div>
-            </div>
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <button className="secondary-button" type="button">
-                  {label(locale, "common.cancel")}
-                </button>
-              </Dialog.Close>
-              {(() => {
-                const rollbackConfirmReason = firstReason(
-                  pendingReason,
-                  pageReason,
-                  blockReasonText(rollbackBlocked, locale),
-                  !rollbackAction && unavailableReason,
-                  !rollbackTarget && unavailableReason,
-                );
-                return (
-                  <div className="configuration-control dialog-control">
-                    <button
-                      className="danger-button"
-                      type="button"
-                      disabled={Boolean(rollbackConfirmReason)}
-                      onClick={() =>
-                        rollbackTarget && void rollbackDraft(rollbackTarget)
-                      }
-                    >
-                      {label(locale, "configuration.rollback.confirm_action")}
-                    </button>
-                    {rollbackConfirmReason ? (
-                      <small className="control-reason" role="status">
-                        {rollbackConfirmReason}
-                      </small>
-                    ) : null}
-                  </div>
-                );
-              })()}
-            </div>
-            <Dialog.Close asChild>
-              <button
-                className="icon-button dialog-close"
-                type="button"
-                aria-label={label(locale, "common.close")}
-              >
-                <X size={17} />
-              </button>
-            </Dialog.Close>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
     </section>
   );
 }

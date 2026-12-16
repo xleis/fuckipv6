@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
 import { t as translate, tr as translateParams } from "../i18n";
-import { nodeAvatar, nodeAvatarEmoji } from "../node-avatar";
+import { nodeAvatar, nodeAvatarEmoji, nodeAvatarImage } from "../node-avatar";
 import { KIND_AUDIO, KIND_SCREEN_FRAME, KIND_SCREEN_START, ScreenShare, VoiceEngine } from "./message-media";
 import { Select } from "./select";
 import "../message-page.css";
@@ -1170,6 +1170,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   function avatar(name: string, seed: string, small = false) {
     const { initials, hue } = nodeAvatar(name, seed);
+    const image = seed === selfSeed ? nodeAvatarImage(snapshot.identity?.avatar) : null;
     const emoji = seed === selfSeed ? nodeAvatarEmoji(snapshot.identity?.avatar) : null;
     return (
       <span
@@ -1177,7 +1178,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         style={{ "--avatar-hue": hue } as CSSProperties}
         aria-hidden="true"
       >
-        {emoji ?? initials}
+        {image ? <img src={image} alt="" /> : emoji ?? initials}
       </span>
     );
   }

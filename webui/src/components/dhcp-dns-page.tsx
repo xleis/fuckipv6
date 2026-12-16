@@ -31,7 +31,6 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
   const [saved, setSaved] = useState("");
   const [retry, setRetry] = useState(0);
   const [settled, setSettled] = useState("");
-  const [confirming, setConfirming] = useState(false);
   const command = useRef({ read, onSubmitAction });
   const mounted = useRef(false);
   useEffect(() => { command.current = { read, onSubmitAction }; }, [read, onSubmitAction]);
@@ -96,8 +95,6 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!update || !onSubmitAction || !currentDraft || saving || updateBlocked) return;
-    if (!confirming) { setConfirming(true); return; }
-    setConfirming(false);
     setSaving(true);
     setError(null);
     setSaved("");
@@ -133,16 +130,14 @@ function NetworkAllocation(props: PageContentProps & { name: string; names: stri
       <h2 id="allocation-title">{t("allocation")}</h2>
       <p className="muted-copy">{t("allocation_help")}</p>
       {currentDraft ? <form onSubmit={save}>
-        <fieldset disabled={saving || confirming || Boolean(updateBlocked)} className="dns-allocation-fields">
+        <fieldset disabled={saving || Boolean(updateBlocked)} className="dns-allocation-fields">
           <label className="form-field">{t("mode")}<Select value={currentDraft.mode} onChange={event => { setSaved(""); setDraft({ network: name, value: { ...currentDraft, mode: event.target.value as NodeNetworkAllocation["mode"] } }); }}>
             {["dual_stack", "ipv4_only", "ipv6_only"].map(mode => <option key={mode} value={mode}>{label(locale, `choice.network_mode.${mode}`)}</option>)}
           </Select></label>
           <label className="form-field">{t("ipv4_pool")}<input required={currentDraft.mode !== "ipv6_only"} disabled={currentDraft.mode === "ipv6_only"} value={currentDraft.ipv4_pool} placeholder="10.73.93.0/24" onChange={event => { setSaved(""); setDraft({ network: name, value: { ...currentDraft, ipv4_pool: event.target.value } }); }} /></label>
           <label className="form-field">{t("ipv6_pool")}<input required={currentDraft.mode !== "ipv4_only"} disabled={currentDraft.mode === "ipv4_only"} value={currentDraft.ipv6_pool} placeholder="fd73:93::/64" onChange={event => { setSaved(""); setDraft({ network: name, value: { ...currentDraft, ipv6_pool: event.target.value } }); }} /></label>
         </fieldset>
-        {confirming && <p role="alert">{label(locale, "confirm.update_network_allocation.consequence")}</p>}
-        <button className="primary-button" disabled={saving || Boolean(updateBlocked) || !dirty}>{confirming ? tr(locale, "common.confirm_action", { action: label(locale, "action.update_network_allocation") }) : label(locale, saving ? "common.operation_in_progress" : "settings.save")}</button>
-        {confirming && <button type="button" className="secondary-button" onClick={() => setConfirming(false)}>{label(locale, "common.cancel")}</button>}
+        <button className="primary-button" disabled={saving || Boolean(updateBlocked) || !dirty}>{label(locale, saving ? "common.operation_in_progress" : "settings.save")}</button>
       </form> : <p role="status">{loading ? label(locale, "common.operation_in_progress") : readBlocked || t("allocation_unavailable")}</p>}
       {updateBlocked && currentDraft && <p className="muted-copy">{updateBlocked}</p>}
       {currentError && <p className="form-error" role="alert">{currentError}<button className="secondary-button" onClick={() => { setError(null); setRetry(value => value + 1); }}>{label(locale, "common.retry")}</button></p>}

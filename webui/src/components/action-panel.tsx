@@ -38,6 +38,7 @@ import {
 } from "react";
 import { CAPABILITY_KIND_VALUES } from "../../../contracts/typescript/node-contract-v1";
 import { NODE_AVATAR_PRESETS } from "../node-avatar";
+import { AvatarUpload } from "./avatar-upload";
 import type {
   CoordinatorCandidate,
   ExitContributionMode,
@@ -470,6 +471,14 @@ function FieldControl({
         />
         <span>{fieldLabel}</span>
       </label>
+    );
+  }
+  if (field.input === "avatar") {
+    return (
+      <div className="form-field">
+        <span>{fieldLabel}</span>
+        <AvatarUpload value={stringValue} onChange={onChange} locale={locale} />
+      </div>
     );
   }
   if (field.input === "capability_declarations") {
@@ -1670,13 +1679,6 @@ function InvitationListCard({
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const [revokeTarget, setRevokeTarget] = useState<InvitationStatusView | null>(
-    null,
-  );
-  const revokeActionLabel = label(
-    locale,
-    revokeAction?.label_key ?? "invitations.revoke",
-  );
 
   async function refreshInvitation(
     status: InvitationStatusView,
@@ -1709,17 +1711,17 @@ function InvitationListCard({
     }
   }
 
-  async function revokeInvitation(): Promise<void> {
-    if (!revokeAction || !revokeTarget || busy || revokeBlockedReason) return;
+  async function revokeInvitation(status: InvitationStatusView): Promise<void> {
+    if (!revokeAction || busy || revokeBlockedReason) return;
     setBusy(true);
     setFailure("");
     try {
       const submission = await onSubmit(
         revokeAction,
         {
-          network_id: revokeTarget.invitation.network_id,
-          invitation_id: revokeTarget.invitation.invitation_id,
-          expected_revision: String(revokeTarget.invitation.revision),
+          network_id: status.invitation.network_id,
+          invitation_id: status.invitation.invitation_id,
+          expected_revision: String(status.invitation.revision),
         },
         () => {},
       );
@@ -1727,7 +1729,6 @@ function InvitationListCard({
         setFailure(outcomeSummary(submission.outcome, locale));
       } else if (submission.outcome) {
         onOutcome(submission.outcome);
-        setRevokeTarget(null);
       } else if (submission.operation) {
         setFailure(operationFailureSummary(submission.operation, locale));
       } else {
@@ -1816,7 +1817,7 @@ function InvitationListCard({
                         !revokeAction ||
                         status.state !== "active"
                       }
-                      onClick={() => setRevokeTarget(status)}
+                      onClick={() => void revokeInvitation(status)}
                     >
                       {label(locale, "invitations.revoke")}
                     </button>
@@ -1827,60 +1828,6 @@ function InvitationListCard({
           </ul>
         )}
       </section>
-      <Dialog.Root
-        open={revokeTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setRevokeTarget(null);
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content confirm-dialog"
-          >
-            <div className="dialog-heading">
-              <div className="dialog-icon danger">
-                <AlertTriangle size={20} />
-              </div>
-              <div>
-                <Dialog.Title>
-                  {label(locale, "confirm.revoke_invitation.title")}
-                </Dialog.Title>
-                <Dialog.Description>
-                  {label(locale, "confirm.revoke_invitation.consequence")}
-                </Dialog.Description>
-                <p className="dialog-secondary-copy">
-                  {label(locale, "confirm.reauthentication_required")}
-                </p>
-              </div>
-            </div>
-            {failure ? (
-              <p className="form-error" role="alert">
-                {failure}
-              </p>
-            ) : null}
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <button className="secondary-button" type="button">
-                  {label(locale, "common.cancel")}
-                </button>
-              </Dialog.Close>
-              <button
-                className="danger-button"
-                type="button"
-                disabled={busy || Boolean(revokeBlockedReason)}
-                onClick={() => void revokeInvitation()}
-              >
-                {busy
-                  ? label(locale, "common.operation_in_progress")
-                  : tr(locale, "common.confirm_action", {
-                      action: revokeActionLabel,
-                    })}
-              </button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
     </>
   );
 }
@@ -3053,110 +3000,6 @@ const NETWORK_LIST_ACTIONS = new Set([
   "list_join_requests",
 ]);
 
-function ActionConfirmation({
-  action,
-  locale,
-  targetName,
-  blockedReason,
-  onClose,
-  onConfirm,
-  returnFocus,
-}: {
-  action: NodeUiAction;
-  locale: Locale;
-  targetName?: string;
-  blockedReason: string;
-  onClose(): void;
-  onConfirm(): void;
-  returnFocus?(): void;
-}) {
-  const actionLabel = label(locale, action.label_key);
-  return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          onCloseAutoFocus={(event) => {
-            if (!returnFocus) return;
-            event.preventDefault();
-            returnFocus();
-          }}
-          className="dialog-content confirm-dialog"
-        >
-          <div className="dialog-heading">
-            <div
-              className={
-                action.confirmation?.destructive
-                  ? "dialog-icon danger"
-                  : "dialog-icon"
-              }
-            >
-              <AlertTriangle size={20} />
-            </div>
-            <div>
-              <Dialog.Title>
-                {label(
-                  locale,
-                  action.confirmation?.title_key ??
-                    "common.confirm_action_again",
-                )}
-              </Dialog.Title>
-              <Dialog.Description>
-                {label(
-                  locale,
-                  action.confirmation?.consequence_key ??
-                    "common.confirmation_required",
-                )}
-              </Dialog.Description>
-              {action.confirmation?.recent_authentication_required ? (
-                <p className="dialog-secondary-copy">
-                  {label(locale, "confirm.reauthentication_required")}
-                </p>
-              ) : null}
-            </div>
-          </div>
-          {targetName ? <p className="dialog-secondary-copy">{tr(locale, "network.action_target", { network: targetName })}</p> : null}
-          {blockedReason ? (
-            <small className="control-reason" role="status">
-              {blockedReason}
-            </small>
-          ) : null}
-          <div className="dialog-actions">
-            <Dialog.Close asChild>
-              <button className="secondary-button" type="button">
-                {label(locale, "common.cancel")}
-              </button>
-            </Dialog.Close>
-            <button
-              className={
-                action.confirmation?.destructive
-                  ? "danger-button"
-                  : "primary-button"
-              }
-              type="button"
-              disabled={Boolean(blockedReason)}
-              onClick={onConfirm}
-            >
-              {tr(locale, "common.confirm_action", {
-                action: actionLabel,
-              })}
-            </button>
-          </div>
-          <Dialog.Close asChild>
-            <button
-              className="icon-button dialog-close"
-              type="button"
-              aria-label={label(locale, "common.close")}
-            >
-              <X size={17} />
-            </button>
-          </Dialog.Close>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
 function ActionCard({
   action,
   snapshot,
@@ -3231,7 +3074,6 @@ function ActionCard({
     if (next) onOpen();
     else onClose();
   };
-  const [confirming, setConfirming] = useState(false);
   const formSubmitRef = useRef<HTMLButtonElement>(null);
   const profileResultRef = useRef<HTMLDivElement>(null);
   const [values, setValues] = useState<ActionValues>(() => ({
@@ -3552,7 +3394,6 @@ function ActionCard({
   useEffect(() => {
     if (previousSelectedNetwork.current === selectedNetwork) return;
     previousSelectedNetwork.current = selectedNetwork;
-    setConfirming(false);
     setValues({ ...initialActionValues(action, snapshot, selectedNetwork), ...lockedValues });
     setErrors([]);
     setFailure("");
@@ -4073,13 +3914,9 @@ function ActionCard({
   function handleSubmit(event: FormEvent): void {
     event.preventDefault();
     if (blocked || pending) return;
-    if (action.confirmation) {
-      const validation = validateActionValues(action, values, locale);
-      setErrors(validation);
-      if (validation.length > 0) return;
-      setConfirming(true);
-      return;
-    }
+    const validation = validateActionValues(action, values, locale);
+    setErrors(validation);
+    if (validation.length > 0) return;
     void submit();
   }
 
@@ -4348,20 +4185,6 @@ function ActionCard({
         </form>
       ) : null}
 
-      {confirming ? (
-        <ActionConfirmation
-          action={action}
-          locale={locale}
-          targetName={lockedValues ? selectedNetwork : undefined}
-          blockedReason={confirmBlockedReason}
-          onClose={() => setConfirming(false)}
-          onConfirm={() => {
-            setConfirming(false);
-            void submit();
-          }}
-          returnFocus={() => formSubmitRef.current?.focus()}
-        />
-      ) : null}
     </article>
   );
 }
@@ -4396,11 +4219,6 @@ export function ActionPanel(props: ActionPanelProps) {
   const [requestedCardKeys, setRequestedCardKeys] = useState<
     Record<string, number>
   >({});
-  const [confirmation, setConfirmation] = useState<{
-    actionId: string;
-    values: ActionValues;
-    opener: HTMLElement | null;
-  } | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; failed: boolean } | null>(null);
   const directInFlight = useRef(new Set<string>());
   const handledRequest = useRef<ActionPanelProps["requestedAction"]>(null);
@@ -4460,13 +4278,12 @@ export function ActionPanel(props: ActionPanelProps) {
   const openAction = effectiveOpenActionId
     ? renderedActions.find((action) => action.id === effectiveOpenActionId)
     : undefined;
-  const confirmAction = renderedActions.find((action) => action.id === confirmation?.actionId);
 
   function lockedActionValues(action: NodeUiAction): ActionValues | undefined {
     return props.networkTarget ? networkActionTarget(action, props.networkTarget) : undefined;
   }
 
-  function actionMode(action: NodeUiAction): "workspace" | "confirm" | "direct" {
+  function actionMode(action: NodeUiAction): "workspace" | "direct" {
     if (action.id === "refresh_discovery_index" && props.snapshot.discovery_index?.index_url) {
       return "direct";
     }
@@ -4475,7 +4292,7 @@ export function ActionPanel(props: ActionPanelProps) {
       NETWORK_LIST_ACTIONS.has(action.id) || action.id === "preview_invitation" ||
       action.fields.some((field) => !Object.hasOwn(locked ?? {}, field.id))
     ) return "workspace";
-    return action.confirmation ? "confirm" : "direct";
+    return "direct";
   }
 
   function governanceBlockReasonForAction(action: NodeUiAction): string {
@@ -4569,11 +4386,7 @@ export function ActionPanel(props: ActionPanelProps) {
         expected_fingerprint: props.snapshot.identity?.public_key_fingerprint ?? "",
       }),
     };
-    if (actionMode(action) === "confirm") {
-      setConfirmation({ actionId: action.id, values, opener: opener ?? null });
-    } else {
-      void execute(action, values);
-    }
+    void execute(action, values);
   }
 
   // A shortcut may navigate first. Apply the destination's permission and scope checks.
@@ -4895,23 +4708,6 @@ export function ActionPanel(props: ActionPanelProps) {
   return (
     <>
       {surface}
-      {confirmAction && confirmation ? (
-        <ActionConfirmation
-          action={confirmAction}
-          locale={locale}
-          targetName={props.networkTarget?.name}
-          blockedReason={busyReason(confirmAction)}
-          onClose={() => setConfirmation(null)}
-          onConfirm={() => {
-            setConfirmation(null);
-            void execute(confirmAction, confirmation.values);
-          }}
-          returnFocus={() => {
-            if (confirmation.opener?.isConnected) confirmation.opener.focus();
-            else commandSurfaceRef.current?.querySelector<HTMLButtonElement>(".page-command-more")?.focus();
-          }}
-        />
-      ) : null}
       {openAction ? (
         <Dialog.Root open onOpenChange={(open) => { if (!open) closeWorkspace(); }}>
           <Dialog.Portal>

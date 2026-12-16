@@ -45,7 +45,13 @@ export const NODE_AVATAR_PRESETS: ReadonlyArray<{ token: string; emoji: string }
   { token: "clover", emoji: "🍀" },
 ];
 
+const IMAGE_AVATAR_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/;
+
+export function nodeAvatarImage(token: string | null | undefined): string | null {
+  return token && IMAGE_AVATAR_PATTERN.test(token) ? token : null;
+}
+
 export function nodeAvatarEmoji(token: string | null | undefined): string | null {
-  if (!token) return null;
+  if (!token || nodeAvatarImage(token)) return null;
   return NODE_AVATAR_PRESETS.find((preset) => preset.token === token)?.emoji ?? null;
 }

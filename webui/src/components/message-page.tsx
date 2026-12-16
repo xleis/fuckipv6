@@ -35,13 +35,19 @@ type Peer = NodeSnapshot["peers"][number];
 type ChatStatus = "pending" | "sent" | "failed";
 type ChatMessage = { id: string; from: string; text: string; at: number; status: ChatStatus };
 type ScreenState = { from: string; self: boolean; url?: string; stream?: MediaStream };
-type VoiceState = { conv: string; muted: boolean; since: number };
+type Screens = Record<string, Record<string, ScreenState>>;
+type CallPhase = "outgoing" | "incoming" | "active";
+type CallState = { conv: string; peer: string; group: boolean; phase: CallPhase; muted: boolean; since: number };
 
 const KIND_TEXT = 1;
 const KIND_VOICE_JOIN = 2;
 const KIND_VOICE_LEAVE = 3;
 const KIND_SCREEN_STOP = 7;
 const KIND_TYPING = 8;
+const KIND_CALL_INVITE = 11;
+const KIND_CALL_ACCEPT = 12;
+const KIND_CALL_DECLINE = 13;
+const KIND_CALL_CANCEL = 14;
 const MAX_BYTES = 4096;
 const MAX_PER_CONV = 300;
 const STORAGE_KEY = "fuckipv6.message.history.v1";
@@ -138,6 +144,10 @@ function timeLabel(at: number, locale: Locale): string {
   return new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 }
 
+function timestamp(): number {
+  return Date.now();
+}
+
 function durationLabel(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const hours = Math.floor(total / 3600);
@@ -159,9 +169,10 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const [draft, setDraft] = useState("");
   const [voicePeers, setVoicePeers] = useState<Record<string, Record<string, true>>>({});
   const [typing, setTyping] = useState<Record<string, Record<string, true>>>({});
-  const [voice, setVoice] = useState<VoiceState | null>(null);
+  const [call, setCall] = useState<CallState | null>(null);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
-  const [screens, setScreens] = useState<Record<string, ScreenState>>({});
+  const [screens, setScreens] = useState<Screens>({});
+  const [stageFocus, setStageFocus] = useState("self");
   const [fullscreen, setFullscreen] = useState(false);
   const [notice, setNotice] = useState("");
   const [unread, setUnread] = useState<Record<string, number>>({});
@@ -170,7 +181,8 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const wsRef = useRef<WebSocket | null>(null);
   const outboxRef = useRef<Uint8Array[]>([]);
   const voiceEngineRef = useRef<VoiceEngine | null>(null);
-  const shareRef = useRef<ScreenShare | null>(null);
+  const shareRef = useRef<{ share: ScreenShare; conv: string } | null>(null);
+  const ringTimerRef = useRef<number | undefined>(undefined);
   const typingTimers = useRef(new Map<string, number>());
   const ackTimers = useRef(new Map<string, number>());
   const pendingRef = useRef(new Map<string, { key: string; to: string }>());
@@ -183,8 +195,8 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const stageRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLVideoElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const voiceRef = useRef<VoiceState | null>(null);
-  const screensRef = useRef<Record<string, ScreenState>>({});
+  const callRef = useRef<CallState | null>(null);
+  const screensRef = useRef<Screens>({});
   const staleUrlsRef = useRef(new Map<string, string>());
 
   const activeNetwork = onlineNetworks.some((n) => n.name === network) ? network : firstNetwork;
@@ -242,9 +254,13 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   const list = messages[activeKey] ?? [];
   const listLength = list.length;
-  const activeScreen = screens[activeKey];
+  const activeScreenMap = screens[activeKey] ?? {};
+  const screenList = Object.values(activeScreenMap);
+  const activeScreen = activeScreenMap[stageFocus] ?? activeScreenMap.self ?? screenList[0];
+  const selfSharing = Boolean(activeScreenMap.self);
   const typingPeers = Object.keys(typing[activeKey] ?? {});
-  const inVoice = voice?.conv === activeKey;
+  const inCallHere = Boolean(call && call.conv === activeKey);
+  const callElsewhere = Boolean(call && call.conv !== activeKey);
   const voicePeersHere = Object.keys(voicePeers[activeKey] ?? {});
   const supportsMic = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
   const supportsDisplay = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia);
@@ -300,36 +316,44 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     });
   }
 
-  function commitScreens(next: Record<string, ScreenState>) {
+  function commitScreens(next: Screens) {
     screensRef.current = next;
     setScreens(next);
   }
 
-  function revokeStale(key: string) {
-    const stale = staleUrlsRef.current.get(key);
+  function screenId(conv: string, from: string): string {
+    return `${conv}\u0000${from}`;
+  }
+
+  function revokeStale(id: string) {
+    const stale = staleUrlsRef.current.get(id);
     if (stale) {
       URL.revokeObjectURL(stale);
-      staleUrlsRef.current.delete(key);
+      staleUrlsRef.current.delete(id);
     }
   }
 
-  function dropScreen(key: string) {
+  function updateScreen(conv: string, from: string, next: ScreenState | null) {
     const prev = screensRef.current;
-    const old = prev[key];
-    if (!old) return;
-    if (old.url) URL.revokeObjectURL(old.url);
-    revokeStale(key);
-    const next = { ...prev };
-    delete next[key];
-    commitScreens(next);
-  }
-
-  function putScreen(key: string, screen: ScreenState) {
-    const prev = screensRef.current;
-    const old = prev[key];
-    if (old?.url) URL.revokeObjectURL(old.url);
-    revokeStale(key);
-    commitScreens({ ...prev, [key]: screen });
+    const group = prev[conv] ?? {};
+    const old = group[from];
+    if (!next) {
+      if (!old) return;
+      if (old.url) URL.revokeObjectURL(old.url);
+      revokeStale(screenId(conv, from));
+      const nextGroup = { ...group };
+      delete nextGroup[from];
+      const nextAll = { ...prev };
+      if (Object.keys(nextGroup).length) nextAll[conv] = nextGroup;
+      else delete nextAll[conv];
+      commitScreens(nextAll);
+      return;
+    }
+    if (old?.url && !next.url) {
+      URL.revokeObjectURL(old.url);
+      revokeStale(screenId(conv, from));
+    }
+    commitScreens({ ...prev, [conv]: { ...group, [from]: next } });
   }
 
   function clearTyping(key: string, from: string) {
@@ -395,41 +419,77 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     });
   }
 
-  function leaveVoice() {
-    const current = voiceRef.current;
-    voiceRef.current = null;
-    if (current) sendNow(encodeFrame(KIND_VOICE_LEAVE, directOf(current.conv), EMPTY));
+  function setCallState(next: CallState | null) {
+    callRef.current = next;
+    setCall(next);
+  }
+
+  function clearRingTimer() {
+    window.clearTimeout(ringTimerRef.current);
+    ringTimerRef.current = undefined;
+  }
+
+  function endCall(sendKind?: number, note?: string) {
+    const current = callRef.current;
+    clearRingTimer();
+    if (current) {
+      if (sendKind !== undefined) {
+        sendNow(encodeFrame(sendKind, current.group ? "" : current.peer, EMPTY));
+      }
+      setCallState(null);
+      setVoiceSeconds(0);
+    }
     voiceEngineRef.current?.stop();
     voiceEngineRef.current = null;
-    setVoice(null);
-    setVoiceSeconds(0);
+    if (note) notify(note);
+  }
+
+  function hangUp() {
+    const current = callRef.current;
+    if (!current) return;
+    if (current.group) endCall(KIND_VOICE_LEAVE);
+    else if (current.phase === "outgoing") endCall(KIND_CALL_CANCEL);
+    else if (current.phase === "active") endCall(KIND_VOICE_LEAVE);
+    else endCall(KIND_CALL_DECLINE);
   }
 
   function stopShare() {
-    const share = shareRef.current;
+    const current = shareRef.current;
+    if (!current) return;
     shareRef.current = null;
-    if (share) share.stop();
-    const selfKey = Object.keys(screensRef.current).find((key) => screensRef.current[key]?.self);
-    const key = selfKey ?? activeKey;
-    sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(key), EMPTY));
-    dropScreen(key);
+    current.share.stop();
+    sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(current.conv), EMPTY));
+    updateScreen(current.conv, "self", null);
   }
 
   function teardownForSwitch() {
-    if (voiceRef.current) leaveVoice();
-    if (shareRef.current || Object.values(screensRef.current).some((screen) => screen.self)) stopShare();
+    const current = callRef.current;
+    if (current) {
+      const kind = current.group
+        ? KIND_VOICE_LEAVE
+        : current.phase === "outgoing"
+          ? KIND_CALL_CANCEL
+          : current.phase === "active"
+            ? KIND_VOICE_LEAVE
+            : KIND_CALL_DECLINE;
+      endCall(kind);
+    }
+    if (shareRef.current) stopShare();
   }
 
-  async function startVoice() {
-    if (!activeNetwork || voiceRef.current) return;
+  async function startDirectCall(peerId: string, convKey: string) {
+    if (!activeNetwork || callRef.current) return;
     if (!supportsMic) {
       notify(t("message.microphone_error"));
       return;
     }
-    const key = activeKey;
-    const to = directOf(key);
+    const peer = snapshot.peers.find((p) => p.peer_id === peerId);
+    if (peer && !peer.online) {
+      notify(t("message.peer_offline"));
+      return;
+    }
     const engine = new VoiceEngine((kind, payload) => {
-      sendNow(encodeFrame(kind, to, payload));
+      sendNow(encodeFrame(kind, peerId, payload));
     });
     try {
       await engine.start();
@@ -438,26 +498,104 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       notify(t("message.microphone_error"));
       return;
     }
-    if (voiceRef.current || activeKeyRef.current !== key) {
+    if (callRef.current) {
       engine.stop();
       return;
     }
     voiceEngineRef.current = engine;
-    const next: VoiceState = { conv: key, muted: false, since: Date.now() };
-    voiceRef.current = next;
-    setVoice(next);
-    setVoiceSeconds(0);
-    sendNow(encodeFrame(KIND_VOICE_JOIN, to, EMPTY));
+    setCallState({ conv: convKey, peer: peerId, group: false, phase: "outgoing", muted: false, since: 0 });
+    sendNow(encodeFrame(KIND_CALL_INVITE, peerId, EMPTY));
+    clearRingTimer();
+    ringTimerRef.current = window.setTimeout(() => {
+      const current = callRef.current;
+      if (current && current.phase === "outgoing" && current.peer === peerId) {
+        endCall(KIND_CALL_CANCEL, t("message.call_no_answer"));
+      }
+    }, 30_000);
+  }
+
+  async function joinGroupVoice(convKey: string) {
+    if (!activeNetwork || callRef.current) return;
+    if (!supportsMic) {
+      notify(t("message.microphone_error"));
+      return;
+    }
+    const engine = new VoiceEngine((kind, payload) => {
+      sendNow(encodeFrame(kind, "", payload));
+    });
+    try {
+      await engine.start();
+    } catch {
+      engine.stop();
+      notify(t("message.microphone_error"));
+      return;
+    }
+    if (callRef.current) {
+      engine.stop();
+      return;
+    }
+    voiceEngineRef.current = engine;
+    setCallState({ conv: convKey, peer: "", group: true, phase: "active", muted: false, since: timestamp() });
+    sendNow(encodeFrame(KIND_VOICE_JOIN, "", EMPTY));
+  }
+
+  async function acceptCall() {
+    const current = callRef.current;
+    if (!current || current.phase !== "incoming") return;
+    clearRingTimer();
+    if (!supportsMic) {
+      endCall(KIND_CALL_DECLINE, t("message.microphone_error"));
+      return;
+    }
+    const peer = current.peer;
+    const engine = new VoiceEngine((kind, payload) => {
+      sendNow(encodeFrame(kind, peer, payload));
+    });
+    try {
+      await engine.start();
+    } catch {
+      engine.stop();
+      endCall(KIND_CALL_DECLINE, t("message.microphone_error"));
+      return;
+    }
+    const now = callRef.current;
+    if (!now || now.phase !== "incoming" || now.peer !== peer) {
+      engine.stop();
+      return;
+    }
+    voiceEngineRef.current = engine;
+    setCallState({ ...now, phase: "active", since: timestamp() });
+    sendNow(encodeFrame(KIND_CALL_ACCEPT, peer, EMPTY));
+    if (activeKeyRef.current !== now.conv) {
+      setConversationKey(now.conv);
+      setPane("chat");
+    }
+  }
+
+  function declineCall() {
+    const current = callRef.current;
+    if (!current || current.phase !== "incoming") return;
+    endCall(KIND_CALL_DECLINE);
+  }
+
+  function toggleCall() {
+    const current = callRef.current;
+    if (current) {
+      if (current.conv === activeKey) hangUp();
+      return;
+    }
+    if (!activeNetwork) return;
+    if (isGroup) void joinGroupVoice(activeKey);
+    else if (directPeerId) void startDirectCall(directPeerId, activeKey);
   }
 
   function toggleMute() {
-    const current = voiceRef.current;
+    const current = callRef.current;
     const engine = voiceEngineRef.current;
     if (!current || !engine) return;
     const next = { ...current, muted: !current.muted };
     engine.setMuted(next.muted);
-    voiceRef.current = next;
-    setVoice(next);
+    setCallState(next);
   }
 
   async function toggleShare() {
@@ -475,10 +613,11 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     share = new ScreenShare(
       (kind, payload) => sendNow(encodeFrame(kind, directOf(key), payload)),
       () => {
-        if (share && shareRef.current === share) {
+        if (share && shareRef.current?.share === share) {
+          const conv = shareRef.current.conv;
           shareRef.current = null;
-          sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(key), EMPTY));
-          dropScreen(key);
+          sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(conv), EMPTY));
+          updateScreen(conv, "self", null);
         }
       },
     );
@@ -494,8 +633,8 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(key), EMPTY));
       return;
     }
-    shareRef.current = share;
-    commitScreens({ ...screensRef.current, [key]: { from: "self", self: true, stream: share.media ?? undefined } });
+    shareRef.current = { share, conv: key };
+    updateScreen(key, "self", { from: "self", self: true, stream: share.media ?? undefined });
   }
 
   function toggleFullscreen() {
@@ -507,10 +646,10 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   function selectConversation(key: string) {
     if (key !== activeKey) {
-      teardownForSwitch();
       setConversationKey(key);
       setDraft("");
       lastTypingSent.current = 0;
+      setStageFocus("self");
     }
     setPane("chat");
     setUnread((prev) => {
@@ -523,7 +662,6 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   function selectNetwork(name: string) {
     if (name === activeNetwork) return;
-    teardownForSwitch();
     outboxRef.current = [];
     setNetwork(name);
     setConversationKey(groupKey(name));
@@ -545,7 +683,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     payload.set(encoder.encode(id), 0);
     payload.set(bytes, 16);
     nearBottomRef.current = true;
-    appendMessage(activeKey, { id, from: "self", text, at: Date.now(), status: "pending" });
+    appendMessage(activeKey, { id, from: "self", text, at: timestamp(), status: "pending" });
     pendingRef.current.set(id, { key: activeKey, to: directOf(activeKey) });
     // The node keeps retransmitting for a while, so give it more time than a
     // single link handshake before showing a failure.
@@ -586,7 +724,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   function notifyTyping() {
     if (!activeKey) return;
-    const now = Date.now();
+    const now = timestamp();
     if (now - lastTypingSent.current < 1500) return;
     lastTypingSent.current = now;
     sendNow(encodeFrame(KIND_TYPING, directOf(activeKey), EMPTY));
@@ -616,14 +754,19 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     });
     const current = screensRef.current;
     let removed = false;
-    const nextScreens = { ...current };
-    for (const [key, screen] of Object.entries(current)) {
-      if (!screen.self && !live.has(screen.from)) {
-        if (screen.url) URL.revokeObjectURL(screen.url);
-        revokeStale(key);
-        delete nextScreens[key];
-        removed = true;
+    const nextScreens: Screens = {};
+    for (const [conv, map] of Object.entries(current)) {
+      const kept: Record<string, ScreenState> = {};
+      for (const [from, screen] of Object.entries(map)) {
+        if (screen.self || live.has(screen.from)) {
+          kept[from] = screen;
+        } else {
+          if (screen.url) URL.revokeObjectURL(screen.url);
+          revokeStale(screenId(conv, from));
+          removed = true;
+        }
       }
+      if (Object.keys(kept).length) nextScreens[conv] = kept;
     }
     if (removed) commitScreens(nextScreens);
   }
@@ -692,44 +835,103 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         if (frame.payload.length <= 16) return;
         const id = decoder.decode(frame.payload.subarray(0, 16));
         const text = decoder.decode(frame.payload.subarray(16));
-        appendMessage(key, { id, from: frame.from, text, at: Date.now(), status: "sent" });
+        appendMessage(key, { id, from: frame.from, text, at: timestamp(), status: "sent" });
         clearTyping(key, frame.from);
         if (activeKey !== key || document.visibilityState === "hidden") {
           setUnread((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
         }
         break;
       }
-      case KIND_VOICE_JOIN:
+      case KIND_VOICE_JOIN: {
+        if (frame.scope !== 0) break;
         addVoicePeer(key, frame.from);
+        const current = callRef.current;
+        if (frame.payload.length === 0 && current && current.group && current.conv === key) {
+          sendNow(encodeFrame(KIND_VOICE_JOIN, "", new Uint8Array([1])));
+        }
         break;
-      case KIND_VOICE_LEAVE:
-        removeVoicePeer(key, frame.from);
+      }
+      case KIND_VOICE_LEAVE: {
+        if (frame.scope === 0) removeVoicePeer(key, frame.from);
+        const current = callRef.current;
+        if (current && !current.group && current.peer === frame.from) {
+          const note = current.phase === "active" ? t("message.call_ended") : undefined;
+          endCall(undefined, note);
+        }
         break;
-      case KIND_AUDIO:
-        voiceEngineRef.current?.play(frame.payload);
+      }
+      case KIND_CALL_INVITE: {
+        if (frame.scope === 0) break;
+        if (callRef.current) {
+          sendNow(encodeFrame(KIND_CALL_DECLINE, frame.from, EMPTY));
+          break;
+        }
+        const conv = directKey(activeNetwork, frame.from);
+        setCallState({ conv, peer: frame.from, group: false, phase: "incoming", muted: false, since: 0 });
+        clearRingTimer();
+        const caller = frame.from;
+        ringTimerRef.current = window.setTimeout(() => {
+          const current = callRef.current;
+          if (current && current.phase === "incoming" && current.peer === caller) endCall(KIND_CALL_DECLINE);
+        }, 30_000);
         break;
-      case KIND_SCREEN_START:
-        putScreen(key, { from: frame.from, self: false });
+      }
+      case KIND_CALL_ACCEPT: {
+        const current = callRef.current;
+        if (current && current.phase === "outgoing" && current.peer === frame.from) {
+          clearRingTimer();
+          setCallState({ ...current, phase: "active", since: timestamp() });
+        }
         break;
+      }
+      case KIND_CALL_DECLINE: {
+        const current = callRef.current;
+        if (current && current.phase === "outgoing" && current.peer === frame.from) {
+          endCall(undefined, t("message.call_declined"));
+        }
+        break;
+      }
+      case KIND_CALL_CANCEL: {
+        const current = callRef.current;
+        if (current && current.phase === "incoming" && current.peer === frame.from) {
+          endCall(undefined);
+        }
+        break;
+      }
+      case KIND_AUDIO: {
+        const current = callRef.current;
+        if (!current || current.phase !== "active" || current.conv !== key) break;
+        if (!current.group && current.peer !== frame.from) break;
+        voiceEngineRef.current?.play(frame.payload, frame.from);
+        break;
+      }
+      case KIND_SCREEN_START: {
+        if (!screensRef.current[key]?.[frame.from]) {
+          updateScreen(key, frame.from, { from: frame.from, self: false });
+        }
+        break;
+      }
       case KIND_SCREEN_FRAME: {
         if (frame.payload.length < 2) return;
         const bytes = new Uint8Array(frame.payload);
         const blob = new Blob([bytes], { type: "image/jpeg" });
         const url = URL.createObjectURL(blob);
-        const existing = screensRef.current[key];
+        const existing = screensRef.current[key]?.[frame.from];
+        const id = screenId(key, frame.from);
         if (existing?.url) {
           // Keep the previous frame alive until the next image has decoded,
           // otherwise revoking it immediately aborts the in-flight load.
-          const older = staleUrlsRef.current.get(key);
+          const older = staleUrlsRef.current.get(id);
           if (older) URL.revokeObjectURL(older);
-          staleUrlsRef.current.set(key, existing.url);
+          staleUrlsRef.current.set(id, existing.url);
         }
-        commitScreens({ ...screensRef.current, [key]: { from: frame.from, self: false, url } });
+        updateScreen(key, frame.from, { from: frame.from, self: false, url });
         break;
       }
-      case KIND_SCREEN_STOP:
-        dropScreen(key);
+      case KIND_SCREEN_STOP: {
+        updateScreen(key, frame.from, null);
         break;
+      }
       case KIND_TYPING:
         markTyping(key, frame.from);
         break;
@@ -739,9 +941,12 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   });
 
   const handleOpen = useEffectEvent(() => {
-    const current = voiceRef.current;
-    if (current) sendNow(encodeFrame(KIND_VOICE_JOIN, directOf(current.conv), EMPTY));
-    if (shareRef.current) sendNow(encodeFrame(KIND_SCREEN_START, directOf(activeKey), EMPTY));
+    const current = callRef.current;
+    if (current && current.group) sendNow(encodeFrame(KIND_VOICE_JOIN, "", EMPTY));
+    if (shareRef.current) {
+      const { conv } = shareRef.current;
+      sendNow(encodeFrame(KIND_SCREEN_START, directOf(conv), EMPTY));
+    }
   });
 
   const resetRemote = useEffectEvent(() => {
@@ -750,15 +955,19 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     for (const timer of typingTimers.current.values()) window.clearTimeout(timer);
     typingTimers.current.clear();
     let changed = false;
-    const next: Record<string, ScreenState> = {};
-    for (const [key, screen] of Object.entries(screensRef.current)) {
-      if (screen.self) {
-        next[key] = screen;
-      } else {
-        if (screen.url) URL.revokeObjectURL(screen.url);
-        revokeStale(key);
-        changed = true;
+    const next: Screens = {};
+    for (const [conv, map] of Object.entries(screensRef.current)) {
+      const kept: Record<string, ScreenState> = {};
+      for (const [from, screen] of Object.entries(map)) {
+        if (screen.self) {
+          kept[from] = screen;
+        } else {
+          if (screen.url) URL.revokeObjectURL(screen.url);
+          revokeStale(screenId(conv, from));
+          changed = true;
+        }
       }
+      if (Object.keys(kept).length) next[conv] = kept;
     }
     if (changed) commitScreens(next);
   });
@@ -847,11 +1056,12 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   // Voice call timer.
   useEffect(() => {
-    if (!voice) return;
-    const update = () => setVoiceSeconds(Math.max(0, Math.floor((Date.now() - voice.since) / 1000)));
+    if (!call || call.phase !== "active") return;
+    const update = () => setVoiceSeconds(Math.max(0, Math.floor((timestamp() - call.since) / 1000)));
+    update();
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
-  }, [voice]);
+  }, [call]);
 
   // Fullscreen tracking for the screen stage.
   useEffect(() => {
@@ -942,8 +1152,11 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   useEffect(
     () => () => {
       voiceEngineRef.current?.stop();
-      shareRef.current?.stop();
-      for (const screen of Object.values(screensRef.current)) if (screen.url) URL.revokeObjectURL(screen.url);
+      shareRef.current?.share.stop();
+      clearRingTimer();
+      for (const map of Object.values(screensRef.current)) {
+        for (const screen of Object.values(map)) if (screen.url) URL.revokeObjectURL(screen.url);
+      }
       for (const url of staleUrlsRef.current.values()) URL.revokeObjectURL(url);
       staleUrlsRef.current.clear();
       for (const timer of typingTimers.current.values()) window.clearTimeout(timer);
@@ -1182,40 +1395,73 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                 <div className="mp-chat-actions">
                   <button
                     type="button"
-                    className={`mp-icon-btn${inVoice ? " is-on" : ""}`}
-                    onClick={() => (inVoice ? leaveVoice() : void startVoice())}
-                    disabled={!supportsMic && !inVoice}
-                    aria-pressed={inVoice}
+                    className={`mp-icon-btn${inCallHere ? " is-on" : ""}`}
+                    onClick={toggleCall}
+                    disabled={callElsewhere || (!supportsMic && !inCallHere)}
+                    aria-pressed={inCallHere}
                     title={
-                      inVoice
-                        ? t("message.voice_leave")
+                      inCallHere
+                        ? t("message.call_hangup")
                         : isGroup
                           ? t("message.voice_group_start")
                           : t("message.voice_call")
                     }
                     aria-label={
-                      inVoice
-                        ? t("message.voice_leave")
+                      inCallHere
+                        ? t("message.call_hangup")
                         : isGroup
                           ? t("message.voice_group_start")
                           : t("message.voice_call")
                     }
                   >
-                    {inVoice ? <PhoneOff size={17} /> : <Phone size={17} />}
+                    {inCallHere ? <PhoneOff size={17} /> : <Phone size={17} />}
                   </button>
                   <button
                     type="button"
-                    className={`mp-icon-btn${activeScreen?.self ? " is-on" : ""}`}
+                    className={`mp-icon-btn${selfSharing ? " is-on" : ""}`}
                     onClick={() => void toggleShare()}
-                    disabled={!supportsDisplay && !activeScreen?.self}
-                    aria-pressed={Boolean(activeScreen?.self)}
-                    title={activeScreen?.self ? t("message.stop_share") : t("message.share_screen")}
-                    aria-label={activeScreen?.self ? t("message.stop_share") : t("message.share_screen")}
+                    disabled={!supportsDisplay && !selfSharing}
+                    aria-pressed={selfSharing}
+                    title={selfSharing ? t("message.stop_share") : t("message.share_screen")}
+                    aria-label={selfSharing ? t("message.stop_share") : t("message.share_screen")}
                   >
-                    {activeScreen?.self ? <MonitorX size={17} /> : <MonitorUp size={17} />}
+                    {selfSharing ? <MonitorX size={17} /> : <MonitorUp size={17} />}
                   </button>
                 </div>
               </header>
+
+              {callElsewhere && call && (
+                <div className="mp-voice is-other">
+                  <span className="mp-voice-label">
+                    <Phone size={14} />
+                    {call.phase === "incoming"
+                      ? tr("message.call_incoming", { name: nameFor(call.peer) })
+                      : call.phase === "outgoing"
+                        ? tr("message.call_calling", { name: nameFor(call.peer) })
+                        : `${t("message.call_in_progress")} · ${call.group ? t("message.group_room") : nameFor(call.peer)}`}
+                  </span>
+                  <span className="mp-voice-actions">
+                    {call.phase === "incoming" ? (
+                      <>
+                        <button type="button" className="mp-btn is-primary" onClick={() => void acceptCall()}>
+                          {t("message.call_accept")}
+                        </button>
+                        <button type="button" className="mp-btn is-danger" onClick={declineCall}>
+                          {t("message.call_decline")}
+                        </button>
+                      </>
+                    ) : call.phase === "outgoing" ? (
+                      <button type="button" className="mp-btn is-danger" onClick={hangUp}>
+                        {t("message.call_cancel")}
+                      </button>
+                    ) : (
+                      <button type="button" className="mp-icon-btn is-danger" onClick={hangUp} title={t("message.call_hangup")} aria-label={t("message.call_hangup")}>
+                        <PhoneOff size={16} />
+                      </button>
+                    )}
+                  </span>
+                </div>
+              )}
 
               {activeScreen && (
                 <div ref={stageRef} className={`mp-stage${fullscreen ? " is-fullscreen" : ""}`}>
@@ -1225,6 +1471,18 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                       {activeScreen.self ? t("message.sharing") : `${nameFor(activeScreen.from)} · ${t("message.sharing")}`}
                     </span>
                     <span className="mp-stage-actions">
+                      {screenList.length > 1 &&
+                        screenList.map((screen) => (
+                          <button
+                            key={screen.from}
+                            type="button"
+                            className={`mp-stage-btn${activeScreen.from === screen.from ? " is-on" : ""}`}
+                            onClick={() => setStageFocus(screen.from)}
+                            title={screen.self ? t("message.call_self") : nameFor(screen.from)}
+                          >
+                            {screen.self ? t("message.call_self") : nameFor(screen.from)}
+                          </button>
+                        ))}
                       {activeScreen.self && (
                         <button type="button" className="mp-stage-btn is-danger" onClick={stopShare}>
                           {t("message.stop_share")}
@@ -1251,8 +1509,9 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                         alt=""
                         draggable={false}
                         onLoad={() => {
-                          if (staleUrlsRef.current.get(activeKey) === activeScreen.url) return;
-                          revokeStale(activeKey);
+                          const id = screenId(activeKey, activeScreen.from);
+                          if (staleUrlsRef.current.get(id) === activeScreen.url) return;
+                          revokeStale(id);
                         }}
                       />
                     ) : (
@@ -1283,15 +1542,80 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                 )}
               </div>
 
-              {(inVoice || voicePeersHere.length > 0) && (
+              {inCallHere && call && (
                 <div className="mp-voice">
                   <span className="mp-voice-label">
                     <Phone size={14} />
-                    {inVoice ? t("message.voice_joined") : tr("message.voice_peers", { count: voicePeersHere.length })}
+                    {call.phase === "incoming"
+                      ? tr("message.call_incoming", { name: nameFor(call.peer) })
+                      : call.phase === "outgoing"
+                        ? tr("message.call_calling", { name: nameFor(call.peer) })
+                        : call.group
+                          ? t("message.voice_joined")
+                          : t("message.voice_call")}
                   </span>
-                  {inVoice && voice && <span className="mp-voice-timer">{durationLabel(voiceSeconds)}</span>}
+                  {call.phase === "active" && <span className="mp-voice-timer">{durationLabel(voiceSeconds)}</span>}
                   <span className="mp-voice-people">
-                    {inVoice && avatar(selfName, selfSeed, true)}
+                    {call.phase === "active" && call.group && avatar(selfName, selfSeed, true)}
+                    {call.phase === "active" &&
+                      !call.group &&
+                      avatar(nameFor(call.peer), call.peer, true)}
+                    {call.phase === "active" &&
+                      call.group &&
+                      voicePeersHere.map((id) => (
+                        <span key={id} title={nameFor(id)}>
+                          {avatar(nameFor(id), id, true)}
+                        </span>
+                      ))}
+                  </span>
+                  <span className="mp-voice-actions">
+                    {call.phase === "incoming" ? (
+                      <>
+                        <button type="button" className="mp-btn is-primary" onClick={() => void acceptCall()}>
+                          {t("message.call_accept")}
+                        </button>
+                        <button type="button" className="mp-btn is-danger" onClick={declineCall}>
+                          {t("message.call_decline")}
+                        </button>
+                      </>
+                    ) : call.phase === "outgoing" ? (
+                      <button type="button" className="mp-btn is-danger" onClick={hangUp}>
+                        {t("message.call_cancel")}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={`mp-icon-btn${call.muted ? " is-danger" : ""}`}
+                          onClick={toggleMute}
+                          aria-pressed={call.muted}
+                          title={call.muted ? t("message.voice_unmute") : t("message.voice_mute")}
+                          aria-label={call.muted ? t("message.voice_unmute") : t("message.voice_mute")}
+                        >
+                          {call.muted ? <MicOff size={16} /> : <Mic size={16} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="mp-icon-btn is-danger"
+                          onClick={hangUp}
+                          title={t("message.call_hangup")}
+                          aria-label={t("message.call_hangup")}
+                        >
+                          <PhoneOff size={16} />
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {!inCallHere && voicePeersHere.length > 0 && (
+                <div className="mp-voice">
+                  <span className="mp-voice-label">
+                    <Phone size={14} />
+                    {tr("message.voice_peers", { count: voicePeersHere.length })}
+                  </span>
+                  <span className="mp-voice-people">
                     {voicePeersHere.map((id) => (
                       <span key={id} title={nameFor(id)}>
                         {avatar(nameFor(id), id, true)}
@@ -1299,38 +1623,14 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                     ))}
                   </span>
                   <span className="mp-voice-actions">
-                    {inVoice && voice ? (
-                      <>
-                        <button
-                          type="button"
-                          className={`mp-icon-btn${voice.muted ? " is-danger" : ""}`}
-                          onClick={toggleMute}
-                          aria-pressed={voice.muted}
-                          title={voice.muted ? t("message.voice_unmute") : t("message.voice_mute")}
-                          aria-label={voice.muted ? t("message.voice_unmute") : t("message.voice_mute")}
-                        >
-                          {voice.muted ? <MicOff size={16} /> : <Mic size={16} />}
-                        </button>
-                        <button
-                          type="button"
-                          className="mp-icon-btn is-danger"
-                          onClick={leaveVoice}
-                          title={t("message.voice_leave")}
-                          aria-label={t("message.voice_leave")}
-                        >
-                          <PhoneOff size={16} />
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="mp-btn is-primary"
-                        onClick={() => void startVoice()}
-                        disabled={!supportsMic}
-                      >
-                        {t("message.voice_join")}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="mp-btn is-primary"
+                      onClick={() => void joinGroupVoice(activeKey)}
+                      disabled={!supportsMic || callElsewhere}
+                    >
+                      {t("message.voice_join")}
+                    </button>
                   </span>
                 </div>
               )}

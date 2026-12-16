@@ -11,11 +11,13 @@ export const KIND_SCREEN_START = 5;
 export const KIND_SCREEN_FRAME = 6;
 
 const SAMPLE_RATE = 16000;
-const CHUNK = 1024;
-const MAX_JPEG_BYTES = 256 * 1024;
+const CHUNK = 320;
+const MAX_JPEG_BYTES = 180 * 1024;
 const SCREEN_FPS = 8;
 const SCREEN_MAX_WIDTH = 1600;
 const SCREEN_MAX_HEIGHT = 900;
+const PLAYBACK_LEAD = 0.06;
+const PLAYBACK_MAX_LAG = 0.45;
 
 export type MediaSend = (kind: number, payload: Uint8Array) => void;
 
@@ -26,7 +28,12 @@ export class VoiceEngine {
   private source: MediaStreamAudioSourceNode | null = null;
   private processor: ScriptProcessorNode | null = null;
   private sink: GainNode | null = null;
-  private playbackAt = 0;
+  private inputRate = SAMPLE_RATE;
+  private pending: Int16Array = new Int16Array(CHUNK);
+  private pendingLength = 0;
+  private resamplePos = 0;
+  private resamplePrev = 0;
+  private playbackAt = new Map<string, number>();
   private muted = false;
 
   constructor(private readonly send: MediaSend) {}
@@ -41,7 +48,11 @@ export class VoiceEngine {
 
   async start(): Promise<void> {
     if (this.ctx) return;
-    const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
+    // Create and resume the context synchronously inside the user gesture, so
+    // the browser keeps it running; the rate is the device's native rate and
+    // is resampled to 16 kHz before sending.
+    const ctx = new AudioContext();
+    void ctx.resume().catch(() => {});
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -57,20 +68,17 @@ export class VoiceEngine {
       void ctx.close();
       throw error;
     }
-    await ctx.resume();
+    this.inputRate = ctx.sampleRate;
+    this.resamplePos = 0;
+    this.resamplePrev = 0;
+    this.pendingLength = 0;
     const source = ctx.createMediaStreamSource(stream);
-    const processor = ctx.createScriptProcessor(CHUNK, 1, 1);
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
     const sink = ctx.createGain();
     sink.gain.value = 0;
     processor.onaudioprocess = (event) => {
       if (this.muted) return;
-      const input = event.inputBuffer.getChannelData(0);
-      const pcm = new Int16Array(input.length);
-      for (let i = 0; i < input.length; i++) {
-        const sample = Math.max(-1, Math.min(1, input[i]));
-        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
-      }
-      this.send(KIND_AUDIO, new Uint8Array(pcm.buffer));
+      this.resample(event.inputBuffer.getChannelData(0));
     };
     source.connect(processor);
     processor.connect(sink);
@@ -80,17 +88,43 @@ export class VoiceEngine {
     this.source = source;
     this.processor = processor;
     this.sink = sink;
-    this.playbackAt = 0;
+    this.playbackAt.clear();
+  }
+
+  private resample(input: Float32Array): void {
+    if (input.length < 2) return;
+    const ratio = this.inputRate / SAMPLE_RATE;
+    let pos = this.resamplePos;
+    const limit = input.length - 1;
+    while (pos < limit) {
+      const index = Math.floor(pos);
+      const frac = pos - index;
+      const a = index < 0 ? this.resamplePrev : input[index];
+      const b = input[index + 1];
+      const sample = a + (b - a) * frac;
+      const clamped = Math.max(-1, Math.min(1, sample));
+      this.pending[this.pendingLength] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+      this.pendingLength += 1;
+      if (this.pendingLength === CHUNK) {
+        this.send(KIND_AUDIO, new Uint8Array(this.pending.buffer.slice(0)));
+        this.pendingLength = 0;
+      }
+      pos += ratio;
+    }
+    this.resamplePos = pos - input.length;
+    this.resamplePrev = input[input.length - 1];
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) this.pendingLength = 0;
   }
 
   /** Play a PCM16 mono 16 kHz frame from a peer. */
-  play(bytes: Uint8Array): void {
+  play(bytes: Uint8Array, from = ""): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state === "closed") return;
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
     if (bytes.byteLength < 2 || bytes.byteLength % 2 !== 0) return;
     const samples = bytes.byteLength / 2;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -103,11 +137,12 @@ export class VoiceEngine {
     source.buffer = buffer;
     source.connect(ctx.destination);
     const now = ctx.currentTime;
-    const at = Math.max(now + 0.02, this.playbackAt);
-    // Far behind: drop this frame to keep latency low.
-    if (at - now > 0.4) return;
+    const previous = this.playbackAt.get(from) ?? 0;
+    // Far behind (network hiccup): drop this frame to keep latency low.
+    if (previous > now + PLAYBACK_MAX_LAG) return;
+    const at = Math.max(now + PLAYBACK_LEAD, previous);
     source.start(at);
-    this.playbackAt = at + buffer.duration;
+    this.playbackAt.set(from, at + buffer.duration);
   }
 
   stop(): void {
@@ -121,7 +156,10 @@ export class VoiceEngine {
     this.source = null;
     this.processor = null;
     this.sink = null;
-    this.playbackAt = 0;
+    this.pendingLength = 0;
+    this.resamplePos = 0;
+    this.resamplePrev = 0;
+    this.playbackAt.clear();
     this.muted = false;
     if (ctx && ctx.state !== "closed") void ctx.close();
   }
@@ -150,7 +188,11 @@ export class ScreenShare {
 
   async start(): Promise<void> {
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: SCREEN_FPS, max: SCREEN_FPS + 2 } },
+      video: {
+        frameRate: { ideal: SCREEN_FPS, max: SCREEN_FPS + 2 },
+        width: { max: SCREEN_MAX_WIDTH },
+        height: { max: SCREEN_MAX_HEIGHT },
+      },
       audio: false,
     });
     const track = stream.getVideoTracks()[0];
@@ -186,18 +228,10 @@ export class ScreenShare {
     const video = this.video;
     const canvas = this.canvas;
     if (video && canvas && video.videoWidth > 0 && video.videoHeight > 0) {
-      const scale = Math.min(1, SCREEN_MAX_WIDTH / video.videoWidth, SCREEN_MAX_HEIGHT / video.videoHeight);
-      const width = Math.max(2, Math.round(video.videoWidth * scale));
-      const height = Math.max(2, Math.round(video.videoHeight * scale));
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
       const ctx = canvas.getContext("2d", { alpha: false });
       if (ctx) {
-        ctx.drawImage(video, 0, 0, width, height);
-        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.72));
-        if (blob && blob.size > 0 && blob.size <= MAX_JPEG_BYTES && this.generation === generation && this.stream) {
+        const blob = await this.grab(video, canvas, ctx);
+        if (blob && this.generation === generation && this.stream) {
           const bytes = new Uint8Array(await blob.arrayBuffer());
           if (this.generation === generation && this.stream) this.send(KIND_SCREEN_FRAME, bytes);
         }
@@ -206,6 +240,32 @@ export class ScreenShare {
     if (this.generation === generation) {
       this.timer = window.setTimeout(() => void this.tick(generation), Math.round(1000 / SCREEN_FPS));
     }
+  }
+
+  /** Draw the current video frame and encode it, lowering quality to stay inside the frame budget. */
+  private async grab(
+    video: HTMLVideoElement,
+    canvas: HTMLCanvasElement,
+    ctx: CanvasRenderingContext2D,
+  ): Promise<Blob | null> {
+    const encode = (quality: number) =>
+      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    let scale = Math.min(1, SCREEN_MAX_WIDTH / video.videoWidth, SCREEN_MAX_HEIGHT / video.videoHeight);
+    let blob: Blob | null = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const width = Math.max(2, Math.round(video.videoWidth * scale));
+      const height = Math.max(2, Math.round(video.videoHeight * scale));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      ctx.drawImage(video, 0, 0, width, height);
+      const quality = Math.max(0.32, 0.74 - attempt * 0.14);
+      blob = await encode(quality);
+      if (blob && blob.size > 0 && blob.size <= MAX_JPEG_BYTES) return blob;
+      scale *= 0.75;
+    }
+    return blob && blob.size <= MAX_JPEG_BYTES ? blob : null;
   }
 
   stop(): void {

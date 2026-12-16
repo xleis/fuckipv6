@@ -401,6 +401,11 @@
   color: var(--danger);
 }
 
+.mp-stage-btn.is-on {
+  background: var(--surface);
+  color: var(--text);
+}
+
 .mp-stage-btn:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 1px;
@@ -596,9 +601,16 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  min-width: 0;
   color: var(--success);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-voice.is-other .mp-voice-label {
+  color: var(--text-secondary);
 }
 
 .mp-voice-timer {
@@ -644,6 +656,16 @@
 }
 
 .mp-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.mp-btn.is-danger {
+  border: 1px solid var(--danger);
+  background: var(--danger);
+  color: var(--accent-contrast);
+}
+
+.mp-btn.is-danger:hover:not(:disabled) {
   filter: brightness(1.06);
 }
 

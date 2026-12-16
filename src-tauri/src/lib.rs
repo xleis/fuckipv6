@@ -5,6 +5,7 @@
 
 mod desktop_backend;
 
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:41868/";
@@ -28,6 +29,10 @@ fn run_inner() -> Result<(), String> {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
                 .user_agent("fuckipv6-desktop-shell/1")
                 .on_navigation(move |target| target.origin() == origin)
+                .on_permission_request(|_, kind| match kind {
+                    PermissionKind::Microphone | PermissionKind::DisplayCapture => PermissionResponse::Allow,
+                    _ => PermissionResponse::Default,
+                })
                 .title("fuckipv6")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 640.0)

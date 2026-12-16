@@ -24,6 +24,7 @@ const PORT: u16 = 41967;
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_TEXT: usize = 4096;
 const MAX_AUDIO: usize = 8192;
+const MAX_SCREEN: usize = 200 * 1024;
 const MAX_TO: usize = 128;
 const MAX_HELLO: usize = 256;
 const TEXT_ID_LEN: usize = 16;
@@ -56,6 +57,10 @@ const KIND_SCREEN_STOP: u8 = 7;
 const KIND_TYPING: u8 = 8;
 const KIND_TEXT_ACK: u8 = 9;
 const KIND_HEARTBEAT: u8 = 10;
+const KIND_CALL_INVITE: u8 = 11;
+const KIND_CALL_ACCEPT: u8 = 12;
+const KIND_CALL_DECLINE: u8 = 13;
+const KIND_CALL_CANCEL: u8 = 14;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -327,7 +332,7 @@ impl Hub {
             KIND_HEARTBEAT => {
                 // The read loop already saw traffic; nothing else to do.
             }
-            KIND_AUDIO | KIND_SCREEN_FRAME => {
+            KIND_AUDIO | KIND_SCREEN_START | KIND_SCREEN_FRAME | KIND_SCREEN_STOP => {
                 let _ = self.media.send(out);
             }
             _ => {
@@ -1116,8 +1121,11 @@ fn valid_payload(kind: u8, payload: &[u8]) -> bool {
                 && payload[..TEXT_ID_LEN].iter().all(|b| b.is_ascii_graphic())
                 && std::str::from_utf8(&payload[TEXT_ID_LEN..]).is_ok()
         }
-        KIND_VOICE_JOIN | KIND_VOICE_LEAVE | KIND_SCREEN_START | KIND_SCREEN_STOP
-        | KIND_TYPING => payload.is_empty(),
+        KIND_VOICE_JOIN => payload.is_empty() || payload == [1u8],
+        KIND_VOICE_LEAVE | KIND_SCREEN_START | KIND_SCREEN_STOP | KIND_TYPING
+        | KIND_CALL_INVITE | KIND_CALL_ACCEPT | KIND_CALL_DECLINE | KIND_CALL_CANCEL => {
+            payload.is_empty()
+        }
         KIND_HEARTBEAT => payload.is_empty(),
         KIND_TEXT_ACK => {
             payload.len() == TEXT_ID_LEN && payload.iter().all(|b| b.is_ascii_graphic())
@@ -1126,7 +1134,7 @@ fn valid_payload(kind: u8, payload: &[u8]) -> bool {
             !payload.is_empty() && payload.len() <= MAX_AUDIO && payload.len() % 2 == 0
         }
         KIND_SCREEN_FRAME => {
-            payload.len() >= 2 && payload.len() <= MAX_FRAME && payload.starts_with(&[0xff, 0xd8])
+            payload.len() >= 2 && payload.len() <= MAX_SCREEN && payload.starts_with(&[0xff, 0xd8])
         }
         _ => false,
     }

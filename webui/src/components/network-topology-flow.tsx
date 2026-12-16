@@ -210,13 +210,20 @@ function shortNodeLabel(
   nodeId: string,
   displayName: string | null | undefined,
   nodeNames: ReadonlyMap<string, string> | undefined,
+  fallback: string,
 ): string {
   const direct = displayName?.trim();
   if (direct) return direct;
-  const mapped = nodeNames?.get(nodeId)?.trim();
-  if (mapped) return mapped;
-  const body = nodeId.startsWith("node_") ? nodeId.slice(5) : nodeId;
-  return `node_${body.slice(0, 8)}…`;
+  if (nodeNames) {
+    const keys = nodeId.startsWith("node_")
+      ? [nodeId, nodeId.slice(5)]
+      : [nodeId, `node_${nodeId}`];
+    for (const key of keys) {
+      const mapped = nodeNames.get(key)?.trim();
+      if (mapped) return mapped;
+    }
+  }
+  return fallback;
 }
 
 type TopologyPoint = { x: number; y: number };
@@ -346,12 +353,14 @@ function NetworkTopologyCanvas({
   topology,
   locale,
   nodeNames,
+  nodeAddresses,
   onOpenNetwork,
   activeNetworkId,
 }: {
   topology: TopologySnapshot;
   locale: Locale;
   nodeNames?: ReadonlyMap<string, string>;
+  nodeAddresses?: ReadonlyMap<string, string[]>;
   onOpenNetwork?: (networkId: string) => void;
   activeNetworkId?: string | null;
 }) {
@@ -682,8 +691,19 @@ function NetworkTopologyCanvas({
               aria-hidden="true"
             />
             <span className="topo-tooltip-title">
-              {shortNodeLabel(connection.from, from?.display_name, nodeNames)} →{" "}
-              {shortNodeLabel(connection.to, to?.display_name, nodeNames)}
+              {shortNodeLabel(
+                connection.from,
+                from?.display_name,
+                nodeNames,
+                label(locale, "topology.node.unnamed"),
+              )}{" "}
+              →{" "}
+              {shortNodeLabel(
+                connection.to,
+                to?.display_name,
+                nodeNames,
+                label(locale, "topology.node.unnamed"),
+              )}
             </span>
           </div>
           {networkNames.length > 0 ? (
@@ -751,12 +771,26 @@ function NetworkTopologyCanvas({
     const activeCount = relatedConnections.filter(
       (connection) => connection.state === "active",
     ).length;
+    const addressKeys = node.node_id.startsWith("node_")
+      ? [node.node_id, node.node_id.slice(5)]
+      : [node.node_id, `node_${node.node_id}`];
+    const addresses: string[] = [];
+    for (const key of addressKeys) {
+      for (const address of nodeAddresses?.get(key) ?? []) {
+        if (!addresses.includes(address)) addresses.push(address);
+      }
+    }
     return (
       <>
         <div className="topo-tooltip-head">
           <i className={`topo-health-dot ${health}`} aria-hidden="true" />
           <span className="topo-tooltip-title">
-            {shortNodeLabel(node.node_id, node.display_name, nodeNames)}
+            {shortNodeLabel(
+              node.node_id,
+              node.display_name,
+              nodeNames,
+              label(locale, "topology.node.unnamed"),
+            )}
           </span>
           {node.is_self ? (
             <span
@@ -770,8 +804,9 @@ function NetworkTopologyCanvas({
             </span>
           ) : null}
         </div>
-        <div className="topo-tooltip-sub">{node.node_id}</div>
         <dl className="topo-tooltip-rows">
+          <dt>{label(locale, "topology.detail.address")}</dt>
+          <dd>{addresses.length > 0 ? addresses.join(" / ") : "—"}</dd>
           <dt>{label(locale, "topology.detail.health")}</dt>
           <dd>
             <i className={`topo-health-dot ${health}`} aria-hidden="true" />
@@ -1070,12 +1105,14 @@ export function NetworkTopologyFlow({
   topology,
   locale,
   nodeNames,
+  nodeAddresses,
   onOpenNetwork,
   activeNetworkId,
 }: {
   topology: TopologySnapshot | null;
   locale: Locale;
   nodeNames?: ReadonlyMap<string, string>;
+  nodeAddresses?: ReadonlyMap<string, string[]>;
   onOpenNetwork?: (networkId: string) => void;
   activeNetworkId?: string | null;
 }) {
@@ -1092,6 +1129,7 @@ export function NetworkTopologyFlow({
       topology={topology}
       locale={locale}
       nodeNames={nodeNames}
+      nodeAddresses={nodeAddresses}
       onOpenNetwork={onOpenNetwork}
       activeNetworkId={activeNetworkId}
     />

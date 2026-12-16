@@ -87,20 +87,31 @@ type NetworkLayout = {
   center: Point;
 };
 
-function shortNodeId(nodeId: string): string {
-  const body = nodeId.startsWith("node_") ? nodeId.slice(5) : nodeId;
-  return body.length > 10 ? `node_${body.slice(0, 8)}…` : nodeId;
+function lookupNodeName(
+  nodeNames: ReadonlyMap<string, string> | undefined,
+  nodeId: string,
+): string | undefined {
+  if (!nodeNames) return undefined;
+  const keys = nodeId.startsWith("node_")
+    ? [nodeId, nodeId.slice(5)]
+    : [nodeId, `node_${nodeId}`];
+  for (const key of keys) {
+    const name = nodeNames.get(key)?.trim();
+    if (name) return name;
+  }
+  return undefined;
 }
 
 function resolveNodeName(
   node: TopologyNode,
   nodeNames: ReadonlyMap<string, string> | undefined,
+  locale: Locale,
 ): string {
   const direct = node.display_name?.trim();
   if (direct) return direct;
-  const mapped = nodeNames?.get(node.node_id)?.trim();
+  const mapped = lookupNodeName(nodeNames, node.node_id);
   if (mapped) return mapped;
-  return shortNodeId(node.node_id);
+  return label(locale, "topology.node.unnamed");
 }
 
 function healthTone(
@@ -343,7 +354,7 @@ export function buildNetworkTopologyGraph(
           : role === "administrator"
             ? palette.text
             : palette.borderStrong;
-      const name = resolveNodeName(node, nodeNames);
+      const name = resolveNodeName(node, nodeNames, locale);
       nodes.push({
         id: nodeInstanceId(networkId, memberId),
         type: "network-member",

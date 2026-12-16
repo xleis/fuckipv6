@@ -7041,20 +7041,55 @@ function NetworksPage(props: PageContentProps) {
   );
   const nodeNames = useMemo(() => {
     const names = new Map<string, string>();
+    const addName = (nodeId: string | null | undefined, name: string | null | undefined) => {
+      const clean = name?.trim();
+      if (!nodeId || !clean) return;
+      names.set(nodeId, clean);
+      names.set(nodeId.startsWith("node_") ? nodeId.slice(5) : `node_${nodeId}`, clean);
+    };
     const selfName = snapshot.identity?.display_name?.trim();
-    if (selfName) names.set(snapshot.identity!.node_id, selfName);
+    addName(snapshot.identity?.node_id, selfName);
     snapshot.memberships?.forEach((membership) => {
-      const name = membership.display_name?.trim();
-      if (name) names.set(membership.node_id, name);
+      addName(membership.node_id, membership.display_name);
     });
     snapshot.peers?.forEach((peer) => {
-      const name = peer.display_name?.trim();
-      if (!name) return;
-      names.set(peer.peer_id, name);
-      names.set(`node_${peer.peer_id}`, name);
+      addName(peer.peer_id, peer.display_name);
     });
     return names;
   }, [snapshot.identity, snapshot.memberships, snapshot.peers]);
+  const nodeAddresses = useMemo(() => {
+    const addresses = new Map<string, string[]>();
+    const addAddress = (nodeId: string | null | undefined, ip: string | null | undefined) => {
+      const clean = ip?.trim();
+      if (!nodeId || !clean) return;
+      const keys = nodeId.startsWith("node_")
+        ? [nodeId, nodeId.slice(5)]
+        : [nodeId, `node_${nodeId}`];
+      for (const key of keys) {
+        const list = addresses.get(key) ?? [];
+        if (!list.includes(clean)) list.push(clean);
+        addresses.set(key, list);
+      }
+    };
+    const selfId =
+      topology?.viewer ??
+      topology?.nodes?.find((node) => node.is_self)?.node_id ??
+      snapshot.identity?.node_id;
+    snapshot.networks?.forEach((network) => {
+      addAddress(selfId, network.assigned_ipv4);
+      addAddress(selfId, network.assigned_ipv6);
+    });
+    snapshot.peers?.forEach((peer) => {
+      addAddress(peer.peer_id, peer.virtual_ipv4);
+      addAddress(peer.peer_id, peer.virtual_ipv6);
+    });
+    return addresses;
+  }, [
+    snapshot.identity?.node_id,
+    snapshot.networks,
+    snapshot.peers,
+    topology,
+  ]);
   const focusNetwork = useCallback(
     (id: string) => {
       const network = snapshot.topology?.boundaries.find(
@@ -7087,6 +7122,7 @@ function NetworksPage(props: PageContentProps) {
         topology={topology}
         locale={locale}
         nodeNames={nodeNames}
+        nodeAddresses={nodeAddresses}
         onOpenNetwork={focusNetwork}
         activeNetworkId={context.id ?? null}
       />

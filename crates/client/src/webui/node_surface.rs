@@ -8,6 +8,4 @@
 pub(super) const NODE_APP_HTML: &str = include_str!("dist/index.html");
 pub(super) const NODE_APP_JS: &str = include_str!("dist/assets/app.js");
 pub(super) const NODE_SNAPSHOT_WORKER_JS: &str = include_str!("dist/assets/snapshot-worker.js");
-pub(super) const NODE_TOPOLOGY_WORKER_JS: &str =
-    include_str!("dist/assets/topology-layout-worker.js");
 pub(super) const NODE_APP_CSS: &str = include_str!("dist/assets/app.css");

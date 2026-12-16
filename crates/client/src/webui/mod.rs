@@ -235,10 +235,6 @@ fn create_app_web_router_with_mutation_limiter(
         .route("/assets/app.js", get(handle_node_app_js))
         .route("/assets/app.css", get(handle_node_app_css))
         .route("/assets/snapshot-worker.js", get(handle_snapshot_worker_js))
-        .route(
-            "/assets/topology-layout-worker.js",
-            get(handle_topology_worker_js),
-        )
         .merge(protected);
     if let Some(owner_routes) = owner_routes {
         app = app.merge(owner_routes);
@@ -980,16 +976,6 @@ async fn handle_snapshot_worker_js() -> impl IntoResponse {
             (header::CACHE_CONTROL, "no-store"),
         ],
         node_surface::NODE_SNAPSHOT_WORKER_JS,
-    )
-}
-
-async fn handle_topology_worker_js() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        node_surface::NODE_TOPOLOGY_WORKER_JS,
     )
 }
 

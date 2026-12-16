@@ -4081,7 +4081,21 @@
       "node.functions.messages_hint": "Messages are available while the node runs and are delivered between members over the encrypted network.",
       "node.functions.open_messages": "Open messages",
       "node.functions.messages_unavailable": "Unavailable on this platform",
-      "node.functions.open_files": "Open files"
+      "node.functions.open_files": "Open files",
+      "node.identity.edit": "Edit node profile",
+      "node.identity.rotate": "Rotate node key",
+      "node.identity.view_logs": "View logs",
+      "node.profile.active_networks": "active networks",
+      "node.profile.configured_networks": "configured networks",
+      "node.functions.shared_internet": "Share internet",
+      "node.functions.shared_internet_hint": "Let members of the same networks access the internet through this device.",
+      "node.functions.file_hint": "Let members of the same networks view or transfer files you share.",
+      "node.functions.relay_hint": "Let members of the same networks relay traffic through this device.",
+      "node.functions.relay_none": "No network hosted by this node can provide relay.",
+      "node.networks.title": "Connected networks",
+      "node.networks.manage": "Manage networks",
+      "node.networks.peers": "{count} nodes",
+      "node.networks.empty": "No connected networks yet."
     },
     "zh-CN": {
       "action.acknowledge_membership_policy": "确认最新成员策略",
@@ -8163,7 +8177,21 @@
       "node.functions.messages_hint": "消息随节点运行自动可用，通过加密网络在成员之间传递。",
       "node.functions.open_messages": "打开消息",
       "node.functions.messages_unavailable": "当前平台不可用",
-      "node.functions.open_files": "打开文件页"
+      "node.functions.open_files": "打开文件页",
+      "node.identity.edit": "修改节点资料",
+      "node.identity.rotate": "轮换节点密钥",
+      "node.identity.view_logs": "查看运行日志",
+      "node.profile.active_networks": "个活动网络",
+      "node.profile.configured_networks": "个已配置网络",
+      "node.functions.shared_internet": "共享上网",
+      "node.functions.shared_internet_hint": "让同一网络的成员通过这台设备访问互联网。",
+      "node.functions.file_hint": "让同一网络的成员查看或传输你共享的文件。",
+      "node.functions.relay_hint": "让同一网络的成员通过这台设备转发流量。",
+      "node.functions.relay_none": "当前没有可托管中继的网络。",
+      "node.networks.title": "已连接网络",
+      "node.networks.manage": "管理网络",
+      "node.networks.peers": "{count} 个节点",
+      "node.networks.empty": "还没有连接的网络。"
     }
   },
   "schema_version": 1

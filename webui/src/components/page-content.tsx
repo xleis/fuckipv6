@@ -32,8 +32,6 @@ import {
   CircleDot,
   Compass,
   ChevronRight,
-  Copy,
-  Database,
   DoorOpen,
   Ellipsis,
   FileText,
@@ -79,28 +77,14 @@ import type {
   ActivityEntry,
   EffectiveAccessReason,
   EffectivePolicyLayer,
-  ExitHealthEvidence,
-  ExitHealthLayer,
-  ExitHealthProtocol,
-  ExitHealthTarget,
   ExitSelectionSource,
-  LeakDetectionEvidence,
-  LeakDetectionProtocol,
-  LeakDetectionState,
-  LeakDetectionTarget,
-  NodeDiagnosticLayer,
-  NodeDiagnosticState,
   NodeDiagnosticsSnapshot,
   NodeExitSelectionSnapshot,
   NodeLogEntry,
   NodeNetworkSnapshot,
   NodePeerSnapshot,
-  NodeProblem,
   LocalExitCapabilityStage,
-  NodeRoutingDefaultAction,
   NodeRoutingMode,
-  NodeRoutingSummarySnapshot,
-  NodeRoutingTargetSnapshot,
   NodeSnapshot,
   NodeUiAction,
   NodeUiPage,
@@ -316,37 +300,6 @@ function trafficFailureLabel(
   const key = `traffic.session.failure.${failure}`;
   const localized = label(locale, key);
   return localized === key ? failure : localized;
-}
-
-function routingTone(status: NodeRoutingSummarySnapshot["status"]): string {
-  if (status === "current") return "good";
-  if (status === "stale") return "warn";
-  return "bad";
-}
-
-function routingActionLabel(
-  locale: Locale,
-  action: NodeRoutingDefaultAction,
-): string {
-  return label(locale, `routing.action.${action.kind}`);
-}
-
-function routingTargetLabel(
-  locale: Locale,
-  target: NodeRoutingTargetSnapshot | null | undefined,
-): string {
-  if (!target) return label(locale, "common.none");
-  return target.kind === "network"
-    ? tr(locale, "routing.target.network", { network: target.network_name })
-    : tr(locale, "routing.target.exit", { node: target.node_id });
-}
-
-function routingProblemLabel(
-  locale: Locale,
-  problem: NodeProblem | null | undefined,
-): string | null {
-  if (!problem) return null;
-  return problemText(problem, locale);
 }
 
 function NetworkContextMenu({
@@ -898,124 +851,6 @@ const NAT_TYPE_KEYS: Record<string, string> = {
   symmetric: "nat.type.symmetric",
   unknown: "nat.type.unknown",
 };
-
-function TrafficSessionDetails({
-  snapshot,
-  locale,
-}: Pick<PageContentProps, "snapshot" | "locale">) {
-  const traffic = trafficProtectionStatus(snapshot, locale);
-  const trafficSession = snapshot.traffic_session;
-  const trafficValidation = trafficSession?.validation;
-  const trafficEvents = (trafficSession?.events ?? []).slice(-8).reverse();
-  return (
-    <section className={`surface-card traffic-session-card ${traffic.tone}`}>
-      <div className="card-heading">
-        <div>
-          <h3>{label(locale, "traffic.session.title")}</h3>
-          <p>
-            {trafficSession?.changed_at_unix_ms
-              ? tr(locale, "traffic.session.changed_at_value", {
-                  time: formatTimestamp(
-                    locale,
-                    trafficSession.changed_at_unix_ms,
-                  ),
-                })
-              : label(locale, "traffic.session.not_observed")}
-          </p>
-        </div>
-        {traffic.id === "protected" ? (
-          <ShieldCheck size={17} />
-        ) : traffic.id === "fail_closed" ? (
-          <AlertTriangle size={17} />
-        ) : (
-          <Activity size={17} />
-        )}
-      </div>
-      <div className="traffic-session-summary">
-        <span className={`status-pill ${traffic.tone}`}>{traffic.label}</span>
-      </div>
-      <div className="traffic-session-meta">
-        {trafficSession?.failure ? (
-          <span>
-            {label(locale, "traffic.session.failure")}
-            <code>{trafficFailureLabel(locale, trafficSession.failure)}</code>
-          </span>
-        ) : null}
-      </div>
-      {trafficValidation ? (
-        <>
-          <h4>{label(locale, "traffic.session.validation.title")}</h4>
-          <p className="traffic-session-validation-time">
-            {tr(locale, "traffic.session.validation.observed_at", {
-              time: formatTimestamp(
-                locale,
-                trafficValidation.observed_at_unix_ms,
-              ),
-            })}
-          </p>
-          <div className="traffic-session-validation">
-            {(
-              [
-                ["tun", trafficValidation.tun_validated],
-                ["routes", trafficValidation.routes_validated],
-                ["dns", trafficValidation.dns_validated],
-                ["reachability", trafficValidation.reachability_validated],
-              ] as Array<[string, boolean]>
-            ).map(([key, passed]) => (
-              <span
-                className={`status-pill ${passed ? "good" : "bad"}`}
-                key={key}
-              >
-                {label(locale, `traffic.session.validation.${key}`)}:{" "}
-                {label(
-                  locale,
-                  passed
-                    ? "traffic.session.validation.passed"
-                    : "traffic.session.validation.failed",
-                )}
-              </span>
-            ))}
-          </div>
-        </>
-      ) : (
-        <p className="traffic-session-empty">
-          {label(locale, "traffic.session.validation.none")}
-        </p>
-      )}
-      {trafficEvents.length > 0 ? (
-        <>
-          <h4>{label(locale, "traffic.session.events.title")}</h4>
-          <div className="traffic-session-events">
-            {trafficEvents.map((event, index) => (
-              <div
-                className="traffic-session-event"
-                data-event-kind={event.kind}
-                key={`${event.occurred_at_unix_ms}-${event.kind}-${index}`}
-              >
-                <CircleDot size={14} className={statusTone(event.state)} />
-                <span>
-                  <strong>
-                    {label(locale, `traffic.session.event.${event.kind}`)}
-                  </strong>
-                  <small>
-                    {label(locale, `traffic.session.state.${event.state}`)} ·{" "}
-                    {formatTimestamp(locale, event.occurred_at_unix_ms)}
-                  </small>
-                  {event.failure ? (
-                    <code>
-                      {label(locale, "traffic.session.failure")}:{" "}
-                      {trafficFailureLabel(locale, event.failure)}
-                    </code>
-                  ) : null}
-                </span>
-              </div>
-            ))}
-          </div>
-        </>
-      ) : null}
-    </section>
-  );
-}
 
 function addressKind(ip: string) {
   if (ip.includes(":")) {
@@ -1588,84 +1423,6 @@ function Overview({
   );
 }
 
-function diagnosticStateTone(state: NodeDiagnosticState): string {
-  if (state === "passed") return "good";
-  if (state === "failed") return "bad";
-  if (state === "unsupported" || state === "no_permission") return "warn";
-  return "neutral";
-}
-
-function exitHealthStateTone(
-  state: "available" | "degraded" | "unavailable" | "unknown",
-): string {
-  if (state === "available") return "good";
-  if (state === "degraded") return "warn";
-  if (state === "unavailable") return "bad";
-  return "neutral";
-}
-
-function exitHealthLayerLabel(locale: Locale, layer: ExitHealthLayer): string {
-  return label(locale, `diagnostic.exit_health.layer.${layer}`);
-}
-
-function exitHealthTargetLabel(
-  locale: Locale,
-  target: ExitHealthTarget,
-): string {
-  return target.kind === "controlled"
-    ? tr(locale, "diagnostic.exit_health.controlled_target", {
-        target: target.id,
-      })
-    : label(locale, `diagnostic.exit_health.target.${target.kind}`);
-}
-
-function exitHealthProtocolLabel(
-  locale: Locale,
-  protocol: ExitHealthProtocol,
-): string {
-  return label(locale, `diagnostic.exit_health.protocol.${protocol}`);
-}
-
-function exitHealthEvidenceStateLabel(
-  locale: Locale,
-  evidence: ExitHealthEvidence,
-): string {
-  return label(
-    locale,
-    `diagnostic.exit_health.evidence_state.${evidence.state}`,
-  );
-}
-
-function leakDetectionStateTone(state: LeakDetectionState): string {
-  if (state === "leak_free") return "good";
-  if (state === "isolated" || state === "insufficient_evidence") return "warn";
-  return "bad";
-}
-
-function leakDetectionTargetLabel(
-  locale: Locale,
-  target: LeakDetectionTarget,
-): string {
-  return label(locale, `diagnostic.leak_detection.target.${target}`);
-}
-
-function leakDetectionProtocolLabel(
-  locale: Locale,
-  protocol: LeakDetectionProtocol,
-): string {
-  return label(locale, `diagnostic.leak_detection.protocol.${protocol}`);
-}
-
-function leakDetectionEvidenceStateLabel(
-  locale: Locale,
-  evidence: LeakDetectionEvidence,
-): string {
-  return label(
-    locale,
-    `diagnostic.leak_detection.evidence_state.${evidence.state}`,
-  );
-}
-
 function diagnosticDuration(locale: Locale, durationMs: number): string {
   if (durationMs < 1000) {
     return tr(locale, "diagnostic.duration_ms_value", {
@@ -1676,677 +1433,6 @@ function diagnosticDuration(locale: Locale, durationMs: number): string {
   return tr(locale, "diagnostic.duration_value", {
     duration: seconds.toFixed(Number.isInteger(seconds) ? 0 : 1),
   });
-}
-
-const DIAGNOSTIC_LAYERS: NodeDiagnosticLayer[] = [
-  "network",
-  "dns",
-  "tun",
-  "coordinator",
-  "relay",
-  "exit",
-];
-
-function DiagnosticsPanel({
-  diagnostics,
-  locale,
-}: {
-  diagnostics: NodeDiagnosticsSnapshot | null;
-  locale: Locale;
-}) {
-  const [copyFeedback, setCopyFeedback] = useState<
-    "id" | "report" | "failed" | null
-  >(null);
-
-  async function copy(value: string, kind: "id" | "report"): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyFeedback(kind);
-    } catch {
-      setCopyFeedback("failed");
-    }
-  }
-
-  if (!diagnostics) {
-    return (
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "diagnostic.title")}</h3>
-        </div>
-        <div className="empty-state">
-          <strong>{label(locale, "diagnostic.empty_title")}</strong>
-          <span>{label(locale, "diagnostic.empty_detail")}</span>
-        </div>
-      </section>
-    );
-  }
-
-  const duration = Math.max(
-    0,
-    diagnostics.completed_at_unix_ms - diagnostics.started_at_unix_ms,
-  );
-  const residue = diagnostics.residue;
-  const exitHealth = diagnostics.exit_health;
-  const exitHealthAssessment = diagnostics.exit_health_assessment;
-  const exitHealthRetest = exitHealth?.retest;
-  const leak = diagnostics.leak_detection;
-  const leakAssessment = diagnostics.leak_detection_assessment;
-  const listSeparator = label(locale, "common.list_separator");
-  const fieldList = <T,>(values: T[], display: (value: T) => string) =>
-    values.length
-      ? values.map(display).join(listSeparator)
-      : label(locale, "common.none");
-  const exitHealthEvidence = exitHealth?.evidence ?? [];
-  const leakEvidence = leak?.evidence ?? [];
-  const exitCheckState = diagnostics.checks.find(
-    (check) => check.layer === "exit",
-  )?.state;
-  const noExitResult = label(
-    locale,
-    exitCheckState === "failed"
-      ? "exit_quality.no_result_failed"
-      : "exit_quality.not_run",
-  );
-  const residueSummary =
-    residue.sessions_remaining === 0 &&
-    residue.listeners_remaining === 0 &&
-    residue.peers_remaining === 0 &&
-    residue.embedded_services_remaining === 0 &&
-    residue.residual_networks.length === 0 &&
-    residue.issues.length === 0
-      ? label(locale, "diagnostic.residue_clean")
-      : tr(locale, "diagnostic.residue_counts", {
-          sessions: String(residue.sessions_remaining),
-          listeners: String(residue.listeners_remaining),
-          peers: String(residue.peers_remaining),
-          services: String(residue.embedded_services_remaining),
-          networks: String(residue.residual_networks.length),
-        });
-
-  return (
-    <section className="surface-card">
-      <div className="card-heading">
-        <h3>{label(locale, "diagnostic.title")}</h3>
-      </div>
-
-      <dl className="detail-list diagnostic-metadata">
-        <div>
-          <dt>{label(locale, "diagnostic.id")}</dt>
-          <dd>
-            <span className="diagnostic-copy-value">
-              <code>{diagnostics.diagnostic_id}</code>
-              <button
-                className="icon-button"
-                type="button"
-                aria-label={label(locale, "operation.copy_diagnostic_id")}
-                onClick={() => void copy(diagnostics.diagnostic_id, "id")}
-              >
-                {copyFeedback === "id" ? (
-                  <Check size={15} />
-                ) : (
-                  <Copy size={15} />
-                )}
-              </button>
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "diagnostic.started_at")}</dt>
-          <dd>{formatTimestamp(locale, diagnostics.started_at_unix_ms)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "diagnostic.completed_at")}</dt>
-          <dd>{formatTimestamp(locale, diagnostics.completed_at_unix_ms)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "diagnostic.duration")}</dt>
-          <dd>{diagnosticDuration(locale, duration)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "diagnostic.timeout")}</dt>
-          <dd>
-            {label(
-              locale,
-              diagnostics.timed_out
-                ? "diagnostic.timed_out_yes"
-                : "diagnostic.timed_out_no",
-            )}
-          </dd>
-        </div>
-      </dl>
-
-      <div className="diagnostic-checks">
-        {DIAGNOSTIC_LAYERS.map((layer) => {
-          const check = diagnostics.checks.find(
-            (candidate) => candidate.layer === layer,
-          );
-          if (!check) {
-            const stateLabel = label(locale, "diagnostic.state.not_tested");
-            return (
-              <article
-                className="diagnostic-check neutral"
-                data-diagnostic-layer={layer}
-                data-diagnostic-state="not_tested"
-                key={layer}
-              >
-                <div className="diagnostic-check-heading">
-                  <strong>{label(locale, `diagnostic.layer.${layer}`)}</strong>
-                  <span className="status-pill neutral">{stateLabel}</span>
-                </div>
-                <p>{label(locale, "diagnostic.check_missing")}</p>
-              </article>
-            );
-          }
-          const message = label(locale, check.message_key);
-          const suggestion = check.suggestion_key
-            ? label(locale, check.suggestion_key)
-            : label(locale, "diagnostic.no_suggestion");
-          return (
-            <article
-              className={`diagnostic-check ${diagnosticStateTone(check.state)}`}
-              data-diagnostic-layer={check.layer}
-              data-diagnostic-state={check.state}
-              key={layer}
-            >
-              <div className="diagnostic-check-heading">
-                <strong>
-                  {label(locale, `diagnostic.layer.${check.layer}`)}
-                </strong>
-                <span
-                  className={`status-pill ${diagnosticStateTone(check.state)}`}
-                >
-                  {label(locale, `diagnostic.state.${check.state}`)}
-                </span>
-              </div>
-              <p>{message}</p>
-              <dl className="diagnostic-check-meta">
-                <div>
-                  <dt>{label(locale, "diagnostic.started_at")}</dt>
-                  <dd>{formatTimestamp(locale, check.started_at_unix_ms)}</dd>
-                </div>
-                <div>
-                  <dt>{label(locale, "diagnostic.duration")}</dt>
-                  <dd>{diagnosticDuration(locale, check.duration_ms)}</dd>
-                </div>
-                <div>
-                  <dt>{label(locale, "diagnostic.error_code")}</dt>
-                  <dd>
-                    <code>
-                      {check.error_code ?? label(locale, "common.none")}
-                    </code>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{label(locale, "diagnostic.suggestion")}</dt>
-                  <dd>{suggestion}</dd>
-                </div>
-              </dl>
-            </article>
-          );
-        })}
-      </div>
-
-      {exitHealth &&
-      exitHealthAssessment &&
-      (exitHealthEvidence.length > 0 ||
-        exitHealthAssessment.observed_at_unix_ms) ? (
-        <section
-          className="diagnostic-exit-health"
-          data-exit-health-state={exitHealthAssessment.state}
-          data-exit-health-default-candidate={
-            exitHealthAssessment.default_candidate ? "true" : "false"
-          }
-        >
-          <div className="diagnostic-exit-health-heading">
-            <div>
-              <h4>{label(locale, "diagnostic.exit_health.title")}</h4>
-              <p>{label(locale, "diagnostic.exit_health.disclaimer")}</p>
-            </div>
-            <span
-              className={`status-pill ${exitHealthStateTone(exitHealthAssessment.state)}`}
-              data-exit-health-retest-phase={exitHealthRetest?.phase}
-            >
-              {label(
-                locale,
-                `diagnostic.exit_health.state.${exitHealthAssessment.state}`,
-              )}
-            </span>
-          </div>
-          <dl className="detail-list diagnostic-exit-health-summary">
-            <div>
-              <dt>
-                {label(locale, "diagnostic.exit_health.default_candidate")}
-              </dt>
-              <dd>
-                {label(
-                  locale,
-                  exitHealthAssessment.default_candidate
-                    ? "diagnostic.exit_health.yes"
-                    : "diagnostic.exit_health.no",
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "diagnostic.exit_health.reason")}</dt>
-              <dd>
-                <code>{exitHealthAssessment.reason_code}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "diagnostic.exit_health.affected_layers")}</dt>
-              <dd>
-                {fieldList(exitHealthAssessment.affected_layers, (value) =>
-                  exitHealthLayerLabel(locale, value),
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>
-                {label(locale, "diagnostic.exit_health.affected_targets")}
-              </dt>
-              <dd>
-                {fieldList(exitHealthAssessment.affected_targets, (value) =>
-                  exitHealthTargetLabel(locale, value),
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>
-                {label(locale, "diagnostic.exit_health.affected_protocols")}
-              </dt>
-              <dd>
-                {fieldList(exitHealthAssessment.affected_protocols, (value) =>
-                  exitHealthProtocolLabel(locale, value),
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "diagnostic.exit_health.fresh_evidence")}</dt>
-              <dd>{exitHealthAssessment.fresh_evidence_count}</dd>
-            </div>
-            <div>
-              <dt>{label(locale, "diagnostic.exit_health.observed_at")}</dt>
-              <dd>
-                {exitHealthAssessment.observed_at_unix_ms
-                  ? formatTimestamp(
-                      locale,
-                      exitHealthAssessment.observed_at_unix_ms,
-                    )
-                  : label(locale, "common.not_available")}
-              </dd>
-            </div>
-            {exitHealthRetest ? (
-              <div>
-                <dt>{label(locale, "diagnostic.exit_health.retest")}</dt>
-                <dd>
-                  {label(
-                    locale,
-                    `diagnostic.exit_health.retest_phase.${exitHealthRetest.phase}`,
-                  )}
-                </dd>
-              </div>
-            ) : null}
-            <div>
-              <dt>{label(locale, "diagnostic.exit_health.max_age")}</dt>
-              <dd>{diagnosticDuration(locale, exitHealth.max_age_ms ?? 0)}</dd>
-            </div>
-          </dl>
-          <div className="diagnostic-exit-health-evidence">
-            {exitHealthEvidence.length === 0 ? (
-              <p className="empty-copy">
-                {label(locale, "diagnostic.exit_health.no_evidence")}
-              </p>
-            ) : (
-              exitHealthEvidence.map((evidence, index) => (
-                <article
-                  data-exit-health-layer={evidence.layer}
-                  data-exit-health-state={evidence.state}
-                  key={`${evidence.layer}-${evidence.observed_at_unix_ms}-${index}`}
-                >
-                  <div>
-                    <strong>
-                      {exitHealthLayerLabel(locale, evidence.layer)}
-                    </strong>
-                    <span>
-                      {exitHealthEvidenceStateLabel(locale, evidence)}
-                    </span>
-                  </div>
-                  <dl className="detail-list">
-                    <div>
-                      <dt>{label(locale, "diagnostic.exit_health.source")}</dt>
-                      <dd>
-                        {label(
-                          locale,
-                          `diagnostic.exit_health.source.${evidence.source}`,
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "diagnostic.exit_health.target")}</dt>
-                      <dd>
-                        {evidence.target
-                          ? exitHealthTargetLabel(locale, evidence.target)
-                          : label(locale, "diagnostic.exit_health.none")}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>
-                        {label(locale, "diagnostic.exit_health.protocol")}
-                      </dt>
-                      <dd>
-                        {evidence.protocol
-                          ? exitHealthProtocolLabel(locale, evidence.protocol)
-                          : label(locale, "diagnostic.exit_health.none")}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>
-                        {label(locale, "diagnostic.exit_health.observed_at")}
-                      </dt>
-                      <dd>
-                        {formatTimestamp(locale, evidence.observed_at_unix_ms)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "diagnostic.duration")}</dt>
-                      <dd>
-                        {diagnosticDuration(locale, evidence.duration_ms)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "diagnostic.error_code")}</dt>
-                      <dd>
-                        <code>
-                          {evidence.error_code ?? label(locale, "common.none")}
-                        </code>
-                      </dd>
-                    </div>
-                  </dl>
-                </article>
-              ))
-            )}
-          </div>
-        </section>
-      ) : (
-        <section className="diagnostic-exit-health">
-          <h4>{label(locale, "diagnostic.exit_health.title")}</h4>
-          <p>{noExitResult}</p>
-        </section>
-      )}
-      {leak && (leak.generated_at_unix_ms ?? 0) > 0 && leakAssessment ? (
-        <section
-          className="diagnostic-leak-detection"
-          data-leak-detection-state={leakAssessment.state}
-          data-leak-detection-fail-closed={
-            leakAssessment.fail_closed_required ? "true" : "false"
-          }
-        >
-          <div className="diagnostic-leak-detection-heading">
-            <div>
-              <h4>{label(locale, "diagnostic.leak_detection.title")}</h4>
-              <p>{label(locale, "diagnostic.leak_detection.disclaimer")}</p>
-            </div>
-            <span
-              className={`status-pill ${leakDetectionStateTone(leakAssessment.state)}`}
-            >
-              {label(
-                locale,
-                `diagnostic.leak_detection.state.${leakAssessment.state}`,
-              )}
-            </span>
-          </div>
-          <dl className="detail-list diagnostic-leak-detection-summary">
-            <div>
-              <dt>{label(locale, "diagnostic.leak_detection.reason")}</dt>
-              <dd>
-                <code>{leakAssessment.reason_code}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>
-                {label(
-                  locale,
-                  "diagnostic.leak_detection.fail_closed_required",
-                )}
-              </dt>
-              <dd>
-                {label(
-                  locale,
-                  leakAssessment.fail_closed_required
-                    ? "diagnostic.leak_detection.yes"
-                    : "diagnostic.leak_detection.no",
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>
-                {label(locale, "diagnostic.leak_detection.affected_protocols")}
-              </dt>
-              <dd>
-                {fieldList(leakAssessment.affected_protocols, (value) =>
-                  leakDetectionProtocolLabel(locale, value),
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>
-                {label(locale, "diagnostic.leak_detection.affected_targets")}
-              </dt>
-              <dd>
-                {fieldList(leakAssessment.affected_targets, (value) =>
-                  leakDetectionTargetLabel(locale, value),
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "diagnostic.leak_detection.generated_at")}</dt>
-              <dd>
-                {diagnostics.leak_detection?.generated_at_unix_ms
-                  ? formatTimestamp(
-                      locale,
-                      diagnostics.leak_detection.generated_at_unix_ms,
-                    )
-                  : label(locale, "common.not_available")}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "diagnostic.leak_detection.max_age")}</dt>
-              <dd>
-                {diagnosticDuration(
-                  locale,
-                  diagnostics.leak_detection?.max_age_ms ?? 0,
-                )}
-              </dd>
-            </div>
-          </dl>
-          <div className="diagnostic-leak-detection-evidence">
-            {leakEvidence.length === 0 ? (
-              <p className="empty-copy">
-                {label(locale, "diagnostic.leak_detection.no_evidence")}
-              </p>
-            ) : (
-              leakEvidence.map((evidence, index) => (
-                <article
-                  data-leak-target={evidence.target}
-                  data-leak-state={evidence.state}
-                  key={`${evidence.target}-${evidence.observed_at_unix_ms}-${index}`}
-                >
-                  <div>
-                    <strong>
-                      {leakDetectionTargetLabel(locale, evidence.target)}
-                    </strong>
-                    <span>
-                      {leakDetectionEvidenceStateLabel(locale, evidence)}
-                    </span>
-                  </div>
-                  <dl className="detail-list">
-                    <div>
-                      <dt>
-                        {label(locale, "diagnostic.leak_detection.protocol")}
-                      </dt>
-                      <dd>
-                        {leakDetectionProtocolLabel(
-                          locale,
-                          evidence.target === "dns_resolver" ||
-                            evidence.target === "browser_application_dns"
-                            ? "dns"
-                            : evidence.target.startsWith("ipv4_")
-                              ? "ipv4"
-                              : "ipv6",
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>
-                        {label(locale, "diagnostic.leak_detection.source")}
-                      </dt>
-                      <dd>
-                        {label(
-                          locale,
-                          `diagnostic.leak_detection.source.${evidence.source}`,
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>
-                        {label(locale, "diagnostic.leak_detection.observed_at")}
-                      </dt>
-                      <dd>
-                        {formatTimestamp(locale, evidence.observed_at_unix_ms)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "diagnostic.duration")}</dt>
-                      <dd>
-                        {diagnosticDuration(locale, evidence.duration_ms)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "diagnostic.error_code")}</dt>
-                      <dd>
-                        <code>
-                          {evidence.error_code ?? label(locale, "common.none")}
-                        </code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>
-                        {label(
-                          locale,
-                          "diagnostic.leak_detection.isolation_action",
-                        )}
-                      </dt>
-                      <dd>
-                        {evidence.isolation_action
-                          ? label(
-                              locale,
-                              `diagnostic.leak_detection.isolation_action.${evidence.isolation_action}`,
-                            )
-                          : label(locale, "diagnostic.leak_detection.none")}
-                      </dd>
-                    </div>
-                  </dl>
-                </article>
-              ))
-            )}
-          </div>
-        </section>
-      ) : (
-        <section className="diagnostic-leak-detection">
-          <h4>{label(locale, "diagnostic.leak_detection.title")}</h4>
-          <p>{label(locale, "exit_quality.not_run")}</p>
-        </section>
-      )}
-
-      <div className="diagnostic-residue">
-        <strong>{label(locale, "diagnostic.residue")}</strong>
-        <span>{residueSummary}</span>
-        {diagnostics.cleanup_candidate_networks.length > 0 ? (
-          <span>
-            {tr(locale, "diagnostic.cleanup_candidates", {
-              networks: diagnostics.cleanup_candidate_networks.join(
-                label(locale, "common.list_separator"),
-              ),
-            })}
-          </span>
-        ) : null}
-      </div>
-
-      <section className="diagnostic-recovery">
-        <div>
-          <h4>{label(locale, "diagnostic.recovery.title")}</h4>
-          <p>{label(locale, "diagnostic.recovery.disclaimer")}</p>
-        </div>
-        {diagnostics.recovery_actions.length === 0 ? (
-          <p className="empty-copy">
-            {label(locale, "diagnostic.recovery.none")}
-          </p>
-        ) : (
-          <div className="diagnostic-recovery-list">
-            {diagnostics.recovery_actions.map((action) => (
-              <article
-                className="diagnostic-recovery-action"
-                data-recovery-action-id={action.action_id}
-                key={action.action_id}
-              >
-                <div className="diagnostic-recovery-heading">
-                  <strong>{label(locale, `action.${action.action_id}`)}</strong>
-                  <code>{action.action_id}</code>
-                </div>
-                <dl className="detail-list">
-                  <div>
-                    <dt>{label(locale, "diagnostic.recovery.impact")}</dt>
-                    <dd>{label(locale, action.impact_key)}</dd>
-                  </div>
-                  <div>
-                    <dt>{label(locale, "diagnostic.recovery.action")}</dt>
-                    <dd>
-                      {label(
-                        locale,
-                        action.confirmation_required
-                          ? "diagnostic.recovery.confirmation_required"
-                          : "diagnostic.recovery.no_confirmation",
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <details className="diagnostic-report">
-        <summary>{label(locale, "diagnostic.report")}</summary>
-        <div className="diagnostic-report-actions">
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => void copy(diagnostics.sanitized_report, "report")}
-          >
-            {copyFeedback === "report" ? (
-              <Check size={14} />
-            ) : (
-              <Copy size={14} />
-            )}
-            {label(locale, "diagnostic.copy_report")}
-          </button>
-          {copyFeedback === "report" ? (
-            <span role="status">
-              {label(locale, "diagnostic.report_copied")}
-            </span>
-          ) : null}
-        </div>
-        <pre>{diagnostics.sanitized_report}</pre>
-      </details>
-
-      {copyFeedback === "failed" ? (
-        <p className="form-error" role="alert">
-          {label(locale, "diagnostic.copy_failed")}
-        </p>
-      ) : null}
-    </section>
-  );
 }
 
 type SourceReadFailure = NonNullable<
@@ -2377,19 +1463,13 @@ function SourceReadNotice({
 
 function NodeRuntime(props: PageContentProps) {
   const {
-    page,
     snapshot,
     locale,
     selectedNetwork,
-    recentDiagnostics,
-    lastSnapshotReceivedAt,
     availablePages,
     onSelectNetwork,
     onNavigate,
     onRequestAction,
-    onSubmitAction,
-    interactionBlocked,
-    isActionPending,
   } = props;
   const queryClient = useQueryClient();
   const [fileRoot, setFileRoot] = useState("");
@@ -2401,51 +1481,8 @@ function NodeRuntime(props: PageContentProps) {
     error: boolean;
   } | null>(null);
   const status = primaryStatus(snapshot, locale);
-  const phase = label(locale, `status.phase.${snapshot.lifecycle.phase}`);
-  const controlHealth = label(
-    locale,
-    `status.control.${snapshot.control_health ?? "unknown"}`,
-  );
-  const failedNetworks = snapshot.lifecycle.failed_networks.length
-    ? snapshot.lifecycle.failed_networks.join(", ")
-    : label(locale, "common.none");
-  const lastError = snapshot.last_error
-    ? problemTextWithRecovery(snapshot.last_error, locale)
-    : label(locale, "common.none");
-  const interfaceReadFailure = snapshot.source_read_failures?.find(
-    ({ source }) => source === "runtime",
-  );
-  const serviceReadFailure = snapshot.source_read_failures?.find(
-    ({ source }) => source === "services",
-  );
-  const interfaces = snapshot.interfaces ?? [];
-  const interfaceProblems = snapshot.interface_problems ?? [];
-  const routingSummaries = snapshot.routing_summaries ?? [];
-  const embeddedServices = snapshot.embedded_services ?? [];
-  const tunCapabilities = snapshot.tun_capabilities;
-  const tunPlatform = tunCapabilities
-    ? label(locale, `runtime.value.tun_platform.${tunCapabilities.platform}`)
-    : label(locale, "common.unknown");
-  const tunSupported = tunCapabilities
-    ? label(
-        locale,
-        tunCapabilities.supported ? "common.enabled" : "common.disabled",
-      )
-    : label(locale, "common.not_available");
-  const tunRebuildable = tunCapabilities
-    ? label(
-        locale,
-        tunCapabilities.can_rebuild ? "common.enabled" : "common.disabled",
-      )
-    : label(locale, "common.not_available");
-  const tunReasons = tunCapabilities?.reasons?.length
-    ? tunCapabilities.reasons
-        .map((reason) => label(locale, `runtime.value.tun_reason.${reason}`))
-        .join(label(locale, "common.list_separator"))
-    : label(locale, "common.not_available");
+  const identity = snapshot.identity;
   const localExit = snapshot.local_exit;
-  const activeClients = localExit?.active_clients ?? 0;
-  const totalClients = localExit?.total_clients ?? 0;
   const exitSupported = snapshot.exit_node_capabilities?.supported === true;
   const exitEnabled =
     localExit?.owner_exit_enabled ??
@@ -2455,7 +1492,6 @@ function NodeRuntime(props: PageContentProps) {
   )
     .map((reason) => label(locale, `exit_node.unsupported_reason.${reason}`))
     .join(label(locale, "common.list_separator"));
-  const identity = snapshot.identity;
   const fileCapability = snapshot.file_capability;
   const fileEnabled = fileCapability?.state === "enabled";
   const fileMemberships = (snapshot.memberships ?? []).filter(
@@ -2475,16 +1511,27 @@ function NodeRuntime(props: PageContentProps) {
     ? selectedNetwork
     : (proxyConfigs[0]?.network_name ?? "");
   const messageAvailable = availablePages.has("message");
+  const logsAvailable = availablePages.has("logs");
+  const embeddedServices = snapshot.embedded_services ?? [];
+  const relayNetworks = snapshot.networks.filter((network) =>
+    embeddedServices.some((service) => service.network_name === network.name),
+  );
 
   async function setFileSharing(enabled: boolean): Promise<void> {
     if (filePending) return;
     if (enabled) {
       if (!fileRoot.trim()) {
-        setFileFeedback({ text: label(locale, "node.functions.file_root_required"), error: true });
+        setFileFeedback({
+          text: label(locale, "node.functions.file_root_required"),
+          error: true,
+        });
         return;
       }
       if (!fileMembership) {
-        setFileFeedback({ text: label(locale, "node.functions.file_network_required"), error: true });
+        setFileFeedback({
+          text: label(locale, "node.functions.file_network_required"),
+          error: true,
+        });
         return;
       }
     }
@@ -2505,14 +1552,22 @@ function NodeRuntime(props: PageContentProps) {
         ),
       });
       setFileFeedback({
-        text: label(locale, enabled ? "node.functions.file_enabled_feedback" : "node.functions.file_disabled_feedback"),
+        text: label(
+          locale,
+          enabled
+            ? "node.functions.file_enabled_feedback"
+            : "node.functions.file_disabled_feedback",
+        ),
         error: false,
       });
       if (enabled) setFileRoot("");
       await queryClient.invalidateQueries({ queryKey: ["node-snapshot"] });
     } catch (error) {
       setFileFeedback({
-        text: error instanceof Error ? error.message : label(locale, "node.functions.file_failed"),
+        text:
+          error instanceof Error
+            ? error.message
+            : label(locale, "node.functions.file_failed"),
         error: true,
       });
     } finally {
@@ -2520,218 +1575,86 @@ function NodeRuntime(props: PageContentProps) {
     }
   }
 
+  const exitStatus =
+    exitEnabled && localExit?.network_allowed === false
+      ? label(locale, "surface.local_exit.stage.waiting_for_network_authorization")
+      : label(locale, exitEnabled ? "common.enabled" : "common.disabled");
+
   return (
-    <div className="page-stack runtime-stack">
+    <div className="page-stack runtime-stack node-page">
       <section
-        className="surface-card identity-card node-identity-card"
+        className="surface-card node-profile-card"
         aria-labelledby="node-identity-title"
       >
-        <div className="identity-avatar">
+        <div className="node-profile-avatar identity-avatar">
           {identity ? (
             nodeAvatarEmoji(identity.avatar) ?? <KeyRound size={28} />
           ) : (
             <KeyRound size={28} />
           )}
         </div>
-        <div className="identity-copy">
-          <span>{label(locale, "node.identity.title")}</span>
+        <div className="node-profile-main">
+          <span className="node-profile-eyebrow">
+            {label(locale, "node.identity.title")}
+          </span>
           <h2 id="node-identity-title">
-            {identity?.display_name?.trim() ||
-              label(locale, "common.unknown")}
+            {identity?.display_name?.trim() || label(locale, "common.unknown")}
           </h2>
+          <div className={`node-profile-status ${statusTone(status.id)}`}>
+            <CircleDot size={15} aria-hidden="true" />
+            <strong>{status.label}</strong>
+            <span>{status.detail}</span>
+          </div>
+          <div className="node-profile-stats">
+            <span>
+              <strong>{snapshot.lifecycle.active_networks}</strong>{" "}
+              {label(locale, "node.profile.active_networks")}
+            </span>
+            <span>
+              <strong>{snapshot.lifecycle.configured_networks}</strong>{" "}
+              {label(locale, "node.profile.configured_networks")}
+            </span>
+          </div>
           {identity ? (
-            <dl className="detail-list">
-              <div>
-                <dt>{label(locale, "identity.row.node_id")}</dt>
-                <dd>
-                  <code>{identity.node_id}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>{label(locale, "identity.row.fingerprint")}</dt>
-                <dd>
-                  <code>{identity.public_key_fingerprint}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>{label(locale, "identity.row.created_at")}</dt>
-                <dd>
-                  {identity.created_at_unix_ms != null
-                    ? formatTimestamp(locale, identity.created_at_unix_ms)
-                    : label(locale, "common.not_available")}
-                </dd>
-              </div>
-            </dl>
-          ) : (
-            empty(label(locale, "common.no_data"))
-          )}
+            <p className="node-profile-id">
+              <span>{label(locale, "identity.row.node_id")}</span>
+              <code>{identity.node_id}</code>
+            </p>
+          ) : null}
           <div className="node-identity-actions">
             <button
               type="button"
               className="primary-button"
-              onClick={() =>
-                onRequestAction("set_node_display_name", {
-                  display_name: identity?.display_name ?? "",
-                  avatar: identity?.avatar ?? "",
-                })
-              }
+              onClick={() => onRequestAction("set_node_display_name")}
             >
               <Pencil size={15} aria-hidden="true" />
-              {label(locale, "action.set_node_display_name")}
+              {label(locale, "node.identity.edit")}
             </button>
             <button
               type="button"
               className="secondary-button"
-              onClick={() => onRequestAction("rotate_node_identity")}
+              disabled={!identity}
+              onClick={() =>
+                onRequestAction("rotate_node_identity", {
+                  expected_fingerprint: identity?.public_key_fingerprint ?? "",
+                })
+              }
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {label(locale, "action.rotate_node_identity")}
+              {label(locale, "node.identity.rotate")}
             </button>
+            {logsAvailable ? (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => onNavigate("logs")}
+              >
+                <FileText size={15} aria-hidden="true" />
+                {label(locale, "node.identity.view_logs")}
+              </button>
+            ) : null}
           </div>
-          <p className="muted-copy node-identity-note">
-            {label(locale, "identity.rotation.impact")}
-          </p>
         </div>
-      </section>
-
-      <section className={`hero-status ${statusTone(status.id)}`}>
-        <div className="hero-status-icon">
-          {status.id === "running" ? (
-            <CheckCircle2 size={30} />
-          ) : status.id === "failed" ? (
-            <AlertTriangle size={30} />
-          ) : (
-            <Server size={30} />
-          )}
-        </div>
-        <div className="hero-status-copy">
-          <span>{label(locale, "runtime.metric.status")}</span>
-          <h2>{status.label}</h2>
-          <p>{status.detail}</p>
-        </div>
-      </section>
-
-      <div className="metric-grid">
-        <div className="metric-card">
-          <Activity size={20} />
-          <span>{label(locale, "runtime.metric.phase")}</span>
-          <strong>{phase}</strong>
-        </div>
-        <div className="metric-card">
-          <ShieldCheck size={20} />
-          <span>{label(locale, "runtime.row.control_health")}</span>
-          <strong>{controlHealth}</strong>
-        </div>
-        <div className="metric-card">
-          <Network size={20} />
-          <span>{label(locale, "runtime.metric.active_networks")}</span>
-          <strong>{snapshot.lifecycle.active_networks}</strong>
-        </div>
-        <div className="metric-card">
-          <Database size={20} />
-          <span>{label(locale, "runtime.metric.configured_networks")}</span>
-          <strong>{snapshot.lifecycle.configured_networks}</strong>
-        </div>
-      </div>
-
-      <DiagnosticsPanel diagnostics={recentDiagnostics} locale={locale} />
-      <TrafficSessionDetails snapshot={snapshot} locale={locale} />
-
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "runtime.section.state")}</h3>
-          <Server size={17} />
-        </div>
-        <dl className="detail-list">
-          <div>
-            <dt>{label(locale, "runtime.row.primary_status")}</dt>
-            <dd>{status.label}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.phase")}</dt>
-            <dd>{phase}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.last_snapshot_received")}</dt>
-            <dd>
-              {lastSnapshotReceivedAt ? (
-                <time dateTime={new Date(lastSnapshotReceivedAt).toISOString()}>
-                  {formatTimestamp(locale, lastSnapshotReceivedAt)}
-                </time>
-              ) : (
-                label(locale, "common.not_available")
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.failed_networks")}</dt>
-            <dd>{failedNetworks}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.last_error")}</dt>
-            <dd>{lastError}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "runtime.section.tun")}</h3>
-          <ShieldCheck size={17} />
-        </div>
-        <dl className="detail-list">
-          <div>
-            <dt>{label(locale, "runtime.row.tun_platform")}</dt>
-            <dd>
-              {tunPlatform}
-              {/* Only Linux has device evidence so far; say so instead of implying the
-                  capability is equally proven everywhere. */}
-              {tunCapabilities && tunCapabilities.platform !== "linux" ? (
-                <small className="tun-unverified-platform">
-                  {label(locale, "runtime.value.tun_unverified_platform")}
-                </small>
-              ) : null}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.tun_supported")}</dt>
-            <dd>{tunSupported}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.tun_rebuildable")}</dt>
-            <dd>{tunRebuildable}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "runtime.row.tun_reason")}</dt>
-            <dd>{tunReasons}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "runtime.section.networks")}</h3>
-          <span>{snapshot.networks.length}</span>
-        </div>
-        {snapshot.networks.length === 0
-          ? empty(label(locale, "runtime.empty.networks"))
-          : snapshot.networks.map((network) => (
-              <div className="compact-row" key={network.name}>
-                <CircleDot size={15} className={statusTone(network.status)} />
-                <span>
-                  <strong>{network.name}</strong>
-                  <small>
-                    {tr(locale, "runtime.row.network_detail", {
-                      status: label(locale, `status.network.${network.status}`),
-                      peers: network.peer_count,
-                      roles:
-                        network.roles.join(" · ") ||
-                        label(locale, "common.none"),
-                    })}
-                  </small>
-                </span>
-              </div>
-            ))}
       </section>
 
       <section
@@ -2739,125 +1662,62 @@ function NodeRuntime(props: PageContentProps) {
         aria-labelledby="node-functions-title"
       >
         <div className="card-heading">
-          <h3 id="node-functions-title">{label(locale, "node.functions.title")}</h3>
+          <h3 id="node-functions-title">
+            {label(locale, "node.functions.title")}
+          </h3>
           <span>{label(locale, "node.functions.subtitle")}</span>
         </div>
 
-        <div className="node-function-row runtime-contribution">
-          <div className="card-heading">
-            <h4>{label(locale, "runtime.section.local_sharing")}</h4>
-            <Power size={17} />
-          </div>
-          <p className="muted-copy">
-            {label(locale, "runtime.section.local_sharing_hint")}
-          </p>
-          <div className="contribution-row contribution-row--plain">
-            <div>
-              <strong>{label(locale, "surface.local_exit.owner_intent")}</strong>
-              <small>
-                {label(locale, exitEnabled ? "common.enabled" : "common.disabled")}
-                {" · "}
-                {localExit?.stage
-                  ? label(locale, `surface.local_exit.stage.${localExit.stage}`)
-                  : label(locale, "common.unknown")}
-              </small>
+        <div className="node-function-row node-feature-row">
+          <div className="node-feature-copy">
+            <div className="node-feature-title">
+              <strong>{label(locale, "node.functions.shared_internet")}</strong>
+              <span className={`status-pill ${statusTone(exitEnabled ? "enabled" : "disabled")}`}>
+                {exitStatus}
+              </span>
             </div>
-            <button
-              type="button"
-              className={exitEnabled ? "secondary-button" : "primary-button"}
-              disabled={!exitSupported}
-              title={
-                !exitSupported && exitUnsupportedHint
-                  ? exitUnsupportedHint
-                  : undefined
-              }
-              onClick={() =>
-                onRequestAction("set_local_exit_capability", {
-                  enabled: !exitEnabled,
-                })
-              }
-            >
-              <Power size={15} aria-hidden="true" />
-              {label(
-                locale,
-                exitEnabled
-                  ? "runtime.contribution.turn_off"
-                  : "runtime.contribution.turn_on",
-              )}
-            </button>
-          </div>
-          {!exitSupported && exitUnsupportedHint ? (
-            <p className="contribution-footnote">{exitUnsupportedHint}</p>
-          ) : null}
-          {localExit ? (
-            <dl className="detail-list">
-              <div>
-                <dt>{label(locale, "surface.local_exit.stage")}</dt>
-                <dd>
-                  {label(locale, `surface.local_exit.stage.${localExit.stage}`)}
-                </dd>
-              </div>
-              <div>
-                <dt>
-                  {label(locale, "surface.local_exit.network_authorization")}
-                </dt>
-                <dd>
-                  {label(
-                    locale,
-                    localExit.network_allowed
-                      ? "common.enabled"
-                      : "common.disabled",
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>{label(locale, "surface.local_exit.health")}</dt>
-                <dd>
-                  {label(
-                    locale,
-                    localExit.healthy
-                      ? "surface.local_exit.healthy"
-                      : "surface.local_exit.unhealthy",
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>{label(locale, "surface.local_exit.clients")}</dt>
-                <dd>
-                  {tr(locale, "surface.local_exit.clients_detail", {
-                    active_clients: String(activeClients),
-                    total_clients: String(totalClients),
-                  })}
-                </dd>
-              </div>
-              <div>
-                <dt>{label(locale, "surface.local_exit.last_transition")}</dt>
-                <dd>
-                  {localExit.last_transition_at_unix_ms
-                    ? formatTimestamp(
-                        locale,
-                        localExit.last_transition_at_unix_ms,
-                      )
-                    : label(locale, "common.not_available")}
-                </dd>
-              </div>
-            </dl>
-          ) : null}
-          {localExit?.problem ? (
-            <div className="state-notice danger" role="alert">
-              <AlertTriangle size={17} aria-hidden="true" />
-              <div>
-                <strong>{label(locale, "surface.local_exit.problem")}</strong>
+            <p className="muted-copy">
+              {label(locale, "node.functions.shared_internet_hint")}
+            </p>
+            {!exitSupported && exitUnsupportedHint ? (
+              <p className="contribution-footnote">{exitUnsupportedHint}</p>
+            ) : null}
+            {localExit?.problem ? (
+              <div className="state-notice danger" role="alert">
+                <AlertTriangle size={17} aria-hidden="true" />
                 <p>{problemText(localExit.problem, locale)}</p>
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className={exitEnabled ? "secondary-button" : "primary-button"}
+            disabled={!exitSupported}
+            title={
+              !exitSupported && exitUnsupportedHint
+                ? exitUnsupportedHint
+                : undefined
+            }
+            onClick={() =>
+              onRequestAction("set_local_exit_capability", {
+                enabled: !exitEnabled,
+              })
+            }
+          >
+            <Power size={15} aria-hidden="true" />
+            {label(
+              locale,
+              exitEnabled
+                ? "runtime.contribution.turn_off"
+                : "runtime.contribution.turn_on",
+            )}
+          </button>
         </div>
 
         <div className="node-function-row" aria-labelledby="node-file-title">
           <div className="card-heading">
             <h4 id="node-file-title">
-              {label(locale, "file.page.local_state.title")}
+              {label(locale, "node.functions.file_share")}
             </h4>
             <span
               className={`status-pill ${statusTone(fileCapability?.state ?? "unknown")}`}
@@ -2869,18 +1729,13 @@ function NodeRuntime(props: PageContentProps) {
             </span>
           </div>
           <p className="muted-copy">
-            {label(locale, "file.page.local_state.detail")}
+            {label(locale, "node.functions.file_hint")}
           </p>
           {fileEnabled ? (
             <div className="contribution-row contribution-row--plain">
               <div>
-                <strong>{label(locale, "node.functions.file_share")}</strong>
-                <small>
-                  {label(locale, "common.enabled")}
-                  {fileCapability?.share_revision != null
-                    ? ` · ${label(locale, "file.page.local_state.share_revision")} ${fileCapability.share_revision}`
-                    : ""}
-                </small>
+                <strong>{label(locale, "file.page.local_state.title")}</strong>
+                <small>{label(locale, "common.enabled")}</small>
               </div>
               <button
                 type="button"
@@ -2888,7 +1743,9 @@ function NodeRuntime(props: PageContentProps) {
                 disabled={filePending}
                 onClick={() => void setFileSharing(false)}
               >
-                {filePending ? label(locale, "node.functions.file_pending") : label(locale, "node.functions.file_disable")}
+                {filePending
+                  ? label(locale, "node.functions.file_pending")
+                  : label(locale, "node.functions.file_disable")}
               </button>
             </div>
           ) : (
@@ -2918,7 +1775,9 @@ function NodeRuntime(props: PageContentProps) {
                     disabled={fileMemberships.length === 0}
                   >
                     {fileMemberships.length === 0 ? (
-                      <option value="">{label(locale, "common.not_available")}</option>
+                      <option value="">
+                        {label(locale, "common.not_available")}
+                      </option>
                     ) : (
                       fileMemberships.map((membership) => (
                         <option
@@ -2936,7 +1795,9 @@ function NodeRuntime(props: PageContentProps) {
                   <input
                     type="text"
                     value={fileDisplayName}
-                    onChange={(event) => setFileDisplayName(event.target.value)}
+                    onChange={(event) =>
+                      setFileDisplayName(event.target.value)
+                    }
                   />
                 </label>
               </div>
@@ -2944,13 +1805,11 @@ function NodeRuntime(props: PageContentProps) {
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={
-                    filePending ||
-                    !fileRoot.trim() ||
-                    !fileMembership
-                  }
+                  disabled={filePending || !fileRoot.trim() || !fileMembership}
                 >
-                  {filePending ? label(locale, "node.functions.file_pending") : label(locale, "node.functions.file_enable")}
+                  {filePending
+                    ? label(locale, "node.functions.file_pending")
+                    : label(locale, "node.functions.file_enable")}
                 </button>
                 <button
                   type="button"
@@ -3008,12 +1867,62 @@ function NodeRuntime(props: PageContentProps) {
           )}
         </div>
 
+        <div className="node-function-row">
+          <div className="card-heading">
+            <h4>{label(locale, "runtime.relay_identity.title")}</h4>
+            <RadioTower size={17} aria-hidden="true" />
+          </div>
+          <p className="muted-copy">
+            {label(locale, "node.functions.relay_hint")}
+          </p>
+          {relayNetworks.length ? (
+            <div className="node-network-list">
+              {relayNetworks.map((network) => {
+                const relayEnabled = network.roles.includes("relay");
+                return (
+                  <div className="node-network-row" key={network.name}>
+                    <div>
+                      <strong>{network.name}</strong>
+                      <small>
+                        {label(
+                          locale,
+                          relayEnabled
+                            ? "runtime.relay_identity.on"
+                            : "runtime.relay_identity.off",
+                        )}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className={relayEnabled ? "secondary-button" : "primary-button"}
+                      onClick={() =>
+                        onRequestAction("set_relay_role", {
+                          network_name: network.name,
+                          role: "relay",
+                          enabled: !relayEnabled,
+                        })
+                      }
+                    >
+                      {label(
+                        locale,
+                        relayEnabled
+                          ? "runtime.relay_identity.disable"
+                          : "runtime.relay_identity.enable",
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="muted-copy">{label(locale, "node.functions.relay_none")}</p>
+          )}
+        </div>
+
         <div className="node-function-row node-message-row">
           <div>
             <strong>{label(locale, "node.functions.messages")}</strong>
-            <small>
-              {label(locale, "node.functions.messages_hint")}
-            </small>
+            <small>{label(locale, "node.functions.messages_hint")}</small>
           </div>
           <button
             type="button"
@@ -3021,297 +1930,51 @@ function NodeRuntime(props: PageContentProps) {
             disabled={!messageAvailable}
             onClick={() => onNavigate("message")}
           >
-            {label(locale, messageAvailable ? "node.functions.open_messages" : "node.functions.messages_unavailable")}
+            {label(
+              locale,
+              messageAvailable
+                ? "node.functions.open_messages"
+                : "node.functions.messages_unavailable",
+            )}
           </button>
         </div>
       </section>
 
-      <section className="surface-card runtime-contribution">
+      <section className="surface-card node-networks-card">
         <div className="card-heading">
-          <h3>{label(locale, "runtime.section.contribution")}</h3>
-          <RadioTower size={17} />
+          <h3>{label(locale, "node.networks.title")}</h3>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => onNavigate("networks")}
+          >
+            {label(locale, "node.networks.manage")}
+          </button>
         </div>
-        <p className="muted-copy">
-          {label(locale, "runtime.contribution.hint")}
-        </p>
-        {snapshot.networks.length === 0 ? (
-          empty(label(locale, "runtime.empty.networks"))
-        ) : (
-          <div className="table-shell">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">{label(locale, "field.network_name")}</th>
-                  <th scope="col">
-                    {label(locale, "runtime.section.services")}
-                  </th>
-                  <th scope="col">{label(locale, "field.relay_role")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {snapshot.networks.map((network) => {
-                  const hosted = (snapshot.embedded_services ?? []).some(
-                    (service) => service.network_name === network.name,
-                  );
-                  const relayEnabled = network.roles.includes("relay");
-                  return (
-                    <tr key={network.name}>
-                      <td>{network.name}</td>
-                      <td>
-                        {label(
-                          locale,
-                          hosted
-                            ? "runtime.contribution.hosted"
-                            : "runtime.contribution.not_hosted",
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          className={`status-pill ${relayEnabled ? "good" : "neutral"}`}
-                        >
-                          {label(
-                            locale,
-                            relayEnabled ? "common.enabled" : "common.disabled",
-                          )}
-                        </span>
-                        {hosted ? (
-                          <button
-                            type="button"
-                            className="text-button"
-                            onClick={() =>
-                              onRequestAction("set_relay_role", {
-                                network_name: network.name,
-                                role: "relay",
-                                enabled: !relayEnabled,
-                              })
-                            }
-                          >
-                            {label(
-                              locale,
-                              relayEnabled
-                                ? "runtime.contribution.turn_off"
-                                : "runtime.contribution.turn_on",
-                            )}
-                          </button>
-                        ) : null}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {snapshot.networks.length > 0 &&
-        !snapshot.networks.some((network) =>
-          (snapshot.embedded_services ?? []).some(
-            (service) => service.network_name === network.name,
-          ),
-        ) ? (
-          <p className="contribution-footnote">
-            {label(locale, "blocked.relay_not_hosted")}
-          </p>
-        ) : null}
-      </section>
-
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "runtime.section.interfaces")}</h3>
-          <span>{interfaces.length}</span>
-        </div>
-        {interfaceReadFailure && (
-          <SourceReadNotice failure={interfaceReadFailure} locale={locale} />
-        )}
-        {interfaces.length === 0
-          ? !interfaceReadFailure &&
-            empty(label(locale, "runtime.empty.interfaces"))
-          : interfaces.map((iface) => {
-              const addresses = iface.addresses.length
-                ? iface.addresses
-                    .map(
-                      (address) => `${address.address}/${address.prefix_len}`,
-                    )
-                    .join(", ")
-                : label(locale, "common.none");
-              const defaults = tr(locale, "runtime.row.interface_defaults", {
-                ipv4: label(
-                  locale,
-                  iface.default_ipv4 ? "common.enabled" : "common.disabled",
-                ),
-                ipv6: label(
-                  locale,
-                  iface.default_ipv6 ? "common.enabled" : "common.disabled",
-                ),
-              });
-              return (
-                <div
-                  className="compact-row"
-                  data-interface-index={iface.index}
-                  key={iface.name}
-                >
-                  <CircleDot size={15} className={statusTone(iface.status)} />
-                  <span>
-                    <strong>{iface.name}</strong>
-                    <small>
-                      {tr(locale, "runtime.row.interface_detail", {
-                        kind: label(locale, `interface.kind.${iface.kind}`),
-                        ownership: label(
-                          locale,
-                          `interface.ownership.${iface.ownership}`,
-                        ),
-                        status: label(
-                          locale,
-                          `interface.status.${iface.status}`,
-                        ),
-                        mtu: iface.mtu,
-                        addresses,
-                      })}
-                    </small>
-                    <small>{defaults}</small>
-                  </span>
-                </div>
-              );
-            })}
-      </section>
-
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "runtime.section.routing")}</h3>
-          <span>{routingSummaries.length}</span>
-        </div>
-        {routingSummaries.length === 0
-          ? empty(label(locale, "runtime.empty.routing"))
-          : routingSummaries.map((summary) => {
-              const revision =
-                summary.last_applied_revision == null
-                  ? label(locale, "common.not_available")
-                  : String(summary.last_applied_revision);
-              const applied =
-                summary.last_applied_at_unix_ms == null
-                  ? label(locale, "common.not_available")
-                  : formatTimestamp(locale, summary.last_applied_at_unix_ms);
-              const problem =
-                summary.status === "current"
-                  ? null
-                  : routingProblemLabel(locale, summary.problem);
-              return (
-                <div
-                  className="compact-row"
-                  data-routing-network={summary.network_name}
-                  data-routing-status={summary.status}
-                  key={summary.network_name}
-                >
-                  <CircleDot
-                    size={15}
-                    className={routingTone(summary.status)}
-                  />
-                  <span>
-                    <strong>{summary.network_name}</strong>
-                    <small>
-                      {tr(locale, "runtime.routing_summary_detail", {
-                        status: label(
-                          locale,
-                          `routing.status.${summary.status}`,
-                        ),
-                        action: routingActionLabel(
-                          locale,
-                          summary.default_action,
-                        ),
-                        target: routingTargetLabel(
-                          locale,
-                          summary.effective_target,
-                        ),
-                        rules: formatInteger(
-                          locale,
-                          summary.enabled_rule_count,
-                        ),
-                        revision,
-                        applied,
-                      })}
-                    </small>
-                    {problem ? <small className="bad">{problem}</small> : null}
-                  </span>
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={() => {
-                      onSelectNetwork(summary.network_name);
-                      onNavigate("exit_node");
-                    }}
-                  >
-                    {label(locale, "routing.manage")}
-                  </button>
-                </div>
-              );
-            })}
-      </section>
-
-      {interfaceProblems.length > 0 ? (
-        <section className="surface-card">
-          <div className="card-heading">
-            <h3>{label(locale, "runtime.section.interface_problems")}</h3>
-            <AlertTriangle size={17} />
-          </div>
-          {interfaceProblems.map((problem, index) => {
-            return (
-              <div
-                className="compact-row"
-                key={`${problem.message_key}-${index}`}
-              >
-                <AlertTriangle size={15} className="bad" />
-                <span>
-                  <strong>
-                    {problem.network_name ??
-                      label(locale, "runtime.interface.host")}
-                  </strong>
-                  <small>{problemText(problem, locale)}</small>
-                </span>
-              </div>
-            );
-          })}
-        </section>
-      ) : null}
-
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "runtime.section.services")}</h3>
-          <span>{embeddedServices.length}</span>
-        </div>
-        {serviceReadFailure && (
-          <SourceReadNotice failure={serviceReadFailure} locale={locale} />
-        )}
-        {embeddedServices.length === 0
-          ? !serviceReadFailure &&
-            empty(label(locale, "runtime.empty.services"))
-          : embeddedServices.map((service) => (
-              <div className="compact-row" key={service.network_name}>
-                <RadioTower size={15} className={statusTone(service.status)} />
-                <span>
-                  <strong>{service.network_name}</strong>
+        {snapshot.networks.length ? (
+          <div className="node-network-list">
+            {snapshot.networks.map((network) => (
+              <div className="node-network-row" key={network.name}>
+                <div>
+                  <strong>{network.name}</strong>
                   <small>
-                    {tr(locale, "runtime.row.service_detail", {
-                      status: label(locale, `status.service.${service.status}`),
-                      signaling:
-                        service.signaling_addr ??
-                        label(locale, "common.not_available"),
-                      relay:
-                        service.relay_addr ??
-                        label(locale, "common.not_available"),
+                    {tr(locale, "node.networks.peers", {
+                      count: network.peer_count,
                     })}
                   </small>
+                </div>
+                <span
+                  className={`status-pill ${statusTone(network.status)}`}
+                >
+                  {label(locale, `status.network.${network.status}`)}
                 </span>
               </div>
             ))}
+          </div>
+        ) : (
+          <p className="muted-copy">{label(locale, "node.networks.empty")}</p>
+        )}
       </section>
-
-      {embeddedServices.length > 0 && (
-        <CoordinatorState
-          embeddedServices={embeddedServices}
-          locale={locale}
-          identity={snapshot.identity}
-          nodeNames={(nodeId) => resolveNodeDisplayName(snapshot, nodeId)}
-        />
-      )}
     </div>
   );
 }

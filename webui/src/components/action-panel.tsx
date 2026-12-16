@@ -140,7 +140,7 @@ const PRIMARY_ACTION_CANDIDATES: Record<string, string[]> = {
 const QUICK_ACTION_IDS: Record<string, string[]> = {
   network_discovery: ["refresh_discovery_index"],
   peers: ["get_blacklist"],
-  node_runtime: ["refresh_snapshot", "get_node_diagnostics"],
+  node_runtime: ["restart_node", "stop_node"],
   routing: ["get_traffic_policy"],
   exit_node: [],
   relay: [],
@@ -4450,6 +4450,11 @@ export function ActionPanel(props: ActionPanelProps) {
       return action && !actionBlockReason(action) ? [action] : [];
     },
   );
+  const extraActions = renderedActions.filter(
+    (action) =>
+      action.id !== primaryAction?.id &&
+      !quickActions.some((quickAction) => quickAction.id === action.id),
+  );
   const requested = props.requestedAction;
   const requestedEntry = renderedActions.find((action) => action.id === requested?.actionId);
   const requestedAction = requestedEntry && actionMode(requestedEntry) === "workspace"
@@ -4794,7 +4799,7 @@ export function ActionPanel(props: ActionPanelProps) {
           {quickActions.map((action) =>
             commandButton(action, "icon-button page-command-icon", true),
           )}
-          {props.pageId !== "networks" || !primaryAction || renderedActions.length > 1 ? (
+          {extraActions.length > 0 && props.pageId !== "node_runtime" ? (
             <button
               type="button"
               className="icon-button page-command-more"

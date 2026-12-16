@@ -774,20 +774,6 @@ function Overview({
     natCandidates[0] ??
     null;
   const nat = primaryNat?.network?.nat ?? null;
-  const natFamilyLabel = (
-    name: string,
-    family: { nat_type: string; mapped_addresses: string[] },
-  ) => {
-    const typeLabel = label(
-      locale,
-      NAT_TYPE_KEYS[family.nat_type] ?? NAT_TYPE_KEYS.unknown,
-    );
-    const mapped =
-      family.mapped_addresses.length > 0
-        ? ` · ${label(locale, "overview.nat_mapped")}: ${family.mapped_addresses.join(", ")}`
-        : "";
-    return `${name} ${typeLabel}${mapped}`;
-  };
   const natFamilies = nat
     ? (
         [
@@ -795,24 +781,39 @@ function Overview({
           ["IPv6", nat.ipv6],
         ] as const
       ).flatMap(([name, family]) =>
-        family ? [natFamilyLabel(name, family)] : [],
+        family
+          ? [
+              {
+                family: name,
+                kind: label(
+                  locale,
+                  NAT_TYPE_KEYS[family.nat_type] ?? NAT_TYPE_KEYS.unknown,
+                ),
+                mapped: family.mapped_addresses,
+              },
+            ]
+          : [],
       )
     : [];
   const natValue = nat
     ? natFamilies.length > 0
-      ? natFamilies.join(" · ")
+      ? null
       : label(locale, NAT_TYPE_KEYS[nat.nat_type] ?? NAT_TYPE_KEYS.unknown)
     : null;
   const natDetail = nat
     ? [
         primaryNat?.name,
-        ...(natFamilies.length > 0
-          ? natFamilies
-          : [
+        ...natFamilies.map(
+          ({ family, kind, mapped }) =>
+            `${family} ${kind}${mapped.length > 0 ? ` · ${label(locale, "overview.nat_mapped")}: ${mapped.join(", ")}` : ""}`,
+        ),
+        ...(natFamilies.length === 0
+          ? [
               nat.mapped_addresses.length > 0
                 ? `${label(locale, "overview.nat_mapped")}: ${nat.mapped_addresses.join(", ")}`
                 : null,
-            ]),
+            ]
+          : []),
         label(
           locale,
           nat.filtering_allows_changed_addr
@@ -899,6 +900,7 @@ function Overview({
         formatDuration={(seconds) => formatDuration(locale, seconds)}
         formatTimestamp={(ms) => formatTimestamp(locale, ms)}
         natValue={natValue}
+        natFamilies={natFamilies}
         natDetail={natDetail}
       />
 

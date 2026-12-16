@@ -10363,6 +10363,49 @@ button:disabled {
   font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
 }
+.overview-quality-details dl > div.overview-nat {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  justify-content: initial;
+  gap: 6px 12px;
+}
+.overview-nat dd {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: var(--font-weight-regular);
+}
+.overview-nat-family {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.overview-nat-name {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.02em;
+}
+.overview-nat-detail {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.overview-nat-kind {
+  color: var(--text);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+.overview-nat-mapped {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 
 .overview-networks > .overview-section-heading,
 .overview-activity > .overview-section-heading {

@@ -19,6 +19,12 @@ const EXIT_LABEL_KEYS: Partial<Record<TrafficProtectionState, string>> = {
   explicit_direct_fallback: "overview.exit.direct_fallback",
 };
 
+export interface OverviewNatFamily {
+  family: string;
+  kind: string;
+  mapped: string[];
+}
+
 function unitFor(value: number, units: string[]) {
   return Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(value || 1) / 3)));
 }
@@ -160,12 +166,13 @@ export function TrafficGraph({ points, peak, measured, number, locale }: {
   );
 }
 
-export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, locale, onExitDetails, formatDuration, formatTimestamp, natValue, natDetail }: {
+export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, locale, onExitDetails, formatDuration, formatTimestamp, natValue, natFamilies = [], natDetail }: {
   snapshot: NodeSnapshot; sampledAt: number | null; unavailable?: boolean; locale: Locale;
   onExitDetails: () => void;
   formatDuration: (seconds: number) => string;
   formatTimestamp: (ms: number) => string;
   natValue?: string | null;
+  natFamilies?: OverviewNatFamily[];
   natDetail?: string;
 }) {
   const points = useOverviewTelemetry(snapshot, sampledAt).points;
@@ -243,7 +250,28 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
             <div><dt title={label(locale, "overview.metric.variation.scope")}>{label(locale, "overview.metric.variation")}</dt><dd>{reading(latest?.variation ?? null, "ms", number)}</dd></div>
             <div><dt>{label(locale, duration.length <= 1 ? "overview.metric.uptime" : "overview.metric.longest_uptime")}</dt><dd>{uptime >= 0 && sampledAt !== null ? formatDuration(uptime) : "—"}</dd></div>
             <div><dt>{label(locale, "overview.metric.last_disconnected")}</dt><dd>{disconnected && !unavailable ? formatTimestamp(disconnected) : "—"}</dd></div>
-            {natValue ? <div><dt>{label(locale, "overview.nat_type")}</dt><dd title={natDetail}>{natValue}</dd></div> : null}
+            {natFamilies.length > 0 ? (
+              <div className="overview-nat">
+                <dt>{label(locale, "overview.nat_type")}</dt>
+                <dd title={natDetail}>
+                  {natFamilies.map(({ family, kind, mapped }) => (
+                    <div className="overview-nat-family" key={family}>
+                      <span className="overview-nat-name">{family}</span>
+                      <span className="overview-nat-detail">
+                        <span className="overview-nat-kind">{kind}</span>
+                        {mapped.length > 0 ? (
+                          <span className="overview-nat-mapped">
+                            {label(locale, "overview.nat_mapped")} {mapped.join(" · ")}
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  ))}
+                </dd>
+              </div>
+            ) : natValue ? (
+              <div><dt>{label(locale, "overview.nat_type")}</dt><dd title={natDetail}>{natValue}</dd></div>
+            ) : null}
           </dl>
         </details>
         <div className="overview-exit">

@@ -145,7 +145,7 @@ export function activityObjectTarget(
 
   if (entry.object_kind === "network") {
     const name = networkName(objectId);
-    return name ? { pageId: "topology", networkName: name } : null;
+    return name ? { pageId: "networks", networkName: name } : null;
   }
 
   if (entry.object_kind === "member" || entry.object_kind === "topology_node") {
@@ -159,7 +159,7 @@ export function activityObjectTarget(
     }
     const nodeNetworkId = entry.network_id ?? node.networks[0]?.network_id;
     const name = nodeNetworkId ? networkName(nodeNetworkId) : undefined;
-    return name ? { pageId: "topology", networkName: name } : null;
+    return name ? { pageId: "networks", networkName: name } : null;
   }
 
   if (entry.object_kind === "node") {

@@ -759,7 +759,7 @@ export function TrafficRoutingWorkflow({
       kind: label(locale, "traffic.routing.targets.kind_node"),
       id: node.node_id,
       label: node.display_name?.trim() || node.node_id,
-      pageId: "topology",
+      pageId: "networks",
       networkName: undefined as string | undefined,
       haystack: `${node.display_name ?? ""} ${node.node_id}`.toLocaleLowerCase(),
     }));

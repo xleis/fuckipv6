@@ -12,12 +12,7 @@
       "activity"
     ],
     "secondary_page_ids": [
-      "network_discovery",
-      "network_details",
-      "topology",
-      "network_activity",
-      "network_relay",
-      "network_coordinator"
+      "network_discovery"
     ]
   },
   {
@@ -28,9 +23,7 @@
       "message",
       "files"
     ],
-    "secondary_page_ids": [
-      "network_files"
-    ]
+    "secondary_page_ids": []
   },
   {
     "id": "settings",

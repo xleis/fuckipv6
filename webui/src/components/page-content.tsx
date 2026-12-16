@@ -11,8 +11,6 @@ import { setFontScale, useFontScale, type FontScale } from "../appearance";
 import { DhcpDnsPage } from "./dhcp-dns-page";
 import { NetworkTopologyFlow } from "./network-topology-flow";
 import { MessagePage } from "./message-page";
-import * as ContextMenu from "@radix-ui/react-context-menu";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -33,19 +31,14 @@ import {
   Compass,
   ChevronRight,
   DoorOpen,
-  Ellipsis,
   FileText,
   Globe2,
   Image as ImageIcon,
-  Inbox,
   KeyRound,
-  Link2,
   Network,
   Pencil,
   Plus,
   Power,
-  Play,
-  Square,
   RadioTower,
   RefreshCw,
   Search,
@@ -69,8 +62,6 @@ import {
   useState,
   type FormEvent,
   type JSX,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import type {
@@ -81,7 +72,6 @@ import type {
   NodeDiagnosticsSnapshot,
   NodeExitSelectionSnapshot,
   NodeLogEntry,
-  NodeNetworkSnapshot,
   NodePeerSnapshot,
   LocalExitCapabilityStage,
   NodeRoutingMode,
@@ -103,7 +93,6 @@ import type {
   RelayMeasurementState,
   TrafficFailureKind,
 } from "../../../contracts/typescript/node-contract-v1";
-import { NetworkGroups } from "./network-groups";
 import {
   EMPTY_ACTIVITY_FILTERS,
   activityCategory,
@@ -154,13 +143,8 @@ import {
 import { t, tr } from "../i18n";
 import { resolveNetworkMembershipId } from "../members";
 import {
-  isNetworkDetailPage,
-  networkActionTarget,
-  networkActionVisible,
   networkContext,
   networkInventory,
-  NETWORK_DETAIL,
-  scopedNetworkSnapshot,
 } from "../network-workspace";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
@@ -178,13 +162,6 @@ import {
 } from "../overview-telemetry";
 import { TrafficGraph } from "./overview-metrics";
 import { TrafficAnalyticsPanel } from "./traffic-analytics";
-import { TopologyPage } from "./topology-page";
-
-const TOPOLOGY_ACTION_IDS = new Set([
-  "list_network_members",
-  "preview_member_removal",
-  "change_member_lifecycle",
-]);
 
 export type PageContentProps = {
   availablePages: ReadonlySet<string>;
@@ -205,7 +182,6 @@ export type PageContentProps = {
   snapshot: NodeSnapshot;
   locale: Locale;
   selectedNetwork: string;
-  networkTabs?: NodeUiPage[];
   recentDiagnostics: NodeDiagnosticsSnapshot | null;
   headingActions?: ReactNode;
   pageStatus?: ReactNode;
@@ -300,364 +276,6 @@ function trafficFailureLabel(
   const key = `traffic.session.failure.${failure}`;
   const localized = label(locale, key);
   return localized === key ? failure : localized;
-}
-
-function NetworkContextMenu({
-  network,
-  networkId,
-  hasExit,
-  locale,
-  onNavigate,
-  onRequestAction,
-}: {
-  network: NodeNetworkSnapshot;
-  networkId: string | null;
-  hasExit: boolean;
-  locale: Locale;
-  onNavigate(pageId: string, networkName?: string): void;
-  onRequestAction(actionId: string, initialValues?: ActionValues): void;
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [copyNotice, setCopyNotice] = useState("");
-  const addresses = [
-    ["IPv4", network.assigned_ipv4],
-    ["IPv6", network.assigned_ipv6],
-  ] as const;
-  async function copyAddress(address: string) {
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopyNotice(label(locale, "menu.copied"));
-    } catch {
-      setCopyNotice(label(locale, "menu.clipboard_failed"));
-    }
-  }
-  useEffect(() => {
-    if (!copyNotice) return;
-    const timer = window.setTimeout(() => setCopyNotice(""), 3000);
-    return () => window.clearTimeout(timer);
-  }, [copyNotice]);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressScrollAbortRef = useRef<AbortController | null>(null);
-  const suppressClickRef = useRef(false);
-  const suppressClickTimerRef = useRef<number | null>(null);
-  const openedByHistoryRef = useRef(false);
-
-  const cancelLongPress = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    longPressOriginRef.current = null;
-    longPressScrollAbortRef.current?.abort();
-    longPressScrollAbortRef.current = null;
-  }, []);
-
-  useEffect(() => cancelLongPress, [cancelLongPress]);
-
-  useEffect(() => {
-    const closeFromHistory = () => {
-      if (!openedByHistoryRef.current) return;
-      openedByHistoryRef.current = false;
-      setMenuOpen(false);
-      window.requestAnimationFrame(() => menuButtonRef.current?.focus());
-    };
-    window.addEventListener("popstate", closeFromHistory);
-    return () => window.removeEventListener("popstate", closeFromHistory);
-  }, []);
-
-  function navigate(pageId: string): void {
-    onNavigate(pageId, network.name);
-  }
-
-  function leaveNetwork(): void {
-    onRequestAction("leave_network", { network_name: network.name });
-  }
-
-  function openMembers(): void {
-    if (!networkId) return;
-    onRequestAction("list_network_members", { network_id: networkId });
-  }
-
-  function handleMenuOpenChange(open: boolean): void {
-    if (open) {
-      setMenuOpen(true);
-      return;
-    }
-    if (
-      openedByHistoryRef.current &&
-      window.history.state?.networkActionSheet === network.name
-    ) {
-      window.history.back();
-      return;
-    }
-    setMenuOpen(false);
-  }
-
-  function startLongPress(event: ReactPointerEvent<HTMLElement>): void {
-    if (
-      event.pointerType === "mouse" ||
-      (event.target as Element).closest("button")
-    ) {
-      return;
-    }
-    cancelLongPress();
-    longPressOriginRef.current = { x: event.clientX, y: event.clientY };
-    const scrollAbort = new AbortController();
-    longPressScrollAbortRef.current = scrollAbort;
-    window.addEventListener("scroll", cancelLongPress, {
-      capture: true,
-      passive: true,
-      signal: scrollAbort.signal,
-    });
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null;
-      longPressOriginRef.current = null;
-      suppressClickRef.current = true;
-      openedByHistoryRef.current = true;
-      window.history.pushState(
-        {
-          ...(window.history.state ?? {}),
-          networkActionSheet: network.name,
-        },
-        "",
-      );
-      setMenuOpen(true);
-    }, 450);
-  }
-
-  function finishLongPress(): void {
-    cancelLongPress();
-    if (!suppressClickRef.current) return;
-    if (suppressClickTimerRef.current !== null) {
-      window.clearTimeout(suppressClickTimerRef.current);
-    }
-    suppressClickTimerRef.current = window.setTimeout(() => {
-      suppressClickRef.current = false;
-      suppressClickTimerRef.current = null;
-    }, 500);
-  }
-
-  function moveLongPress(event: ReactPointerEvent<HTMLElement>): void {
-    const origin = longPressOriginRef.current;
-    if (
-      origin &&
-      (Math.abs(event.clientX - origin.x) > 10 ||
-        Math.abs(event.clientY - origin.y) > 10)
-    ) {
-      cancelLongPress();
-    }
-  }
-
-  function blockClickAfterLongPress(event: ReactMouseEvent<HTMLElement>): void {
-    if (!suppressClickRef.current) return;
-    suppressClickRef.current = false;
-    if (suppressClickTimerRef.current !== null) {
-      window.clearTimeout(suppressClickTimerRef.current);
-      suppressClickTimerRef.current = null;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-  }
-
-  return (
-    <ContextMenu.Root
-      onOpenChange={(open) => {
-        if (!open && document.activeElement === document.body) {
-          menuButtonRef.current?.focus();
-        }
-      }}
-    >
-      <ContextMenu.Trigger asChild>
-        <tr
-          className={`network-row ${statusTone(network.status)}`}
-          tabIndex={-1}
-          onPointerDown={startLongPress}
-          onPointerMove={moveLongPress}
-          onPointerUp={finishLongPress}
-          onPointerCancel={cancelLongPress}
-          onPointerLeave={cancelLongPress}
-          onClickCapture={blockClickAfterLongPress}
-        >
-          <th scope="row" className="network-cell-name">
-            <Network size={16} aria-hidden="true" />
-            <span className="network-name-stack">
-              <button
-                type="button"
-                className="network-name-link"
-                onClick={() => navigate(NETWORK_DETAIL)}
-              >
-                {network.name}
-              </button>
-              <span
-                className="network-name-sub"
-                title={[
-                  formatDuration(locale, network.uptime_secs),
-                  network.assigned_ipv4,
-                  network.assigned_ipv6,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              >
-                <span>{formatDuration(locale, network.uptime_secs)}</span>
-                {network.assigned_ipv4 ? (
-                  <>
-                    <span aria-hidden="true"> · </span>
-                    <code>{network.assigned_ipv4}</code>
-                  </>
-                ) : null}
-                {network.assigned_ipv6 ? (
-                  <>
-                    <span aria-hidden="true"> · </span>
-                    <code>{network.assigned_ipv6}</code>
-                  </>
-                ) : null}
-              </span>
-            </span>
-          </th>
-          <td className="network-cell-status network-col-status">
-            <span className={`status-pill ${statusTone(network.status)}`}>
-              {label(locale, `status.network.${network.status}`)}
-            </span>
-          </td>
-          <td className="network-cell-num network-col-num">
-            {network.peer_count}
-          </td>
-          <td className="network-cell-roles network-col-roles">
-            {network.roles
-              .map((role) => label(locale, `choice.role.${role}`))
-              .join(" · ") || "—"}
-          </td>
-          <td className="network-cell-actions network-col-actions">
-            {copyNotice && (
-              <span className="network-copy-notice" role="status">
-                {copyNotice}
-              </span>
-            )}
-            {hasExit ? (
-              <button
-                className="icon-button"
-                type="button"
-                onClick={() => navigate("exit_node")}
-                aria-label={`${label(locale, "network.exit.title")} · ${network.name}`}
-              >
-                <DoorOpen size={16} aria-hidden="true" />
-              </button>
-            ) : null}
-            <DropdownMenu.Root
-              open={menuOpen}
-              onOpenChange={handleMenuOpenChange}
-            >
-              <DropdownMenu.Trigger asChild>
-                <button
-                  ref={menuButtonRef}
-                  className="icon-button network-actions-trigger"
-                  type="button"
-                  aria-label={`${label(locale, "common.actions")} · ${network.name}`}
-                >
-                  <Ellipsis size={16} />
-                </button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content
-                  className="dropdown-content network-actions-menu"
-                  align="end"
-                  sideOffset={8}
-                >
-                  <DropdownMenu.Label className="dropdown-label">
-                    {label(locale, "common.navigation")}
-                  </DropdownMenu.Label>
-                  <DropdownMenu.Item
-                    className="dropdown-item"
-                    onSelect={() => navigate("topology")}
-                  >
-                    {label(locale, "network.tab.members")}
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    className="dropdown-item"
-                    onSelect={() => navigate("network_activity")}
-                  >
-                    {label(locale, "network.tab.activity")}
-                  </DropdownMenu.Item>
-                  {networkId ? (
-                    <DropdownMenu.Item
-                      className="dropdown-item"
-                      onSelect={openMembers}
-                    >
-                      {label(locale, "action.list_network_members")}
-                    </DropdownMenu.Item>
-                  ) : null}
-                  {addresses.map(
-                    ([family, address]) =>
-                      address && (
-                        <DropdownMenu.Item
-                          key={family}
-                          className="dropdown-item"
-                          onSelect={() => void copyAddress(address)}
-                        >
-                          {label(locale, "common.copy")} {family}
-                        </DropdownMenu.Item>
-                      ),
-                  )}
-                  <DropdownMenu.Separator className="context-separator" />
-                  <DropdownMenu.Item
-                    className="dropdown-item danger"
-                    onSelect={leaveNetwork}
-                  >
-                    {label(locale, "action.leave_network")}
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
-          </td>
-        </tr>
-      </ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content className="context-menu network-actions-menu">
-          <ContextMenu.Label className="dropdown-label">
-            {label(locale, "common.navigation")}
-          </ContextMenu.Label>
-          <ContextMenu.Item
-            className="context-item"
-            onSelect={() => navigate("topology")}
-          >
-            {label(locale, "network.tab.members")}
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            className="context-item"
-            onSelect={() => navigate("network_activity")}
-          >
-            {label(locale, "network.tab.activity")}
-          </ContextMenu.Item>
-          {networkId ? (
-            <ContextMenu.Item className="context-item" onSelect={openMembers}>
-              {label(locale, "action.list_network_members")}
-            </ContextMenu.Item>
-          ) : null}
-          {addresses.map(
-            ([family, address]) =>
-              address && (
-                <ContextMenu.Item
-                  key={family}
-                  className="context-item"
-                  onSelect={() => void copyAddress(address)}
-                >
-                  {label(locale, "common.copy")} {family}
-                </ContextMenu.Item>
-              ),
-          )}
-          <ContextMenu.Separator className="context-separator" />
-          <ContextMenu.Item
-            className="context-item danger"
-            onSelect={leaveNetwork}
-          >
-            {label(locale, "action.leave_network")}
-          </ContextMenu.Item>
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
-  );
 }
 
 function MembershipExitConsent({
@@ -1345,7 +963,7 @@ function Overview({
                     <tr
                       className="overview-network-row"
                       key={name}
-                      onClick={() => onNavigate(NETWORK_DETAIL, name)}
+                      onClick={() => onNavigate("networks", name)}
                     >
                       <th scope="row" className="overview-network-cell-name">
                         <span className="overview-network-label">
@@ -1356,7 +974,7 @@ function Overview({
                             title={name}
                             onClick={(event) => {
                               event.stopPropagation();
-                              onNavigate(NETWORK_DETAIL, name);
+                              onNavigate("networks", name);
                             }}
                           >
                             {name}
@@ -1420,44 +1038,6 @@ function Overview({
 
       <OverviewConnections snapshot={snapshot} locale={locale} />
     </div>
-  );
-}
-
-function diagnosticDuration(locale: Locale, durationMs: number): string {
-  if (durationMs < 1000) {
-    return tr(locale, "diagnostic.duration_ms_value", {
-      duration: formatInteger(locale, durationMs),
-    });
-  }
-  const seconds = Math.round((durationMs / 1000) * 10) / 10;
-  return tr(locale, "diagnostic.duration_value", {
-    duration: seconds.toFixed(Number.isInteger(seconds) ? 0 : 1),
-  });
-}
-
-type SourceReadFailure = NonNullable<
-  NodeSnapshot["source_read_failures"]
->[number];
-
-function SourceReadNotice({
-  failure,
-  locale,
-}: {
-  failure: SourceReadFailure;
-  locale: Locale;
-}) {
-  return (
-    <p className="empty-state" role="status">
-      {label(locale, `read_failure.${failure.source}`)}
-      {failure.last_success_at_unix_ms != null && (
-        <>
-          {" "}
-          {tr(locale, "read_failure.last_read", {
-            time: formatTimestamp(locale, failure.last_success_at_unix_ms),
-          })}
-        </>
-      )}
-    </p>
   );
 }
 
@@ -1979,224 +1559,6 @@ function NodeRuntime(props: PageContentProps) {
   );
 }
 
-function CoordinatorState({
-  embeddedServices,
-  locale,
-  identity,
-  nodeNames,
-}: {
-  embeddedServices: NonNullable<NodeSnapshot["embedded_services"]>;
-  locale: Locale;
-  identity: NodeSnapshot["identity"];
-  nodeNames?: (nodeId: string) => string | null;
-}) {
-  return (
-    <section className="surface-card">
-      <div className="card-heading">
-        <h3>{label(locale, "runtime.section.control_plane")}</h3>
-        <ShieldCheck size={17} />
-      </div>
-      {embeddedServices.length === 0
-        ? empty(label(locale, "runtime.empty.control_plane"))
-        : embeddedServices.map((service) => {
-            const coordinator = service.coordinator_candidates;
-            const controlPlane = coordinator?.control_plane;
-            const currentLeader = coordinator?.current_leader ?? null;
-            const latestTerm = coordinator?.latest_term ?? null;
-            const candidates = coordinator?.candidates ?? [];
-            const emergencyLeader = coordinator?.emergency_leader;
-            const unobserved = controlPlane == null;
-            const stateLabel =
-              controlPlane?.state === "available"
-                ? label(locale, "runtime.control_plane.available")
-                : unobserved
-                  ? label(locale, "runtime.control_plane.unobserved")
-                  : label(locale, "runtime.control_plane.limited");
-            const writable = controlPlane?.governance_writable === true;
-            const governanceLabel = label(
-              locale,
-              writable
-                ? "runtime.control_plane.governance_writable"
-                : "runtime.control_plane.governance_read_only",
-            );
-            const emergencyActive =
-              emergencyLeader?.state === "active" &&
-              emergencyLeader.remaining_ms > 0;
-            const emergencyScope = !emergencyActive
-              ? "none"
-              : identity?.node_id == null
-                ? "unknown"
-                : emergencyLeader.leader === identity.node_id
-                  ? "local"
-                  : "remote";
-            const emergencyState = !emergencyLeader
-              ? "none"
-              : emergencyActive
-                ? "active"
-                : "expired";
-            const emergencyLabel = !emergencyLeader
-              ? null
-              : !emergencyActive
-                ? label(locale, "runtime.emergency.expired")
-                : emergencyScope === "local"
-                  ? label(locale, "runtime.emergency.active_local")
-                  : emergencyScope === "remote"
-                    ? label(locale, "runtime.emergency.active_remote")
-                    : label(locale, "runtime.emergency.active");
-            return (
-              <div
-                className="compact-row"
-                data-control-plane-state={controlPlane?.state ?? "unobserved"}
-                data-emergency-scope={emergencyScope}
-                data-current-leader={currentLeader ?? "none"}
-                data-emergency-state={emergencyState}
-                data-governance-writable={writable ? "true" : "false"}
-                data-latest-fencing-token={latestTerm?.fencing_token ?? "none"}
-                data-latest-term={latestTerm?.term ?? "none"}
-                key={service.network_name}
-              >
-                <Server size={15} />
-                <span>
-                  <strong>{service.network_name}</strong>
-                  <small>{controlPlane ? governanceLabel : stateLabel}</small>
-                  {controlPlane ? (
-                    <details className="coordinator-details">
-                      <summary>{label(locale, "diagnostic.report")}</summary>
-                      <small>
-                        {label(locale, "runtime.control_plane.votes")}{" "}
-                        {controlPlane.quorum.received_votes}/
-                        {controlPlane.quorum.required_votes} ·{" "}
-                        {label(locale, "runtime.control_plane.participants")}{" "}
-                        {controlPlane.quorum.participant_count} ·{" "}
-                        <code>{controlPlane.reason_code}</code>
-                      </small>
-                      <small>
-                        {label(locale, "runtime.coordinator.leader")}{" "}
-                        {currentLeader ? (
-                          <code>{currentLeader}</code>
-                        ) : (
-                          label(locale, "runtime.coordinator.leader.none")
-                        )}
-                      </small>
-                      <small>
-                        {label(locale, "runtime.coordinator.latest_term")}{" "}
-                        {latestTerm ? (
-                          <>
-                            <code>{latestTerm.term}</code> ·{" "}
-                            {label(locale, "runtime.coordinator.fencing_token")}{" "}
-                            <code>{latestTerm.fencing_token}</code> ·{" "}
-                            {label(locale, "runtime.coordinator.leader")}{" "}
-                            <code>{latestTerm.leader}</code> ·{" "}
-                            {label(
-                              locale,
-                              `runtime.coordinator.phase.${latestTerm.phase}`,
-                            )}
-                          </>
-                        ) : (
-                          label(locale, "runtime.coordinator.latest_term.none")
-                        )}
-                      </small>
-                      {candidates.length === 0 ? (
-                        <small>
-                          {label(locale, "runtime.coordinator.candidates")}{" "}
-                          {label(locale, "runtime.coordinator.candidates.none")}
-                        </small>
-                      ) : (
-                        candidates.map((candidate) => (
-                          <small
-                            data-candidate-eligible={
-                              candidate.eligible_for_election ? "true" : "false"
-                            }
-                            data-candidate-health={candidate.health}
-                            key={candidate.node_id}
-                          >
-                            {label(locale, "runtime.coordinator.candidates")}{" "}
-                            <span title={candidate.node_id}>
-                              {nodeNames?.(candidate.node_id) ??
-                                candidate.node_id}
-                            </span>{" "}
-                            ·{" "}
-                            {label(
-                              locale,
-                              `runtime.coordinator.health.${candidate.health}`,
-                            )}{" "}
-                            · {label(locale, "runtime.coordinator.eligible")}{" "}
-                            {label(
-                              locale,
-                              candidate.eligible_for_election
-                                ? "runtime.coordinator.eligible.yes"
-                                : "runtime.coordinator.eligible.no",
-                            )}{" "}
-                            · {label(locale, "runtime.coordinator.reason")}{" "}
-                            <code>{candidate.reason_code}</code>
-                          </small>
-                        ))
-                      )}
-                      {emergencyLeader ? (
-                        <small>
-                          <strong>{emergencyLabel}</strong> ·{" "}
-                          {label(locale, "runtime.emergency.leader")}{" "}
-                          <code>{emergencyLeader.leader}</code> ·{" "}
-                          {label(locale, "runtime.emergency.epoch")}{" "}
-                          <code>{emergencyLeader.emergency_epoch}</code> ·{" "}
-                          {label(
-                            locale,
-                            "runtime.emergency.candidate_revision",
-                          )}{" "}
-                          <code>
-                            {emergencyLeader.candidate_config_revision}
-                          </code>
-                        </small>
-                      ) : null}
-                      {emergencyLeader ? (
-                        <small>
-                          {label(locale, "runtime.emergency.remaining")}{" "}
-                          {diagnosticDuration(
-                            locale,
-                            emergencyLeader.remaining_ms,
-                          )}{" "}
-                          · {label(locale, "runtime.emergency.hard_deadline")}{" "}
-                          <time
-                            dateTime={new Date(
-                              emergencyLeader.hard_expires_at_unix_ms,
-                            ).toISOString()}
-                          >
-                            {formatTimestamp(
-                              locale,
-                              emergencyLeader.hard_expires_at_unix_ms,
-                            )}
-                          </time>{" "}
-                          ·{" "}
-                          {emergencyLeader.governance_writable
-                            ? label(
-                                locale,
-                                "runtime.control_plane.governance_writable",
-                              )
-                            : label(
-                                locale,
-                                "runtime.emergency.governance_frozen",
-                              )}
-                          {emergencyActive
-                            ? ` · ${label(
-                                locale,
-                                "runtime.emergency.handoff_on_recovery",
-                              )}`
-                            : null}
-                        </small>
-                      ) : null}
-                    </details>
-                  ) : null}
-                </span>
-                <span className={`status-pill ${writable ? "good" : "warn"}`}>
-                  {stateLabel}
-                </span>
-              </div>
-            );
-          })}
-    </section>
-  );
-}
-
 function discoveryStateMessage(
   locale: Locale,
   projection: DiscoveryProjection,
@@ -2353,121 +1715,6 @@ function DiscoveryResultCard({
         </button>
       </div>
     </article>
-  );
-}
-
-function JoinedNetworks(props: PageContentProps) {
-  const { snapshot, locale, onNavigate, onRequestAction } = props;
-  const pendingConsents = (snapshot.memberships ?? []).filter(
-    (membership) =>
-      membership.policy_confirmation_required &&
-      membership.current_terms?.exit_contribution_scope === "all_members",
-  );
-  const inventory = networkInventory(snapshot);
-  const readFailures = (snapshot.source_read_failures ?? []).filter(
-    ({ source }) => source === "profiles" || source === "memberships",
-  );
-
-  return (
-    <div className="network-page-stack">
-      <section className="surface-card discovery-section">
-        <div className="card-heading">
-          <h2>{label(locale, "discovery.section.joined")}</h2>
-          <span>{inventory.length}</span>
-        </div>
-        {readFailures.map((failure) => (
-          <SourceReadNotice
-            key={failure.source}
-            failure={failure}
-            locale={locale}
-          />
-        ))}
-        {inventory.length === 0 ? (
-          readFailures.length === 0 &&
-          empty(label(locale, "discovery.empty.joined"))
-        ) : (
-          <div className="network-table-shell">
-            <table className="network-table">
-              <thead>
-                <tr>
-                  <th scope="col">
-                    {label(locale, "overview.columns.network")}
-                  </th>
-                  <th scope="col" className="network-col-status">
-                    {label(locale, "overview.columns.status")}
-                  </th>
-                  <th scope="col" className="network-col-num">
-                    {label(locale, "topology.metric.nodes")}
-                  </th>
-                  <th scope="col" className="network-col-roles">
-                    {label(locale, "field.role")}
-                  </th>
-                  <th scope="col" className="network-col-actions">
-                    {label(locale, "menu.actions")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {inventory.map(({ name, network, status }) => {
-                  if (!network)
-                    return (
-                      <tr className="network-row" key={name}>
-                        <th scope="row" className="network-cell-name">
-                          <Network size={16} aria-hidden="true" />
-                          <button
-                            className="network-name-link"
-                            type="button"
-                            onClick={() => onNavigate(NETWORK_DETAIL, name)}
-                          >
-                            {name}
-                          </button>
-                        </th>
-                        <td className="network-cell-status network-col-status">
-                          <span
-                            className={`status-pill ${statusTone(status ?? "unknown")}`}
-                          >
-                            {label(
-                              locale,
-                              status
-                                ? `status.network.${status}`
-                                : "common.unknown",
-                            )}
-                          </span>
-                        </td>
-                        <td className="network-cell-num network-col-num">—</td>
-                        <td className="network-cell-roles network-col-roles">
-                          —
-                        </td>
-                        <td className="network-cell-actions network-col-actions" />
-                      </tr>
-                    );
-                  const context = networkContext(snapshot, network.name);
-                  return (
-                    <NetworkContextMenu
-                      key={network.name}
-                      network={network}
-                      networkId={context.id ?? null}
-                      hasExit={context.capabilities.has("exit")}
-                      locale={locale}
-                      onNavigate={onNavigate}
-                      onRequestAction={onRequestAction}
-                    />
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {pendingConsents.map((membership) => (
-        <MembershipExitConsent
-          key={membership.network_id}
-          membership={membership}
-          {...props}
-        />
-      ))}
-    </div>
   );
 }
 
@@ -7655,155 +6902,26 @@ function Settings({
   );
 }
 
-const NETWORK_MANAGEMENT_SHORTCUTS = [
-  ["create_invitation", UserPlus],
-  ["list_invitations", Link2],
-  ["list_join_requests", Inbox],
-  ["update_network_profile", Pencil],
-  ["publish_network_discovery", Globe2],
-] as const;
-
-function NetworkDetails(props: PageContentProps) {
+function NetworksPage(props: PageContentProps) {
   const {
-    snapshot,
     page,
+    snapshot,
     locale,
     selectedNetwork,
-    isActionPending,
-    interactionBlocked,
+    onNavigate,
     onRequestAction,
+    onSelectNetwork,
   } = props;
-  const context = networkContext(snapshot, selectedNetwork);
-  const { id, network, profile, membership, capabilities } = context;
-  const runtime = networkInventory(snapshot).find(
-    ({ name }) => name === selectedNetwork,
-  )?.status;
-  const running =
-    runtime === "online" || runtime === "degraded" || runtime === "connecting";
-  const lifecycleAction = running ? "stop_networks" : "start_networks";
-  const target = (actionId: string) =>
-    page.actions.find(
-      (action) =>
-        action.id === actionId && networkActionVisible(action, context),
-    );
-  function shortcut(actionId: string, Icon: LucideIcon) {
-    const action = target(actionId);
-    if (!action) return null;
-    const blocked = executionBlockReason(action, snapshot, selectedNetwork);
-    return (
-      <button
-        className={
-          actionId === "leave_network" ? "danger-button" : "secondary-button"
-        }
-        key={actionId}
-        type="button"
-        disabled={Boolean(
-          blocked || isActionPending?.(action) || interactionBlocked,
-        )}
-        title={blockReasonText(blocked, locale) || undefined}
-        onClick={() =>
-          onRequestAction(actionId, networkActionTarget(action, context))
-        }
-      >
-        <Icon size={16} aria-hidden="true" /> {label(locale, action.label_key)}
-      </button>
-    );
-  }
-  return (
-    <div className="page-stack">
-      <section className="surface-card management-network">
-        <div className="card-heading">
-          <h2>{label(locale, "network.tab.overview")}</h2>
-          <span className={`status-pill ${statusTone(runtime ?? "unknown")}`}>
-            {runtime ? label(locale, `status.network.${runtime}`) : "—"}
-          </span>
-        </div>
-        {profile?.purpose ? <p>{profile.purpose}</p> : null}
-        <dl className="detail-list">
-          <div>
-            <dt>{label(locale, "discovery.result.network_id")}</dt>
-            <dd>
-              <code>{id ?? "—"}</code>
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "field.membership_role")}</dt>
-            <dd>
-              {context.role
-                ? label(locale, `join_request.role.${context.role}`)
-                : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "discovery.result.capabilities")}</dt>
-            <dd>
-              {capabilities.size
-                ? [...capabilities]
-                    .map((kind) => label(locale, `capability.${kind}`))
-                    .join(" · ")
-                : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "field.visibility")}</dt>
-            <dd>
-              {profile
-                ? label(locale, `choice.visibility.${profile.visibility}`)
-                : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "field.join_mode")}</dt>
-            <dd>
-              {profile
-                ? label(locale, `choice.join_mode.${profile.join_mode}`)
-                : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "network.addresses")}</dt>
-            <dd>
-              <code>
-                {[network?.assigned_ipv4, network?.assigned_ipv6]
-                  .filter(Boolean)
-                  .join(" · ") || "—"}
-              </code>
-            </dd>
-          </div>
-        </dl>
-        <div className="management-network-actions">
-          {running || runtime === "offline" || runtime === "failed"
-            ? shortcut(lifecycleAction, running ? Square : Play)
-            : null}
-          {NETWORK_MANAGEMENT_SHORTCUTS.map(([actionId, Icon]) =>
-            shortcut(actionId, Icon),
-          )}
-        </div>
-      </section>
-      {membership ? (
-        <MembershipExitConsent
-          key={membership.network_id}
-          membership={membership}
-          {...props}
-        />
-      ) : null}
-      {target("leave_network") ? (
-        <section className="surface-card">
-          <div className="card-heading">
-            <h3>{label(locale, "network.other_actions")}</h3>
-          </div>
-          <div className="management-network-actions">
-            {shortcut("leave_network", DoorOpen)}
-          </div>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-function NetworksPage(props: PageContentProps) {
-  const { page, snapshot, locale, onNavigate, onRequestAction } = props;
   const topology = snapshot.topology ?? null;
+  const context = useMemo(
+    () => networkContext(snapshot, selectedNetwork),
+    [snapshot, selectedNetwork],
+  );
+  const pendingConsents = (snapshot.memberships ?? []).filter(
+    (membership) =>
+      membership.policy_confirmation_required &&
+      membership.current_terms?.exit_contribution_scope === "all_members",
+  );
   const headingActions = (
     <>
       {props.headingActions}
@@ -7842,14 +6960,14 @@ function NetworksPage(props: PageContentProps) {
     });
     return names;
   }, [snapshot.identity, snapshot.memberships, snapshot.peers]);
-  const openNetwork = useCallback(
+  const focusNetwork = useCallback(
     (id: string) => {
       const network = snapshot.topology?.boundaries.find(
         (entry) => entry.network_id === id,
       );
-      if (network) onNavigate(NETWORK_DETAIL, network.name);
+      if (network) onSelectNetwork(network.name);
     },
-    [onNavigate, snapshot.topology?.boundaries],
+    [onSelectNetwork, snapshot.topology?.boundaries],
   );
   const topologyCounts = useMemo(() => {
     if (!topology) return null;
@@ -7869,274 +6987,53 @@ function NetworksPage(props: PageContentProps) {
     return { networks: boundaries.length, nodes: nodeIds.size };
   }, [topology]);
   return (
-    <div className="page-stack network-workbench">
-      <header className="page-heading">
-        <h1 id="page-title">{label(locale, page.title_key)}</h1>
-        <div className="page-heading-actions">{headingActions}</div>
-      </header>
-      <div className="network-workbench-layout">
-        <section
-          className="network-workbench-topology"
-          aria-labelledby="network-topology-heading"
-        >
-          <header className="card-heading">
-            <h2 id="network-topology-heading">
-              {label(locale, "page.network_topology")}
-            </h2>
+    <div className="network-workbench network-workbench-full">
+      <NetworkTopologyFlow
+        topology={topology}
+        locale={locale}
+        nodeNames={nodeNames}
+        onOpenNetwork={focusNetwork}
+        activeNetworkId={context.id ?? null}
+      />
+      <div className="network-workbench-overlay">
+        <div className="network-workbench-overlay-copy">
+          <div className="network-workbench-heading">
+            <h1 className="sr-only" id="page-title">
+              {label(locale, page.title_key)}
+            </h1>
             {topologyCounts && topologyCounts.networks > 0 ? (
               <span className="network-workbench-count">
                 {tr(locale, "topology.hero.counts", topologyCounts)}
               </span>
             ) : null}
-          </header>
-          <NetworkTopologyFlow
-            topology={topology}
-            locale={locale}
-            nodeNames={nodeNames}
-            onOpenNetwork={openNetwork}
-          />
-        </section>
-        <div className="network-workbench-list">
-          <JoinedNetworks {...props} />
+            {context.exists ? (
+              <span className="network-workbench-focus">
+                <strong>{context.name}</strong>
+                {context.role ? (
+                  <span>
+                    {label(locale, `join_request.role.${context.role}`)}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+          {props.pageStatus}
+          {pendingConsents.map((membership) => (
+            <MembershipExitConsent
+              key={membership.network_id}
+              membership={membership}
+              {...props}
+            />
+          ))}
         </div>
+        <div className="network-workbench-actions">{headingActions}</div>
       </div>
     </div>
   );
 }
 
-function NetworkCapabilityMembers({
-  snapshot,
-  locale,
-  kind,
-}: {
-  snapshot: NodeSnapshot;
-  locale: Locale;
-  kind: "relay" | "coordinator";
-}) {
-  const nodes =
-    snapshot.topology?.nodes.filter((node) =>
-      node.capabilities?.includes(kind),
-    ) ?? [];
-  return (
-    <section className="surface-card">
-      <div className="card-heading">
-        <h2>{label(locale, "network.capability_members")}</h2>
-      </div>
-      {nodes.length
-        ? nodes.map((node) => (
-            <div className="compact-row" key={node.node_id}>
-              <RadioTower size={16} aria-hidden="true" />
-              <strong>{node.display_name?.trim() || node.node_id}</strong>
-              <span className={`status-pill ${statusTone(node.health)}`}>
-                {label(locale, `topology.health.${node.health}`)}
-              </span>
-            </div>
-          ))
-        : empty(label(locale, "common.no_data"))}
-    </section>
-  );
-}
-
-function NetworkDetailWorkspace(props: PageContentProps) {
-  const {
-    page,
-    snapshot,
-    selectedNetwork,
-    locale,
-    onNavigate,
-    networkTabs = [page],
-  } = props;
-  const context = useMemo(
-    () => networkContext(snapshot, selectedNetwork),
-    [snapshot, selectedNetwork],
-  );
-  const scoped = useMemo(
-    () => scopedNetworkSnapshot(snapshot, context),
-    [snapshot, context],
-  );
-  const scopedProps = { ...props, snapshot: scoped };
-  const readFailures = (snapshot.source_read_failures ?? []).filter(
-    ({ source }) =>
-      source === "profiles" ||
-      source === "memberships" ||
-      (source === "services" &&
-        (page.id === "network_relay" || page.id === "network_coordinator")),
-  );
-  let content: ReactNode = null;
-  if (context.exists && networkTabs.some((tab) => tab.id === page.id)) {
-    switch (page.id) {
-      case NETWORK_DETAIL:
-        content = <NetworkDetails {...scopedProps} />;
-        break;
-      case "topology":
-        content = (
-          <>
-            <TopologyPage
-              key={context.id ?? selectedNetwork}
-              embedded
-              topology={scoped.topology ?? null}
-              locale={locale}
-              preferredNetworkId={context.id}
-              presentationSignals={props.topologySignals}
-              actions={page.actions.filter(
-                (action) =>
-                  TOPOLOGY_ACTION_IDS.has(action.id) &&
-                  networkActionVisible(action, context),
-              )}
-              onSubmitAction={props.onSubmitAction}
-            />
-            {context.id && props.onSubmitAction && (
-              <NetworkGroups
-                key={context.id}
-                networkId={context.id}
-                networkName={selectedNetwork}
-                snapshot={scoped}
-                locale={locale}
-                actions={page.actions.filter((action) =>
-                  networkActionVisible(action, context),
-                )}
-                blocked={Boolean(props.interactionBlocked)}
-                onSubmit={props.onSubmitAction}
-              />
-            )}
-            <section className="surface-card">
-              <h2>{label(locale, "network.peer.title")}</h2>
-              <Peers {...scopedProps} />
-            </section>
-          </>
-        );
-        break;
-      case "network_activity":
-        content = <ActivityPage key={selectedNetwork} {...scopedProps} />;
-        break;
-      case "network_relay":
-        content = (
-          <>
-            <NetworkCapabilityMembers
-              snapshot={scoped}
-              locale={locale}
-              kind="relay"
-            />
-            <RelayCapabilityDetails
-              snapshot={scoped}
-              locale={locale}
-              onRequestAction={props.onRequestAction}
-            />
-          </>
-        );
-        break;
-      case "network_coordinator":
-        content = (
-          <>
-            <NetworkCapabilityMembers
-              snapshot={scoped}
-              locale={locale}
-              kind="coordinator"
-            />
-            {((scoped.embedded_services?.length ?? 0) > 0 ||
-              !readFailures.some(({ source }) => source === "services")) && (
-              <CoordinatorState
-                embeddedServices={scoped.embedded_services ?? []}
-                locale={locale}
-                identity={scoped.identity}
-                nodeNames={(nodeId) => resolveNodeDisplayName(scoped, nodeId)}
-              />
-            )}
-          </>
-        );
-        break;
-      case "network_files":
-        content = (
-          <>
-            <button
-              type="button"
-              className="secondary-button network-file-queue"
-              onClick={() => onNavigate("files")}
-            >
-              {label(locale, "network.files.transfers")}
-            </button>
-            <FilesPage
-              key={context.id ?? selectedNetwork}
-              snapshot={scoped}
-              locale={locale}
-              selectedNetwork={selectedNetwork}
-              networkScope={context.id ?? { name: selectedNetwork }}
-            />
-          </>
-        );
-    }
-  }
-  return (
-    <section
-      className="page-content"
-      aria-labelledby="page-title"
-      data-network-detail={selectedNetwork}
-    >
-      <header className="page-heading">
-        <div className="page-heading-copy">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={label(locale, "network.back_to_networks")}
-            title={label(locale, "network.back_to_networks")}
-            onClick={() => onNavigate("networks")}
-          >
-            <ArrowLeft size={18} aria-hidden="true" />
-          </button>
-          <h1 id="page-title">
-            {selectedNetwork || label(locale, "page.network_details")}
-          </h1>
-        </div>
-        {context.exists ? (
-          <div className="page-heading-actions">{props.headingActions}</div>
-        ) : null}
-      </header>
-      {context.exists ? (
-        <nav
-          className="network-tabs"
-          aria-label={label(locale, "page.network_details")}
-        >
-          {networkTabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-current={tab.id === page.id ? "page" : undefined}
-              onClick={() => onNavigate(tab.id, selectedNetwork)}
-            >
-              {label(locale, tab.nav_label_key)}
-            </button>
-          ))}
-        </nav>
-      ) : null}
-      {props.pageStatus}
-      {readFailures.map((failure) => (
-        <SourceReadNotice
-          key={failure.source}
-          failure={failure}
-          locale={locale}
-        />
-      ))}
-      {content ? (
-        <div className="page-stack network-detail-body">{content}</div>
-      ) : (
-        (context.exists || readFailures.length === 0) &&
-        empty(
-          label(
-            locale,
-            context.exists
-              ? "network.capability_unavailable"
-              : "network.no_longer_available",
-          ),
-        )
-      )}
-    </section>
-  );
-}
-
 export function PageContent(props: PageContentProps) {
   const { page, snapshot, locale, selectedNetwork } = props;
-  if (isNetworkDetailPage(page.id))
-    return <NetworkDetailWorkspace {...props} />;
   let content: JSX.Element;
   switch (page.id) {
     case "overview":
@@ -8230,7 +7127,6 @@ export function PageContent(props: PageContentProps) {
         className="page-content page-content-topology"
         aria-labelledby="page-title"
       >
-        {props.pageStatus}
         {content}
         {props.footer}
       </section>

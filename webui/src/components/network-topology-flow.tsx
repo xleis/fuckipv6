@@ -14,7 +14,7 @@ import type {
 } from "../../../contracts/typescript/node-contract-v1";
 import {
   buildNetworkTopologyGraph,
-  networkTopologyLayoutForWidth,
+  CAPABILITY_ORDER,
   type NetworkTopologyPalette,
   type NetworkTopologySummary,
 } from "../network-topology-model";
@@ -22,8 +22,8 @@ import "./network-topology-elements";
 
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2;
-const MAX_FIT_ZOOM = 1.25;
-const GRAPH_PADDING = 16;
+const MAX_FIT_ZOOM = 1.75;
+const GRAPH_PADDING = 28;
 
 const DARK_FALLBACK: NetworkTopologyPalette = {
   surface: "#292724",
@@ -96,8 +96,8 @@ const MINIMAP_OPTIONS = {
     overflow: "hidden",
     left: "auto",
     top: "auto",
-    right: "12px",
-    bottom: "10px",
+    right: "14px",
+    bottom: "60px",
   },
   maskStyle: {
     border: "1px solid var(--accent)",
@@ -193,12 +193,6 @@ type HoverTarget = {
   y: number;
 };
 
-function splitElementId(id: string): { base: string; networkId: string } | null {
-  const at = id.lastIndexOf("@");
-  if (at <= 0) return null;
-  return { base: id.slice(0, at), networkId: id.slice(at + 1) };
-}
-
 function formatObservedAt(locale: Locale, timestamp: number): string {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return "—";
@@ -210,6 +204,19 @@ function formatObservedAt(locale: Locale, timestamp: number): string {
     second: "2-digit",
     hour12: false,
   });
+}
+
+function shortNodeLabel(
+  nodeId: string,
+  displayName: string | null | undefined,
+  nodeNames: ReadonlyMap<string, string> | undefined,
+): string {
+  const direct = displayName?.trim();
+  if (direct) return direct;
+  const mapped = nodeNames?.get(nodeId)?.trim();
+  if (mapped) return mapped;
+  const body = nodeId.startsWith("node_") ? nodeId.slice(5) : nodeId;
+  return `node_${body.slice(0, 8)}…`;
 }
 
 function TopologyToolbar({
@@ -302,21 +309,51 @@ function TopologyStatus({
   );
 }
 
+function TopologyLegend({
+  locale,
+  palette,
+}: {
+  locale: Locale;
+  palette: NetworkTopologyPalette;
+}) {
+  return (
+    <div className="topo-legend" aria-hidden="true">
+      {CAPABILITY_ORDER.map((kind) => (
+        <span key={kind} className="topo-legend-item">
+          <i
+            className="topo-legend-arc"
+            style={{ borderColor: palette.capability[kind].solid }}
+          />
+          {label(locale, `capability.${kind}`)}
+        </span>
+      ))}
+      <span className="topo-legend-item">
+        <i className="topo-legend-network" />
+        {label(locale, "topology.legend.networks")}
+      </span>
+    </div>
+  );
+}
+
 function NetworkTopologyCanvas({
   topology,
   locale,
   nodeNames,
   onOpenNetwork,
+  activeNetworkId,
 }: {
   topology: TopologySnapshot;
   locale: Locale;
   nodeNames?: ReadonlyMap<string, string>;
   onOpenNetwork?: (networkId: string) => void;
+  activeNetworkId?: string | null;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<Graph | null>(null);
   const onOpenRef = useRef(onOpenNetwork);
+  const activeRef = useRef(activeNetworkId);
+  const hoverRef = useRef<HoverTarget | null>(null);
   const minimapActiveRef = useRef(false);
   const renderedRef = useRef(false);
   const readyRef = useRef(false);
@@ -327,10 +364,7 @@ function NetworkTopologyCanvas({
   const [zoom, setZoom] = useState(1);
   const [theme, setTheme] = useState(() => readNetworkTopologyTheme());
   const [hover, setHover] = useState<HoverTarget | null>(null);
-  const hoverRef = useRef<HoverTarget | null>(null);
   const [tooltipSize, setTooltipSize] = useState({ width: 0, height: 0 });
-  const compact =
-    size.width > 0 && size.width < 640 && (topology.nodes?.length ?? 0) > 8;
 
   useEffect(() => {
     onOpenRef.current = onOpenNetwork;
@@ -339,6 +373,20 @@ function NetworkTopologyCanvas({
   useEffect(() => {
     hoverRef.current = hover;
   }, [hover]);
+
+  useEffect(() => {
+    activeRef.current = activeNetworkId;
+    const instance = graphRef.current;
+    if (!instance || instance.destroyed || !readyRef.current) return;
+    const hovered = hoverRef.current;
+    for (const boundary of topology.boundaries ?? []) {
+      const comboId = `net:${boundary.network_id}`;
+      const states: string[] = [];
+      if (boundary.network_id === activeNetworkId) states.push("active");
+      if (hovered?.id === comboId) states.push("hover");
+      void instance.setElementState(comboId, states).catch(() => undefined);
+    }
+  }, [activeNetworkId, topology.boundaries]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -400,6 +448,14 @@ function NetworkTopologyCanvas({
       if (typeof id !== "string" || !id.startsWith("net:")) return;
       onOpenRef.current?.(id.slice(4));
     };
+    const comboStates = (id: string, hovered: boolean): string[] => {
+      const states: string[] = [];
+      if (id.startsWith("net:") && id.slice(4) === activeRef.current) {
+        states.push("active");
+      }
+      if (hovered) states.push("hover");
+      return states;
+    };
     const enterElement = (kind: HoverKind) => (event: IElementEvent) => {
       const id = event.target?.id;
       if (typeof id !== "string" || instance.destroyed) return;
@@ -412,7 +468,7 @@ function NetworkTopologyCanvas({
         y: (point?.y ?? 0) - (rect?.top ?? 0),
       });
       void instance
-        .setElementState(id, "hover")
+        .setElementState(id, comboStates(id, true))
         .catch(() => undefined);
     };
     const moveElement = (event: IElementEvent) => {
@@ -434,7 +490,7 @@ function NetworkTopologyCanvas({
       const id = event.target?.id;
       if (typeof id !== "string" || instance.destroyed) return;
       void instance
-        .setElementState(id, [])
+        .setElementState(id, comboStates(id, false))
         .catch(() => undefined);
       setHover((previous) => (previous && previous.id === id ? null : previous));
     };
@@ -471,30 +527,18 @@ function NetworkTopologyCanvas({
       }
       instance.destroy();
     };
-  }, [compact]);
+  }, []);
 
-  const layout = networkTopologyLayoutForWidth(size.width, size.height);
   const model = useMemo(
     () =>
       buildNetworkTopologyGraph(
         topology,
         locale,
         nodeNames,
-        layout,
         theme.palette,
         theme.fontScale,
       ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      topology,
-      locale,
-      nodeNames,
-      layout.maxColumns,
-      layout.wrapWidth,
-      layout.viewWidth,
-      layout.viewHeight,
-      theme,
-    ],
+    [topology, locale, nodeNames, theme],
   );
   const summary = model.summary;
   const lookups = useMemo(() => {
@@ -579,16 +623,16 @@ function NetworkTopologyCanvas({
         </>
       );
     }
-    const split = splitElementId(hover.id);
-    if (!split) return null;
     if (hover.kind === "edge") {
-      const connection = lookups.connections.get(split.base);
+      const connection = lookups.connections.get(hover.id);
       if (!connection) return null;
       const from = lookups.nodes.get(connection.from);
       const to = lookups.nodes.get(connection.to);
-      const networkName =
-        lookups.boundaries.get(split.networkId)?.boundary.name ??
-        split.networkId;
+      const networkNames = (connection.networks ?? [])
+        .map(
+          (id) => lookups.boundaries.get(id)?.boundary.name ?? id,
+        )
+        .filter(Boolean);
       return (
         <>
           <div className="topo-tooltip-head">
@@ -601,7 +645,9 @@ function NetworkTopologyCanvas({
               {shortNodeLabel(connection.to, to?.display_name, nodeNames)}
             </span>
           </div>
-          <div className="topo-tooltip-sub">{networkName}</div>
+          {networkNames.length > 0 ? (
+            <div className="topo-tooltip-sub">{networkNames.join(" / ")}</div>
+          ) : null}
           <dl className="topo-tooltip-rows">
             <dt>{label(locale, "topology.detail.status")}</dt>
             <dd>
@@ -621,29 +667,45 @@ function NetworkTopologyCanvas({
         </>
       );
     }
-    const node = lookups.nodes.get(split.base);
+    const node = lookups.nodes.get(hover.id);
     if (!node) return null;
-    const entry = node.networks?.find(
-      (candidate) => candidate.network_id === split.networkId,
+    const health: TopologyNodeHealth = node.health ?? "unknown";
+    const entries = (node.networks ?? []).filter((entry) =>
+      lookups.boundaries.has(entry.network_id),
     );
-    const health: TopologyNodeHealth =
-      entry?.health ?? node.health ?? "unknown";
-    const presence = entry?.presence?.state ?? "unknown";
-    const role = entry?.role;
-    const status = entry?.status;
-    const caps = (entry?.capabilities ?? node.capabilities ?? []).filter(
-      (kind): kind is CapabilityKind => kind in theme.palette.capability,
+    const presence = entries.some(
+      (entry) => entry.presence?.state === "online",
+    )
+      ? "online"
+      : entries.some((entry) => entry.presence?.state === "offline")
+        ? "offline"
+        : "unknown";
+    const role = entries.reduce(
+      (best, entry) => {
+        const rank = (value: string) =>
+          value === "owner" ? 3 : value === "administrator" ? 2 : 1;
+        return rank(entry.role) > rank(best) ? entry.role : best;
+      },
+      "member",
     );
-    const networkNames = (node.networks ?? []).map(
-      (candidate) =>
-        lookups.boundaries.get(candidate.network_id)?.boundary.name ??
-        candidate.network_id,
+    const status = entries.find((entry) => entry.status)?.status;
+    const capabilitySet = new Set<CapabilityKind>();
+    for (const entry of entries) {
+      for (const kind of entry.capabilities ?? []) {
+        if (kind in theme.palette.capability) capabilitySet.add(kind);
+      }
+    }
+    for (const kind of node.capabilities ?? []) {
+      if (kind in theme.palette.capability) capabilitySet.add(kind);
+    }
+    const caps = CAPABILITY_ORDER.filter((kind) => capabilitySet.has(kind));
+    const networkNames = entries.map(
+      (entry) =>
+        `${lookups.boundaries.get(entry.network_id)?.boundary.name ?? entry.network_id}（${label(locale, `join_request.role.${entry.role}`)}）`,
     );
     const relatedConnections = (topology.connections ?? []).filter(
       (connection) =>
-        (connection.from === node.node_id || connection.to === node.node_id) &&
-        (!connection.networks?.length ||
-          connection.networks.includes(split.networkId)),
+        connection.from === node.node_id || connection.to === node.node_id,
     );
     const activeCount = relatedConnections.filter(
       (connection) => connection.state === "active",
@@ -651,10 +713,7 @@ function NetworkTopologyCanvas({
     return (
       <>
         <div className="topo-tooltip-head">
-          <i
-            className={`topo-health-dot ${health}`}
-            aria-hidden="true"
-          />
+          <i className={`topo-health-dot ${health}`} aria-hidden="true" />
           <span className="topo-tooltip-title">
             {shortNodeLabel(node.node_id, node.display_name, nodeNames)}
           </span>
@@ -674,22 +733,13 @@ function NetworkTopologyCanvas({
         <dl className="topo-tooltip-rows">
           <dt>{label(locale, "topology.detail.health")}</dt>
           <dd>
-            <i
-              className={`topo-health-dot ${health}`}
-              aria-hidden="true"
-            />
+            <i className={`topo-health-dot ${health}`} aria-hidden="true" />
             {label(locale, `topology.health.${health}`)}
           </dd>
-          {role ? (
-            <>
-              <dt>{label(locale, "topology.detail.role")}</dt>
-              <dd>{label(locale, `join_request.role.${role}`)}</dd>
-            </>
-          ) : null}
+          <dt>{label(locale, "topology.detail.role")}</dt>
+          <dd>{label(locale, `join_request.role.${role}`)}</dd>
           <dt>{label(locale, "topology.detail.presence")}</dt>
-          <dd>
-            {label(locale, `member_directory.presence.${presence}`)}
-          </dd>
+          <dd>{label(locale, `member_directory.presence.${presence}`)}</dd>
           {status ? (
             <>
               <dt>{label(locale, "topology.detail.status")}</dt>
@@ -736,7 +786,7 @@ function NetworkTopologyCanvas({
   const tooltipPosition = useMemo(() => {
     if (!hover) return null;
     const margin = 10;
-    const gap = 16;
+    const gap = 18;
     let left = hover.x + gap;
     if (left + tooltipSize.width > size.width - margin) {
       left = hover.x - gap - tooltipSize.width;
@@ -771,7 +821,8 @@ function NetworkTopologyCanvas({
         theme.palette.borderStrong,
         theme.palette.success,
         theme.palette.warning,
-        theme.palette.textFaint,
+        theme.palette.text,
+        theme.palette.textMuted,
       ].join("|");
       if (stateStyleRef.current !== stateStyleKey) {
         stateStyleRef.current = stateStyleKey;
@@ -780,16 +831,23 @@ function NetworkTopologyCanvas({
             type: "network-member",
             state: {
               hover: {
-                cardStroke: theme.palette.accent,
-                cardLineWidth: 1.5,
-                cardShadowBlur: 20,
+                dotStroke: theme.palette.accent,
+                dotLineWidth: 2.4,
+                nameFill: theme.palette.text,
               },
             },
           },
           combo: {
             type: "network-group",
             state: {
-              hover: { boxStroke: theme.palette.borderStrong },
+              active: {
+                ringLineWidth: 2.4,
+                ringFillOpacity: 0.1,
+              },
+              hover: {
+                ringLineWidth: 2.8,
+                ringFillOpacity: 0.09,
+              },
             },
           },
           edge: {
@@ -797,7 +855,7 @@ function NetworkTopologyCanvas({
             state: {
               hover: {
                 stroke: theme.palette.accent,
-                lineWidth: 2.25,
+                lineWidth: 2,
                 strokeOpacity: 1,
                 lineDash: [],
               },
@@ -817,6 +875,14 @@ function NetworkTopologyCanvas({
         await graph.draw();
       }
       if (cancelled || graph.destroyed) return;
+      for (const boundary of topology.boundaries ?? []) {
+        const comboId = `net:${boundary.network_id}`;
+        const states: string[] = [];
+        if (boundary.network_id === activeRef.current) states.push("active");
+        const hovered = hoverRef.current;
+        if (hovered?.id === comboId) states.push("hover");
+        await graph.setElementState(comboId, states).catch(() => undefined);
+      }
       const hovered = hoverRef.current;
       if (hovered) {
         const stillExists =
@@ -826,8 +892,15 @@ function NetworkTopologyCanvas({
               ? (model.data.nodes ?? []).some((node) => node.id === hovered.id)
               : (model.data.edges ?? []).some((edge) => edge.id === hovered.id);
         if (stillExists) {
+          const states: string[] = ["hover"];
+          if (
+            hovered.kind === "combo" &&
+            hovered.id.slice(4) === activeRef.current
+          ) {
+            states.unshift("active");
+          }
           await graph
-            .setElementState(hovered.id, ["hover"])
+            .setElementState(hovered.id, states)
             .catch(() => undefined);
         } else {
           setHover(null);
@@ -835,7 +908,7 @@ function NetworkTopologyCanvas({
       }
       readyRef.current = true;
       graph.setOptions({
-        padding: showMinimap ? [16, 16, 92, 16] : 16,
+        padding: showMinimap ? [28, 28, 108, 28] : GRAPH_PADDING,
       });
       const container = containerRef.current;
       if (container) {
@@ -859,7 +932,7 @@ function NetworkTopologyCanvas({
     return () => {
       cancelled = true;
     };
-  }, [graph, model, showMinimap, theme]);
+  }, [graph, model, showMinimap, theme, topology.boundaries]);
 
   useEffect(() => {
     if (
@@ -905,7 +978,6 @@ function NetworkTopologyCanvas({
     void fitNetworkGraph(instance).then(() => setZoom(instance.getZoom()));
   };
 
-
   return (
     <div
       ref={containerRef}
@@ -913,118 +985,33 @@ function NetworkTopologyCanvas({
       role="group"
       aria-label={label(locale, "page.network_topology")}
     >
-      {compact ? (
-        <NetworkTopologyCompactList
-          topology={topology}
-          locale={locale}
-          nodeNames={nodeNames}
-          onOpenNetwork={onOpenNetwork}
-        />
-      ) : (
-        <>
-          <div ref={canvasRef} className="network-topology-canvas" />
-          <TopologyToolbar
-            locale={locale}
-            zoom={zoom}
-            onZoomOut={zoomOut}
-            onZoomIn={zoomIn}
-            onReset={resetView}
-          />
-          {zoom > 0 && zoom < 0.55 ? (
-            <p className="topo-canvas-hint" role="note">
-              {label(locale, "topology.canvas.hint")}
-            </p>
-          ) : null}
-          <TopologyStatus locale={locale} summary={summary} />
-          {tooltip && tooltipPosition ? (
-            <div
-              ref={tooltipRef}
-              className="topo-tooltip"
-              role="tooltip"
-              style={{ left: tooltipPosition.left, top: tooltipPosition.top }}
-            >
-              {tooltip}
-            </div>
-          ) : null}
-        </>
-      )}
-    </div>
-  );
-}
-
-function shortNodeLabel(
-  nodeId: string,
-  displayName: string | null | undefined,
-  nodeNames: ReadonlyMap<string, string> | undefined,
-): string {
-  const direct = displayName?.trim();
-  if (direct) return direct;
-  const mapped = nodeNames?.get(nodeId)?.trim();
-  if (mapped) return mapped;
-  const body = nodeId.startsWith("node_") ? nodeId.slice(5) : nodeId;
-  return `node_${body.slice(0, 8)}…`;
-}
-
-function NetworkTopologyCompactList({
-  topology,
-  locale,
-  nodeNames,
-  onOpenNetwork,
-}: {
-  topology: TopologySnapshot;
-  locale: Locale;
-  nodeNames?: ReadonlyMap<string, string>;
-  onOpenNetwork?: (networkId: string) => void;
-}) {
-  const nodes = topology.nodes ?? [];
-  return (
-    <div className="network-topology-list">
-      {(topology.boundaries ?? []).map((boundary) => {
-        const members = nodes.flatMap((node) => {
-          const entry = node.networks?.find(
-            (candidate) => candidate.network_id === boundary.network_id,
-          );
-          return entry ? [{ node, entry }] : [];
-        });
-        return (
-          <section className="topo-list-network" key={boundary.network_id}>
-            <button
-              type="button"
-              className="topo-list-network-head"
-              onClick={() => onOpenNetwork?.(boundary.network_id)}
-            >
-              <span className="topo-list-network-name">{boundary.name}</span>
-              <span className="topo-list-network-count">
-                {boundary.visible_member_count ?? members.length}{" "}
-                {label(locale, "topology.metric.nodes")}
-              </span>
-            </button>
-            <ul className="topo-list-members">
-              {members.map(({ node, entry }) => (
-                <li key={`${node.node_id}:${boundary.network_id}`}>
-                  <i
-                    className={`topo-health-dot ${entry.health ?? node.health ?? "unknown"}`}
-                    aria-hidden="true"
-                  />
-                  <span className="topo-list-member-name">
-                    {shortNodeLabel(node.node_id, node.display_name, nodeNames)}
-                    {node.is_self
-                      ? ` · ${label(locale, "topology.list.self")}`
-                      : ""}
-                  </span>
-                  <span className="topo-list-member-meta">
-                    {label(locale, `join_request.role.${entry.role}`)} ·{" "}
-                    {label(
-                      locale,
-                      `member_directory.presence.${entry.presence?.state ?? "unknown"}`,
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      <div ref={canvasRef} className="network-topology-canvas" />
+      <TopologyToolbar
+        locale={locale}
+        zoom={zoom}
+        onZoomOut={zoomOut}
+        onZoomIn={zoomIn}
+        onReset={resetView}
+      />
+      <div className="topo-overlay-bottom">
+        {zoom > 0 && zoom < 0.55 ? (
+          <p className="topo-canvas-hint" role="note">
+            {label(locale, "topology.canvas.hint")}
+          </p>
+        ) : null}
+        <TopologyLegend locale={locale} palette={theme.palette} />
+        <TopologyStatus locale={locale} summary={summary} />
+      </div>
+      {tooltip && tooltipPosition ? (
+        <div
+          ref={tooltipRef}
+          className="topo-tooltip"
+          role="tooltip"
+          style={{ left: tooltipPosition.left, top: tooltipPosition.top }}
+        >
+          {tooltip}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1034,11 +1021,13 @@ export function NetworkTopologyFlow({
   locale,
   nodeNames,
   onOpenNetwork,
+  activeNetworkId,
 }: {
   topology: TopologySnapshot | null;
   locale: Locale;
   nodeNames?: ReadonlyMap<string, string>;
   onOpenNetwork?: (networkId: string) => void;
+  activeNetworkId?: string | null;
 }) {
   const hasBoundaries = (topology?.boundaries?.length ?? 0) > 0;
   if (!topology || !hasBoundaries) {
@@ -1054,6 +1043,7 @@ export function NetworkTopologyFlow({
       locale={locale}
       nodeNames={nodeNames}
       onOpenNetwork={onOpenNetwork}
+      activeNetworkId={activeNetworkId}
     />
   );
 }

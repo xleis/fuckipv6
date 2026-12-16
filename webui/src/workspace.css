@@ -163,80 +163,104 @@ summary:focus-visible {
   border-inline-start: 1px solid var(--border-soft);
 }
 
-/* 网络页：拓扑为主视图；宽屏与已加入网络并排（2:1），窄屏拓扑全宽置顶。 */
+/* 网络页：拓扑铺满内容区，标题与操作以浮层形式覆盖在画布上。 */
 .network-workbench {
   container-type: inline-size;
 }
 
-.network-workbench-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-items: start;
-  gap: clamp(14px, 2cqi, 20px);
+.network-workbench-full {
+  position: relative;
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
-.network-workbench-topology {
+.network-workbench-full .network-topology-flow {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+}
+
+.network-workbench-overlay {
+  position: absolute;
+  inset: var(--space-3) var(--space-4) auto var(--space-4);
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  pointer-events: none;
+}
+
+.network-workbench-overlay > * {
+  pointer-events: auto;
+}
+
+.network-workbench-overlay-copy {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
   min-width: 0;
-  min-height: 0;
+  max-width: min(420px, 58%);
 }
 
-.network-workbench-topology .network-topology-flow {
-  height: clamp(300px, 48svh, 440px);
-  min-height: 0;
+.network-workbench-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.network-workbench-list {
-  min-width: 0;
-  min-height: 0;
-}
-
-.network-workbench-layout .card-heading > h2 {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--font-size-md);
-}
-
-.network-workbench-count {
+.network-workbench-count,
+.network-workbench-focus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--text-muted);
   font-size: var(--font-size-sm);
+  line-height: 1;
 }
 
-.network-workbench-layout .discovery-section {
-  padding-block-start: 0;
+.network-workbench-focus strong {
+  color: var(--text);
+  font-weight: var(--font-weight-medium);
 }
 
-@container (min-width: 1024px) {
-  .network-workbench-layout {
-    grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    align-items: stretch;
-    height: clamp(520px, calc(100svh - 230px), 860px);
-  }
-
-  .network-workbench-topology .network-topology-flow {
-    flex: 1 1 auto;
-    height: auto;
-  }
-
-  .network-workbench-list {
-    overflow: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: var(--text-faint) transparent;
-  }
+.network-workbench-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 
-.network-workbench-list .network-table thead th,
-.network-workbench-list .network-table .status-pill,
-.network-workbench-list .network-table .network-cell-num,
-.network-workbench-list .network-table .network-cell-status,
-.network-workbench-list .network-table .network-cell-roles,
-.network-workbench-list .network-table .network-cell-actions {
+.network-workbench-actions > :is(.icon-button, .secondary-button) {
+  flex: none;
   white-space: nowrap;
+}
+
+.network-workbench-actions .page-command-surface {
+  width: auto;
+}
+
+.network-workbench-actions [data-governance="frozen"] {
+  max-inline-size: min(42vw, 32rem);
+  margin-top: var(--space-2);
+}
+
+.network-workbench-consents {
+  width: min(100%, 520px);
+  max-height: 40svh;
+  overflow: auto;
 }
 
 .module-list {
@@ -411,101 +435,65 @@ a {
   cursor: grabbing;
 }
 
-.topo-canvas-hint {
+.topo-overlay-bottom {
   position: absolute;
-  top: 12px;
-  left: 14px;
+  left: var(--space-3);
+  bottom: var(--space-3);
   z-index: 2;
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-width: min(calc(100% - 2 * var(--space-3)), 600px);
   pointer-events: none;
 }
 
-.network-topology-list {
+.topo-canvas-hint {
+  margin: 0;
+  padding: 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.topo-legend {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  height: 100%;
-  max-height: 100%;
-  overflow-y: auto;
-  padding: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
-  background: var(--bg-soft);
-}
-
-.topo-list-network {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.topo-list-network-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--control-radius);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.topo-list-network-head:hover {
-  background: var(--surface-hover);
-}
-
-.topo-list-network-name {
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-
-.topo-list-network-count {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+  line-height: 1;
 }
 
-.topo-list-members {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0 0 var(--space-1);
-  list-style: none;
-}
-
-.topo-list-members > li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+.topo-legend-item {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 6px var(--space-2);
-  border-radius: var(--control-radius);
-}
-
-.topo-list-members > li:nth-child(odd) {
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
-}
-
-.topo-list-member-name {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: var(--font-size-sm);
-  text-overflow: ellipsis;
+  gap: var(--space-1);
   white-space: nowrap;
 }
 
-.topo-list-member-meta {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
+.topo-legend-arc {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 2px solid transparent;
+  border-left-color: transparent !important;
+  border-bottom-color: transparent !important;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.topo-legend-network {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 1.5px dashed var(--text-muted);
+  border-radius: 50%;
+  box-sizing: border-box;
 }
 
 .network-topology-empty {
@@ -522,7 +510,7 @@ a {
 /* 画布工具条与状态栏：跟随应用浮层令牌，不遮挡节点。 */
 .network-topology-flow .topo-toolbar {
   position: absolute;
-  top: var(--space-3);
+  bottom: var(--space-3);
   right: var(--space-3);
   z-index: 2;
   display: flex;
@@ -568,15 +556,11 @@ a {
 }
 
 .network-topology-flow .topo-status {
-  position: absolute;
-  left: var(--space-3);
-  bottom: var(--space-3);
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-  max-width: min(calc(100% - 2 * var(--space-3)), 520px);
+  max-width: 100%;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);

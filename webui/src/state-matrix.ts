@@ -206,8 +206,6 @@ export function pageHasContent(
       return knownNetworkNames(snapshot).length > 0;
     case "traffic":
       return snapshot.networks.length > 0;
-    case "topology":
-      return Boolean(snapshot.topology?.boundaries.length);
     case "peers":
       return (snapshot.peers?.length ?? 0) > 0;
     case "routing":

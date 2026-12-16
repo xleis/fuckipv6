@@ -41,20 +41,6 @@ export const GROUP_ACTION_IDS = new Set([
   "apply_network_groups",
 ]);
 
-const MEMBER_ACTIONS = new Set([
-  ...GROUP_ACTION_IDS,
-  "list_network_members",
-  "preview_member_removal",
-  "change_member_lifecycle",
-]);
-const COORDINATOR_ACTIONS = new Set([
-  "get_coordinator_candidates",
-  "update_coordinator_candidates",
-  "publish_coordinator_candidate_declaration",
-]);
-const isCoordinatorAction = (id: string) =>
-  COORDINATOR_ACTIONS.has(id) || id.includes("admin_recover");
-
 /** Arrange the desktop views without changing the node's command contract. */
 export function desktopPages(
   manifest: NodeUiManifest,
@@ -99,20 +85,20 @@ export function desktopPages(
         (original) =>
           original.id !== "peers" &&
           original.id !== "routing" &&
-          original.id !== "identity",
+          original.id !== "identity" &&
+          original.id !== "topology",
       )
       .map((original) => {
         switch (original.id) {
           case "networks":
-            return adjust(
-              original,
-              "network.tab.networks",
-              networks.filter((action) => action.id === "create_network"),
-            );
-          case "topology":
-            return adjust(original, "network.tab.members", [
-              ...networks.filter((action) => MEMBER_ACTIONS.has(action.id)),
+            return adjust(original, "network.tab.networks", [
+              ...networks,
               ...actions("peers"),
+              ...settings.filter(
+                ({ id }) =>
+                  id === "get_network_allocation" ||
+                  id === "update_network_allocation",
+              ),
             ]);
           case "node_runtime":
             return {
@@ -153,32 +139,6 @@ export function desktopPages(
               NETWORK_DISCOVERY_ACTIONS.has(action.id),
             ),
           ),
-          scoped("network_details", "network.tab.overview", [
-            ...networks.filter(
-              ({ id }) =>
-                id !== "create_network" &&
-                !NETWORK_DISCOVERY_ACTIONS.has(id) &&
-                !MEMBER_ACTIONS.has(id) &&
-                !isCoordinatorAction(id),
-            ),
-            ...settings.filter(
-              ({ id }) =>
-                id === "get_network_allocation" ||
-                id === "update_network_allocation",
-            ),
-          ]),
-          ...(available("activity")
-            ? [scoped("network_activity", "network.tab.activity")]
-            : []),
-          scoped("network_relay", "capability.relay", actions("relay")),
-          scoped(
-            "network_coordinator",
-            "capability.coordinator",
-            [...networks, ...actions("node_runtime")].filter(({ id }) =>
-              isCoordinatorAction(id),
-            ),
-          ),
-          ...(available("files") ? [scoped("network_files", "nav.files")] : []),
         ]
       : []),
     ...(available("settings")

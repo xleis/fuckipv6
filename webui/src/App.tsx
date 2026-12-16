@@ -105,15 +105,11 @@ import {
 import { CONFIGURATION_ACTION_IDS } from "./settings";
 import { networkManagerActionVisible } from "./members";
 import {
-  isNetworkDetailPage,
   knownNetworkNames,
   networkActionTarget,
   networkActionVisible,
   networkContext,
-  networkDetailPages,
-  NETWORK_DETAIL,
   pinNetworkLifecycleCommand,
-  scopedNetworkSnapshot,
 } from "./network-workspace";
 import { PageContent } from "./components/page-content";
 import { StateNotice } from "./components/state-notice";
@@ -985,16 +981,15 @@ function AppShell({
   const navigationRevision = useRef(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const activePage = pages.find((page) => page.id === pageId) ?? initialPage;
-  const scopedDetail = isNetworkDetailPage(activePage?.id ?? "");
+  const networkPage = activePage?.id === "networks";
   const selectedNetwork =
-    scopedDetail ||
-    (activePage?.id === "mesh_network" &&
-      knownNetworkNames(snapshot).includes(selectedNetworkState))
+    activePage?.id === "mesh_network" &&
+    knownNetworkNames(snapshot).includes(selectedNetworkState)
       ? selectedNetworkState
       : defaultNetworkName(snapshot, selectedNetworkState);
   const detailContext = useMemo(
-    () => (scopedDetail ? networkContext(snapshot, selectedNetwork) : null),
-    [scopedDetail, selectedNetwork, snapshot],
+    () => (networkPage ? networkContext(snapshot, selectedNetwork) : null),
+    [networkPage, selectedNetwork, snapshot],
   );
   const detailScopeKey = detailContext?.id ?? detailContext?.name ?? null;
   function targetNetwork(
@@ -1030,23 +1025,11 @@ function AppShell({
   const visibleOperations = activeOperations.filter(({ scope }) =>
     detailContext ? scope.network === detailScopeKey : scope.pageId === pageId,
   );
-  const networkTabs = detailContext
-    ? networkDetailPages(pages, detailContext)
-    : undefined;
-  const detailVisible = Boolean(
-    networkTabs?.some((tab) => tab.id === activePage?.id),
-  );
-  const actionSnapshot = useMemo(
-    () =>
-      detailContext && detailVisible
-        ? scopedNetworkSnapshot(snapshot, detailContext)
-        : snapshot,
-    [detailContext, detailVisible, snapshot],
-  );
+  const actionSnapshot = snapshot;
   const activeActions =
     activePage?.actions.filter((action) =>
       detailContext
-        ? detailVisible && networkActionVisible(action, detailContext)
+        ? networkActionVisible(action, detailContext)
         : networkManagerActionVisible(
             action.id,
             snapshot.memberships?.find(
@@ -1358,7 +1341,7 @@ function AppShell({
   ): Promise<ActionSubmission> {
     const submissionView = navigationRevision.current;
     if (!retryScope && detailContext) {
-      if (!detailVisible || !networkActionVisible(action, detailContext)) {
+      if (!networkActionVisible(action, detailContext)) {
         throw new Error(label(locale, "network.no_longer_available"));
       }
       values = { ...values, ...networkActionTarget(action, detailContext) };
@@ -1532,7 +1515,7 @@ function AppShell({
             : submission.outcome.data.membership.network_name,
         );
         setRequestedAction(null);
-        setPageId(NETWORK_DETAIL);
+        setPageId("networks");
       }
       return submission;
     } catch (error) {
@@ -1595,16 +1578,7 @@ function AppShell({
 
   function navigate(nextPage: string, networkName?: string): void {
     if (!pages.some((page) => page.id === nextPage)) return;
-    if (isNetworkDetailPage(nextPage)) {
-      const name =
-        networkName || selectedNetwork || knownNetworkNames(snapshot)[0];
-      if (!name) return;
-      if (networkName && !knownNetworkNames(snapshot).includes(name)) return;
-      setSelectedNetworkState(name);
-    } else if (
-      networkName &&
-      knownNetworkNames(snapshot).includes(networkName)
-    ) {
+    if (networkName && knownNetworkNames(snapshot).includes(networkName)) {
       setSelectedNetworkState(networkName);
     }
     setRequestedAction(null);
@@ -1639,37 +1613,22 @@ function AppShell({
           page.actions.some((action) => action.id === actionId),
         );
     if (!destination) return;
-    if (isNetworkDetailPage(destination.id)) {
+    if (destination.id !== activePage?.id) {
+      navigate(destination.id);
+    }
+    if (destination.id === "networks") {
       const requestedId = initialValues?.network_id;
-      const known = knownNetworkNames(snapshot);
       const requestedName =
         typeof initialValues?.network_name === "string"
           ? initialValues.network_name
           : typeof requestedId === "string"
-            ? known.find(
+            ? knownNetworkNames(snapshot).find(
                 (name) => networkContext(snapshot, name).id === requestedId,
               )
-            : selectedNetwork;
-      if (!requestedName || !known.includes(requestedName)) return;
-      const context = networkContext(snapshot, requestedName);
-      const action = destination.actions.find((entry) => entry.id === actionId);
-      if (
-        !action ||
-        !networkActionVisible(action, context) ||
-        !networkDetailPages(pages, context).includes(destination)
-      )
-        return;
-      if (
-        destination.id !== activePage?.id ||
-        requestedName !== selectedNetwork
-      )
-        navigate(destination.id, requestedName);
-      initialValues = {
-        ...initialValues,
-        ...networkActionTarget(action, context),
-      };
-    } else if (destination.id !== activePage?.id) {
-      navigate(destination.id);
+            : null;
+      if (requestedName && knownNetworkNames(snapshot).includes(requestedName)) {
+        setSelectedNetworkState(requestedName);
+      }
     }
     requestedActionSequence.current += 1;
     setRequestedAction({
@@ -1679,13 +1638,8 @@ function AppShell({
     });
   }
 
-  const navigationPageId = scopedDetail
-    ? activePage?.id === "network_files"
-        ? "files"
-        : "networks"
-    : activePage?.id === "network_discovery"
-      ? "networks"
-      : activePage?.id;
+  const navigationPageId =
+    activePage?.id === "network_discovery" ? "networks" : activePage?.id;
   const navigationFooter = (
     <>
       <span
@@ -1742,11 +1696,6 @@ function AppShell({
             >
               <Menu size={18} />
             </button>
-          ) : null}
-          {activePage && scopedDetail ? (
-            <span className="page-context-title">
-              {label(locale, activePage.title_key)}
-            </span>
           ) : null}
           <div className="global-search global-search-topbar">
             <SearchIcon
@@ -1901,12 +1850,11 @@ function AppShell({
                   selectedNetwork={selectedNetwork}
                   availablePages={availablePages}
                   checkingMessages={messageSupport.isPending}
-                  networkTabs={networkTabs}
                   recentDiagnostics={recentDiagnostics}
                   lastSnapshotReceivedAt={lastAuthoritativeAt}
                   headingActions={
                     <ActionPanel
-                      key={`${activePage.id}:${detailContext?.id ?? detailContext?.name ?? ""}`}
+                      key={activePage.id}
                       showToolbar={
                         !["settings", "mesh_dns"].includes(activePage.id)
                       }
@@ -1926,9 +1874,7 @@ function AppShell({
                       )}
                       actionGroups={manifest.action_groups}
                       snapshot={actionSnapshot}
-                      networkTarget={
-                        detailContext && detailVisible ? detailContext : null
-                      }
+                      networkTarget={detailContext}
                       selectedNetwork={selectedNetwork}
                       locale={locale}
                       isActionPending={isActionPending}

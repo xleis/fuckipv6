@@ -1,17 +1,18 @@
-import type { CapabilityKind, NodeCommand, NodeSnapshot, NodeUiAction, NodeUiPage } from "../../contracts/typescript/node-contract-v1";
+import type { CapabilityKind, NodeCommand, NodeSnapshot, NodeUiAction } from "../../contracts/typescript/node-contract-v1";
 import type { ActionValues } from "./contract/invariants";
 
-export const NETWORK_DETAIL = "network_details";
-
-const DETAIL_PAGES: Array<{ id: string; capability?: CapabilityKind }> = [
-  { id: NETWORK_DETAIL }, { id: "topology" }, { id: "network_activity" },
-  { id: "network_relay", capability: "relay" },
-  { id: "network_coordinator", capability: "coordinator" }, { id: "network_files", capability: "file" },
-];
-
-export function isNetworkDetailPage(id: string): boolean {
-  return DETAIL_PAGES.some((page) => page.id === id);
-}
+const NETWORK_GLOBAL_ACTIONS = new Set([
+  "create_network",
+  "refresh_discovery_index",
+  "retry_discovery_index",
+  "preview_join_network",
+  "join_network",
+  "preview_invitation",
+  "redeem_invitation",
+  "submit_join_request",
+  "withdraw_join_request",
+  "resubmit_join_request",
+]);
 
 export function knownNetworkNames(snapshot: NodeSnapshot): string[] {
   return [...new Set([
@@ -58,13 +59,6 @@ export function networkContext(snapshot: NodeSnapshot, name: string) {
 
 export type NetworkContext = ReturnType<typeof networkContext>;
 
-export function networkDetailPages(pages: NodeUiPage[], context: NetworkContext): NodeUiPage[] {
-  return DETAIL_PAGES.flatMap(({ id, capability }) => {
-    const page = pages.find((candidate) => candidate.id === id);
-    return page && (!capability || context.capabilities.has(capability)) ? [page] : [];
-  });
-}
-
 const MANAGER_ACTIONS = new Set([
   "list_network_groups", "preview_network_groups", "apply_network_groups",
   "preview_network_profile", "update_network_profile", "publish_network_discovery", "update_network_discovery", "unpublish_network_discovery",
@@ -75,6 +69,7 @@ const MANAGER_ACTIONS = new Set([
 ]);
 
 export function networkActionVisible(action: NodeUiAction, context: NetworkContext): boolean {
+  if (NETWORK_GLOBAL_ACTIONS.has(action.id)) return true;
   if (!context.exists || (action.fields.some(({ id }) => id === "network_id") && !context.id)) return false;
   const manager = context.role === "owner" || context.role === "administrator";
   return manager || !MANAGER_ACTIONS.has(action.id);
@@ -84,6 +79,7 @@ export function networkActionVisible(action: NodeUiAction, context: NetworkConte
 // editable ID/all-networks selector. The backend still authorizes every write.
 export function networkActionTarget(action: NodeUiAction, context: NetworkContext): ActionValues {
   const values: ActionValues = {};
+  if (NETWORK_GLOBAL_ACTIONS.has(action.id)) return values;
   for (const field of action.fields) {
     if (field.id === "network_name") values.network_name = context.name;
     if (field.id === "network_id" && context.id) values.network_id = context.id;
@@ -106,45 +102,4 @@ export function pinNetworkLifecycleCommand(command: NodeCommand, name: string): 
     default:
       return command;
   }
-}
-
-export function scopedNetworkSnapshot(snapshot: NodeSnapshot, context: NetworkContext): NodeSnapshot {
-  const { id, name } = context;
-  const byName = (entry: {network_name: string}) => entry.network_name === name;
-  const byId = (entry: {network_id?: string | null}) => Boolean(id) && entry.network_id === id;
-  const topology = snapshot.topology;
-  const boundary = topology?.boundaries.find((entry) => byId(entry));
-  const nodes = topology?.nodes.flatMap((node) => {
-    const network = node.networks.find(byId);
-    return network ? [{ ...node, networks: [network], health: network.health, capabilities: network.capabilities }] : [];
-  }) ?? [];
-  const nodeIds = new Set(nodes.map((node) => node.node_id));
-  return {
-    ...snapshot,
-    networks: context.network ? [context.network] : [],
-    memberships: context.membership ? [context.membership] : [],
-    network_profiles: context.profile ? [context.profile] : [],
-    configuration: snapshot.configuration && { ...snapshot.configuration, networks: snapshot.configuration.networks.filter(byName) },
-    peers: snapshot.peers.filter(byName),
-    connections: snapshot.connections?.filter(byName),
-    relay_connections: snapshot.relay_connections?.filter(byName),
-    embedded_services: snapshot.embedded_services?.filter(byName),
-    exit_selections: snapshot.exit_selections?.filter(byId),
-    routing_summaries: snapshot.routing_summaries?.filter(byName),
-    // These are node-wide states, not observations of this network.
-    local_exit: undefined,
-    traffic_session: undefined,
-    traffic_exit_name: undefined,
-    file_capability: snapshot.file_capability && byId(snapshot.file_capability) ? snapshot.file_capability : undefined,
-    recent_activity: snapshot.recent_activity?.filter((entry) => byId(entry) || entry.network_id === name),
-    topology: id && topology && boundary ? {
-      ...topology,
-      boundaries: [boundary],
-      nodes,
-      clusters: topology.clusters?.filter(byId),
-      connections: topology.connections.flatMap((entry) =>
-        entry.networks?.includes(id) && nodeIds.has(entry.from) && nodeIds.has(entry.to)
-          ? [{ ...entry, networks: [id] }] : []),
-    } : null,
-  };
 }

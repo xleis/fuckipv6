@@ -4,7 +4,7 @@ import type {
 } from "../../contracts/typescript/node-contract-v1";
 import { t, tr } from "./i18n";
 import { navigationModuleForPage } from "./navigation";
-import { isNetworkDetailPage, networkInventory, NETWORK_DETAIL } from "./network-workspace";
+import { networkInventory } from "./network-workspace";
 import { CONNECTION_FIELDS } from "./settings";
 
 export type SearchResultKind =
@@ -64,9 +64,7 @@ export function searchNodeSnapshot(
   };
 
   for (const page of manifest.pages) {
-    // An object result carries the network name. A bare detail page would
-    // instead open whichever network was selected previously.
-    if (page.id === "identity" || isNetworkDetailPage(page.id)) continue;
+    if (page.id === "identity") continue;
     const module = navigationModuleForPage(page.id);
     push(
       {
@@ -109,7 +107,7 @@ export function searchNodeSnapshot(
           tun: network.tun_name,
           peers: network.peer_count,
         }) : t(locale, status ? `status.network.${status}` : "common.unknown"),
-        pageId: NETWORK_DETAIL,
+        pageId: "networks",
         networkName: name,
       },
       `${name} ${network?.assigned_ipv4 ?? ""} ${network?.assigned_ipv6 ?? ""} network`,
@@ -126,7 +124,7 @@ export function searchNodeSnapshot(
           network: peer.network_name,
           address: peer.virtual_ipv6,
         }),
-        pageId: "topology",
+        pageId: "networks",
         networkName: peer.network_name,
       },
       `${peer.peer_id} ${peer.network_name} ${peer.virtual_ipv6} ${peer.virtual_ipv4 ?? ""} peer`,

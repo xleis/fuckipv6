@@ -1599,6 +1599,36 @@ button:disabled {
   }
 }
 
+/* 网络页：拓扑画布占满内容区，页面不产生整页滚动。 */
+.app-main[data-page="networks"] .workspace {
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.app-main[data-page="networks"] .workspace > .page-content-stack {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.app-main[data-page="networks"]
+  .workspace
+  > .page-content-stack
+  > .page-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+}
+
 /* 窄屏放弃表格布局：每行变成一张带字段标签的卡片。 */
 @media (max-width: 640px) {
   .activity-page {

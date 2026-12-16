@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Globe2, Signal } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Globe2 } from "lucide-react";
 import { type HTMLAttributes, useId, useMemo, useState } from "react";
 import type { NodeSnapshot, TrafficProtectionState } from "../../../contracts/typescript/node-contract-v1";
 import { i18n, label, trafficProtectionStatus } from "../contract/invariants";
@@ -22,6 +22,43 @@ const EXIT_LABEL_KEYS: Partial<Record<TrafficProtectionState, string>> = {
 export interface OverviewNatFamily {
   family: string;
   kind: string;
+  tone: string;
+}
+
+export type OverviewTone = "good" | "warn" | "bad" | "neutral";
+
+// Thresholds for the overview's health colours. They only drive presentation:
+// latency is the median RTT to online peers, loss is the share of lost probes.
+const LATENCY_GOOD_MS = 100;
+const LATENCY_FAIR_MS = 200;
+const LOSS_FAIR_PERCENT = 5;
+const TONE_RANK: Record<OverviewTone, number> = { neutral: 0, good: 1, warn: 2, bad: 3 };
+const QUALITY_RING_RADIUS = 8.5;
+const QUALITY_RING_CIRCUMFERENCE = 2 * Math.PI * QUALITY_RING_RADIUS;
+const QUALITY_RING_FILL: Record<OverviewTone, number> = { good: 1, warn: 0.66, bad: 0.33, neutral: 0 };
+const QUALITY_VERDICT_KEYS: Record<OverviewTone, string> = {
+  good: "overview.quality.verdict.good",
+  warn: "overview.quality.verdict.fair",
+  bad: "overview.quality.verdict.poor",
+  neutral: "overview.quality.verdict.neutral",
+};
+
+export function latencyTone(latency: number | null): OverviewTone {
+  if (latency === null) return "neutral";
+  if (latency <= LATENCY_GOOD_MS) return "good";
+  if (latency <= LATENCY_FAIR_MS) return "warn";
+  return "bad";
+}
+
+export function lossTone(loss: number | null): OverviewTone {
+  if (loss === null) return "neutral";
+  if (loss <= 0) return "good";
+  if (loss < LOSS_FAIR_PERCENT) return "warn";
+  return "bad";
+}
+
+function worseTone(left: OverviewTone, right: OverviewTone): OverviewTone {
+  return TONE_RANK[left] >= TONE_RANK[right] ? left : right;
 }
 
 function unitFor(value: number, units: string[]) {
@@ -191,6 +228,13 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
   const unknown = label(locale, "overview.metric.unmeasured");
   const measured = points.some((point) => point.download !== null || point.upload !== null);
   const graphState = peak > 0 ? "history" : measured ? "idle" : "unmeasured";
+  const latency = latest?.latency ?? null;
+  const loss = latest?.loss ?? null;
+  const latencyQuality = latencyTone(latency);
+  const lossQuality = lossTone(loss);
+  const qualityTone = latency === null ? "neutral" : worseTone(latencyQuality, lossQuality);
+  const qualityVerdict = label(locale, QUALITY_VERDICT_KEYS[qualityTone]);
+  const qualityRing = QUALITY_RING_FILL[qualityTone];
 
   return (
     <div className="overview-dashboard">
@@ -231,16 +275,29 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
       </section>
       <section className="overview-quality" aria-labelledby="overview-quality-heading">
         <div className="overview-section-heading">
-          <h3 id="overview-quality-heading">{label(locale, "overview.quality.title")}</h3><Signal size={16} aria-hidden="true" />
+          <h3 id="overview-quality-heading">{label(locale, "overview.quality.title")}</h3>
+          <span className={`overview-quality-verdict overview-tone-${qualityTone}`}>
+            <svg className="overview-quality-ring" viewBox="0 0 24 24" aria-hidden="true">
+              <circle className="overview-quality-ring-track" cx="12" cy="12" r={QUALITY_RING_RADIUS} />
+              <circle
+                className="overview-quality-ring-value"
+                cx="12"
+                cy="12"
+                r={QUALITY_RING_RADIUS}
+                strokeDasharray={`${QUALITY_RING_CIRCUMFERENCE * qualityRing} ${QUALITY_RING_CIRCUMFERENCE}`}
+              />
+            </svg>
+            {qualityVerdict}
+          </span>
         </div>
         <dl className="overview-quality-readings">
           <div>
             <dt title={label(locale, "overview.metric.latency.scope")}>{label(locale, "overview.metric.latency")}</dt>
-            <dd title={latest?.latency == null ? unknown : undefined}>{latest?.latency == null ? "—" : <>{number.format(latest.latency)}<small> ms</small></>}</dd>
+            <dd className={`overview-tone-${latencyQuality}`} title={latency == null ? unknown : undefined}>{latency == null ? "—" : <>{number.format(latency)}<small> ms</small></>}</dd>
           </div>
           <div>
             <dt title={label(locale, "overview.metric.loss.scope")}>{label(locale, "overview.metric.loss")}</dt>
-            <dd title={latest?.loss == null ? unknown : undefined}>{latest?.loss == null ? "—" : <>{number.format(latest.loss)}<small>%</small></>}</dd>
+            <dd className={`overview-tone-${lossQuality}`} title={loss == null ? unknown : undefined}>{loss == null ? "—" : <>{number.format(loss)}<small>%</small></>}</dd>
           </div>
         </dl>
         <details className="overview-quality-details" open>
@@ -253,12 +310,25 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
               <div className="overview-nat">
                 <dt>{label(locale, "overview.nat_type")}</dt>
                 <dd title={natDetail}>
-                  {natFamilies.map(({ family, kind }) => (
+                  {natFamilies.map(({ family, kind, tone }) => (
                     <div className="overview-nat-family" key={family}>
+                      <svg className={`overview-nat-icon overview-tone-${tone}`} viewBox="0 0 16 16" aria-hidden="true">
+                        {family === "IPv4" ? (
+                          <>
+                            <path d="M8 2.2v11.6" />
+                            <path d="M2.2 4.8h3.6M5.8 4.8 4.4 3.4M5.8 4.8 4.4 6.2" />
+                            <path d="M13.8 11.2h-3.6M10.2 11.2l1.4-1.4M10.2 11.2l1.4 1.4" />
+                          </>
+                        ) : (
+                          <>
+                            <circle cx="8" cy="8" r="5.6" />
+                            <ellipse cx="8" cy="8" rx="2.5" ry="5.6" />
+                            <path d="M2.4 8h11.2M3.6 5.4h8.8M3.6 10.6h8.8" />
+                          </>
+                        )}
+                      </svg>
                       <span className="overview-nat-name">{family}</span>
-                      <span className="overview-nat-detail">
-                        <span className="overview-nat-kind">{kind}</span>
-                      </span>
+                      <span className={`overview-nat-kind overview-tone-${tone}`}>{kind}</span>
                     </div>
                   ))}
                 </dd>

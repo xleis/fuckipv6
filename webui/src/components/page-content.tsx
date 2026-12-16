@@ -153,7 +153,7 @@ import { nodeAvatarEmoji } from "../node-avatar";
 import { apiRequest } from "../api/client";
 import { FilesPage } from "./files-page";
 import { DateRangeFields } from "./form-options";
-import { OverviewMetrics } from "./overview-metrics";
+import { OverviewMetrics, latencyTone } from "./overview-metrics";
 import {
   connectionTotals,
   isMeasuringNetwork,
@@ -470,6 +470,17 @@ const NAT_TYPE_KEYS: Record<string, string> = {
   unknown: "nat.type.unknown",
 };
 
+// Tone for the NAT kind text: open/full cone allow direct inbound paths,
+// cone-restricted types still work with punching, symmetric rarely does.
+const NAT_TYPE_TONES: Record<string, string> = {
+  open: "good",
+  full_cone: "good",
+  restricted: "warn",
+  port_restricted: "warn",
+  symmetric: "bad",
+  unknown: "neutral",
+};
+
 function addressKind(ip: string) {
   if (ip.includes(":")) {
     const lower = ip.toLowerCase();
@@ -638,9 +649,17 @@ function OverviewConnections({
                       {connection.relay ? "—" : protocol(connection.protocol)}
                     </td>
                     <td>
-                      {connection.relay || peer?.rtt_us == null
-                        ? "—"
-                        : `${number.format(peer.rtt_us / 1000)} ms`}
+                      <span
+                        className={
+                          connection.relay || peer?.rtt_us == null
+                            ? undefined
+                            : `overview-tone-${latencyTone(peer.rtt_us / 1000)}`
+                        }
+                      >
+                        {connection.relay || peer?.rtt_us == null
+                          ? "—"
+                          : `${number.format(peer.rtt_us / 1000)} ms`}
+                      </span>
                     </td>
                     <td>
                       <span>{formatBytes(connection.bytes)}</span>
@@ -726,12 +745,10 @@ function Overview({
         .filter((address): address is string => Boolean(address)),
     ),
   ];
-  // A STUN-mapped address only accepts inbound connections when the NAT
-  // permits it (no NAT or full cone); otherwise other users cannot use it.
-  const mappedIps = new Set<string>();
-  const reachableMappedIps = new Set<string>();
-  const reachableNat = (type: string) =>
-    type === "open" || type === "full_cone";
+  // Only the mapped address of an open (no-NAT) family is assigned to this
+  // machine. Mapped addresses behind any NAT belong to the router or the
+  // upstream proxy exit, so they must not be listed as the host's own IPs.
+  const natMappedIps = new Set<string>();
   for (const entry of networks) {
     const nat = entry.network?.nat;
     if (!nat) continue;
@@ -741,28 +758,21 @@ function Overview({
     const scopes =
       families.length > 0
         ? families.map((family) => ({
-            reachable: reachableNat(family.nat_type),
+            open: family.nat_type === "open",
             mapped: family.mapped_addresses,
           }))
-        : [
-            {
-              reachable: reachableNat(nat.nat_type),
-              mapped: nat.mapped_addresses,
-            },
-          ];
+        : [{ open: nat.nat_type === "open", mapped: nat.mapped_addresses }];
     for (const scope of scopes) {
+      if (scope.open) continue;
       for (const mapped of scope.mapped) {
         const address = endpointIp(mapped);
-        if (!address) continue;
-        mappedIps.add(address);
-        if (scope.reachable) reachableMappedIps.add(address);
+        if (address) natMappedIps.add(address);
       }
     }
   }
   const publicIps = endpointIps.filter(
     (address) =>
-      addressKind(address) === "public" &&
-      (!mappedIps.has(address) || reachableMappedIps.has(address)),
+      addressKind(address) === "public" && !natMappedIps.has(address),
   );
   const paths = observedPaths(snapshot.peers);
   const hasNetworks = networks.length > 0;
@@ -789,6 +799,8 @@ function Overview({
                   locale,
                   NAT_TYPE_KEYS[family.nat_type] ?? NAT_TYPE_KEYS.unknown,
                 ),
+                tone:
+                  NAT_TYPE_TONES[family.nat_type] ?? NAT_TYPE_TONES.unknown,
               },
             ]
           : [],
@@ -990,13 +1002,17 @@ function Overview({
                         {deviceCounts ? number.format(deviceCounts.total) : "—"}
                       </td>
                       <td
-                        className="overview-network-value"
+                        className={`overview-network-value ${
+                          (seen?.direct ?? 0) > 0 ? "overview-tone-good" : ""
+                        }`}
                         title={label(locale, "overview.columns.direct")}
                       >
                         {displayPath(seen?.direct)}
                       </td>
                       <td
-                        className="overview-network-value"
+                        className={`overview-network-value ${
+                          (seen?.relay ?? 0) > 0 ? "overview-tone-warn" : ""
+                        }`}
                         title={label(locale, "overview.columns.relay")}
                       >
                         {displayPath(seen?.relay)}

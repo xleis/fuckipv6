@@ -1,14 +1,21 @@
 import type { ComboData, EdgeData, GraphData, NodeData } from "@antv/g6";
 import { label } from "./contract/invariants";
 import type {
+  CapabilityKind,
   TopologyNode,
   TopologyNodeHealth,
   TopologyNodeNetwork,
   TopologySnapshot,
 } from "../../contracts/typescript/node-contract-v1";
 
+export type NetworkTopologyCapabilityTone = {
+  solid: string;
+  soft: string;
+};
+
 export type NetworkTopologyPalette = {
   surface: string;
+  surfaceHover: string;
   borderSoft: string;
   borderStrong: string;
   text: string;
@@ -17,9 +24,15 @@ export type NetworkTopologyPalette = {
   accent: string;
   accentSoft: string;
   success: string;
+  successSoft: string;
   warning: string;
+  warningSoft: string;
   danger: string;
+  dangerSoft: string;
   backgroundSoft: string;
+  shadowColor: string;
+  networkColors: string[];
+  capability: Record<CapabilityKind, NetworkTopologyCapabilityTone>;
   fontFamily: string;
 };
 
@@ -43,6 +56,12 @@ export type NetworkTopologyGraphModel = {
   summary: NetworkTopologySummary;
 };
 
+export type NetworkCapabilityChip = {
+  text: string;
+  fill: string;
+  color: string;
+};
+
 export type NetworkMemberStyle = {
   x: number;
   y: number;
@@ -51,8 +70,17 @@ export type NetworkMemberStyle = {
   cardStroke: string;
   cardLineWidth: number;
   cardRadius: number;
-  ringStroke?: string;
-  dotFill: string;
+  cardShadowColor: string;
+  cardShadowBlur: number;
+  cardShadowOffsetY: number;
+  avatarFill: string;
+  avatarStroke: string;
+  avatarLineWidth: number;
+  avatarGlyph: string;
+  avatarGlyphFill: string;
+  avatarSize: number;
+  presenceFill: string;
+  presenceStroke: string;
   nameText: string;
   nameFill: string;
   nameSize: number;
@@ -62,7 +90,10 @@ export type NetworkMemberStyle = {
   metaSize: number;
   badgeText?: string;
   badgeFill: string;
+  badgeTextFill: string;
   badgeSize: number;
+  chips: NetworkCapabilityChip[];
+  chipSize: number;
   fontFamily: string;
 };
 
@@ -77,12 +108,14 @@ export type NetworkGroupStyle = {
   boxLineWidth: number;
   boxDash?: number[];
   boxRadius: number;
+  accentFill: string;
   headerHeight: number;
   headerPad: number;
   dividerFill: string;
   titleText: string;
   titleFill: string;
   titleSize: number;
+  titleWeight: number;
   countText: string;
   countFill: string;
   countSize: number;
@@ -101,14 +134,19 @@ type NetworkEdgeStyle = {
   endArrow: boolean;
   endArrowSize: number;
   endArrowType: string;
+  halo?: boolean;
+  haloStroke?: string;
+  haloLineWidth?: number;
+  haloStrokeOpacity?: number;
+  increasedLineWidthForHitTesting: number;
 };
 
-const CARD_W = 196;
-const CARD_H = 78;
+const CARD_W = 224;
+const CARD_H = 88;
 const COL_GAP = 20;
-const ROW_GAP = 12;
-const GROUP_PAD = 16;
-const GROUP_HEADER = 46;
+const ROW_GAP = 24;
+const GROUP_PAD = 20;
+const GROUP_HEADER = 50;
 const GROUP_GAP = 28;
 const CARD_RADIUS = 0;
 
@@ -149,6 +187,22 @@ function resolveNodeName(
   return { display: shortNodeId(node.node_id), full: node.node_id };
 }
 
+function healthTone(
+  palette: NetworkTopologyPalette,
+  health: TopologyNodeHealth,
+): { solid: string; soft: string } {
+  switch (health) {
+    case "healthy":
+      return { solid: palette.success, soft: palette.successSoft };
+    case "degraded":
+      return { solid: palette.warning, soft: palette.warningSoft };
+    case "unreachable":
+      return { solid: palette.danger, soft: palette.dangerSoft };
+    default:
+      return { solid: palette.textFaint, soft: palette.backgroundSoft };
+  }
+}
+
 export function buildNetworkTopologyGraph(
   topology: TopologySnapshot | null,
   locale: Locale,
@@ -178,12 +232,18 @@ export function buildNetworkTopologyGraph(
   }
 
   const scale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
-  const nameSize = 12 * scale;
+  const nameSize = 13 * scale;
   const metaSize = 11 * scale;
-  const titleSize = 12 * scale;
-  const countSize = 11 * scale;
+  const titleSize = 13 * scale;
+  const countSize = 11.5 * scale;
+  const badgeSize = 10 * scale;
+  const chipSize = 10 * scale;
   const emptySize = 11 * scale;
   const fontFamily = palette.fontFamily;
+  const networkColors =
+    palette.networkColors.length > 0
+      ? palette.networkColors
+      : [palette.accent];
 
   const boundaries = topology.boundaries ?? [];
   const topologyNodes = topology.nodes ?? [];
@@ -213,7 +273,7 @@ export function buildNetworkTopologyGraph(
   let cursorY = 0;
   let rowHeight = 0;
 
-  boundaries.forEach((boundary) => {
+  boundaries.forEach((boundary, boundaryIndex) => {
     const members = membersByNetwork.get(boundary.network_id) ?? [];
     const idealCols = Math.round(
       Math.sqrt(
@@ -246,14 +306,26 @@ export function buildNetworkTopologyGraph(
       const roleLabel = label(locale, `join_request.role.${entry.role}`);
       const presenceLabel = label(locale, `member_directory.presence.${presence}`);
       const selfLabel = label(locale, "topology.list.self");
-      const dotFill =
-        presence !== "online"
-          ? palette.textFaint
-          : nodeHealth === "degraded"
-            ? palette.warning
-            : nodeHealth === "unreachable"
-              ? palette.danger
-              : palette.success;
+      const tone = healthTone(palette, nodeHealth);
+      const presenceFill =
+        presence !== "online" ? palette.textFaint : tone.solid;
+      const capabilityKinds = (entry.capabilities ?? node.capabilities ?? []).filter(
+        (kind): kind is CapabilityKind => kind in palette.capability,
+      );
+      const chips: NetworkCapabilityChip[] = capabilityKinds
+        .slice(0, 2)
+        .map((kind) => ({
+          text: label(locale, `capability.${kind}`),
+          fill: palette.capability[kind].soft,
+          color: palette.capability[kind].solid,
+        }));
+      if (capabilityKinds.length > 2) {
+        chips.push({
+          text: `+${capabilityKinds.length - 2}`,
+          fill: palette.backgroundSoft,
+          color: palette.textMuted,
+        });
+      }
       const style: NetworkMemberStyle = {
         x:
           cursorX +
@@ -268,54 +340,67 @@ export function buildNetworkTopologyGraph(
           CARD_H / 2,
         size: [CARD_W, CARD_H],
         cardFill: palette.surface,
-        cardStroke: node.is_self
-          ? palette.accent
-          : nodeHealth === "degraded"
-            ? palette.warning
-            : nodeHealth === "unreachable"
-              ? palette.danger
-              : palette.borderSoft,
-        cardLineWidth: 1,
+        cardStroke: node.is_self ? palette.accent : palette.borderSoft,
+        cardLineWidth: node.is_self ? 1.5 : 1,
         cardRadius: CARD_RADIUS,
-        ringStroke: node.is_self ? palette.accentSoft : undefined,
-        dotFill,
+        cardShadowColor: palette.shadowColor,
+        cardShadowBlur: 10,
+        cardShadowOffsetY: 2,
+        avatarFill: node.is_self ? palette.accentSoft : tone.soft,
+        avatarStroke: node.is_self ? palette.accent : tone.solid,
+        avatarLineWidth: 2,
+        avatarGlyph: Array.from(name.display.trim())[0]?.toUpperCase() ?? "?",
+        avatarGlyphFill: node.is_self ? palette.accent : tone.solid,
+        avatarSize: 14 * scale,
+        presenceFill,
+        presenceStroke: palette.surface,
         nameText: name.display,
         nameFill: palette.text,
         nameSize,
-        nameWeight: 500,
+        nameWeight: 600,
         metaText: `${roleLabel} · ${presenceLabel}`,
         metaFill: palette.textMuted,
         metaSize,
         badgeText: node.is_self ? selfLabel : undefined,
-        badgeFill: palette.accent,
-        badgeSize: metaSize,
+        badgeFill: palette.accentSoft,
+        badgeTextFill: palette.accent,
+        badgeSize,
+        chips,
+        chipSize,
         fontFamily,
       };
       nodes.push({
         id: `${node.node_id}@${boundary.network_id}`,
         type: "network-member",
         combo: groupId,
+        data: {
+          nodeId: node.node_id,
+          networkId: boundary.network_id,
+        },
         style: style as unknown as NodeData["style"],
       });
     });
 
+    const networkColor =
+      networkColors[boundaryIndex % networkColors.length] ?? palette.accent;
     const groupStyle: NetworkGroupStyle = {
       x: cursorX + width / 2,
       y: cursorY + height / 2,
       size: [width, height],
       padding: [GROUP_HEADER + GROUP_PAD, GROUP_PAD, GROUP_PAD, GROUP_PAD],
       zIndex: 0,
-      boxFill: "color-mix(in srgb, var(--surface) 82%, transparent)",
-      boxStroke: palette.borderStrong,
+      boxFill: palette.surface,
+      boxStroke: palette.borderSoft,
       boxLineWidth: 1,
-      boxDash: [4, 3],
       boxRadius: 0,
+      accentFill: networkColor,
       headerHeight: GROUP_HEADER,
-      headerPad: 16,
+      headerPad: 18,
       dividerFill: palette.borderSoft,
       titleText: boundary.name,
       titleFill: palette.text,
       titleSize,
+      titleWeight: 600,
       countText: `${boundary.visible_member_count ?? members.length} ${label(locale, "topology.metric.nodes")}`,
       countFill: palette.textMuted,
       countSize,
@@ -328,6 +413,7 @@ export function buildNetworkTopologyGraph(
     combos.push({
       id: groupId,
       type: "network-group",
+      data: { networkId: boundary.network_id },
       style: groupStyle as unknown as ComboData["style"],
     });
 
@@ -364,19 +450,36 @@ export function buildNetworkTopologyGraph(
       const stale = state === "stale";
       const style: NetworkEdgeStyle = {
         zIndex: 0.5,
-        stroke: active ? palette.success : palette.borderStrong,
-        lineWidth: 1.5,
-        lineDash: stale ? [4, 4] : undefined,
-        strokeOpacity: stale ? 0.6 : 1,
+        stroke: active
+          ? palette.success
+          : stale
+            ? palette.warning
+            : palette.borderStrong,
+        lineWidth: active ? 1.75 : 1.5,
+        lineDash: stale ? [5, 4] : undefined,
+        strokeOpacity: stale ? 0.85 : 1,
         endArrow: true,
-        endArrowSize: 8,
+        endArrowSize: 9,
         endArrowType: "triangle",
+        increasedLineWidthForHitTesting: 12,
+        ...(active
+          ? {
+              halo: true,
+              haloStroke: palette.success,
+              haloLineWidth: 6,
+              haloStrokeOpacity: 0.16,
+            }
+          : {}),
       };
       edges.push({
         id: `${connection.connection_id}@${boundary.network_id}`,
         source,
         target,
         type: "line",
+        data: {
+          connectionId: connection.connection_id,
+          networkId: boundary.network_id,
+        },
         style: style as unknown as EdgeData["style"],
       });
       summary.connections += 1;

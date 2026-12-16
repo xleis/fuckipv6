@@ -3,13 +3,28 @@ import type { BaseComboStyleProps, BaseNodeStyleProps } from "@antv/g6";
 import { Circle, Line, Rect, Text } from "@antv/g";
 import type { Group } from "@antv/g";
 
+export type NetworkCapabilityChipStyle = {
+  text: string;
+  fill: string;
+  color: string;
+};
+
 export type NetworkMemberStyleProps = BaseNodeStyleProps & {
   cardFill: string;
   cardStroke: string;
   cardLineWidth: number;
   cardRadius: number;
-  ringStroke?: string;
-  dotFill: string;
+  cardShadowColor: string;
+  cardShadowBlur: number;
+  cardShadowOffsetY: number;
+  avatarFill: string;
+  avatarStroke: string;
+  avatarLineWidth: number;
+  avatarGlyph: string;
+  avatarGlyphFill: string;
+  avatarSize: number;
+  presenceFill: string;
+  presenceStroke: string;
   nameText: string;
   nameFill: string;
   nameSize: number;
@@ -19,7 +34,10 @@ export type NetworkMemberStyleProps = BaseNodeStyleProps & {
   metaSize: number;
   badgeText?: string;
   badgeFill: string;
+  badgeTextFill: string;
   badgeSize: number;
+  chips: NetworkCapabilityChipStyle[];
+  chipSize: number;
   fontFamily: string;
 };
 
@@ -29,12 +47,14 @@ export type NetworkGroupStyleProps = BaseComboStyleProps & {
   boxLineWidth: number;
   boxDash?: number[];
   boxRadius: number;
+  accentFill: string;
   headerHeight: number;
   headerPad: number;
   dividerFill: string;
   titleText: string;
   titleFill: string;
   titleSize: number;
+  titleWeight: number;
   countText: string;
   countFill: string;
   countSize: number;
@@ -43,6 +63,33 @@ export type NetworkGroupStyleProps = BaseComboStyleProps & {
   emptySize: number;
   fontFamily: string;
 };
+
+const MAX_CHIPS = 3;
+
+let measureContext: CanvasRenderingContext2D | null = null;
+
+function measureTextWidth(
+  text: string,
+  fontSize: number,
+  fontFamily: string,
+  fontWeight: number,
+): number {
+  if (typeof document !== "undefined") {
+    if (!measureContext) {
+      measureContext = document.createElement("canvas").getContext("2d");
+    }
+    if (measureContext) {
+      measureContext.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+      const width = measureContext.measureText(text).width;
+      if (Number.isFinite(width) && width > 0) return width;
+    }
+  }
+  return Array.from(text).reduce(
+    (sum, char) =>
+      sum + (/[\u2e80-\uffff]/.test(char) ? fontSize : fontSize * 0.58),
+    0,
+  );
+}
 
 function measureWidth(
   shape: Text | undefined,
@@ -73,6 +120,9 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
         fill: attributes.cardFill,
         stroke: attributes.cardStroke,
         lineWidth: attributes.cardLineWidth,
+        shadowColor: attributes.cardShadowColor,
+        shadowBlur: attributes.cardShadowBlur,
+        shadowOffsetY: attributes.cardShadowOffsetY,
       },
       container,
     );
@@ -82,82 +132,135 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
     attributes: Required<NetworkMemberStyleProps> = this.parsedAttributes,
     container: Group = this,
   ) {
-    const [width, height] = this.getSize(attributes);
+    const [width] = this.getSize(attributes);
     const halfW = width / 2;
-    const halfH = height / 2;
-    const padX = 12;
-    const left = -halfW + padX;
-    const nameY = -halfH + 29;
-    const metaY = -halfH + 50;
+    const padX = 16;
+    const avatarR = 18;
+    const avatarCx = -halfW + padX + avatarR;
+    const textX = avatarCx + avatarR + 12;
+    const textMaxX = halfW - padX;
     const fontFamily = attributes.fontFamily;
-
-    if (attributes.ringStroke) {
-      this.upsert(
-        "ring",
-        Rect,
-        {
-          x: -halfW - 2,
-          y: -halfH - 2,
-          width: width + 4,
-          height: height + 4,
-          radius: attributes.cardRadius + 2,
-          fill: "transparent",
-          stroke: attributes.ringStroke,
-          lineWidth: 1,
-          pointerEvents: "none",
-        },
-        container,
-      );
-    } else {
-      this.upsert("ring", Rect, false, container);
-    }
+    const hasChips = attributes.chips.length > 0;
+    const nameY = hasChips ? -17 : -9;
+    const metaY = hasChips ? 3 : 12;
+    const chipCenterY = 23;
 
     this.drawKeyShape(attributes, container);
 
     this.upsert(
-      "dot",
+      "avatar-halo",
       Circle,
       {
-        cx: left + 4,
-        cy: nameY,
-        r: 4,
-        fill: attributes.dotFill,
+        cx: avatarCx,
+        cy: 0,
+        r: avatarR + 5,
+        fill: attributes.avatarStroke,
+        fillOpacity: 0.12,
         pointerEvents: "none",
       },
       container,
     );
 
-    const badge = attributes.badgeText
-      ? this.upsert(
-          "badge",
-          Text,
-          {
-            x: halfW - padX,
-            y: nameY,
-            text: attributes.badgeText,
-            fill: attributes.badgeFill,
-            fontSize: attributes.badgeSize,
-            fontFamily,
-            textAlign: "end",
-            textBaseline: "middle",
-            pointerEvents: "none",
-          },
-          container,
-        )
-      : this.upsert("badge", Text, false, container);
-    const badgeWidth = attributes.badgeText
-      ? measureWidth(badge, attributes.badgeText, attributes.badgeSize) + 8
-      : 0;
-
-    const nameWidth = Math.max(
-      24,
-      width - padX * 2 - 16 - badgeWidth,
+    this.upsert(
+      "avatar",
+      Circle,
+      {
+        cx: avatarCx,
+        cy: 0,
+        r: avatarR,
+        fill: attributes.avatarFill,
+        stroke: attributes.avatarStroke,
+        lineWidth: attributes.avatarLineWidth,
+        pointerEvents: "none",
+      },
+      container,
     );
+
+    this.upsert(
+      "avatar-glyph",
+      Text,
+      {
+        x: avatarCx,
+        y: 0,
+        text: attributes.avatarGlyph,
+        fill: attributes.avatarGlyphFill,
+        fontSize: attributes.avatarSize,
+        fontWeight: 600,
+        fontFamily,
+        textAlign: "center",
+        textBaseline: "middle",
+        pointerEvents: "none",
+      },
+      container,
+    );
+
+    this.upsert(
+      "presence",
+      Circle,
+      {
+        cx: avatarCx + 12,
+        cy: 12,
+        r: 4.5,
+        fill: attributes.presenceFill,
+        stroke: attributes.presenceStroke,
+        lineWidth: 2,
+        pointerEvents: "none",
+      },
+      container,
+    );
+
+    let badgeWidth = 0;
+    if (attributes.badgeText) {
+      const textWidth = measureTextWidth(
+        attributes.badgeText,
+        attributes.badgeSize,
+        fontFamily,
+        500,
+      );
+      const pillWidth = textWidth + 14;
+      const pillHeight = attributes.badgeSize + 8;
+      badgeWidth = pillWidth + 6;
+      this.upsert(
+        "badge-bg",
+        Rect,
+        {
+          x: textMaxX - pillWidth,
+          y: metaY - pillHeight / 2,
+          width: pillWidth,
+          height: pillHeight,
+          radius: pillHeight / 2,
+          fill: attributes.badgeFill,
+          pointerEvents: "none",
+        },
+        container,
+      );
+      this.upsert(
+        "badge",
+        Text,
+        {
+          x: textMaxX - pillWidth / 2,
+          y: metaY,
+          text: attributes.badgeText,
+          fill: attributes.badgeTextFill,
+          fontSize: attributes.badgeSize,
+          fontWeight: 500,
+          fontFamily,
+          textAlign: "center",
+          textBaseline: "middle",
+          pointerEvents: "none",
+        },
+        container,
+      );
+    } else {
+      this.upsert("badge-bg", Rect, false, container);
+      this.upsert("badge", Text, false, container);
+    }
+
     this.upsert(
       "name",
       Text,
       {
-        x: left + 16,
+        x: textX,
         y: nameY,
         text: attributes.nameText,
         fill: attributes.nameFill,
@@ -167,7 +270,7 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
         textAlign: "start",
         textBaseline: "middle",
         wordWrap: true,
-        wordWrapWidth: nameWidth,
+        wordWrapWidth: Math.max(24, textMaxX - textX),
         maxLines: 1,
         textOverflow: "ellipsis",
         pointerEvents: "none",
@@ -179,7 +282,7 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
       "meta",
       Text,
       {
-        x: left,
+        x: textX,
         y: metaY,
         text: attributes.metaText,
         fill: attributes.metaFill,
@@ -188,13 +291,64 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
         textAlign: "start",
         textBaseline: "middle",
         wordWrap: true,
-        wordWrapWidth: Math.max(24, width - padX * 2),
+        wordWrapWidth: Math.max(24, textMaxX - textX - badgeWidth),
         maxLines: 1,
         textOverflow: "ellipsis",
         pointerEvents: "none",
       },
       container,
     );
+
+    const chipHeight = attributes.chipSize + 9;
+    const chipGap = 6;
+    let cursor = textX;
+    for (let index = 0; index < MAX_CHIPS; index++) {
+      const chip = attributes.chips[index];
+      if (!chip) {
+        this.upsert(`chip-bg-${index}`, Rect, false, container);
+        this.upsert(`chip-text-${index}`, Text, false, container);
+        continue;
+      }
+      const chipWidth =
+        measureTextWidth(chip.text, attributes.chipSize, fontFamily, 500) + 14;
+      if (cursor + chipWidth > textMaxX + 0.5) {
+        this.upsert(`chip-bg-${index}`, Rect, false, container);
+        this.upsert(`chip-text-${index}`, Text, false, container);
+        continue;
+      }
+      this.upsert(
+        `chip-bg-${index}`,
+        Rect,
+        {
+          x: cursor,
+          y: chipCenterY - chipHeight / 2,
+          width: chipWidth,
+          height: chipHeight,
+          radius: chipHeight / 2,
+          fill: chip.fill,
+          pointerEvents: "none",
+        },
+        container,
+      );
+      this.upsert(
+        `chip-text-${index}`,
+        Text,
+        {
+          x: cursor + 7,
+          y: chipCenterY,
+          text: chip.text,
+          fill: chip.color,
+          fontSize: attributes.chipSize,
+          fontWeight: 500,
+          fontFamily,
+          textAlign: "start",
+          textBaseline: "middle",
+          pointerEvents: "none",
+        },
+        container,
+      );
+      cursor += chipWidth + chipGap;
+    }
   }
 }
 
@@ -239,9 +393,23 @@ export class NetworkGroupElement extends BaseCombo<NetworkGroupStyleProps> {
     const headerH = attributes.headerHeight;
     const pad = attributes.headerPad;
     const fontFamily = attributes.fontFamily;
-    const headerY = top + headerH / 2;
+    const headerY = top + 1.5 + (headerH - 1.5) / 2;
 
     this.drawKeyShape(attributes, container);
+
+    this.upsert(
+      "accent",
+      Rect,
+      {
+        x: -halfW,
+        y: top,
+        width,
+        height: 3,
+        fill: attributes.accentFill,
+        pointerEvents: "none",
+      },
+      container,
+    );
 
     this.upsert(
       "divider",
@@ -289,7 +457,7 @@ export class NetworkGroupElement extends BaseCombo<NetworkGroupStyleProps> {
         text: attributes.titleText,
         fill: attributes.titleFill,
         fontSize: attributes.titleSize,
-        fontWeight: 500,
+        fontWeight: attributes.titleWeight,
         fontFamily,
         textAlign: "start",
         textBaseline: "middle",

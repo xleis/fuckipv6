@@ -622,6 +622,106 @@ a {
 .topo-health-dot.degraded { background: var(--warning); }
 .topo-health-dot.unreachable { background: var(--danger); }
 
+.network-topology-flow .topo-tooltip {
+  position: absolute;
+  z-index: 4;
+  width: max-content;
+  min-width: 180px;
+  max-width: 300px;
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.topo-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.topo-tooltip-swatch {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.topo-tooltip-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.topo-tooltip-sub {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.topo-tooltip-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 14px;
+  align-items: center;
+  margin: var(--space-3) 0 0;
+}
+
+.topo-tooltip-rows dt {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.topo-tooltip-rows dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.topo-tooltip-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.topo-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.topo-edge-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.topo-edge-dot.active { background: var(--success); }
+.topo-edge-dot.stale { background: var(--warning); }
+
 .network-topology-flow .network-topology-minimap {
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);

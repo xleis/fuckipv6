@@ -789,7 +789,6 @@ function Overview({
                   locale,
                   NAT_TYPE_KEYS[family.nat_type] ?? NAT_TYPE_KEYS.unknown,
                 ),
-                mapped: family.mapped_addresses,
               },
             ]
           : [],
@@ -804,16 +803,8 @@ function Overview({
     ? [
         primaryNat?.name,
         ...natFamilies.map(
-          ({ family, kind, mapped }) =>
-            `${family} ${kind}${mapped.length > 0 ? ` · ${label(locale, "overview.nat_mapped")}: ${mapped.join(", ")}` : ""}`,
+          ({ family, kind }) => `${family} ${kind}`,
         ),
-        ...(natFamilies.length === 0
-          ? [
-              nat.mapped_addresses.length > 0
-                ? `${label(locale, "overview.nat_mapped")}: ${nat.mapped_addresses.join(", ")}`
-                : null,
-            ]
-          : []),
         label(
           locale,
           nat.filtering_allows_changed_addr

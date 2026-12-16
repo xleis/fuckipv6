@@ -22,7 +22,6 @@ const EXIT_LABEL_KEYS: Partial<Record<TrafficProtectionState, string>> = {
 export interface OverviewNatFamily {
   family: string;
   kind: string;
-  mapped: string[];
 }
 
 function unitFor(value: number, units: string[]) {
@@ -254,16 +253,11 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
               <div className="overview-nat">
                 <dt>{label(locale, "overview.nat_type")}</dt>
                 <dd title={natDetail}>
-                  {natFamilies.map(({ family, kind, mapped }) => (
+                  {natFamilies.map(({ family, kind }) => (
                     <div className="overview-nat-family" key={family}>
                       <span className="overview-nat-name">{family}</span>
                       <span className="overview-nat-detail">
                         <span className="overview-nat-kind">{kind}</span>
-                        {mapped.length > 0 ? (
-                          <span className="overview-nat-mapped" title={label(locale, "overview.nat_mapped")}>
-                            {mapped.join(" · ")}
-                          </span>
-                        ) : null}
                       </span>
                     </div>
                   ))}

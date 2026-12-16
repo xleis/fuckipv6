@@ -10398,13 +10398,6 @@ button:disabled {
   font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
-.overview-nat-mapped {
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
 
 .overview-networks > .overview-section-heading,
 .overview-activity > .overview-section-heading {

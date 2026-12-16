@@ -38,8 +38,8 @@ const QUALITY_RING_CIRCUMFERENCE = 2 * Math.PI * QUALITY_RING_RADIUS;
 const QUALITY_RING_FILL: Record<OverviewTone, number> = { good: 1, warn: 0.66, bad: 0.33, neutral: 0 };
 const QUALITY_VERDICT_KEYS: Record<OverviewTone, string> = {
   good: "overview.quality.verdict.good",
-  warn: "overview.quality.verdict.fair",
-  bad: "overview.quality.verdict.poor",
+  warn: "overview.quality.verdict.warn",
+  bad: "overview.quality.verdict.bad",
   neutral: "overview.quality.verdict.neutral",
 };
 

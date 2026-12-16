@@ -4469,10 +4469,8 @@ function ActivityPage({
                   <th scope="col">
                     {label(locale, "activity.filter.outcome")}
                   </th>
-                  <th scope="col">
-                    <span className="sr-only">
-                      {label(locale, "activity.link.open_object")}
-                    </span>
+                  <th scope="col" className="activity-cell-link">
+                    {label(locale, "activity.link.open_object")}
                   </th>
                 </tr>
               </thead>
@@ -4602,7 +4600,7 @@ function ActivityPage({
                             className="icon-button"
                             type="button"
                             aria-label={`${label(locale, "activity.link.open_object")}: ${object}`}
-                            title={entry.audit_id}
+                            title={label(locale, "activity.link.open_object")}
                             onClick={() => {
                               onNavigate(target.pageId, target.networkName);
                             }}

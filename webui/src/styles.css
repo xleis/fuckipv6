@@ -1436,6 +1436,10 @@ button:disabled {
 .activity-timeline table {
   width: 100%;
   table-layout: fixed;
+  /* sticky 表头在 border-collapse: collapse 下会与行边框合并，
+     滚动时顶部可能露出 1px 的下方内容；分离边框后表头背景完整覆盖。 */
+  border-collapse: separate;
+  border-spacing: 0;
 }
 
 .activity-timeline th,
@@ -1480,7 +1484,7 @@ button:disabled {
 
 .activity-timeline th:nth-child(7),
 .activity-timeline td:nth-child(7) {
-  width: 48px;
+  width: 84px;
 }
 
 /* 时间固定两行（日期 / 时刻），窄列也不会把中文日期拆得七零八落。 */
@@ -1549,7 +1553,7 @@ button:disabled {
 }
 
 .activity-cell-link {
-  width: 48px;
+  width: 84px;
   text-align: right;
 }
 

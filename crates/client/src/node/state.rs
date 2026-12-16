@@ -1636,6 +1636,20 @@ pub struct NodeNatSnapshot {
     /// Whether inbound packets from a different address still pass (cone vs symmetric filtering).
     pub filtering_allows_changed_addr: bool,
     pub detected_at_unix_ms: u64,
+    /// NAT behaviour of the IPv4 path, when the transport uses IPv4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv4: Option<NodeNatFamilySnapshot>,
+    /// NAT behaviour of the IPv6 path, when the transport uses IPv6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<NodeNatFamilySnapshot>,
+}
+
+/// NAT behaviour of one address family.
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeNatFamilySnapshot {
+    pub nat_type: NodeNatType,
+    /// Public endpoints observed on this family's path.
+    pub mapped_addresses: Vec<SocketAddr>,
 }
 
 impl NodeNatSnapshot {
@@ -1645,6 +1659,17 @@ impl NodeNatSnapshot {
             mapped_addresses: report.mapped_addresses.clone(),
             filtering_allows_changed_addr: report.filtering_allows_changed_addr,
             detected_at_unix_ms: unix_time_ms(),
+            ipv4: report.ipv4.as_ref().map(NodeNatFamilySnapshot::from_report),
+            ipv6: report.ipv6.as_ref().map(NodeNatFamilySnapshot::from_report),
+        }
+    }
+}
+
+impl NodeNatFamilySnapshot {
+    pub fn from_report(report: &crate::p2p::punching::NatFamilyReport) -> Self {
+        Self {
+            nat_type: NodeNatType::from_nat_type(report.nat_type),
+            mapped_addresses: report.mapped_addresses.clone(),
         }
     }
 }

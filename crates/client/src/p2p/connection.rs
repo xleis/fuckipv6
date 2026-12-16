@@ -3,7 +3,7 @@ use bytes::Bytes;
 use fuckipv6_common::crypto::Identity;
 use fuckipv6_common::domain::NodeId;
 use fuckipv6_common::{
-    codec, ControlMessage, DataPacket, FallbackThreshold, NatDetectionConfig, NatType, P2pDatagram,
+    codec, ControlMessage, DataPacket, FallbackThreshold, NatDetectionConfig, P2pDatagram,
     PeerInfo, SignalingMessage, VirtualIps,
 };
 use fuckipv6_secure_session::cookie::CookieKey;
@@ -596,11 +596,7 @@ impl P2pEngine {
             Ok(report) => report,
             Err(error) => {
                 tracing::warn!("NAT 类型检测失败，按 Unknown 处理: {error:#}");
-                super::punching::NatDetectionReport {
-                    nat_type: NatType::Unknown,
-                    mapped_addresses: Vec::new(),
-                    filtering_allows_changed_addr: false,
-                }
+                super::punching::NatDetectionReport::unknown()
             }
         };
         let engine = Self::from_socket_and_tcp_listener(

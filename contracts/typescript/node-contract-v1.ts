@@ -2375,9 +2375,16 @@ export type NodeMemberRemovalPreviewCommand = {
   "target_node_id": string;
 };
 
+export type NodeNatFamilySnapshot = {
+  "mapped_addresses": Array<string>;
+  "nat_type": NodeNatType;
+};
+
 export type NodeNatSnapshot = {
   "detected_at_unix_ms": number;
   "filtering_allows_changed_addr": boolean;
+  "ipv4"?: NodeNatFamilySnapshot | null;
+  "ipv6"?: NodeNatFamilySnapshot | null;
   "mapped_addresses": Array<string>;
   "nat_type": NodeNatType;
 };

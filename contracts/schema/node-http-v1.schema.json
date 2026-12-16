@@ -9810,6 +9810,26 @@
       ],
       "type": "object"
     },
+    "NodeNatFamilySnapshot": {
+      "description": "NAT behaviour of one address family.",
+      "properties": {
+        "mapped_addresses": {
+          "description": "Public endpoints observed on this family's path.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nat_type": {
+          "$ref": "#/$defs/NodeNatType"
+        }
+      },
+      "required": [
+        "nat_type",
+        "mapped_addresses"
+      ],
+      "type": "object"
+    },
     "NodeNatSnapshot": {
       "description": "NAT detection result captured when the network transport was established.",
       "properties": {
@@ -9821,6 +9841,28 @@
         "filtering_allows_changed_addr": {
           "description": "Whether inbound packets from a different address still pass (cone vs symmetric filtering).",
           "type": "boolean"
+        },
+        "ipv4": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeNatFamilySnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "NAT behaviour of the IPv4 path, when the transport uses IPv4."
+        },
+        "ipv6": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeNatFamilySnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "NAT behaviour of the IPv6 path, when the transport uses IPv6."
         },
         "mapped_addresses": {
           "description": "Public endpoints a STUN server observed for the transport socket.",

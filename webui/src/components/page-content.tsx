@@ -1276,15 +1276,33 @@ function Overview({
   // permits it (no NAT or full cone); otherwise other users cannot use it.
   const mappedIps = new Set<string>();
   const reachableMappedIps = new Set<string>();
+  const reachableNat = (type: string) =>
+    type === "open" || type === "full_cone";
   for (const entry of networks) {
     const nat = entry.network?.nat;
     if (!nat) continue;
-    const reachable = nat.nat_type === "open" || nat.nat_type === "full_cone";
-    for (const mapped of nat.mapped_addresses) {
-      const address = endpointIp(mapped);
-      if (!address) continue;
-      mappedIps.add(address);
-      if (reachable) reachableMappedIps.add(address);
+    const families = [nat.ipv4, nat.ipv6].filter(
+      (family): family is NonNullable<typeof family> => Boolean(family),
+    );
+    const scopes =
+      families.length > 0
+        ? families.map((family) => ({
+            reachable: reachableNat(family.nat_type),
+            mapped: family.mapped_addresses,
+          }))
+        : [
+            {
+              reachable: reachableNat(nat.nat_type),
+              mapped: nat.mapped_addresses,
+            },
+          ];
+    for (const scope of scopes) {
+      for (const mapped of scope.mapped) {
+        const address = endpointIp(mapped);
+        if (!address) continue;
+        mappedIps.add(address);
+        if (scope.reachable) reachableMappedIps.add(address);
+      }
     }
   }
   const publicIps = endpointIps.filter(
@@ -1302,15 +1320,45 @@ function Overview({
     natCandidates[0] ??
     null;
   const nat = primaryNat?.network?.nat ?? null;
+  const natFamilyLabel = (
+    name: string,
+    family: { nat_type: string; mapped_addresses: string[] },
+  ) => {
+    const typeLabel = label(
+      locale,
+      NAT_TYPE_KEYS[family.nat_type] ?? NAT_TYPE_KEYS.unknown,
+    );
+    const mapped =
+      family.mapped_addresses.length > 0
+        ? ` · ${label(locale, "overview.nat_mapped")}: ${family.mapped_addresses.join(", ")}`
+        : "";
+    return `${name} ${typeLabel}${mapped}`;
+  };
+  const natFamilies = nat
+    ? (
+        [
+          ["IPv4", nat.ipv4],
+          ["IPv6", nat.ipv6],
+        ] as const
+      ).flatMap(([name, family]) =>
+        family ? [natFamilyLabel(name, family)] : [],
+      )
+    : [];
   const natValue = nat
-    ? label(locale, NAT_TYPE_KEYS[nat.nat_type] ?? NAT_TYPE_KEYS.unknown)
+    ? natFamilies.length > 0
+      ? natFamilies.join(" · ")
+      : label(locale, NAT_TYPE_KEYS[nat.nat_type] ?? NAT_TYPE_KEYS.unknown)
     : null;
   const natDetail = nat
     ? [
         primaryNat?.name,
-        nat.mapped_addresses.length > 0
-          ? `${label(locale, "overview.nat_mapped")}: ${nat.mapped_addresses.join(", ")}`
-          : null,
+        ...(natFamilies.length > 0
+          ? natFamilies
+          : [
+              nat.mapped_addresses.length > 0
+                ? `${label(locale, "overview.nat_mapped")}: ${nat.mapped_addresses.join(", ")}`
+                : null,
+            ]),
         label(
           locale,
           nat.filtering_allows_changed_addr

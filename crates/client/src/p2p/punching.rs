@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use fuckipv6_common::{NatDetectionConfig, NatType};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use tokio::net::{lookup_host, UdpSocket};
 use tokio::time::{timeout, Duration};
 
@@ -16,6 +16,29 @@ pub struct NatDetectionReport {
     pub nat_type: NatType,
     pub mapped_addresses: Vec<SocketAddr>,
     pub filtering_allows_changed_addr: bool,
+    /// NAT behaviour observed on the IPv4 path, when the transport uses IPv4.
+    pub ipv4: Option<NatFamilyReport>,
+    /// NAT behaviour observed on the IPv6 path, when the transport uses IPv6.
+    pub ipv6: Option<NatFamilyReport>,
+}
+
+/// NAT behaviour of one address family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NatFamilyReport {
+    pub nat_type: NatType,
+    pub mapped_addresses: Vec<SocketAddr>,
+}
+
+impl NatDetectionReport {
+    pub fn unknown() -> Self {
+        Self {
+            nat_type: NatType::Unknown,
+            mapped_addresses: Vec::new(),
+            filtering_allows_changed_addr: false,
+            ipv4: None,
+            ipv6: None,
+        }
+    }
 }
 
 pub async fn detect_nat_type(
@@ -40,11 +63,7 @@ pub async fn detect_nat_type_report(
     local_addr: SocketAddr,
 ) -> Result<NatDetectionReport> {
     if !config.enabled {
-        return Ok(NatDetectionReport {
-            nat_type: NatType::Unknown,
-            mapped_addresses: Vec::new(),
-            filtering_allows_changed_addr: false,
-        });
+        return Ok(NatDetectionReport::unknown());
     }
 
     let socket = bind_detection_socket(local_addr).await?;
@@ -57,11 +76,7 @@ pub async fn detect_nat_type_report_on_socket(
     socket: &UdpSocket,
 ) -> Result<NatDetectionReport> {
     if !config.enabled {
-        return Ok(NatDetectionReport {
-            nat_type: NatType::Unknown,
-            mapped_addresses: Vec::new(),
-            filtering_allows_changed_addr: false,
-        });
+        return Ok(NatDetectionReport::unknown());
     }
 
     let servers = resolve_stun_servers(&config.stun_servers).await?;
@@ -69,36 +84,184 @@ pub async fn detect_nat_type_report_on_socket(
     let local_probe_addr = socket
         .local_addr()
         .context("无法读取 NAT 检测 UDP socket 地址")?;
+    let local_port = local_probe_addr.port();
+    let local_ipv4 = local_route_address("8.8.8.8:80")
+        .filter(|ip| ip.is_ipv4())
+        .filter(|ip| socket_listens_on(socket, local_probe_addr, *ip))
+        .map(|ip| SocketAddr::new(ip, local_port));
+    let local_ipv6 = local_route_address("[2001:4860:4860::8888]:80")
+        .filter(|ip| ip.is_ipv6())
+        .filter(|ip| socket_listens_on(socket, local_probe_addr, *ip))
+        .map(|ip| SocketAddr::new(ip, local_port));
 
     let mut mapped_addresses = Vec::new();
-    let mut filtering_allows_changed_addr = false;
+    let mut ipv4_mapped = Vec::new();
+    let mut ipv6_mapped = Vec::new();
+    let mut ipv4_filtering = false;
+    let mut ipv6_filtering = false;
 
     for server in servers {
-        if let Ok(response) = stun_binding_request(socket, server, false, timeout_duration).await {
-            if !mapped_addresses.contains(&response.mapped_addr) {
-                mapped_addresses.push(response.mapped_addr);
+        let Some(target) = probe_target(local_probe_addr, server) else {
+            continue;
+        };
+        let server_is_ipv4 = server.ip().is_ipv4();
+        if let Ok(response) = stun_binding_request(socket, target, false, timeout_duration).await {
+            let mapped = canonical_socket_addr(response.mapped_addr);
+            if !mapped_addresses.contains(&mapped) {
+                mapped_addresses.push(mapped);
             }
-        }
+            // A NAT64 or proxy path can answer with the other family's mapped
+            // address; that says nothing about this family's NAT behaviour.
+            if server_is_ipv4 == mapped.is_ipv4() {
+                let bucket = if server_is_ipv4 {
+                    &mut ipv4_mapped
+                } else {
+                    &mut ipv6_mapped
+                };
+                if !bucket.contains(&mapped) {
+                    bucket.push(mapped);
+                }
+            }
 
-        if !filtering_allows_changed_addr {
-            filtering_allows_changed_addr =
-                stun_binding_request(socket, server, true, timeout_duration)
+            // Only a reachable server can reveal whether filtering lets
+            // through packets from an address the client never contacted.
+            let filtering =
+                stun_binding_request(socket, target, true, timeout_duration)
                     .await
                     .is_ok();
+            if filtering {
+                if server_is_ipv4 {
+                    ipv4_filtering = true;
+                } else {
+                    ipv6_filtering = true;
+                }
+            }
         }
     }
 
-    let nat_type = classify_nat_type(
-        local_probe_addr,
-        &mapped_addresses,
-        filtering_allows_changed_addr,
-    );
+    let ipv4 = family_report(local_ipv4, &ipv4_mapped, ipv4_filtering);
+    let ipv6 = family_report(local_ipv6, &ipv6_mapped, ipv6_filtering);
+    let filtering_allows_changed_addr = ipv4_filtering || ipv6_filtering;
+    let nat_type = [ipv4.as_ref(), ipv6.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|family| family.nat_type)
+        .min_by_key(|nat_type| nat_rank(*nat_type))
+        .unwrap_or(NatType::Unknown);
 
     Ok(NatDetectionReport {
         nat_type,
         mapped_addresses,
         filtering_allows_changed_addr,
+        ipv4,
+        ipv6,
     })
+}
+
+fn family_report(
+    local_addr: Option<SocketAddr>,
+    mapped_addresses: &[SocketAddr],
+    filtering_allows_changed_addr: bool,
+) -> Option<NatFamilyReport> {
+    if mapped_addresses.is_empty() {
+        // No STUN answer on this family: a global address on a socket that
+        // listens on it is still directly reachable, with no NAT in front.
+        return local_addr
+            .filter(|addr| is_global_ip(addr.ip()))
+            .map(|_| NatFamilyReport {
+                nat_type: NatType::Open,
+                mapped_addresses: Vec::new(),
+            });
+    }
+    Some(NatFamilyReport {
+        nat_type: classify_nat_type(local_addr, mapped_addresses, filtering_allows_changed_addr),
+        mapped_addresses: mapped_addresses.to_vec(),
+    })
+}
+
+fn nat_rank(nat_type: NatType) -> u8 {
+    match nat_type {
+        NatType::Open => 0,
+        NatType::FullCone => 1,
+        NatType::Restricted => 2,
+        NatType::PortRestricted => 3,
+        NatType::Symmetric => 4,
+        NatType::Unknown => 5,
+    }
+}
+
+/// Address a dual-stack IPv6 socket must use to reach an IPv4 server.
+fn probe_target(local_addr: SocketAddr, server: SocketAddr) -> Option<SocketAddr> {
+    match (local_addr, server) {
+        (SocketAddr::V6(_), SocketAddr::V4(v4)) => {
+            let mapped = SocketAddrV6::new(v4.ip().to_ipv6_mapped(), v4.port(), 0, 0);
+            Some(SocketAddr::V6(mapped))
+        }
+        (SocketAddr::V4(_), SocketAddr::V6(_)) => None,
+        _ => Some(server),
+    }
+}
+
+fn canonical_socket_addr(addr: SocketAddr) -> SocketAddr {
+    SocketAddr::new(addr.ip().to_canonical(), addr.port())
+}
+
+fn local_route_address(target: &str) -> Option<IpAddr> {
+    let bind = if target.starts_with('[') {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    };
+    let socket = std::net::UdpSocket::bind(bind).ok()?;
+    socket.connect(target).ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
+fn socket_listens_on(socket: &UdpSocket, local_addr: SocketAddr, candidate: IpAddr) -> bool {
+    match local_addr.ip() {
+        IpAddr::V4(ip) => {
+            (ip.is_unspecified() && candidate.is_ipv4()) || ip_equal(IpAddr::V4(ip), candidate)
+        }
+        IpAddr::V6(ip) => {
+            if !ip.is_unspecified() {
+                return ip_equal(IpAddr::V6(ip), candidate);
+            }
+            match candidate {
+                IpAddr::V6(_) => true,
+                IpAddr::V4(_) => socket2::SockRef::from(socket)
+                    .only_v6()
+                    .map(|only_v6| !only_v6)
+                    .unwrap_or(true),
+            }
+        }
+    }
+}
+
+/// Public unicast address that is not a documentation, benchmarking,
+/// carrier-grade NAT or otherwise special-purpose range.
+fn is_global_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
+                || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+                || octets[0] >= 240)
+        }
+        IpAddr::V6(v6) => {
+            let segments = v6.segments();
+            (segments[0] & 0xe000) == 0x2000
+                && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
+                && !(segments[0] == 0x2001 && segments[1] == 0x0002)
+                && !(segments[0] == 0x2001 && (segments[1] & 0xfff0) == 0x0010)
+        }
+    }
 }
 
 async fn bind_detection_socket(local_addr: SocketAddr) -> Result<UdpSocket> {
@@ -132,7 +295,7 @@ async fn bind_detection_socket(local_addr: SocketAddr) -> Result<UdpSocket> {
 }
 
 fn classify_nat_type(
-    local_addr: SocketAddr,
+    local_addr: Option<SocketAddr>,
     mapped_addresses: &[SocketAddr],
     filtering_allows_changed_addr: bool,
 ) -> NatType {
@@ -140,11 +303,13 @@ fn classify_nat_type(
         return NatType::Unknown;
     }
 
-    if mapped_addresses
-        .iter()
-        .all(|mapped_addr| same_ip_and_port(*mapped_addr, local_addr))
-    {
-        return NatType::Open;
+    if let Some(local_addr) = local_addr {
+        if mapped_addresses
+            .iter()
+            .all(|mapped_addr| same_ip_and_port(*mapped_addr, local_addr))
+        {
+            return NatType::Open;
+        }
     }
 
     if mapped_addresses

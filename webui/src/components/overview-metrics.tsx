@@ -185,18 +185,18 @@ export function TrafficGraph({ points, peak, measured, number, locale }: {
           })}
           {showInspection ? <line className="overview-graph-cursor" x1={cursor * 6} x2={cursor * 6} y1="0" y2="160" vectorEffect="non-scaling-stroke" /> : null}
         </svg>
+        <div className="overview-graph-inspection" aria-hidden="true">
+          {showInspection ? (
+            <span>
+              <time dateTime={new Date(selected.at).toISOString()}>{time}</time>
+              {currentReadings.map(({ direction, Icon, reading }) => <span key={direction} className={`overview-series-${direction}`}><Icon size={12} />{reading}</span>)}
+            </span>
+          ) : null}
+        </div>
       </div>
       <span className="overview-graph-unit" aria-hidden="true">{peak > 0 ? SPEED_UNITS[scale] : null}</span>
       <div className="overview-graph-time" aria-hidden="true">
         {TIME_TICKS.map((offset) => <span key={offset}>{offset ? `−${offset} s` : label(locale, "overview.graph.now")}</span>)}
-      </div>
-      <div className="overview-graph-inspection" aria-hidden="true">
-        {showInspection ? (
-          <span>
-            <time dateTime={new Date(selected.at).toISOString()}>{time}</time>
-            {currentReadings.map(({ direction, Icon, reading }) => <span key={direction} className={`overview-series-${direction}`}><Icon size={12} />{reading}</span>)}
-          </span>
-        ) : null}
       </div>
     </div>
   );

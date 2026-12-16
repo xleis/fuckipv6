@@ -10250,7 +10250,7 @@ button:disabled {
 .overview-graph {
   display: grid;
   grid-template-columns: minmax(39px, max-content) minmax(0, 1fr);
-  grid-template-rows: clamp(146px, 15cqi, 192px) 15px auto;
+  grid-template-rows: clamp(146px, 15cqi, 192px) 15px;
   gap: 5px 9px;
   margin: 8px 2px 4px 0;
   color: var(--text-secondary);
@@ -10334,18 +10334,26 @@ button:disabled {
   text-align: end;
 }
 .overview-graph-inspection {
-  grid-column: 2;
-  min-height: 16px;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 1;
+  pointer-events: none;
 }
-.overview-graph-inspection > span,
 .overview-graph-inspection span > span {
   display: flex;
   align-items: center;
   gap: 4px;
 }
 .overview-graph-inspection > span {
+  display: inline-flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0 10px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 .overview-graph-inspection time {
   font-weight: var(--font-weight-medium);

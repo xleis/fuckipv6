@@ -61,6 +61,7 @@ const KIND_CALL_INVITE: u8 = 11;
 const KIND_CALL_ACCEPT: u8 = 12;
 const KIND_CALL_DECLINE: u8 = 13;
 const KIND_CALL_CANCEL: u8 = 14;
+const KIND_TEXT_READ: u8 = 15;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -90,6 +91,9 @@ struct PeerRoute {
 #[derive(Clone)]
 enum ControlEvent {
     Frame(Arc<[u8]>),
+    /// A frame sent by one local browser, echoed to the other local browsers
+    /// on the same node so several tabs can talk to each other.
+    Local { source: u64, frame: Arc<[u8]> },
     Presence(Vec<String>),
     Ack { id: String, peers: Vec<String> },
 }
@@ -124,7 +128,8 @@ struct Hub {
     links: Mutex<HashMap<String, Link>>,
     dialing: Mutex<HashSet<String>>,
     control: broadcast::Sender<ControlEvent>,
-    media: broadcast::Sender<Arc<[u8]>>,
+    media: broadcast::Sender<(u64, Arc<[u8]>)>,
+    next_subscriber: AtomicU64,
     pending: Mutex<VecDeque<Arc<[u8]>>>,
     outbox: Mutex<VecDeque<Arc<[u8]>>>,
     sent: Mutex<HashMap<String, Sent>>,
@@ -148,6 +153,7 @@ impl Hub {
             dialing: Mutex::new(HashSet::new()),
             control,
             media,
+            next_subscriber: AtomicU64::new(1),
             pending: Mutex::new(VecDeque::new()),
             outbox: Mutex::new(VecDeque::new()),
             sent: Mutex::new(HashMap::new()),
@@ -333,7 +339,7 @@ impl Hub {
                 // The read loop already saw traffic; nothing else to do.
             }
             KIND_AUDIO | KIND_SCREEN_START | KIND_SCREEN_FRAME | KIND_SCREEN_STOP => {
-                let _ = self.media.send(out);
+                let _ = self.media.send((0, out));
             }
             _ => {
                 let _ = self.control.send(ControlEvent::Frame(out));
@@ -406,7 +412,7 @@ impl Hub {
         history.push_back(item);
     }
 
-    async fn dispatch(self: &Arc<Self>, data: &[u8]) {
+    async fn dispatch(self: &Arc<Self>, data: &[u8], source: u64) {
         let Some((kind, to, payload)) = parse_browser_frame(data) else {
             return;
         };
@@ -422,6 +428,25 @@ impl Hub {
             vec![to.to_string()]
         };
         let wire: Arc<[u8]> = Arc::from(data);
+        // Several browser tabs can be attached to the same node. Frames for a
+        // group are echoed to the other local tabs so they share one room;
+        // direct frames already carry the peer in their target and are not
+        // echoed because a browser frame has no room for both ids.
+        if to.is_empty() {
+            if let Some(self_id) = self.identity.borrow().as_ref().map(|id| id.self_id.clone()) {
+                let echo: Arc<[u8]> = Arc::from(with_from(kind, &self_id, 0, payload));
+                match kind {
+                    KIND_AUDIO | KIND_SCREEN_START | KIND_SCREEN_FRAME | KIND_SCREEN_STOP => {
+                        let _ = self.media.send((source, echo));
+                    }
+                    KIND_HEARTBEAT | KIND_CALL_INVITE | KIND_CALL_ACCEPT | KIND_CALL_DECLINE
+                    | KIND_CALL_CANCEL | KIND_TEXT_ACK => {}
+                    _ => {
+                        let _ = self.control.send(ControlEvent::Local { source, frame: echo });
+                    }
+                }
+            }
+        }
         // Texts composed before the peer link is up are kept here and flushed
         // as soon as a link registers, instead of being dropped silently.
         if kind == KIND_TEXT && targets.is_empty() {
@@ -769,6 +794,7 @@ async fn stream_session(hub: Arc<Hub>, socket: WebSocket) {
     let mut control = hub.control.subscribe();
     let mut media = hub.media.subscribe();
     let mut stop = hub.shutdown.subscribe();
+    let my_id = hub.next_subscriber.fetch_add(1, Ordering::SeqCst);
     hub.subscribers.fetch_add(1, Ordering::SeqCst);
     let (mut sink, mut source) = socket.split();
     let pending: Vec<Arc<[u8]>> = hub.pending.lock().await.drain(..).collect();
@@ -802,7 +828,7 @@ async fn stream_session(hub: Arc<Hub>, socket: WebSocket) {
             }
             incoming = source.next() => {
                 match incoming {
-                    Some(Ok(Message::Binary(data))) => hub.dispatch(&data).await,
+                    Some(Ok(Message::Binary(data))) => hub.dispatch(&data, my_id).await,
                     Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
                     _ => break,
                 }
@@ -810,6 +836,11 @@ async fn stream_session(hub: Arc<Hub>, socket: WebSocket) {
             event = control.recv() => {
                 let text = match event {
                     Ok(ControlEvent::Frame(frame)) => {
+                        if sink.send(Message::Binary(frame.to_vec().into())).await.is_err() { break; }
+                        continue;
+                    }
+                    Ok(ControlEvent::Local { source, frame }) => {
+                        if source == my_id { continue; }
                         if sink.send(Message::Binary(frame.to_vec().into())).await.is_err() { break; }
                         continue;
                     }
@@ -822,7 +853,8 @@ async fn stream_session(hub: Arc<Hub>, socket: WebSocket) {
             }
             frame = media.recv() => {
                 match frame {
-                    Ok(frame) => {
+                    Ok((source, frame)) => {
+                        if source == my_id { continue; }
                         if sink.send(Message::Binary(frame.to_vec().into())).await.is_err() { break; }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -1129,6 +1161,12 @@ fn valid_payload(kind: u8, payload: &[u8]) -> bool {
         KIND_HEARTBEAT => payload.is_empty(),
         KIND_TEXT_ACK => {
             payload.len() == TEXT_ID_LEN && payload.iter().all(|b| b.is_ascii_graphic())
+        }
+        KIND_TEXT_READ => {
+            payload.len() >= TEXT_ID_LEN
+                && payload.len() <= TEXT_ID_LEN * 64
+                && payload.len() % TEXT_ID_LEN == 0
+                && payload.chunks(TEXT_ID_LEN).all(|id| id.iter().all(|b| b.is_ascii_graphic()))
         }
         KIND_AUDIO => {
             !payload.is_empty() && payload.len() <= MAX_AUDIO && payload.len() % 2 == 0

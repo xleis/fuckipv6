@@ -10,7 +10,10 @@ import {
 import {
   ArrowLeft,
   Check,
+  CheckCheck,
+  ChevronDown,
   Clock3,
+  Copy,
   Maximize2,
   MessagesSquare,
   Mic,
@@ -32,8 +35,9 @@ import { Select } from "./select";
 import "../message-page.css";
 
 type Peer = NodeSnapshot["peers"][number];
-type ChatStatus = "pending" | "sent" | "failed";
+type ChatStatus = "pending" | "sent" | "read" | "failed";
 type ChatMessage = { id: string; from: string; text: string; at: number; status: ChatStatus };
+const STATUS_RANK: Record<ChatStatus, number> = { pending: 0, failed: 1, sent: 2, read: 3 };
 type ScreenState = { from: string; self: boolean; url?: string; stream?: MediaStream };
 type Screens = Record<string, Record<string, ScreenState>>;
 type CallPhase = "outgoing" | "incoming" | "active";
@@ -48,6 +52,7 @@ const KIND_CALL_INVITE = 11;
 const KIND_CALL_ACCEPT = 12;
 const KIND_CALL_DECLINE = 13;
 const KIND_CALL_CANCEL = 14;
+const KIND_TEXT_READ = 15;
 const MAX_BYTES = 4096;
 const MAX_PER_CONV = 300;
 const STORAGE_KEY = "fuckipv6.message.history.v1";
@@ -111,7 +116,7 @@ function loadHistory(): Record<string, ChatMessage[]> {
       if (!Array.isArray(list)) continue;
       const cleaned = list.filter(isMessage).map((m) => ({
         ...m,
-        status: (m.status === "sent" ? "sent" : m.from === "self" ? "failed" : "sent") as ChatStatus,
+        status: (m.status === "sent" || m.status === "read" ? m.status : m.from === "self" ? "failed" : "sent") as ChatStatus,
       }));
       if (cleaned.length) out[key] = cleaned.slice(-MAX_PER_CONV);
     }
@@ -198,6 +203,10 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const callRef = useRef<CallState | null>(null);
   const screensRef = useRef<Screens>({});
   const staleUrlsRef = useRef(new Map<string, string>());
+  const readAckedRef = useRef(new Set<string>());
+  const [atBottom, setAtBottom] = useState(true);
+  const [unseen, setUnseen] = useState(0);
+  const [divider, setDivider] = useState<Record<string, string>>({});
 
   const activeNetwork = onlineNetworks.some((n) => n.name === network) ? network : firstNetwork;
   const activeKey = (() => {
@@ -230,11 +239,12 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     const member = snapshot.memberships?.find((m) => m.node_id === peerId);
     const memberName = member?.display_name?.trim();
     if (memberName) return memberName;
-    return peerId ? `${peerId.slice(0, 8)}…` : t("you");
+    return peerId ? `${peerId.slice(0, 8)}…` : t("message.call_self");
   };
 
-  const selfName = snapshot.identity?.display_name?.trim() || t("you");
+  const selfName = snapshot.identity?.display_name?.trim() || t("message.call_self");
   const selfSeed = snapshot.identity?.node_id ?? activeNetwork;
+  const selfId = snapshot.identity?.node_id ?? "";
 
   const roster = snapshot.peers
     .filter((p) => p.network_name === activeNetwork)
@@ -290,12 +300,14 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     });
   }
 
-  function markStatus(id: string, status: ChatStatus) {
-    pendingRef.current.delete(id);
-    const timer = ackTimers.current.get(id);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-      ackTimers.current.delete(id);
+  function markStatus(id: string, status: ChatStatus, force = false) {
+    if (status !== "pending") {
+      pendingRef.current.delete(id);
+      const timer = ackTimers.current.get(id);
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        ackTimers.current.delete(id);
+      }
     }
     setMessages((prev) => {
       let changed = false;
@@ -303,7 +315,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       for (const [key, entries] of Object.entries(prev)) {
         let listChanged = false;
         const updated = entries.map((m) => {
-          if (m.id === id && m.status !== status && m.status !== "sent") {
+          if (m.id === id && m.status !== status && (force || STATUS_RANK[status] > STATUS_RANK[m.status])) {
             listChanged = true;
             return { ...m, status };
           }
@@ -646,10 +658,17 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   function selectConversation(key: string) {
     if (key !== activeKey) {
+      const previous = activeKey;
       setConversationKey(key);
       setDraft("");
       lastTypingSent.current = 0;
       setStageFocus("self");
+      setDivider((prev) => {
+        if (!(previous in prev)) return prev;
+        const next = { ...prev };
+        delete next[previous];
+        return next;
+      });
     }
     setPane("chat");
     setUnread((prev) => {
@@ -710,7 +729,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     const payload = new Uint8Array(16 + bytes.length);
     payload.set(encoder.encode(message.id).slice(0, 16), 0);
     payload.set(bytes, 16);
-    markStatus(id, "pending");
+    markStatus(id, "pending", true);
     pendingRef.current.set(id, { key: activeKey, to: directOf(activeKey) });
     ackTimers.current.set(
       id,
@@ -835,10 +854,21 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         if (frame.payload.length <= 16) return;
         const id = decoder.decode(frame.payload.subarray(0, 16));
         const text = decoder.decode(frame.payload.subarray(16));
-        appendMessage(key, { id, from: frame.from, text, at: timestamp(), status: "sent" });
+        const mine = frame.from === selfId;
+        appendMessage(key, { id, from: mine ? "self" : frame.from, text, at: timestamp(), status: "sent" });
         clearTyping(key, frame.from);
-        if (activeKey !== key || document.visibilityState === "hidden") {
+        if (!mine && (activeKey !== key || document.visibilityState === "hidden")) {
           setUnread((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+          setDivider((prev) => (prev[key] ? prev : { ...prev, [key]: id }));
+        } else if (!mine && activeKey === key && !nearBottomRef.current) {
+          setUnseen((count) => count + 1);
+        }
+        break;
+      }
+      case KIND_TEXT_READ: {
+        for (let offset = 0; offset + 16 <= frame.payload.length; offset += 16) {
+          const id = decoder.decode(frame.payload.subarray(offset, offset + 16));
+          markStatus(id, "read");
         }
         break;
       }
@@ -894,7 +924,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       case KIND_CALL_CANCEL: {
         const current = callRef.current;
         if (current && current.phase === "incoming" && current.peer === frame.from) {
-          endCall(undefined);
+          endCall(undefined, t("message.call_cancelled"));
         }
         break;
       }
@@ -947,6 +977,19 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       const { conv } = shareRef.current;
       sendNow(encodeFrame(KIND_SCREEN_START, directOf(conv), EMPTY));
     }
+  });
+
+  const sendRead = useEffectEvent((key: string) => {
+    if (!activeNetwork || document.visibilityState !== "visible") return;
+    const entries = messages[key] ?? [];
+    const batch = entries.filter((m) => m.from !== "self" && !readAckedRef.current.has(m.id)).slice(0, 64);
+    if (!batch.length) return;
+    const payload = new Uint8Array(batch.length * 16);
+    batch.forEach((message, index) => {
+      payload.set(encoder.encode(message.id).slice(0, 16), index * 16);
+      readAckedRef.current.add(message.id);
+    });
+    sendOrQueue(encodeFrame(KIND_TEXT_READ, key.startsWith("g:") ? "" : directOf(key), payload));
   });
 
   const resetRemote = useEffectEvent(() => {
@@ -1107,6 +1150,11 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     if (nearBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [listLength]);
 
+  // Send read receipts for peer messages that became visible.
+  useEffect(() => {
+    sendRead(activeKey);
+  }, [activeKey, listLength]);
+
   // Clear unread when the page becomes visible again.
   useEffect(() => {
     const onVisible = () => {
@@ -1117,6 +1165,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         delete next[activeKey];
         return next;
       });
+      sendRead(activeKey);
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -1190,7 +1239,38 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     if (status === "failed") {
       return <TriangleAlert size={12} className="mp-status is-failed" aria-label={t("message.failed")} />;
     }
+    if (status === "read") {
+      return <CheckCheck size={14} className="mp-status is-read" aria-label={t("message.read")} />;
+    }
     return <Check size={13} className="mp-status is-sent" aria-label={t("message.sent")} />;
+  }
+
+  function copyText(text: string) {
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => notify(t("message.copied")))
+      .catch(() => {});
+  }
+
+  function renderText(text: string): ReactNode {
+    const parts = text.split(/(https?:\/\/[^\s<>]+)/g);
+    if (parts.length === 1) return text;
+    return parts.map((part, index) =>
+      /^https?:\/\//.test(part) ? (
+        <a
+          key={index}
+          className="mp-link"
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {part}
+        </a>
+      ) : (
+        part
+      ),
+    );
   }
 
   function previewOf(key: string): { text: string; at: number } | null {
@@ -1218,6 +1298,13 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         prevFrom = "";
         prevAt = 0;
       }
+      if (divider[activeKey] === message.id) {
+        messageItems.push(
+          <div key={`unread-${message.id}`} className="mp-unread-divider">
+            <span>{t("message.new_messages")}</span>
+          </div>,
+        );
+      }
       const next = list[index + 1];
       const grouped = message.from === prevFrom && message.at - prevAt < 5 * 60_000;
       const lastInGroup =
@@ -1235,7 +1322,16 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
           <div className="mp-msg-body">
             {!mine && isGroup && !grouped && <span className="mp-msg-author">{author}</span>}
             <div className="mp-bubble">
-              <span className="mp-bubble-text">{message.text}</span>
+              <button
+                type="button"
+                className="mp-bubble-copy"
+                onClick={() => copyText(message.text)}
+                title={t("message.copied")}
+                aria-label={t("message.copied")}
+              >
+                <Copy size={12} />
+              </button>
+              <span className="mp-bubble-text">{renderText(message.text)}</span>
               <span className="mp-bubble-meta">
                 {lastInGroup && <time className="mp-bubble-time">{timeLabel(message.at, locale)}</time>}
                 {mine && lastInGroup && (
@@ -1366,8 +1462,8 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                   type="button"
                   className="mp-icon-btn mp-back"
                   onClick={() => setPane("list")}
-                  title={t("message.group_room")}
-                  aria-label={t("message.group_room")}
+                  title={t("message.back")}
+                  aria-label={t("message.back")}
                 >
                   <ArrowLeft size={18} />
                 </button>
@@ -1382,7 +1478,9 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                   <h3 className="mp-chat-name">{conversationTitle}</h3>
                   <p className={`mp-chat-sub${typingPeers.length ? " is-typing" : ""}`}>
                     {typingPeers.length ? (
-                      t("message.typing")
+                      isGroup && typingPeers.length === 1
+                        ? tr("message.typing_named", { name: nameFor(typingPeers[0]) })
+                        : t("message.typing")
                     ) : isGroup ? (
                       tr("message.members_count", { count: onlineMembers })
                     ) : (
@@ -1530,7 +1628,10 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                 onScroll={() => {
                   const el = listRef.current;
                   if (!el) return;
-                  nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                  const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                  nearBottomRef.current = bottom;
+                  setAtBottom(bottom);
+                  if (bottom) setUnseen(0);
                 }}
               >
                 {messageItems.length === 0 ? (
@@ -1540,6 +1641,24 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                   </div>
                 ) : (
                   messageItems
+                )}
+                {!atBottom && (
+                  <button
+                    type="button"
+                    className="mp-jump"
+                    onClick={() => {
+                      const el = listRef.current;
+                      if (el) el.scrollTop = el.scrollHeight;
+                      nearBottomRef.current = true;
+                      setAtBottom(true);
+                      setUnseen(0);
+                    }}
+                    title={t("message.jump_to_bottom")}
+                    aria-label={t("message.jump_to_bottom")}
+                  >
+                    <ChevronDown size={16} />
+                    {unseen > 0 && <span className="mp-jump-count">{unseen > 99 ? "99+" : unseen}</span>}
+                  </button>
                 )}
               </div>
 

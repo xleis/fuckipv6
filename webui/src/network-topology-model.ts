@@ -78,8 +78,8 @@ const CAPABILITY_ANGLE: Record<CapabilityKind, number> = {
 const CAPABILITY_ARC_SPAN = 56;
 const NODE_SPACING = 58;
 const SHARED_SPACING = 50;
-const NETWORK_MIN_RADIUS = 72;
-const NETWORK_PADDING = 48;
+const NETWORK_MIN_RADIUS = 80;
+const NETWORK_PADDING = 64;
 const NETWORK_GAP = 52;
 const NETWORK_OVERLAP = 0.84;
 

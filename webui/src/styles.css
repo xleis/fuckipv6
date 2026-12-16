@@ -10364,15 +10364,14 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 .overview-quality-details dl > div.overview-nat {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  justify-content: initial;
-  gap: 6px 12px;
+  display: block;
+}
+.overview-nat dt {
+  margin-bottom: 4px;
 }
 .overview-nat dd {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   font-weight: var(--font-weight-regular);
 }

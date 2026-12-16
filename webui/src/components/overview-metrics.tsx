@@ -260,8 +260,8 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
                       <span className="overview-nat-detail">
                         <span className="overview-nat-kind">{kind}</span>
                         {mapped.length > 0 ? (
-                          <span className="overview-nat-mapped">
-                            {label(locale, "overview.nat_mapped")} {mapped.join(" · ")}
+                          <span className="overview-nat-mapped" title={label(locale, "overview.nat_mapped")}>
+                            {mapped.join(" · ")}
                           </span>
                         ) : null}
                       </span>

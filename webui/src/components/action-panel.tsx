@@ -192,7 +192,7 @@ function inferCommandPageId(actions: NodeUiAction[]): string {
     return "exit_node";
   }
   if (ids.has("set_relay_role")) return "relay";
-  if (ids.has("set_node_display_name")) return "identity";
+  if (ids.has("set_node_display_name")) return "node_runtime";
   return "";
 }
 

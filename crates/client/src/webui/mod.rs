@@ -158,6 +158,7 @@ fn create_app_web_router_with_mutation_limiter(
         .route("/api/host", post(handle_host))
         .route("/api/stop_host", post(handle_stop_host))
         .route("/api/routing", post(handle_routing))
+        .route("/api/v1/file/owner", post(file_api::handle_owner))
         .route("/api/v1/file/targets", get(file_api::handle_targets))
         .route("/api/v1/file/directory", get(file_api::handle_directory))
         .route("/api/v1/file/operations", post(file_api::handle_operation))

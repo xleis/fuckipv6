@@ -38,7 +38,6 @@
     "page_ids": [
       "settings",
       "node_runtime",
-      "identity",
       "logs",
       "configuration"
     ]

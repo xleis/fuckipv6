@@ -163,7 +163,7 @@ export function activityObjectTarget(
   }
 
   if (entry.object_kind === "node") {
-    return snapshot.identity?.node_id === objectId ? { pageId: "identity" } : null;
+    return snapshot.identity?.node_id === objectId ? { pageId: "node_runtime" } : null;
   }
 
   return null;

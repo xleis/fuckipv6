@@ -43,7 +43,9 @@ export function searchNodeSnapshot(
 ): SearchResult[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [];
-  const destinations = new Set(manifest.pages.map(({ id }) => id));
+  const destinations = new Set(
+    manifest.pages.map(({ id }) => id).filter((id) => id !== "identity"),
+  );
   const networks = networkInventory(snapshot);
   const names = new Set(networks.map(({ name }) => name));
 
@@ -64,7 +66,7 @@ export function searchNodeSnapshot(
   for (const page of manifest.pages) {
     // An object result carries the network name. A bare detail page would
     // instead open whichever network was selected previously.
-    if (isNetworkDetailPage(page.id)) continue;
+    if (page.id === "identity" || isNetworkDetailPage(page.id)) continue;
     const module = navigationModuleForPage(page.id);
     push(
       {
@@ -90,7 +92,7 @@ export function searchNodeSnapshot(
           node_id: identity.node_id,
           fingerprint: identity.public_key_fingerprint,
         }),
-        pageId: "identity",
+        pageId: "node_runtime",
       },
       `${identity.node_id} ${identity.public_key_fingerprint} identity node`,
     );
@@ -133,7 +135,7 @@ export function searchNodeSnapshot(
 
   for (const [key, pageId] of [
     ["common.language", "settings"],
-    ["field.display_name", "identity"],
+    ["field.display_name", "node_runtime"],
     ["owner_auth.password.label", "settings"],
     ["settings.connection.log_level", "configuration"],
     ["settings.connection.nat_detection", "configuration"],

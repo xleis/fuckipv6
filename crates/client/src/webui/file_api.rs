@@ -32,6 +32,7 @@ use crate::file_share::{
     FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
     DEFAULT_FILE_DIRECTORY_LIST_LIMIT, DEFAULT_FILE_TRANSFER_CHUNK_SIZE, MAX_DIRECTORY_LIST_LIMIT,
 };
+use crate::node::NodeFileCapabilitySnapshot;
 use crate::webui::controller::{AppController, FilePeerTarget};
 
 use super::{api_error, api_error_from_app_controller, ApiError};
@@ -178,6 +179,33 @@ pub(crate) struct PendingDownloadResponse {
 #[derive(Debug, Serialize)]
 pub(crate) struct FileControlResponse {
     pub status: &'static str,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct FileOwnerRequest {
+    enabled: bool,
+    #[serde(default)]
+    root_reference: Option<String>,
+    #[serde(default)]
+    network_id: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+pub(crate) async fn handle_owner(
+    State(controller): State<Arc<AppController>>,
+    Json(request): Json<FileOwnerRequest>,
+) -> ApiResponse<Json<NodeFileCapabilitySnapshot>> {
+    controller
+        .set_file_sharing(
+            request.enabled,
+            request.root_reference,
+            request.network_id,
+            request.display_name,
+        )
+        .await
+        .map(Json)
+        .map_err(|error| api_error_from_app_controller("本机文件共享设置失败", &error))
 }
 
 pub(crate) async fn handle_targets(

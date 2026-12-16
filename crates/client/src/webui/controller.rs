@@ -1,7 +1,7 @@
 use anyhow::Result;
 use fuckipv6_common::domain::{
     default_network_icon, default_network_language, default_network_purpose,
-    default_network_region, CapabilityKind, NetworkJoinMode, NetworkVisibility,
+    default_network_region, CapabilityKind, NetworkId, NetworkJoinMode, NetworkVisibility,
 };
 use fuckipv6_common::NetworkTicket;
 use fuckipv6_coordinator::dto::{NetworkConfigDto, UpdateNetworkConfigRequest};
@@ -14,20 +14,21 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::file_share::{
-    FileDirectoryListing, FileOperationRequest, FileOperationResult, FileTransferHandle,
-    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
+    FileDirectoryListing, FileOperationRequest, FileOperationResult, FileShareConfiguration,
+    FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
 };
 use crate::local_ipc::{IpcErrorCode, LocalError};
 use crate::node::{
     NodeBlacklistSnapshot, NodeClientBlacklistCommand, NodeCommand, NodeCommandBus,
     NodeCommandBusError, NodeCommandContext, NodeCommandOutcome, NodeCommandRequest,
     NodeCreateNetworkCommand, NodeEmbeddedServiceStatus, NodeJoinNetworkCommand,
-    NodeNetworkAllocation, NodeNetworkAllocationSnapshot, NodeNetworkRole, NodeNetworkStatus,
-    NodePeerProbeSnapshot, NodeProbePeerCommand, NodeProblem, NodeProblemCode, NodeRoutingMode,
+    NodeFileCapabilitySnapshot, NodeNetworkAllocation, NodeNetworkAllocationSnapshot,
+    NodeNetworkRole, NodeNetworkStatus, NodePeerProbeSnapshot, NodeProbePeerCommand, NodeProblem,
+    NodeProblemCode, NodeRoutingMode,
     NodeSnapshot, NodeStateStore, NodeUpdateNetworkAllocationCommand, NodeUpdateRoutingCommand,
 };
 use crate::p2p::connection::PeerProbeOutcome;
-use crate::remote_node::{RemoteFileTransferClient, RemoteNodeSession};
+use crate::remote_node::{RemoteFileOwnerClient, RemoteFileTransferClient, RemoteNodeSession};
 
 pub use crate::ipc::FilePeerTarget;
 
@@ -238,6 +239,7 @@ struct NodeBackend {
     state: NodeStateStore,
     commands: NodeCommandBus,
     file_transfer: Option<RemoteFileTransferClient>,
+    file_owner: Option<RemoteFileOwnerClient>,
     /// Keep the UI-owned node session alive exactly as long as this adapter.
     /// Dropping it only disconnects the adapter; the node process continues.
     _session: Option<Arc<RemoteNodeSession>>,
@@ -319,10 +321,12 @@ impl AppController {
     /// keeping ownership of the local node session guard.
     pub fn from_node_session(session: RemoteNodeSession) -> Self {
         let file_transfer = Some(session.file_transfer());
+        let file_owner = Some(session.file_owner());
         let backend = NodeBackend {
             state: session.state(),
             commands: session.commands(),
             file_transfer,
+            file_owner,
             _session: Some(Arc::new(session)),
         };
         Self::from_backend(backend)
@@ -771,6 +775,63 @@ impl AppController {
             .file_transfer
             .as_ref()
             .ok_or_else(|| AppControllerError::unsupported("当前节点会话未提供 File 传输能力"))
+    }
+
+    fn file_owner_client(&self) -> Result<&RemoteFileOwnerClient, AppControllerError> {
+        self.node
+            .file_owner
+            .as_ref()
+            .ok_or_else(|| AppControllerError::unsupported("当前节点会话未提供本机文件共享管理能力"))
+    }
+
+    pub async fn set_file_sharing(
+        &self,
+        enabled: bool,
+        root_reference: Option<String>,
+        network_id: Option<String>,
+        display_name: Option<String>,
+    ) -> Result<NodeFileCapabilitySnapshot, AppControllerError> {
+        let owner = self.file_owner_client()?;
+        if !enabled {
+            return owner
+                .disable()
+                .await
+                .map_err(file_transfer_controller_error);
+        }
+        let root = root_reference
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                AppControllerError::from_problem(NodeProblem::new(
+                    NodeProblemCode::InvalidRequest,
+                    "启用文件共享需要填写本机共享目录的绝对路径",
+                ))
+            })?;
+        let network_id = network_id
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                AppControllerError::from_problem(NodeProblem::new(
+                    NodeProblemCode::InvalidRequest,
+                    "启用文件共享需要选择一个已加入的网络",
+                ))
+            })?;
+        let network_id = NetworkId::parse(network_id).map_err(|error| {
+            AppControllerError::from_problem(NodeProblem::new(
+                NodeProblemCode::InvalidRequest,
+                format!("网络标识无效：{error}"),
+            ))
+        })?;
+        let display_name = display_name
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "共享文件".to_owned());
+        let configuration = FileShareConfiguration::readonly(network_id, display_name)
+            .allow_active_members_readonly();
+        owner
+            .configure(&root, configuration)
+            .await
+            .map_err(file_transfer_controller_error)
     }
 
     pub async fn list_file_targets(&self) -> Result<Vec<FilePeerTarget>, AppControllerError> {

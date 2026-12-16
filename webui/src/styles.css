@@ -12130,3 +12130,76 @@ html[data-has-background="true"] .app-shell :is(
 .password-settings-status {
   color: var(--text-muted);
 }
+
+.node-identity-card .detail-list {
+  margin-block: var(--space-2) var(--space-3);
+}
+.node-identity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.node-identity-note {
+  margin-top: var(--space-3);
+}
+.node-functions {
+  display: grid;
+  gap: var(--space-5);
+}
+.node-functions > .card-heading > span {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.node-function-row {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-soft);
+}
+.node-function-row > .card-heading {
+  margin-bottom: 0;
+}
+.node-file-form {
+  display: grid;
+  gap: var(--space-3);
+}
+.node-file-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.node-file-form-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.node-proxy-network {
+  max-width: 360px;
+}
+.node-proxy-section .route-card {
+  margin-top: var(--space-2);
+}
+.node-message-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.node-message-row strong {
+  display: block;
+}
+.node-message-row small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+@media (max-width: 720px) {
+  .node-file-form-row {
+    grid-template-columns: 1fr;
+  }
+  .node-message-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

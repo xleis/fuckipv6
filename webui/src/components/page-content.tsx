@@ -182,6 +182,7 @@ import { pageStateDefinition, type PageStateKind } from "../state-matrix";
 import type { TopologyActionSubmit } from "../topology-actions";
 import type { TopologyPresentationSignals } from "../topology-presentation";
 import { nodeAvatarEmoji } from "../node-avatar";
+import { apiRequest } from "../api/client";
 import { FilesPage } from "./files-page";
 import { DateRangeFields } from "./form-options";
 import { OverviewMetrics } from "./overview-metrics";
@@ -2374,15 +2375,31 @@ function SourceReadNotice({
   );
 }
 
-function NodeRuntime({
-  snapshot,
-  locale,
-  recentDiagnostics,
-  lastSnapshotReceivedAt,
-  onSelectNetwork,
-  onNavigate,
-  onRequestAction,
-}: PageContentProps) {
+function NodeRuntime(props: PageContentProps) {
+  const {
+    page,
+    snapshot,
+    locale,
+    selectedNetwork,
+    recentDiagnostics,
+    lastSnapshotReceivedAt,
+    availablePages,
+    onSelectNetwork,
+    onNavigate,
+    onRequestAction,
+    onSubmitAction,
+    interactionBlocked,
+    isActionPending,
+  } = props;
+  const queryClient = useQueryClient();
+  const [fileRoot, setFileRoot] = useState("");
+  const [fileNetwork, setFileNetwork] = useState("");
+  const [fileDisplayName, setFileDisplayName] = useState("共享文件");
+  const [filePending, setFilePending] = useState(false);
+  const [fileFeedback, setFileFeedback] = useState<{
+    text: string;
+    error: boolean;
+  } | null>(null);
   const status = primaryStatus(snapshot, locale);
   const phase = label(locale, `status.phase.${snapshot.lifecycle.phase}`);
   const controlHealth = label(
@@ -2438,71 +2455,145 @@ function NodeRuntime({
   )
     .map((reason) => label(locale, `exit_node.unsupported_reason.${reason}`))
     .join(label(locale, "common.list_separator"));
+  const identity = snapshot.identity;
+  const fileCapability = snapshot.file_capability;
+  const fileEnabled = fileCapability?.state === "enabled";
+  const fileMemberships = (snapshot.memberships ?? []).filter(
+    (membership) => membership.network_name && membership.network_id,
+  );
+  const fileNetworkName =
+    fileMemberships.some((membership) => membership.network_name === fileNetwork)
+      ? fileNetwork
+      : (fileMemberships[0]?.network_name ?? "");
+  const fileMembership = fileMemberships.find(
+    (membership) => membership.network_name === fileNetworkName,
+  );
+  const proxyConfigs = snapshot.configuration?.networks ?? [];
+  const proxyNetwork = proxyConfigs.some(
+    (config) => config.network_name === selectedNetwork,
+  )
+    ? selectedNetwork
+    : (proxyConfigs[0]?.network_name ?? "");
+  const messageAvailable = availablePages.has("message");
+
+  async function setFileSharing(enabled: boolean): Promise<void> {
+    if (filePending) return;
+    if (enabled) {
+      if (!fileRoot.trim()) {
+        setFileFeedback({ text: label(locale, "node.functions.file_root_required"), error: true });
+        return;
+      }
+      if (!fileMembership) {
+        setFileFeedback({ text: label(locale, "node.functions.file_network_required"), error: true });
+        return;
+      }
+    }
+    setFilePending(true);
+    setFileFeedback(null);
+    try {
+      await apiRequest("/api/v1/file/owner", {
+        method: "POST",
+        body: JSON.stringify(
+          enabled
+            ? {
+                enabled: true,
+                root_reference: fileRoot.trim(),
+                network_id: fileMembership?.network_id,
+                display_name: fileDisplayName.trim() || "共享文件",
+              }
+            : { enabled: false },
+        ),
+      });
+      setFileFeedback({
+        text: label(locale, enabled ? "node.functions.file_enabled_feedback" : "node.functions.file_disabled_feedback"),
+        error: false,
+      });
+      if (enabled) setFileRoot("");
+      await queryClient.invalidateQueries({ queryKey: ["node-snapshot"] });
+    } catch (error) {
+      setFileFeedback({
+        text: error instanceof Error ? error.message : label(locale, "node.functions.file_failed"),
+        error: true,
+      });
+    } finally {
+      setFilePending(false);
+    }
+  }
 
   return (
     <div className="page-stack runtime-stack">
-      {/* 中继是节点身份而不是某个网络的功能，开关放在节点设置里，逐网络启用或停用。 */}
-      <section className="surface-card" aria-labelledby="relay-identity-title">
-        <div className="card-heading">
-          <h3 id="relay-identity-title">{label(locale, "runtime.relay_identity.title")}</h3>
-          <span>{label(locale, "runtime.relay_identity.hint")}</span>
+      <section
+        className="surface-card identity-card node-identity-card"
+        aria-labelledby="node-identity-title"
+      >
+        <div className="identity-avatar">
+          {identity ? (
+            nodeAvatarEmoji(identity.avatar) ?? <KeyRound size={28} />
+          ) : (
+            <KeyRound size={28} />
+          )}
         </div>
-        {(snapshot.networks ?? []).length === 0 ? (
-          <p className="empty-copy">{label(locale, "runtime.relay_identity.empty")}</p>
-        ) : (
-          <div className="table-shell">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">{label(locale, "field.network_name")}</th>
-                  <th scope="col">{label(locale, "runtime.relay_identity.role")}</th>
-                  <th scope="col">{label(locale, "common.operation")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(snapshot.networks ?? []).map((network) => {
-                  const relayEnabled = network.roles.includes("relay");
-                  return (
-                    <tr key={network.name}>
-                      <td>{network.name}</td>
-                      <td>
-                        <span className={`status-pill ${relayEnabled ? "good" : "neutral"}`}>
-                          {label(
-                            locale,
-                            relayEnabled
-                              ? "runtime.relay_identity.on"
-                              : "runtime.relay_identity.off",
-                          )}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          onClick={() =>
-                            onRequestAction("set_relay_role", {
-                              network_name: network.name,
-                              role: "relay",
-                              enabled: !relayEnabled,
-                            })
-                          }
-                        >
-                          {label(
-                            locale,
-                            relayEnabled
-                              ? "runtime.relay_identity.disable"
-                              : "runtime.relay_identity.enable",
-                          )}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        <div className="identity-copy">
+          <span>{label(locale, "node.identity.title")}</span>
+          <h2 id="node-identity-title">
+            {identity?.display_name?.trim() ||
+              label(locale, "common.unknown")}
+          </h2>
+          {identity ? (
+            <dl className="detail-list">
+              <div>
+                <dt>{label(locale, "identity.row.node_id")}</dt>
+                <dd>
+                  <code>{identity.node_id}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>{label(locale, "identity.row.fingerprint")}</dt>
+                <dd>
+                  <code>{identity.public_key_fingerprint}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>{label(locale, "identity.row.created_at")}</dt>
+                <dd>
+                  {identity.created_at_unix_ms != null
+                    ? formatTimestamp(locale, identity.created_at_unix_ms)
+                    : label(locale, "common.not_available")}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            empty(label(locale, "common.no_data"))
+          )}
+          <div className="node-identity-actions">
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() =>
+                onRequestAction("set_node_display_name", {
+                  display_name: identity?.display_name ?? "",
+                  avatar: identity?.avatar ?? "",
+                })
+              }
+            >
+              <Pencil size={15} aria-hidden="true" />
+              {label(locale, "action.set_node_display_name")}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onRequestAction("rotate_node_identity")}
+            >
+              <RefreshCw size={15} aria-hidden="true" />
+              {label(locale, "action.rotate_node_identity")}
+            </button>
           </div>
-        )}
+          <p className="muted-copy node-identity-note">
+            {label(locale, "identity.rotation.impact")}
+          </p>
+        </div>
       </section>
+
       <section className={`hero-status ${statusTone(status.id)}`}>
         <div className="hero-status-icon">
           {status.id === "running" ? (
@@ -2644,119 +2735,295 @@ function NodeRuntime({
       </section>
 
       <section
-        className="surface-card runtime-contribution"
-        aria-labelledby="local-exit-sharing-title"
+        className="surface-card node-functions"
+        aria-labelledby="node-functions-title"
       >
         <div className="card-heading">
-          <h3 id="local-exit-sharing-title">
-            {label(locale, "runtime.section.local_sharing")}
-          </h3>
-          <Power size={17} />
+          <h3 id="node-functions-title">{label(locale, "node.functions.title")}</h3>
+          <span>{label(locale, "node.functions.subtitle")}</span>
         </div>
-        <p className="muted-copy">
-          {label(locale, "runtime.section.local_sharing_hint")}
-        </p>
-        <div className="contribution-row contribution-row--plain">
+
+        <div className="node-function-row runtime-contribution">
+          <div className="card-heading">
+            <h4>{label(locale, "runtime.section.local_sharing")}</h4>
+            <Power size={17} />
+          </div>
+          <p className="muted-copy">
+            {label(locale, "runtime.section.local_sharing_hint")}
+          </p>
+          <div className="contribution-row contribution-row--plain">
+            <div>
+              <strong>{label(locale, "surface.local_exit.owner_intent")}</strong>
+              <small>
+                {label(locale, exitEnabled ? "common.enabled" : "common.disabled")}
+                {" · "}
+                {localExit?.stage
+                  ? label(locale, `surface.local_exit.stage.${localExit.stage}`)
+                  : label(locale, "common.unknown")}
+              </small>
+            </div>
+            <button
+              type="button"
+              className={exitEnabled ? "secondary-button" : "primary-button"}
+              disabled={!exitSupported}
+              title={
+                !exitSupported && exitUnsupportedHint
+                  ? exitUnsupportedHint
+                  : undefined
+              }
+              onClick={() =>
+                onRequestAction("set_local_exit_capability", {
+                  enabled: !exitEnabled,
+                })
+              }
+            >
+              <Power size={15} aria-hidden="true" />
+              {label(
+                locale,
+                exitEnabled
+                  ? "runtime.contribution.turn_off"
+                  : "runtime.contribution.turn_on",
+              )}
+            </button>
+          </div>
+          {!exitSupported && exitUnsupportedHint ? (
+            <p className="contribution-footnote">{exitUnsupportedHint}</p>
+          ) : null}
+          {localExit ? (
+            <dl className="detail-list">
+              <div>
+                <dt>{label(locale, "surface.local_exit.stage")}</dt>
+                <dd>
+                  {label(locale, `surface.local_exit.stage.${localExit.stage}`)}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  {label(locale, "surface.local_exit.network_authorization")}
+                </dt>
+                <dd>
+                  {label(
+                    locale,
+                    localExit.network_allowed
+                      ? "common.enabled"
+                      : "common.disabled",
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{label(locale, "surface.local_exit.health")}</dt>
+                <dd>
+                  {label(
+                    locale,
+                    localExit.healthy
+                      ? "surface.local_exit.healthy"
+                      : "surface.local_exit.unhealthy",
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{label(locale, "surface.local_exit.clients")}</dt>
+                <dd>
+                  {tr(locale, "surface.local_exit.clients_detail", {
+                    active_clients: String(activeClients),
+                    total_clients: String(totalClients),
+                  })}
+                </dd>
+              </div>
+              <div>
+                <dt>{label(locale, "surface.local_exit.last_transition")}</dt>
+                <dd>
+                  {localExit.last_transition_at_unix_ms
+                    ? formatTimestamp(
+                        locale,
+                        localExit.last_transition_at_unix_ms,
+                      )
+                    : label(locale, "common.not_available")}
+                </dd>
+              </div>
+            </dl>
+          ) : null}
+          {localExit?.problem ? (
+            <div className="state-notice danger" role="alert">
+              <AlertTriangle size={17} aria-hidden="true" />
+              <div>
+                <strong>{label(locale, "surface.local_exit.problem")}</strong>
+                <p>{problemText(localExit.problem, locale)}</p>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="node-function-row" aria-labelledby="node-file-title">
+          <div className="card-heading">
+            <h4 id="node-file-title">
+              {label(locale, "file.page.local_state.title")}
+            </h4>
+            <span
+              className={`status-pill ${statusTone(fileCapability?.state ?? "unknown")}`}
+            >
+              {label(
+                locale,
+                `status.capability.${fileCapability?.state ?? "unknown"}`,
+              )}
+            </span>
+          </div>
+          <p className="muted-copy">
+            {label(locale, "file.page.local_state.detail")}
+          </p>
+          {fileEnabled ? (
+            <div className="contribution-row contribution-row--plain">
+              <div>
+                <strong>{label(locale, "node.functions.file_share")}</strong>
+                <small>
+                  {label(locale, "common.enabled")}
+                  {fileCapability?.share_revision != null
+                    ? ` · ${label(locale, "file.page.local_state.share_revision")} ${fileCapability.share_revision}`
+                    : ""}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={filePending}
+                onClick={() => void setFileSharing(false)}
+              >
+                {filePending ? label(locale, "node.functions.file_pending") : label(locale, "node.functions.file_disable")}
+              </button>
+            </div>
+          ) : (
+            <form
+              className="node-file-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void setFileSharing(true);
+              }}
+            >
+              <label className="form-field">
+                <span>{label(locale, "node.functions.file_root")}</span>
+                <input
+                  type="text"
+                  value={fileRoot}
+                  placeholder="/home/user/shared"
+                  autoComplete="off"
+                  onChange={(event) => setFileRoot(event.target.value)}
+                />
+              </label>
+              <div className="node-file-form-row">
+                <label className="form-field">
+                  <span>{label(locale, "common.choose_network")}</span>
+                  <Select
+                    value={fileNetworkName}
+                    onChange={(event) => setFileNetwork(event.target.value)}
+                    disabled={fileMemberships.length === 0}
+                  >
+                    {fileMemberships.length === 0 ? (
+                      <option value="">{label(locale, "common.not_available")}</option>
+                    ) : (
+                      fileMemberships.map((membership) => (
+                        <option
+                          key={membership.network_id}
+                          value={membership.network_name}
+                        >
+                          {membership.network_name}
+                        </option>
+                      ))
+                    )}
+                  </Select>
+                </label>
+                <label className="form-field">
+                  <span>{label(locale, "node.functions.file_name")}</span>
+                  <input
+                    type="text"
+                    value={fileDisplayName}
+                    onChange={(event) => setFileDisplayName(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="node-file-form-actions">
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={
+                    filePending ||
+                    !fileRoot.trim() ||
+                    !fileMembership
+                  }
+                >
+                  {filePending ? label(locale, "node.functions.file_pending") : label(locale, "node.functions.file_enable")}
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => onNavigate("files")}
+                >
+                  {label(locale, "node.functions.open_files")}
+                </button>
+              </div>
+            </form>
+          )}
+          {fileCapability?.root_error ? (
+            <p className="contribution-footnote">
+              {label(locale, "file.page.local_state.root_error")}:{" "}
+              {fileCapability.root_error}
+            </p>
+          ) : null}
+          {fileFeedback ? (
+            <div
+              className={`state-notice ${fileFeedback.error ? "danger" : ""}`}
+              role="status"
+            >
+              {fileFeedback.text}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="node-function-row node-proxy-section">
+          <div className="card-heading">
+            <h4>{label(locale, "page.exit_node")}</h4>
+            <Globe2 size={17} aria-hidden="true" />
+          </div>
+          <p className="muted-copy">
+            {label(locale, "node.functions.proxy_hint")}
+          </p>
+          {proxyNetwork ? (
+            <>
+              <label className="form-field node-proxy-network">
+                <span>{label(locale, "common.choose_network")}</span>
+                <Select
+                  value={proxyNetwork}
+                  onChange={(event) => onSelectNetwork(event.target.value)}
+                >
+                  {proxyConfigs.map((config) => (
+                    <option key={config.network_name} value={config.network_name}>
+                      {config.network_name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <InternetExit {...props} selectedNetwork={proxyNetwork} />
+            </>
+          ) : (
+            empty(label(locale, "common.no_data"))
+          )}
+        </div>
+
+        <div className="node-function-row node-message-row">
           <div>
-            <strong>{label(locale, "surface.local_exit.owner_intent")}</strong>
+            <strong>{label(locale, "node.functions.messages")}</strong>
             <small>
-              {label(locale, exitEnabled ? "common.enabled" : "common.disabled")}
-              {" · "}
-              {localExit?.stage
-                ? label(locale, `surface.local_exit.stage.${localExit.stage}`)
-                : label(locale, "common.unknown")}
+              {label(locale, "node.functions.messages_hint")}
             </small>
           </div>
           <button
             type="button"
-            className={exitEnabled ? "secondary-button" : "primary-button"}
-            disabled={!exitSupported}
-            title={
-              !exitSupported && exitUnsupportedHint
-                ? exitUnsupportedHint
-                : undefined
-            }
-            onClick={() =>
-              onRequestAction("set_local_exit_capability", {
-                enabled: !exitEnabled,
-              })
-            }
+            className="secondary-button"
+            disabled={!messageAvailable}
+            onClick={() => onNavigate("message")}
           >
-            <Power size={15} aria-hidden="true" />
-            {label(
-              locale,
-              exitEnabled
-                ? "runtime.contribution.turn_off"
-                : "runtime.contribution.turn_on",
-            )}
+            {label(locale, messageAvailable ? "node.functions.open_messages" : "node.functions.messages_unavailable")}
           </button>
         </div>
-        {!exitSupported && exitUnsupportedHint ? (
-          <p className="contribution-footnote">{exitUnsupportedHint}</p>
-        ) : null}
-        {localExit ? (
-          <dl className="detail-list">
-            <div>
-              <dt>{label(locale, "surface.local_exit.stage")}</dt>
-              <dd>
-                {label(locale, `surface.local_exit.stage.${localExit.stage}`)}
-              </dd>
-            </div>
-            <div>
-              <dt>
-                {label(locale, "surface.local_exit.network_authorization")}
-              </dt>
-              <dd>
-                {label(
-                  locale,
-                  localExit.network_allowed
-                    ? "common.enabled"
-                    : "common.disabled",
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "surface.local_exit.health")}</dt>
-              <dd>
-                {label(
-                  locale,
-                  localExit.healthy
-                    ? "surface.local_exit.healthy"
-                    : "surface.local_exit.unhealthy",
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "surface.local_exit.clients")}</dt>
-              <dd>
-                {tr(locale, "surface.local_exit.clients_detail", {
-                  active_clients: String(activeClients),
-                  total_clients: String(totalClients),
-                })}
-              </dd>
-            </div>
-            <div>
-              <dt>{label(locale, "surface.local_exit.last_transition")}</dt>
-              <dd>
-                {localExit.last_transition_at_unix_ms
-                  ? formatTimestamp(
-                      locale,
-                      localExit.last_transition_at_unix_ms,
-                    )
-                  : label(locale, "common.not_available")}
-              </dd>
-            </div>
-          </dl>
-        ) : null}
-        {localExit?.problem ? (
-          <div className="state-notice danger" role="alert">
-            <AlertTriangle size={17} aria-hidden="true" />
-            <div>
-              <strong>{label(locale, "surface.local_exit.problem")}</strong>
-              <p>{problemText(localExit.problem, locale)}</p>
-            </div>
-          </div>
-        ) : null}
       </section>
 
       <section className="surface-card runtime-contribution">
@@ -8128,7 +8395,7 @@ function Identity({
             {nodeAvatarEmoji(identity.avatar) ?? <KeyRound size={28} />}
           </div>
           <div className="identity-copy">
-            <span>{label(locale, "nav.identity")}</span>
+            <span>{label(locale, "node.identity.title")}</span>
             <h2>{identity.display_name || label(locale, "common.unknown")}</h2>
             <dl className="detail-list">
               <div>

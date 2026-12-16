@@ -96,7 +96,10 @@ export function desktopPages(
   const rendered = [
     ...manifest.pages
       .filter(
-        (original) => original.id !== "peers" && original.id !== "routing",
+        (original) =>
+          original.id !== "peers" &&
+          original.id !== "routing" &&
+          original.id !== "identity",
       )
       .map((original) => {
         switch (original.id) {
@@ -113,9 +116,13 @@ export function desktopPages(
             ]);
           case "node_runtime":
             return {
-              ...original,
+              ...adjust(original, "nav.nodes"),
               actions: [
                 ...original.actions,
+                ...actions("identity"),
+                ...actions("routing").filter(
+                  (action) => action.id === "update_routing",
+                ),
                 ...settings.filter((action) => action.id === "shutdown_node"),
               ],
             };

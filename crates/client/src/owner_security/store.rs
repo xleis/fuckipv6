@@ -201,6 +201,20 @@ impl OwnerStore {
         Ok(())
     }
 
+    pub(super) fn insert_session_evicting_oldest(&mut self, session: StoredSession) -> Result<()> {
+        if self.sessions.len() >= MAX_OWNER_SESSIONS {
+            let oldest = self
+                .sessions
+                .iter()
+                .min_by_key(|stored| stored.created_at_unix_ms)
+                .map(|stored| stored.reference.clone());
+            if let Some(reference) = oldest {
+                self.remove_session(&reference);
+            }
+        }
+        self.insert_session(session)
+    }
+
     pub(super) fn insert_passwordless_session(&mut self, session: StoredSession) -> Result<()> {
         anyhow::ensure!(self.password_hash.is_none(), "所有者已设置密码");
         // A browser without a cookie must still be able to open a passwordless node.

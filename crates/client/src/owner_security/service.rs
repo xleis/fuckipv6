@@ -344,7 +344,7 @@ impl OwnerSecurityService {
                     }
                 }
                 store.prune_expired_sessions(now);
-                store.insert_session(stored.clone())?;
+                store.insert_session_evicting_oldest(stored.clone())?;
                 Ok(())
             })
             .map_err(map_owner_update_error)?;

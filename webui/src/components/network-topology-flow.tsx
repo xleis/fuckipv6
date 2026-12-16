@@ -219,6 +219,13 @@ function shortNodeLabel(
   return `node_${body.slice(0, 8)}…`;
 }
 
+type TopologyPoint = { x: number; y: number };
+
+function instanceLocalId(id: string): string {
+  const separator = id.indexOf("::");
+  return separator < 0 ? id : id.slice(separator + 2);
+}
+
 function TopologyToolbar({
   locale,
   zoom,
@@ -359,6 +366,9 @@ function NetworkTopologyCanvas({
   const readyRef = useRef(false);
   const stateStyleRef = useRef("");
   const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const positionsRef = useRef<Map<string, TopologyPoint>>(new Map());
+  const fitRequestedRef = useRef(true);
+  const [layoutEpoch, setLayoutEpoch] = useState(0);
   const [graph, setGraph] = useState<Graph | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(1);
@@ -433,7 +443,17 @@ function NetworkTopologyCanvas({
       animation: false,
       zoomRange: [MIN_ZOOM, MAX_ZOOM],
       padding: GRAPH_PADDING,
-      behaviors: ["drag-canvas", "zoom-canvas"],
+      behaviors: [
+        "drag-canvas",
+        "zoom-canvas",
+        {
+          type: "drag-element",
+          enable: true,
+          dropEffect: "move",
+          animation: false,
+          hideEdge: "none",
+        },
+      ],
       node: { type: "network-member" },
       combo: { type: "network-group" },
       edge: { type: "line" },
@@ -447,6 +467,23 @@ function NetworkTopologyCanvas({
       const id = event.target?.id;
       if (typeof id !== "string" || !id.startsWith("net:")) return;
       onOpenRef.current?.(id.slice(4));
+    };
+    const handleDragEnd = (event: IElementEvent) => {
+      const id = event.target?.id;
+      if (typeof id !== "string" || instance.destroyed) return;
+      const positions = positionsRef.current;
+      if (id.startsWith("net:")) {
+        for (const child of instance.getChildrenData(id)) {
+          const childId = typeof child.id === "string" ? child.id : "";
+          if (!childId) continue;
+          const point = instance.getElementPosition(childId);
+          positions.set(childId, { x: point[0], y: point[1] });
+        }
+        return;
+      }
+      if (!id.includes("::")) return;
+      const point = instance.getElementPosition(id);
+      positions.set(id, { x: point[0], y: point[1] });
     };
     const comboStates = (id: string, hovered: boolean): string[] => {
       const states: string[] = [];
@@ -511,6 +548,8 @@ function NetworkTopologyCanvas({
     instance.on(GraphEvent.AFTER_TRANSFORM, syncZoom);
     instance.on(GraphEvent.AFTER_RENDER, syncZoom);
     instance.on("combo:click", handleComboClick);
+    instance.on("node:dragend", handleDragEnd);
+    instance.on("combo:dragend", handleDragEnd);
     setGraph(instance);
     return () => {
       graphRef.current = null;
@@ -522,6 +561,8 @@ function NetworkTopologyCanvas({
       instance.off(GraphEvent.AFTER_TRANSFORM, syncZoom);
       instance.off(GraphEvent.AFTER_RENDER, syncZoom);
       instance.off("combo:click", handleComboClick);
+      instance.off("node:dragend", handleDragEnd);
+      instance.off("combo:dragend", handleDragEnd);
       for (const [eventName, handler] of hoverListeners) {
         instance.off(eventName, handler);
       }
@@ -624,7 +665,7 @@ function NetworkTopologyCanvas({
       );
     }
     if (hover.kind === "edge") {
-      const connection = lookups.connections.get(hover.id);
+      const connection = lookups.connections.get(instanceLocalId(hover.id));
       if (!connection) return null;
       const from = lookups.nodes.get(connection.from);
       const to = lookups.nodes.get(connection.to);
@@ -667,7 +708,7 @@ function NetworkTopologyCanvas({
         </>
       );
     }
-    const node = lookups.nodes.get(hover.id);
+    const node = lookups.nodes.get(instanceLocalId(hover.id));
     if (!node) return null;
     const health: TopologyNodeHealth = node.health ?? "unknown";
     const entries = (node.networks ?? []).filter((entry) =>
@@ -841,12 +882,12 @@ function NetworkTopologyCanvas({
             type: "network-group",
             state: {
               active: {
-                ringLineWidth: 2.4,
-                ringFillOpacity: 0.1,
+                boxLineWidth: 2.4,
+                boxFillOpacity: 0.1,
               },
               hover: {
-                ringLineWidth: 2.8,
-                ringFillOpacity: 0.09,
+                boxLineWidth: 2.8,
+                boxFillOpacity: 0.09,
               },
             },
           },
@@ -867,7 +908,20 @@ function NetworkTopologyCanvas({
         minimapActiveRef.current = showMinimap;
         graph.setPlugins(showMinimap ? [MINIMAP_OPTIONS] : []);
       }
-      graph.setData(model.data);
+      const positions = positionsRef.current;
+      const positionedNodes = (model.data.nodes ?? []).map((node) => {
+        const saved = positions.get(String(node.id));
+        if (!saved) return node;
+        return {
+          ...node,
+          style: { ...(node.style as object), x: saved.x, y: saved.y },
+        };
+      });
+      graph.setData({
+        nodes: positionedNodes,
+        combos: model.data.combos,
+        edges: model.data.edges,
+      });
       if (!renderedRef.current) {
         renderedRef.current = true;
         await graph.render();
@@ -924,7 +978,10 @@ function NetworkTopologyCanvas({
           graph.resize(nextWidth, nextHeight);
         }
       }
-      await fitNetworkGraph(graph);
+      if (fitRequestedRef.current) {
+        fitRequestedRef.current = false;
+        await fitNetworkGraph(graph);
+      }
       if (cancelled || graph.destroyed) return;
       setZoom(graph.getZoom());
     };
@@ -932,7 +989,7 @@ function NetworkTopologyCanvas({
     return () => {
       cancelled = true;
     };
-  }, [graph, model, showMinimap, theme, topology.boundaries]);
+  }, [graph, model, showMinimap, theme, topology.boundaries, layoutEpoch]);
 
   useEffect(() => {
     if (
@@ -946,16 +1003,7 @@ function NetworkTopologyCanvas({
     const [currentWidth, currentHeight] = graph.getSize();
     if (currentWidth === size.width && currentHeight === size.height) return;
     graph.resize(size.width, size.height);
-    let cancelled = false;
-    const run = async () => {
-      await fitNetworkGraph(graph);
-      if (cancelled || graph.destroyed) return;
-      setZoom(graph.getZoom());
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
+    setZoom(graph.getZoom());
   }, [graph, size.width, size.height]);
 
   const zoomOut = () => {
@@ -975,7 +1023,9 @@ function NetworkTopologyCanvas({
   const resetView = () => {
     const instance = graphRef.current;
     if (!instance || !readyRef.current) return;
-    void fitNetworkGraph(instance).then(() => setZoom(instance.getZoom()));
+    positionsRef.current.clear();
+    fitRequestedRef.current = true;
+    setLayoutEpoch((value) => value + 1);
   };
 
   return (

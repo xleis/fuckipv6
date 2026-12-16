@@ -1,9 +1,9 @@
 import { BaseCombo, BaseNode, ExtensionCategory, register } from "@antv/g6";
 import type { BaseComboStyleProps, BaseNodeStyleProps } from "@antv/g6";
-import { Circle, Path, Text } from "@antv/g";
+import { Circle, Path, Rect, Text } from "@antv/g";
 import type { Group } from "@antv/g";
 
-export type NetworkMemberArcStyle = {
+export type NetworkMemberSegmentStyle = {
   d: string;
   stroke: string;
   lineWidth: number;
@@ -15,16 +15,10 @@ export type NetworkMemberStyleProps = BaseNodeStyleProps & {
   dotLineWidth: number;
   dotRadius: number;
   hitRadius: number;
+  ringRadius: number;
   ringStroke: string;
   ringLineWidth: number;
-  ringRadius: number;
-  trackStroke: string;
-  trackLineWidth: number;
-  trackRadius: number;
-  arcs: NetworkMemberArcStyle[];
-  selfStroke: string;
-  selfLineWidth: number;
-  selfRadius: number;
+  segments: NetworkMemberSegmentStyle[];
   nameText: string;
   nameFill: string;
   nameSize: number;
@@ -35,22 +29,19 @@ export type NetworkMemberStyleProps = BaseNodeStyleProps & {
 };
 
 export type NetworkGroupStyleProps = BaseComboStyleProps & {
-  ringStroke: string;
-  ringLineWidth: number;
-  ringDash: number[];
-  ringFill: string;
-  ringFillOpacity: number;
-  ringRadius: number;
+  boxStroke: string;
+  boxLineWidth: number;
+  boxDash: number[];
+  boxFill: string;
+  boxFillOpacity: number;
   titleText: string;
   titleFill: string;
   titleSize: number;
   titleWeight: number;
-  titleY: number;
-  titleWidth: number;
   fontFamily: string;
 };
 
-const MAX_ARCS = 4;
+const MAX_SEGMENTS = 4;
 
 export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
   protected drawKeyShape(
@@ -67,7 +58,7 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
         fill: "transparent",
         fillOpacity: 0,
         pointerEvents: "all",
-        cursor: "pointer",
+        cursor: "grab",
       },
       container,
     );
@@ -80,74 +71,61 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
     const fontFamily = attributes.fontFamily;
     this.drawKeyShape(attributes, container);
 
-    this.upsert(
-      "track",
-      Circle,
-      {
-        cx: 0,
-        cy: 0,
-        r: attributes.trackRadius,
-        fill: "transparent",
-        stroke: attributes.trackStroke,
-        lineWidth: attributes.trackLineWidth,
-        pointerEvents: "none",
-      },
-      container,
-    );
-
-    for (let index = 0; index < MAX_ARCS; index++) {
-      const arc = attributes.arcs[index];
-      if (!arc) {
-        this.upsert(`arc-${index}`, Path, false, container);
-        continue;
-      }
+    const segments = attributes.segments ?? [];
+    const single = segments.length <= 1 ? segments[0] : undefined;
+    if (single) {
       this.upsert(
-        `arc-${index}`,
-        Path,
-        {
-          d: arc.d,
-          fill: "transparent",
-          stroke: arc.stroke,
-          lineWidth: arc.lineWidth,
-          lineCap: "round",
-          pointerEvents: "none",
-        },
-        container,
-      );
-    }
-
-    this.upsert(
-      "ring",
-      Circle,
-      {
-        cx: 0,
-        cy: 0,
-        r: attributes.ringRadius,
-        fill: "transparent",
-        stroke: attributes.ringStroke,
-        lineWidth: attributes.ringLineWidth,
-        pointerEvents: "none",
-      },
-      container,
-    );
-
-    if (attributes.selfStroke) {
-      this.upsert(
-        "self",
+        "ring",
         Circle,
         {
           cx: 0,
           cy: 0,
-          r: attributes.selfRadius,
+          r: attributes.ringRadius,
           fill: "transparent",
-          stroke: attributes.selfStroke,
-          lineWidth: attributes.selfLineWidth,
+          stroke: single.stroke,
+          lineWidth: single.lineWidth,
+          pointerEvents: "none",
+        },
+        container,
+      );
+    } else if (segments.length === 0) {
+      this.upsert(
+        "ring",
+        Circle,
+        {
+          cx: 0,
+          cy: 0,
+          r: attributes.ringRadius,
+          fill: "transparent",
+          stroke: attributes.ringStroke,
+          lineWidth: attributes.ringLineWidth,
           pointerEvents: "none",
         },
         container,
       );
     } else {
-      this.upsert("self", Circle, false, container);
+      this.upsert("ring", Circle, false, container);
+    }
+
+    for (let index = 0; index < MAX_SEGMENTS; index++) {
+      const segment = segments.length > 1 ? segments[index] : undefined;
+      if (!segment) {
+        this.upsert(`segment-${index}`, Path, false, container);
+        continue;
+      }
+      this.upsert(
+        `segment-${index}`,
+        Path,
+        {
+          d: segment.d,
+          fill: "transparent",
+          stroke: segment.stroke,
+          lineWidth: segment.lineWidth,
+          lineCap: "butt",
+          pointerEvents: "none",
+        },
+        container,
+      );
     }
 
     this.upsert(
@@ -190,30 +168,28 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
 }
 
 export class NetworkGroupElement extends BaseCombo<NetworkGroupStyleProps> {
-  protected getKeySize(attributes: Required<NetworkGroupStyleProps>) {
-    const [width, height] = this.getSize(attributes);
-    return [width, height, 0] as [number, number, number];
-  }
-
   protected drawKeyShape(
     attributes: Required<NetworkGroupStyleProps>,
     container: Group,
   ) {
+    const [width, height] = this.getKeySize(attributes);
     return this.upsert(
       "key",
-      Circle,
+      Rect,
       {
-        cx: 0,
-        cy: 0,
-        r: attributes.ringRadius,
-        fill: attributes.ringFill,
-        fillOpacity: attributes.ringFillOpacity,
-        stroke: attributes.ringStroke,
-        lineWidth: attributes.ringLineWidth,
-        lineDash: attributes.ringDash,
+        x: -width / 2,
+        y: -height / 2,
+        width,
+        height,
+        radius: 0,
+        fill: attributes.boxFill,
+        fillOpacity: attributes.boxFillOpacity,
+        stroke: attributes.boxStroke,
+        lineWidth: attributes.boxLineWidth,
+        lineDash: attributes.boxDash,
         lineCap: "butt",
-        pointerEvents: "stroke",
-        cursor: "pointer",
+        pointerEvents: "all",
+        cursor: "grab",
       },
       container,
     );
@@ -223,22 +199,23 @@ export class NetworkGroupElement extends BaseCombo<NetworkGroupStyleProps> {
     attributes: Required<NetworkGroupStyleProps> = this.parsedAttributes,
     container: Group = this,
   ) {
+    const [width, height] = this.getKeySize(attributes);
     this.drawKeyShape(attributes, container);
     this.upsert(
       "title",
       Text,
       {
-        x: 0,
-        y: attributes.titleY,
+        x: -width / 2 + 14,
+        y: -height / 2 + 22,
         text: attributes.titleText,
         fill: attributes.titleFill,
         fontSize: attributes.titleSize,
         fontWeight: attributes.titleWeight,
         fontFamily: attributes.fontFamily,
-        textAlign: "center",
+        textAlign: "left",
         textBaseline: "middle",
         wordWrap: true,
-        wordWrapWidth: Math.max(80, attributes.titleWidth),
+        wordWrapWidth: Math.max(80, width - 28),
         maxLines: 1,
         textOverflow: "ellipsis",
         pointerEvents: "none",

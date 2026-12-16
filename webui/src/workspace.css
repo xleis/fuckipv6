@@ -481,8 +481,6 @@ a {
   width: 11px;
   height: 11px;
   border: 2px solid transparent;
-  border-left-color: transparent !important;
-  border-bottom-color: transparent !important;
   border-radius: 50%;
   box-sizing: border-box;
 }
@@ -492,7 +490,7 @@ a {
   width: 13px;
   height: 13px;
   border: 1.5px dashed var(--text-muted);
-  border-radius: 50%;
+  border-radius: 0;
   box-sizing: border-box;
 }
 

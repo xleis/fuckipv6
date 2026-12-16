@@ -327,6 +327,7 @@ function NetworkTopologyCanvas({
   const [zoom, setZoom] = useState(1);
   const [theme, setTheme] = useState(() => readNetworkTopologyTheme());
   const [hover, setHover] = useState<HoverTarget | null>(null);
+  const hoverRef = useRef<HoverTarget | null>(null);
   const [tooltipSize, setTooltipSize] = useState({ width: 0, height: 0 });
   const compact =
     size.width > 0 && size.width < 640 && (topology.nodes?.length ?? 0) > 8;
@@ -334,6 +335,10 @@ function NetworkTopologyCanvas({
   useEffect(() => {
     onOpenRef.current = onOpenNetwork;
   }, [onOpenNetwork]);
+
+  useEffect(() => {
+    hoverRef.current = hover;
+  }, [hover]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -800,7 +805,6 @@ function NetworkTopologyCanvas({
           },
         });
       }
-      setHover(null);
       if (minimapActiveRef.current !== showMinimap) {
         minimapActiveRef.current = showMinimap;
         graph.setPlugins(showMinimap ? [MINIMAP_OPTIONS] : []);
@@ -813,6 +817,22 @@ function NetworkTopologyCanvas({
         await graph.draw();
       }
       if (cancelled || graph.destroyed) return;
+      const hovered = hoverRef.current;
+      if (hovered) {
+        const stillExists =
+          hovered.kind === "combo"
+            ? (model.data.combos ?? []).some((combo) => combo.id === hovered.id)
+            : hovered.kind === "node"
+              ? (model.data.nodes ?? []).some((node) => node.id === hovered.id)
+              : (model.data.edges ?? []).some((edge) => edge.id === hovered.id);
+        if (stillExists) {
+          await graph
+            .setElementState(hovered.id, ["hover"])
+            .catch(() => undefined);
+        } else {
+          setHover(null);
+        }
+      }
       readyRef.current = true;
       graph.setOptions({
         padding: showMinimap ? [16, 16, 92, 16] : 16,

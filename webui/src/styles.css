@@ -10724,11 +10724,15 @@ button:disabled {
   flex: none;
   color: var(--accent);
 }
+.mesh-network-table {
+  overflow: hidden;
+  margin: var(--space-3) 0 0;
+}
 .mesh-network-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 0;
-  margin: var(--space-3) 0 0;
+  margin: -1px -1px 0;
   border-top: 1px solid var(--border-soft);
   border-left: 1px solid var(--border-soft);
 }
@@ -10774,10 +10778,10 @@ button:disabled {
   font-weight: var(--font-weight-regular);
 }
 .mesh-network-peers .table-shell {
-  margin-top: 0;
+  margin: 0 -1px -1px;
 }
 .mesh-network-peers .empty-copy {
-  margin: 0;
+  margin: 0 -1px -1px;
   padding: 8px var(--space-3);
   border-left: 1px solid var(--border-soft);
   border-right: 1px solid var(--border-soft);

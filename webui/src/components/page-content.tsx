@@ -5193,7 +5193,8 @@ function MeshNetworkCard({
           )}
         </span>
       </div>
-      <dl className="mesh-network-facts">
+      <div className="mesh-network-table">
+        <dl className="mesh-network-facts">
         <div className="mesh-network-fact">
           <dt>{label(locale, "routing.workspace.interface_name")}</dt>
           <dd>
@@ -5269,17 +5270,20 @@ function MeshNetworkCard({
               : "—"}
           </dd>
         </div>
-      </dl>
-      <div className="mesh-network-peers">
-        {peers.length ? (
-          <Peers
-            snapshot={{ ...snapshot, peers }}
-            locale={locale}
-            showPath={false}
-          />
-        ) : (
-          <p className="empty-copy">{label(locale, "mesh_network.no_peers")}</p>
-        )}
+        </dl>
+        <div className="mesh-network-peers">
+          {peers.length ? (
+            <Peers
+              snapshot={{ ...snapshot, peers }}
+              locale={locale}
+              showPath={false}
+            />
+          ) : (
+            <p className="empty-copy">
+              {label(locale, "mesh_network.no_peers")}
+            </p>
+          )}
+        </div>
       </div>
     </section>
   );

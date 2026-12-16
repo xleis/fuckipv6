@@ -108,3 +108,24 @@
 - `home` 卡片事实网格与节点连接表直接贴合，无“节点连接”标题/说明/分割线；节点连接 1 行（节点 `10.73.93.1`、在线、RTT 75.1 ms）。
 - 截图 `/tmp/fk-tauri-34dfdee-conn.png`。
 - 未单独复测：本机只有 `home` 一个网络，空数据卡片的本机展示未复测；公网已验证。
+
+## 后续交付：移除连通性表格外层描边（cbd3b99、a90de7d）
+
+用户追加要求：“表格不要有多余的外层描边,删掉它”。删除事实网格与节点连接表的闭合外框，保留内部行列分隔线与卡片自身边框。
+
+- `cbd3b99 fix(webui): 移除连通性表格外层描边 [skip ci]`：`MeshNetworkCard` 在 `<dl className="mesh-network-facts">` 与 `<div className="mesh-network-peers">` 外套 `<div className="mesh-network-table">`；`styles.css` 新增 `.mesh-network-table { overflow: hidden; margin: var(--space-3) 0 0; }`，`.mesh-network-facts` 外边距改为 `-1px -1px 0`，`.mesh-network-peers .table-shell` 与 `.empty-copy` 外边距改为 `0 -1px -1px`，用裁剪隐藏 1px 外框。
+- `a90de7d fix(webui): 裁剪连通性节点表右侧描边 [skip ci]`：`.mesh-network-peers .table-shell` 增加 `max-width: none`（全局 `max-width: 100%` 曾导致节点表右侧外框露出 1px）。
+- 前端构建：`pnpm run build` 通过；musl 服务二进制 SHA-256 前缀 `8effdf7c`；glibc 桌面二进制 `/home/xlei/project/fuckipv6/target/fix-gnu-915a969/release/fuckipv6`，SHA-256 前缀 `85796065`。
+
+### 公网 WebUI（验收时 a90de7d）
+
+- `fuckipv6-home.service` active，二进制 `/opt/fuckipv6-managed/8effdf7caf030773ff98e2a26b944a62a6fb77bb4de372aec838ef58be8cfdd1/fuckipv6`，入口 `https://xlei.cc:41868/`。
+- 1440 宽“连通性”页：`home` 卡片事实网格与节点连接表无外层闭合边框（`.mesh-network-table` overflow hidden；事实网格与节点表四边各超出裁剪容器 1px，外框被裁掉），内部行列分隔线保留，卡片自身圆角边框保留；`hk-share` 空数据卡片同样无表格外框。
+- 截图 `/tmp/fk-conn-a90de7d-public.png`。
+
+### 本机 Tauri（验收时 a90de7d 同提交桌面壳 + 本机服务）
+
+- 以 `DISPLAY=:2 GDK_BACKEND=x11 FUCKIPV6_WEBUI_URL=http://127.0.0.1:41869/` 启动 glibc 桌面二进制（窗口 `1274×1340`），点击侧栏“连通性”。
+- `home` 卡片事实网格与节点连接表无外层闭合边框，内部行列分隔线与卡片边框保留；节点连接 1 行（节点 `10.73.93.1`、在线、RTT 52.2 ms）。
+- 截图 `/tmp/fk-tauri-a90de7d-conn2.png`。
+- 未单独复测：本机只有 `home` 一个网络，空数据卡片的本机展示未复测；公网已验证。

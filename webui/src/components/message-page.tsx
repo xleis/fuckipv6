@@ -30,7 +30,14 @@ import {
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
 import { t as translate, tr as translateParams } from "../i18n";
 import { nodeAvatar, nodeAvatarEmoji, nodeAvatarImage } from "../node-avatar";
-import { KIND_AUDIO, KIND_SCREEN_FRAME, KIND_SCREEN_START, ScreenShare, VoiceEngine } from "./message-media";
+import {
+  KIND_AUDIO,
+  KIND_SCREEN_FRAME,
+  KIND_SCREEN_START,
+  ScreenShare,
+  VoiceEngine,
+  isDesktopShell,
+} from "./message-media";
 import { Select } from "./select";
 import "../message-page.css";
 
@@ -273,7 +280,8 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const callElsewhere = Boolean(call && call.conv !== activeKey);
   const voicePeersHere = Object.keys(voicePeers[activeKey] ?? {});
   const supportsMic = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
-  const supportsDisplay = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia);
+  const supportsDisplay =
+    (typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia)) || isDesktopShell();
 
   function notify(text: string) {
     setNotice(text);
@@ -622,6 +630,19 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       return;
     }
     let share: ScreenShare | null = null;
+    const preview = (bytes: Uint8Array) => {
+      if (!share || shareRef.current?.share !== share) return;
+      const blob = new Blob([new Uint8Array(bytes)], { type: "image/jpeg" });
+      const url = URL.createObjectURL(blob);
+      const id = screenId(key, "self");
+      const existing = screensRef.current[key]?.self;
+      if (existing?.url) {
+        const older = staleUrlsRef.current.get(id);
+        if (older) URL.revokeObjectURL(older);
+        staleUrlsRef.current.set(id, existing.url);
+      }
+      updateScreen(key, "self", { from: "self", self: true, url });
+    };
     share = new ScreenShare(
       (kind, payload) => sendNow(encodeFrame(kind, directOf(key), payload)),
       () => {
@@ -632,6 +653,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
           updateScreen(conv, "self", null);
         }
       },
+      preview,
     );
     try {
       await share.start();

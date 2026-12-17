@@ -12,6 +12,7 @@ use hyper::header;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use std::process::{Command, Stdio};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 
@@ -243,6 +244,11 @@ async fn handle(
     if !authorized || request.method() == hyper::Method::CONNECT {
         return Ok(empty_response(StatusCode::FORBIDDEN));
     }
+    if request.method() == hyper::Method::GET
+        && request.uri().path() == "/api/v1/desktop/screencast/frame"
+    {
+        return Ok(screencast_frame(request.uri().query()).await);
+    }
     request
         .headers_mut()
         .insert(header::USER_AGENT, SERVICE_USER_AGENT.parse().unwrap());
@@ -335,4 +341,106 @@ fn empty_response(status: StatusCode) -> Response<Body> {
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
+}
+
+/// Native screen capture for the desktop shell.
+///
+/// `getDisplayMedia` in WebKitGTK goes through the ScreenCast portal, which is
+/// not available on every compositor. The shell captures the screen itself and
+/// streams JPEG frames to the page; the page forwards them as message frames.
+async fn screencast_frame(query: Option<&str>) -> Response<Body> {
+    let mut scale = 0.5_f64;
+    let mut quality = 60_u32;
+    if let Some(query) = query {
+        for part in query.split('&') {
+            if let Some((key, value)) = part.split_once('=') {
+                match key {
+                    "scale" => {
+                        if let Ok(parsed) = value.parse::<f64>() {
+                            scale = parsed.clamp(0.2, 1.0);
+                        }
+                    }
+                    "quality" => {
+                        if let Ok(parsed) = value.parse::<u32>() {
+                            quality = parsed.clamp(20, 90);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let captured =
+        tauri::async_runtime::spawn_blocking(move || capture_screen_jpeg(scale, quality)).await;
+    match captured {
+        Ok(Ok(bytes)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "image/jpeg")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(
+                Full::new(Bytes::from(bytes))
+                    .map_err(|error| match error {})
+                    .boxed_unsync(),
+            )
+            .expect("jpeg response uses valid headers"),
+        Ok(Err(message)) => Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(
+                Full::new(Bytes::from(
+                    serde_json::json!({ "message": message }).to_string(),
+                ))
+                .map_err(|error| match error {})
+                .boxed_unsync(),
+            )
+            .expect("error response uses valid headers"),
+        Err(_) => empty_response(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+fn capture_screen_jpeg(scale: f64, quality: u32) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let quality = quality.to_string();
+            let scale = format!("{scale:.2}");
+            if let Some(bytes) = run_capture("grim", &["-t", "jpeg", "-q", &quality, "-s", &scale, "-"]) {
+                return Ok(bytes);
+            }
+        }
+        if std::env::var_os("DISPLAY").is_some() {
+            let percent = format!("{}%", (scale * 100.0).round().clamp(10.0, 100.0));
+            let quality = quality.to_string();
+            if let Some(bytes) = run_capture(
+                "import",
+                &["-window", "root", "-resize", &percent, "-quality", &quality, "jpg:-"],
+            ) {
+                return Ok(bytes);
+            }
+        }
+        Err("当前桌面环境没有可用的屏幕捕获方式。".into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (scale, quality);
+        Err("当前平台使用系统屏幕捕获。".into())
+    }
+}
+
+fn run_capture(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let output = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success()
+        || output.stdout.len() < 2
+        || output.stdout[0] != 0xff
+        || output.stdout[1] != 0xd8
+    {
+        return None;
+    }
+    Some(output.stdout)
 }

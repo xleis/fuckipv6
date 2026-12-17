@@ -10,6 +10,13 @@ export const KIND_AUDIO = 4;
 export const KIND_SCREEN_START = 5;
 export const KIND_SCREEN_FRAME = 6;
 
+const DESKTOP_UA = "fuckipv6-desktop-shell";
+
+/** True inside the Tauri desktop shell, which captures the screen natively. */
+export function isDesktopShell(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes(DESKTOP_UA);
+}
+
 const SAMPLE_RATE = 16000;
 const CHUNK = 320;
 const MAX_JPEG_BYTES = 180 * 1024;
@@ -172,10 +179,15 @@ export class ScreenShare {
   private video: HTMLVideoElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private generation = 0;
+  private desktop = false;
+  private abort: AbortController | null = null;
+  private scale = 0.5;
+  private failures = 0;
 
   constructor(
     private readonly send: MediaSend,
     private readonly onEnded: () => void,
+    private readonly onPreview?: (bytes: Uint8Array) => void,
   ) {}
 
   get media(): MediaStream | null {
@@ -187,6 +199,7 @@ export class ScreenShare {
   }
 
   async start(): Promise<void> {
+    if (isDesktopShell() && (await this.startDesktop())) return;
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: {
         frameRate: { ideal: SCREEN_FPS, max: SCREEN_FPS + 2 },
@@ -221,6 +234,70 @@ export class ScreenShare {
       // Autoplay refusal is harmless: the frame loop simply skips until the video runs.
     }
     void this.tick(generation);
+  }
+
+  /** Ask the desktop shell for a captured JPEG frame; falls back to getDisplayMedia. */
+  private async startDesktop(): Promise<boolean> {
+    let bytes: Uint8Array;
+    try {
+      const response = await fetch(
+        `/api/v1/desktop/screencast/frame?scale=${this.scale}&quality=60`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) return false;
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch {
+      return false;
+    }
+    if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+    this.desktop = true;
+    const generation = ++this.generation;
+    this.send(KIND_SCREEN_START, new Uint8Array(0));
+    this.emit(bytes, generation);
+    this.timer = window.setTimeout(() => void this.tickDesktop(generation), Math.round(1000 / SCREEN_FPS));
+    return true;
+  }
+
+  private emit(bytes: Uint8Array, generation: number): void {
+    if (this.generation !== generation || !this.desktop) return;
+    if (bytes.length > MAX_JPEG_BYTES) {
+      this.scale = Math.max(0.2, this.scale * 0.75);
+      return;
+    }
+    this.send(KIND_SCREEN_FRAME, bytes);
+    this.onPreview?.(bytes);
+  }
+
+  private async tickDesktop(generation: number): Promise<void> {
+    if (this.generation !== generation || !this.desktop) return;
+    const abort = new AbortController();
+    this.abort = abort;
+    const timeout = window.setTimeout(() => abort.abort(), 3000);
+    try {
+      const response = await fetch(
+        `/api/v1/desktop/screencast/frame?scale=${this.scale.toFixed(2)}&quality=60`,
+        { cache: "no-store", signal: abort.signal },
+      );
+      window.clearTimeout(timeout);
+      if (response.ok) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        this.failures = 0;
+        if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) this.emit(bytes, generation);
+      } else {
+        this.failures += 1;
+      }
+    } catch {
+      window.clearTimeout(timeout);
+      this.failures += 1;
+    }
+    if (this.abort === abort) this.abort = null;
+    if (this.generation !== generation) return;
+    if (this.failures >= 8) {
+      this.stop();
+      this.onEnded();
+      return;
+    }
+    this.timer = window.setTimeout(() => void this.tickDesktop(generation), Math.round(1000 / SCREEN_FPS));
   }
 
   private async tick(generation: number): Promise<void> {
@@ -270,6 +347,10 @@ export class ScreenShare {
 
   stop(): void {
     this.generation += 1;
+    this.abort?.abort();
+    this.abort = null;
+    this.desktop = false;
+    this.failures = 0;
     window.clearTimeout(this.timer);
     this.timer = undefined;
     this.stream?.getTracks().forEach((track) => track.stop());

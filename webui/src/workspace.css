@@ -89,22 +89,18 @@ summary:focus-visible {
   outline-offset: -2px;
 }
 
-/* One centred content track for the whole workbench: the topbar and every page
-   share it, so the free space is split evenly instead of pooling on the right. */
+/* One content track anchored to the navigation rail: the topbar and every page
+   share the same left inset, and the leftover room stays as a right margin. */
 :root {
-  /* Measure tokens: --content-wide owns the centred workbench track, --content-measure
-     caps prose/form columns. Both were referenced but never declared, which silently
-     invalidated the track padding and left every page hugging the sidebar. */
-  --content-wide: clamp(1180px, 70vw, 1680px);
+  /* --content-measure caps prose/form columns. */
   --content-measure: 76ch;
-  --track-pad: clamp(24px, 2vw, 48px);
-  --track-inset: max(var(--track-pad), calc((100% - var(--content-wide)) / 2));
 }
 
 @media (min-width: 1024px) {
+  /* Content hugs the navigation rail; the extra room is reserved on the right. */
   .global-bar,
   .workspace {
-    padding-inline: var(--track-inset);
+    padding-inline: clamp(20px, 1.8vw, 34px) clamp(30px, 3vw, 56px);
   }
 }
 

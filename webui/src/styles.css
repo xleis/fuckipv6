@@ -9993,8 +9993,9 @@ button:disabled {
   --overview-gap: clamp(20px, 3.5vh, 36px);
   --overview-list-label-gap: 8px;
   width: 100%;
-  /* The centred workbench track owns the measure; the page fills it. */
-  margin-inline: auto;
+  /* Start against the navigation rail; leftover width reads as right margin. */
+  max-width: min(100%, 1600px);
+  margin-inline: 0 auto;
   gap: var(--overview-gap);
   color: var(--text);
   container-type: inline-size;

@@ -4549,7 +4549,6 @@ export function ActionPanel(props: ActionPanelProps) {
         disabled={Boolean(blockedReason || isActionPending(action))}
         title={blockedReason || (iconOnly ? label(locale, action.label_key) : undefined)}
         aria-label={iconOnly ? label(locale, action.label_key) : undefined}
-        aria-haspopup={mode === "direct" ? undefined : "dialog"}
         aria-busy={isActionPending(action) || undefined}
         onClick={(event) => activate(action, undefined, event.currentTarget)}
       >
@@ -4609,18 +4608,9 @@ export function ActionPanel(props: ActionPanelProps) {
           {quickActions.map((action) =>
             commandButton(action, "icon-button page-command-icon", true),
           )}
-          {extraActions.length > 0 && props.pageId !== "node_runtime" ? (
-            <button
-              type="button"
-              className="icon-button page-command-more"
-              aria-label={label(locale, "common.more_actions")}
-              aria-expanded={menuOpen}
-              aria-controls={menuId}
-              onClick={() => setMenuOpen((current) => !current)}
-            >
-              <MoreHorizontal size={17} />
-            </button>
-          ) : null}
+          {extraActions.map((action) =>
+            commandButton(action, "secondary-button page-command-action"),
+          )}
         </div>
       ) : null}
       {visibleGovernanceFreezeNotice}
@@ -4642,109 +4632,35 @@ export function ActionPanel(props: ActionPanelProps) {
             : undefined}
         />
       ) : null}
-      {menuOpen ? (
-        <div
-          className="page-command-menu"
-          id={menuId}
-          role="menu"
-          aria-label={label(locale, "common.actions_panel_title")}
+      {openAction ? (
+        <section
+          className="action-inline-workspace"
+          aria-label={label(locale, openAction.label_key)}
         >
-          <label className="action-search">
-            <Search size={15} aria-hidden="true" />
-            <input
-              type="search"
-              value={query}
-              aria-label={label(locale, "common.actions_search_placeholder")}
-              placeholder={label(locale, "common.actions_search_placeholder")}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            {query ? (
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={label(locale, "common.actions_search_clear")}
-                onClick={() => setQuery("")}
-              >
-                <X size={14} />
-              </button>
-            ) : null}
-          </label>
-          {matchingActions.length === 0 ? (
-            <p className="empty-copy" role="status">
-              {label(locale, "common.actions_no_results")}
-            </p>
-          ) : (
-            <div className="page-command-menu-groups">
-              {menuGroups.map((group) => (
-                <section
-                  key={group.group}
-                  className="page-command-menu-group"
-                  aria-labelledby={`${groupHeadingId}-${group.group}`}
-                >
-                  <h2 id={`${groupHeadingId}-${group.group}`}>
-                    {group.heading}
-                  </h2>
-                  {group.actions.flatMap(menuItems)}
-                </section>
-              ))}
-              {uncategorized.length ? (
-                <section
-                  className="page-command-menu-group"
-                  aria-labelledby={`${groupHeadingId}-other`}
-                >
-                  <h2 id={`${groupHeadingId}-other`}>
-                    {label(locale, "common.actions_unavailable_heading")}
-                  </h2>
-                  {uncategorized.flatMap(menuItems)}
-                </section>
-              ) : null}
+          <header className="action-inline-workspace-heading">
+            <div>
+              <span>
+                {label(locale, openAction.group_label_key)}
+                {props.networkTarget ? ` · ${props.networkTarget.name}` : ""}
+              </span>
+              <h2>{label(locale, openAction.label_key)}</h2>
             </div>
-          )}
-        </div>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={label(locale, "common.close")}
+              onClick={closeWorkspace}
+            >
+              <X size={17} />
+            </button>
+          </header>
+          <div className="action-inline-workspace-body">
+            {renderAction(openAction)}
+          </div>
+        </section>
       ) : null}
     </div>
   );
 
-  return (
-    <>
-      {surface}
-      {openAction ? (
-        <Dialog.Root open onOpenChange={(open) => { if (!open) closeWorkspace(); }}>
-          <Dialog.Portal>
-            <Dialog.Overlay className="action-workspace-overlay" />
-            <Dialog.Content
-              className="action-workspace"
-              aria-modal="true"
-              aria-describedby={undefined}
-              onOpenAutoFocus={() => {
-                if (!workspaceOpener.current && document.activeElement instanceof HTMLElement) {
-                  workspaceOpener.current = document.activeElement;
-                }
-              }}
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                const opener = workspaceOpener.current;
-                workspaceOpener.current = null;
-                if (opener?.isConnected && opener !== document.body) opener.focus();
-                else commandSurfaceRef.current?.querySelector<HTMLButtonElement>(".page-command-more")?.focus();
-              }}
-            >
-              <header className="action-workspace-heading">
-                <div>
-                  <span>{label(locale, openAction.group_label_key)}{props.networkTarget ? ` · ${props.networkTarget.name}` : ""}</span>
-                  <Dialog.Title>{label(locale, openAction.label_key)}</Dialog.Title>
-                </div>
-                <Dialog.Close asChild>
-                  <button type="button" className="icon-button" aria-label={label(locale, "common.close")}>
-                    <X size={17} />
-                  </button>
-                </Dialog.Close>
-              </header>
-              <div className="action-workspace-body">{renderAction(openAction)}</div>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
-      ) : null}
-    </>
-  );
+  return surface;
 }

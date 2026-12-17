@@ -422,9 +422,10 @@
 
 .mp-stage-media {
   display: block;
-  width: 100%;
+  width: auto;
+  height: auto;
+  max-width: 100%;
   max-height: calc(48vh - 32px);
-  object-fit: contain;
   background: var(--background-deep);
 }
 
@@ -433,8 +434,8 @@
 }
 
 .mp-stage.is-fullscreen .mp-stage-media {
-  height: 100%;
-  max-height: none;
+  max-width: 100%;
+  max-height: 100%;
 }
 
 .mp-stage-wait {
@@ -963,4 +964,71 @@
 .mp-page .mp-notice {
   padding-left: 0;
   padding-right: 0;
+}
+
+/* ---------- video conference ---------- */
+
+.mp-conference {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  max-height: 40vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.mp-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--control-radius);
+  background: var(--background-deep);
+}
+
+.mp-tile-media {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.mp-tile-name {
+  position: absolute;
+  left: var(--space-1);
+  bottom: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 2 * var(--space-1));
+  padding: 1px var(--space-2);
+  border-radius: var(--control-radius);
+  background: color-mix(in oklab, var(--background-deep) 70%, transparent);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-earlier {
+  align-self: center;
+  margin: var(--space-1) 0;
+  padding: 2px var(--space-3);
+  border: 0;
+  border-radius: var(--control-radius);
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.mp-earlier:hover {
+  color: var(--text);
 }

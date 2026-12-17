@@ -9,6 +9,8 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  Camera,
+  CameraOff,
   Check,
   CheckCheck,
   ChevronDown,
@@ -26,14 +28,21 @@ import {
   Send,
   TriangleAlert,
   Users,
+  Video,
+  VideoOff,
 } from "lucide-react";
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
 import { t as translate, tr as translateParams } from "../i18n";
 import { nodeAvatar, nodeAvatarEmoji, nodeAvatarImage } from "../node-avatar";
 import {
+  CameraEngine,
+  FrameSink,
   KIND_AUDIO,
   KIND_SCREEN_FRAME,
   KIND_SCREEN_START,
+  KIND_VIDEO_FRAME,
+  KIND_VIDEO_START,
+  KIND_VIDEO_STOP,
   ScreenShare,
   VoiceEngine,
   isDesktopShell,
@@ -45,10 +54,19 @@ type Peer = NodeSnapshot["peers"][number];
 type ChatStatus = "pending" | "sent" | "read" | "failed";
 type ChatMessage = { id: string; from: string; text: string; at: number; status: ChatStatus };
 const STATUS_RANK: Record<ChatStatus, number> = { pending: 0, failed: 1, sent: 2, read: 3 };
-type ScreenState = { from: string; self: boolean; url?: string; stream?: MediaStream };
+type ScreenState = { from: string; self: boolean };
 type Screens = Record<string, Record<string, ScreenState>>;
 type CallPhase = "outgoing" | "incoming" | "active";
-type CallState = { conv: string; peer: string; group: boolean; phase: CallPhase; muted: boolean; since: number };
+type CallState = {
+  conv: string;
+  peer: string;
+  group: boolean;
+  phase: CallPhase;
+  muted: boolean;
+  video: boolean;
+  camera: boolean;
+  since: number;
+};
 
 const KIND_TEXT = 1;
 const KIND_VOICE_JOIN = 2;
@@ -61,6 +79,8 @@ const KIND_CALL_DECLINE = 13;
 const KIND_CALL_CANCEL = 14;
 const KIND_TEXT_READ = 15;
 const MAX_BYTES = 4096;
+const MEDIA_BUFFER_LIMIT = 2 * 1024 * 1024;
+const PAGE_SIZE = 80;
 const MAX_PER_CONV = 300;
 const STORAGE_KEY = "fuckipv6.message.history.v1";
 const EMPTY = new Uint8Array(0);
@@ -180,6 +200,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const [pane, setPane] = useState<"list" | "chat">("chat");
   const [draft, setDraft] = useState("");
   const [voicePeers, setVoicePeers] = useState<Record<string, Record<string, true>>>({});
+  const [videoPeers, setVideoPeers] = useState<Record<string, Record<string, true>>>({});
   const [typing, setTyping] = useState<Record<string, Record<string, true>>>({});
   const [call, setCall] = useState<CallState | null>(null);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
@@ -189,11 +210,15 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const [notice, setNotice] = useState("");
   const [unread, setUnread] = useState<Record<string, number>>({});
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>(loadHistory);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const wsRef = useRef<WebSocket | null>(null);
   const outboxRef = useRef<Uint8Array[]>([]);
   const voiceEngineRef = useRef<VoiceEngine | null>(null);
   const shareRef = useRef<{ share: ScreenShare; conv: string } | null>(null);
+  const cameraRef = useRef<{ camera: CameraEngine; conv: string } | null>(null);
+  const sinksRef = useRef(new Map<string, FrameSink>());
+  const canvasesRef = useRef(new Map<string, HTMLCanvasElement>());
   const ringTimerRef = useRef<number | undefined>(undefined);
   const typingTimers = useRef(new Map<string, number>());
   const ackTimers = useRef(new Map<string, number>());
@@ -205,11 +230,9 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const previewRef = useRef<HTMLVideoElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const callRef = useRef<CallState | null>(null);
   const screensRef = useRef<Screens>({});
-  const staleUrlsRef = useRef(new Map<string, string>());
   const readAckedRef = useRef(new Set<string>());
   const [atBottom, setAtBottom] = useState(true);
   const [unseen, setUnseen] = useState(0);
@@ -279,6 +302,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const inCallHere = Boolean(call && call.conv === activeKey);
   const callElsewhere = Boolean(call && call.conv !== activeKey);
   const voicePeersHere = Object.keys(voicePeers[activeKey] ?? {});
+  const videoPeersHere = Object.keys(videoPeers[activeKey] ?? {});
   const supportsMic = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
   const supportsDisplay =
     (typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia)) || isDesktopShell();
@@ -298,6 +322,41 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     const socket = wsRef.current;
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(frame);
     else outboxRef.current.push(frame);
+  }
+
+  // Media frames are dropped under backpressure instead of queuing stale
+  // audio/video in the socket, so a slow link degrades smoothly.
+  function sendMedia(kind: number, payload: Uint8Array, to: string) {
+    const socket = wsRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (socket.bufferedAmount > MEDIA_BUFFER_LIMIT) return;
+    socket.send(encodeFrame(kind, to, payload));
+  }
+
+  function sinkFor(id: string): FrameSink {
+    let sink = sinksRef.current.get(id);
+    if (!sink) {
+      sink = new FrameSink("contain");
+      sinksRef.current.set(id, sink);
+      const canvas = canvasesRef.current.get(id);
+      if (canvas) sink.attach(canvas);
+    }
+    return sink;
+  }
+
+  function attachCanvas(id: string, canvas: HTMLCanvasElement | null) {
+    if (!canvas) return;
+    canvasesRef.current.set(id, canvas);
+    sinksRef.current.get(id)?.attach(canvas);
+  }
+
+  function dropSink(id: string) {
+    const sink = sinksRef.current.get(id);
+    if (sink) {
+      sink.close();
+      sinksRef.current.delete(id);
+    }
+    canvasesRef.current.delete(id);
   }
 
   function appendMessage(key: string, message: ChatMessage) {
@@ -341,26 +400,20 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     setScreens(next);
   }
 
-  function screenId(conv: string, from: string): string {
-    return `${conv}\u0000${from}`;
+  function screenSinkId(conv: string, from: string): string {
+    return `${conv}\u0000s\u0000${from}`;
   }
 
-  function revokeStale(id: string) {
-    const stale = staleUrlsRef.current.get(id);
-    if (stale) {
-      URL.revokeObjectURL(stale);
-      staleUrlsRef.current.delete(id);
-    }
+  function videoSinkId(conv: string, from: string): string {
+    return `${conv}\u0000v\u0000${from}`;
   }
 
   function updateScreen(conv: string, from: string, next: ScreenState | null) {
     const prev = screensRef.current;
     const group = prev[conv] ?? {};
-    const old = group[from];
     if (!next) {
-      if (!old) return;
-      if (old.url) URL.revokeObjectURL(old.url);
-      revokeStale(screenId(conv, from));
+      if (!group[from]) return;
+      dropSink(screenSinkId(conv, from));
       const nextGroup = { ...group };
       delete nextGroup[from];
       const nextAll = { ...prev };
@@ -368,10 +421,6 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       else delete nextAll[conv];
       commitScreens(nextAll);
       return;
-    }
-    if (old?.url && !next.url) {
-      URL.revokeObjectURL(old.url);
-      revokeStale(screenId(conv, from));
     }
     commitScreens({ ...prev, [conv]: { ...group, [from]: next } });
   }
@@ -439,9 +488,32 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     });
   }
 
-  function setCallState(next: CallState | null) {
-    callRef.current = next;
-    setCall(next);
+  function addVideoPeer(key: string, from: string) {
+    setVideoPeers((prev) => {
+      const map = prev[key] ?? {};
+      if (map[from]) return prev;
+      return { ...prev, [key]: { ...map, [from]: true } };
+    });
+  }
+
+  function removeVideoPeer(key: string, from: string) {
+    dropSink(videoSinkId(key, from));
+    setVideoPeers((prev) => {
+      const map = prev[key];
+      if (!map || !map[from]) return prev;
+      const nextMap = { ...map };
+      delete nextMap[from];
+      const next = { ...prev };
+      if (Object.keys(nextMap).length) next[key] = nextMap;
+      else delete next[key];
+      return next;
+    });
+  }
+
+  function setCallState(next: CallState | null | ((prev: CallState | null) => CallState | null)) {
+    const value = typeof next === "function" ? next(callRef.current) : next;
+    callRef.current = value;
+    setCall(value);
   }
 
   function clearRingTimer() {
@@ -458,6 +530,12 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       }
       setCallState(null);
       setVoiceSeconds(0);
+    }
+    const camera = cameraRef.current;
+    if (camera) {
+      cameraRef.current = null;
+      camera.camera.stop();
+      dropSink(videoSinkId(camera.conv, "self"));
     }
     voiceEngineRef.current?.stop();
     voiceEngineRef.current = null;
@@ -480,6 +558,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     current.share.stop();
     sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(current.conv), EMPTY));
     updateScreen(current.conv, "self", null);
+    dropSink(screenSinkId(current.conv, "self"));
   }
 
   function teardownForSwitch() {
@@ -497,7 +576,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     if (shareRef.current) stopShare();
   }
 
-  async function startDirectCall(peerId: string, convKey: string) {
+  async function startDirectCall(peerId: string, convKey: string, video = false) {
     if (!activeNetwork || callRef.current) return;
     if (!supportsMic) {
       notify(t("message.microphone_error"));
@@ -509,7 +588,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       return;
     }
     const engine = new VoiceEngine((kind, payload) => {
-      sendNow(encodeFrame(kind, peerId, payload));
+      sendMedia(kind, payload, peerId);
     });
     try {
       await engine.start();
@@ -523,8 +602,17 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       return;
     }
     voiceEngineRef.current = engine;
-    setCallState({ conv: convKey, peer: peerId, group: false, phase: "outgoing", muted: false, since: 0 });
-    sendNow(encodeFrame(KIND_CALL_INVITE, peerId, EMPTY));
+    setCallState({
+      conv: convKey,
+      peer: peerId,
+      group: false,
+      phase: "outgoing",
+      muted: false,
+      video,
+      camera: false,
+      since: 0,
+    });
+    sendNow(encodeFrame(KIND_CALL_INVITE, peerId, video ? new Uint8Array([1]) : EMPTY));
     clearRingTimer();
     ringTimerRef.current = window.setTimeout(() => {
       const current = callRef.current;
@@ -534,14 +622,14 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     }, 30_000);
   }
 
-  async function joinGroupVoice(convKey: string) {
+  async function joinGroupVoice(convKey: string, video = false) {
     if (!activeNetwork || callRef.current) return;
     if (!supportsMic) {
       notify(t("message.microphone_error"));
       return;
     }
     const engine = new VoiceEngine((kind, payload) => {
-      sendNow(encodeFrame(kind, "", payload));
+      sendMedia(kind, payload, "");
     });
     try {
       await engine.start();
@@ -555,8 +643,63 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       return;
     }
     voiceEngineRef.current = engine;
-    setCallState({ conv: convKey, peer: "", group: true, phase: "active", muted: false, since: timestamp() });
-    sendNow(encodeFrame(KIND_VOICE_JOIN, "", EMPTY));
+    setCallState({
+      conv: convKey,
+      peer: "",
+      group: true,
+      phase: "active",
+      muted: false,
+      video,
+      camera: false,
+      since: timestamp(),
+    });
+    sendNow(encodeFrame(KIND_VOICE_JOIN, "", video ? new Uint8Array([1]) : EMPTY));
+    if (video) void startCamera(convKey, "", true);
+  }
+
+  async function startCamera(conv: string, peer: string, group: boolean) {
+    if (cameraRef.current) return;
+    const current = callRef.current;
+    if (!current || current.phase !== "active" || current.conv !== conv) return;
+    const camera = new CameraEngine(
+      (kind, payload) => sendMedia(kind, payload, group ? "" : peer),
+      () => {
+        if (cameraRef.current?.camera !== camera) return;
+        cameraRef.current = null;
+        dropSink(videoSinkId(conv, "self"));
+        setCallState((prev) => (prev && prev.conv === conv ? { ...prev, camera: false } : prev));
+      },
+      (bytes) => sinkFor(videoSinkId(conv, "self")).push(bytes),
+    );
+    try {
+      await camera.start();
+    } catch {
+      camera.stop();
+      notify(t("message.camera_error"));
+      return;
+    }
+    if (!callRef.current || callRef.current.conv !== conv || callRef.current.phase !== "active") {
+      camera.stop();
+      return;
+    }
+    cameraRef.current = { camera, conv };
+    const count = 1 + Object.keys(voicePeers[conv] ?? {}).length;
+    camera.setParticipants(count);
+    setCallState((prev) => (prev && prev.conv === conv ? { ...prev, camera: true } : prev));
+  }
+
+  function toggleCamera() {
+    const current = callRef.current;
+    if (!current || current.phase !== "active") return;
+    if (cameraRef.current) {
+      const { camera, conv } = cameraRef.current;
+      cameraRef.current = null;
+      camera.stop();
+      dropSink(videoSinkId(conv, "self"));
+      setCallState((prev) => (prev && prev.conv === conv ? { ...prev, camera: false } : prev));
+      return;
+    }
+    void startCamera(current.conv, current.peer, current.group);
   }
 
   async function acceptCall() {
@@ -585,11 +728,12 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     }
     voiceEngineRef.current = engine;
     setCallState({ ...now, phase: "active", since: timestamp() });
-    sendNow(encodeFrame(KIND_CALL_ACCEPT, peer, EMPTY));
+    sendNow(encodeFrame(KIND_CALL_ACCEPT, peer, now.video ? new Uint8Array([1]) : EMPTY));
     if (activeKeyRef.current !== now.conv) {
       setConversationKey(now.conv);
       setPane("chat");
     }
+    if (now.video) void startCamera(now.conv, peer, false);
   }
 
   function declineCall() {
@@ -607,6 +751,17 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     if (!activeNetwork) return;
     if (isGroup) void joinGroupVoice(activeKey);
     else if (directPeerId) void startDirectCall(directPeerId, activeKey);
+  }
+
+  function toggleVideoCall() {
+    const current = callRef.current;
+    if (current) {
+      if (current.conv === activeKey && current.phase === "active") toggleCamera();
+      return;
+    }
+    if (!activeNetwork) return;
+    if (isGroup) void joinGroupVoice(activeKey, true);
+    else if (directPeerId) void startDirectCall(directPeerId, activeKey, true);
   }
 
   function toggleMute() {
@@ -632,25 +787,17 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     let share: ScreenShare | null = null;
     const preview = (bytes: Uint8Array) => {
       if (!share || shareRef.current?.share !== share) return;
-      const blob = new Blob([new Uint8Array(bytes)], { type: "image/jpeg" });
-      const url = URL.createObjectURL(blob);
-      const id = screenId(key, "self");
-      const existing = screensRef.current[key]?.self;
-      if (existing?.url) {
-        const older = staleUrlsRef.current.get(id);
-        if (older) URL.revokeObjectURL(older);
-        staleUrlsRef.current.set(id, existing.url);
-      }
-      updateScreen(key, "self", { from: "self", self: true, url });
+      sinkFor(screenSinkId(key, "self")).push(bytes);
     };
     share = new ScreenShare(
-      (kind, payload) => sendNow(encodeFrame(kind, directOf(key), payload)),
+      (kind, payload) => sendMedia(kind, payload, directOf(key)),
       () => {
         if (share && shareRef.current?.share === share) {
           const conv = shareRef.current.conv;
           shareRef.current = null;
           sendNow(encodeFrame(KIND_SCREEN_STOP, directOf(conv), EMPTY));
           updateScreen(conv, "self", null);
+          dropSink(screenSinkId(conv, "self"));
         }
       },
       preview,
@@ -668,7 +815,9 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       return;
     }
     shareRef.current = { share, conv: key };
-    updateScreen(key, "self", { from: "self", self: true, stream: share.media ?? undefined });
+    const count = 1 + Object.keys(voicePeers[key] ?? {}).length;
+    share.setParticipants(count);
+    updateScreen(key, "self", { from: "self", self: true });
   }
 
   function toggleFullscreen() {
@@ -685,6 +834,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       setDraft("");
       lastTypingSent.current = 0;
       setStageFocus("self");
+      setVisibleCount(PAGE_SIZE);
       setDivider((prev) => {
         if (!(previous in prev)) return prev;
         const next = { ...prev };
@@ -708,6 +858,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     setConversationKey(groupKey(name));
     setDraft("");
     setPane("chat");
+    setVisibleCount(PAGE_SIZE);
   }
 
   function sendText() {
@@ -793,6 +944,22 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       }
       return changed ? next : prev;
     });
+    setVideoPeers((prev) => {
+      let changed = false;
+      const next: Record<string, Record<string, true>> = {};
+      for (const [key, map] of Object.entries(prev)) {
+        const kept: Record<string, true> = {};
+        for (const id of Object.keys(map)) {
+          if (live.has(id)) kept[id] = true;
+          else {
+            changed = true;
+            dropSink(videoSinkId(key, id));
+          }
+        }
+        if (Object.keys(kept).length) next[key] = kept;
+      }
+      return changed ? next : prev;
+    });
     const current = screensRef.current;
     let removed = false;
     const nextScreens: Screens = {};
@@ -802,8 +969,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         if (screen.self || live.has(screen.from)) {
           kept[from] = screen;
         } else {
-          if (screen.url) URL.revokeObjectURL(screen.url);
-          revokeStale(screenId(conv, from));
+          dropSink(screenSinkId(conv, from));
           removed = true;
         }
       }
@@ -904,7 +1070,10 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         break;
       }
       case KIND_VOICE_LEAVE: {
-        if (frame.scope === 0) removeVoicePeer(key, frame.from);
+        if (frame.scope === 0) {
+          removeVoicePeer(key, frame.from);
+          removeVideoPeer(key, frame.from);
+        }
         const current = callRef.current;
         if (current && !current.group && current.peer === frame.from) {
           const note = current.phase === "active" ? t("message.call_ended") : undefined;
@@ -919,7 +1088,17 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
           break;
         }
         const conv = directKey(activeNetwork, frame.from);
-        setCallState({ conv, peer: frame.from, group: false, phase: "incoming", muted: false, since: 0 });
+        const video = frame.payload.length > 0 && frame.payload[0] === 1;
+        setCallState({
+          conv,
+          peer: frame.from,
+          group: false,
+          phase: "incoming",
+          muted: false,
+          video,
+          camera: false,
+          since: 0,
+        });
         clearRingTimer();
         const caller = frame.from;
         ringTimerRef.current = window.setTimeout(() => {
@@ -932,7 +1111,9 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         const current = callRef.current;
         if (current && current.phase === "outgoing" && current.peer === frame.from) {
           clearRingTimer();
-          setCallState({ ...current, phase: "active", since: timestamp() });
+          const video = current.video || (frame.payload.length > 0 && frame.payload[0] === 1);
+          setCallState({ ...current, phase: "active", video, since: timestamp() });
+          if (video) void startCamera(current.conv, frame.from, false);
         }
         break;
       }
@@ -965,23 +1146,27 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
       }
       case KIND_SCREEN_FRAME: {
         if (frame.payload.length < 2) return;
-        const bytes = new Uint8Array(frame.payload);
-        const blob = new Blob([bytes], { type: "image/jpeg" });
-        const url = URL.createObjectURL(blob);
-        const existing = screensRef.current[key]?.[frame.from];
-        const id = screenId(key, frame.from);
-        if (existing?.url) {
-          // Keep the previous frame alive until the next image has decoded,
-          // otherwise revoking it immediately aborts the in-flight load.
-          const older = staleUrlsRef.current.get(id);
-          if (older) URL.revokeObjectURL(older);
-          staleUrlsRef.current.set(id, existing.url);
+        if (!screensRef.current[key]?.[frame.from]) {
+          updateScreen(key, frame.from, { from: frame.from, self: false });
         }
-        updateScreen(key, frame.from, { from: frame.from, self: false, url });
+        sinkFor(screenSinkId(key, frame.from)).push(new Uint8Array(frame.payload));
         break;
       }
       case KIND_SCREEN_STOP: {
         updateScreen(key, frame.from, null);
+        break;
+      }
+      case KIND_VIDEO_START: {
+        addVideoPeer(key, frame.from);
+        break;
+      }
+      case KIND_VIDEO_FRAME: {
+        if (frame.payload.length < 2) return;
+        sinkFor(videoSinkId(key, frame.from)).push(new Uint8Array(frame.payload));
+        break;
+      }
+      case KIND_VIDEO_STOP: {
+        removeVideoPeer(key, frame.from);
         break;
       }
       case KIND_TYPING:
@@ -994,7 +1179,15 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   const handleOpen = useEffectEvent(() => {
     const current = callRef.current;
-    if (current && current.group) sendNow(encodeFrame(KIND_VOICE_JOIN, "", EMPTY));
+    if (current && current.group) {
+      sendNow(encodeFrame(KIND_VOICE_JOIN, "", current.video ? new Uint8Array([1]) : EMPTY));
+    }
+    if (cameraRef.current) {
+      const { camera, conv } = cameraRef.current;
+      const peer = parseDirect(conv)?.peer ?? "";
+      sendNow(encodeFrame(KIND_VIDEO_START, peer, EMPTY));
+      camera.setParticipants(1 + Object.keys(voicePeers[conv] ?? {}).length);
+    }
     if (shareRef.current) {
       const { conv } = shareRef.current;
       sendNow(encodeFrame(KIND_SCREEN_START, directOf(conv), EMPTY));
@@ -1016,9 +1209,14 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   const resetRemote = useEffectEvent(() => {
     setVoicePeers({});
+    setVideoPeers({});
     setTyping({});
     for (const timer of typingTimers.current.values()) window.clearTimeout(timer);
     typingTimers.current.clear();
+    for (const id of [...sinksRef.current.keys()]) {
+      if (id.includes("\u0000v\u0000") && !id.endsWith("\u0000self")) dropSink(id);
+      if (id.includes("\u0000s\u0000") && !id.endsWith("\u0000self")) dropSink(id);
+    }
     let changed = false;
     const next: Screens = {};
     for (const [conv, map] of Object.entries(screensRef.current)) {
@@ -1027,8 +1225,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         if (screen.self) {
           kept[from] = screen;
         } else {
-          if (screen.url) URL.revokeObjectURL(screen.url);
-          revokeStale(screenId(conv, from));
+          dropSink(screenSinkId(conv, from));
           changed = true;
         }
       }
@@ -1119,6 +1316,13 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     return () => window.clearTimeout(timer);
   }, [messages]);
 
+  // Adaptive media budget follows the number of participants in the room.
+  useEffect(() => {
+    const count = 1 + Object.keys(voicePeers[activeKey] ?? {}).length;
+    cameraRef.current?.camera.setParticipants(count);
+    shareRef.current?.share.setParticipants(count);
+  }, [voicePeers, activeKey]);
+
   // Voice call timer.
   useEffect(() => {
     if (!call || call.phase !== "active") return;
@@ -1138,18 +1342,6 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
-
-  // Local screen-share preview.
-  useEffect(() => {
-    const video = previewRef.current;
-    if (!video) return;
-    if (activeScreen?.self && activeScreen.stream) {
-      if (video.srcObject !== activeScreen.stream) video.srcObject = activeScreen.stream;
-      void video.play().catch(() => {});
-    } else {
-      video.srcObject = null;
-    }
-  }, [activeScreen]);
 
   // Composer auto-grow.
   useEffect(() => {
@@ -1224,12 +1416,11 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     () => () => {
       voiceEngineRef.current?.stop();
       shareRef.current?.share.stop();
+      cameraRef.current?.camera.stop();
       clearRingTimer();
-      for (const map of Object.values(screensRef.current)) {
-        for (const screen of Object.values(map)) if (screen.url) URL.revokeObjectURL(screen.url);
-      }
-      for (const url of staleUrlsRef.current.values()) URL.revokeObjectURL(url);
-      staleUrlsRef.current.clear();
+      for (const sink of sinksRef.current.values()) sink.close();
+      sinksRef.current.clear();
+      canvasesRef.current.clear();
       for (const timer of typingTimers.current.values()) window.clearTimeout(timer);
       typingTimers.current.clear();
       for (const timer of ackTimers.current.values()) window.clearTimeout(timer);
@@ -1303,12 +1494,20 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     return { text: `${prefix}${last.text}`, at: last.at };
   }
 
+  const startIndex = Math.max(0, list.length - visibleCount);
   const messageItems: ReactNode[] = [];
   {
     let prevDay = "";
     let prevFrom = "";
     let prevAt = 0;
-    list.forEach((message, index) => {
+    if (startIndex > 0) {
+      const prev = list[startIndex - 1];
+      prevDay = dayKey(prev.at);
+      prevFrom = prev.from;
+      prevAt = prev.at;
+    }
+    list.slice(startIndex).forEach((message, offset) => {
+      const index = startIndex + offset;
       const day = dayKey(message.at);
       if (day !== prevDay) {
         messageItems.push(
@@ -1516,6 +1715,33 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                 <div className="mp-chat-actions">
                   <button
                     type="button"
+                    className={`mp-icon-btn${inCallHere && call?.video ? " is-on" : ""}`}
+                    onClick={toggleVideoCall}
+                    disabled={callElsewhere || (!supportsMic && !inCallHere)}
+                    aria-pressed={inCallHere && Boolean(call?.video)}
+                    title={
+                      inCallHere && call?.phase === "active"
+                        ? call.camera
+                          ? t("message.camera_off")
+                          : t("message.camera_on")
+                        : isGroup
+                          ? t("message.video_conference")
+                          : t("message.video_call")
+                    }
+                    aria-label={
+                      inCallHere && call?.phase === "active"
+                        ? call.camera
+                          ? t("message.camera_off")
+                          : t("message.camera_on")
+                        : isGroup
+                          ? t("message.video_conference")
+                          : t("message.video_call")
+                    }
+                  >
+                    {inCallHere && call?.camera ? <VideoOff size={17} /> : <Video size={17} />}
+                  </button>
+                  <button
+                    type="button"
                     className={`mp-icon-btn${inCallHere ? " is-on" : ""}`}
                     onClick={toggleCall}
                     disabled={callElsewhere || (!supportsMic && !inCallHere)}
@@ -1621,24 +1847,37 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                     </span>
                   </div>
                   <div className="mp-stage-body">
-                    {activeScreen.self && activeScreen.stream ? (
-                      <video ref={previewRef} className="mp-stage-media" autoPlay muted playsInline />
-                    ) : activeScreen.url ? (
-                      <img
-                        className="mp-stage-media"
-                        src={activeScreen.url}
-                        alt=""
-                        draggable={false}
-                        onLoad={() => {
-                          const id = screenId(activeKey, activeScreen.from);
-                          if (staleUrlsRef.current.get(id) === activeScreen.url) return;
-                          revokeStale(id);
-                        }}
-                      />
-                    ) : (
-                      <div className="mp-stage-wait">{t("message.connecting")}</div>
-                    )}
+                    <canvas
+                      className="mp-stage-media"
+                      ref={(el) => attachCanvas(screenSinkId(activeKey, activeScreen.from), el)}
+                    />
                   </div>
+                </div>
+              )}
+
+              {inCallHere && call && call.phase === "active" && (call.camera || videoPeersHere.length > 0) && (
+                <div className="mp-conference">
+                  {call.camera && (
+                    <div className="mp-tile">
+                      <canvas
+                        className="mp-tile-media"
+                        ref={(el) => attachCanvas(videoSinkId(activeKey, "self"), el)}
+                      />
+                      <span className="mp-tile-name">
+                        {selfName}
+                        {call.muted && <MicOff size={11} />}
+                      </span>
+                    </div>
+                  )}
+                  {videoPeersHere.map((id) => (
+                    <div key={id} className="mp-tile">
+                      <canvas
+                        className="mp-tile-media"
+                        ref={(el) => attachCanvas(videoSinkId(activeKey, id), el)}
+                      />
+                      <span className="mp-tile-name">{nameFor(id)}</span>
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -1656,6 +1895,15 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                   if (bottom) setUnseen(0);
                 }}
               >
+                {startIndex > 0 && (
+                  <button
+                    type="button"
+                    className="mp-earlier"
+                    onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+                  >
+                    {t("message.load_earlier")}
+                  </button>
+                )}
                 {messageItems.length === 0 ? (
                   <div className="mp-empty">
                     <MessagesSquare size={26} />
@@ -1726,6 +1974,16 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
                       </button>
                     ) : (
                       <>
+                        <button
+                          type="button"
+                          className={`mp-icon-btn${call.camera ? " is-on" : ""}`}
+                          onClick={toggleCamera}
+                          aria-pressed={call.camera}
+                          title={call.camera ? t("message.camera_off") : t("message.camera_on")}
+                          aria-label={call.camera ? t("message.camera_off") : t("message.camera_on")}
+                        >
+                          {call.camera ? <Camera size={16} /> : <CameraOff size={16} />}
+                        </button>
                         <button
                           type="button"
                           className={`mp-icon-btn${call.muted ? " is-danger" : ""}`}

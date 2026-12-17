@@ -25,6 +25,7 @@ const MAX_FRAME: usize = 256 * 1024;
 const MAX_TEXT: usize = 4096;
 const MAX_AUDIO: usize = 8192;
 const MAX_SCREEN: usize = 200 * 1024;
+const MAX_VIDEO: usize = 64 * 1024;
 const MAX_TO: usize = 128;
 const MAX_HELLO: usize = 256;
 const TEXT_ID_LEN: usize = 16;
@@ -62,6 +63,9 @@ const KIND_CALL_ACCEPT: u8 = 12;
 const KIND_CALL_DECLINE: u8 = 13;
 const KIND_CALL_CANCEL: u8 = 14;
 const KIND_TEXT_READ: u8 = 15;
+const KIND_VIDEO_START: u8 = 16;
+const KIND_VIDEO_FRAME: u8 = 17;
+const KIND_VIDEO_STOP: u8 = 18;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -120,6 +124,7 @@ struct Link {
     generation: u64,
     tx: mpsc::Sender<Arc<[u8]>>,
     reader: JoinHandle<()>,
+    in_call: bool,
 }
 
 struct Hub {
@@ -127,6 +132,8 @@ struct Hub {
     peers: RwLock<Vec<PeerRoute>>,
     links: Mutex<HashMap<String, Link>>,
     dialing: Mutex<HashSet<String>>,
+    /// Local browser subscribers that joined the group voice/video room.
+    calls: Mutex<HashSet<u64>>,
     control: broadcast::Sender<ControlEvent>,
     media: broadcast::Sender<(u64, Arc<[u8]>)>,
     next_subscriber: AtomicU64,
@@ -151,6 +158,7 @@ impl Hub {
             peers: RwLock::new(Vec::new()),
             links: Mutex::new(HashMap::new()),
             dialing: Mutex::new(HashSet::new()),
+            calls: Mutex::new(HashSet::new()),
             control,
             media,
             next_subscriber: AtomicU64::new(1),
@@ -268,6 +276,7 @@ impl Hub {
                     generation,
                     tx,
                     reader: reader_task,
+                    in_call: false,
                 },
             )
         };
@@ -338,7 +347,25 @@ impl Hub {
             KIND_HEARTBEAT => {
                 // The read loop already saw traffic; nothing else to do.
             }
-            KIND_AUDIO | KIND_SCREEN_START | KIND_SCREEN_FRAME | KIND_SCREEN_STOP => {
+            KIND_VOICE_JOIN => {
+                if let Some(link) = self.links.lock().await.get_mut(peer) {
+                    link.in_call = true;
+                }
+                let _ = self.control.send(ControlEvent::Frame(out));
+            }
+            KIND_VOICE_LEAVE => {
+                if let Some(link) = self.links.lock().await.get_mut(peer) {
+                    link.in_call = false;
+                }
+                let _ = self.control.send(ControlEvent::Frame(out));
+            }
+            KIND_AUDIO
+            | KIND_SCREEN_START
+            | KIND_SCREEN_FRAME
+            | KIND_SCREEN_STOP
+            | KIND_VIDEO_START
+            | KIND_VIDEO_FRAME
+            | KIND_VIDEO_STOP => {
                 let _ = self.media.send((0, out));
             }
             _ => {
@@ -419,8 +446,37 @@ impl Hub {
         if !valid_payload(kind, payload) {
             return;
         }
+        let media_kind = matches!(
+            kind,
+            KIND_AUDIO
+                | KIND_SCREEN_START
+                | KIND_SCREEN_FRAME
+                | KIND_SCREEN_STOP
+                | KIND_VIDEO_START
+                | KIND_VIDEO_FRAME
+                | KIND_VIDEO_STOP
+        );
+        if to.is_empty() {
+            match kind {
+                KIND_VOICE_JOIN => {
+                    self.calls.lock().await.insert(source);
+                }
+                KIND_VOICE_LEAVE => {
+                    self.calls.lock().await.remove(&source);
+                }
+                _ => {}
+            }
+        }
         let targets: Vec<String> = if to.is_empty() {
-            self.links.lock().await.keys().cloned().collect()
+            let links = self.links.lock().await;
+            // Group media only goes to nodes that actually joined the room, so
+            // non-participants in a large network do not pay for every frame.
+            let in_room = media_kind && self.calls.lock().await.contains(&source);
+            links
+                .iter()
+                .filter(|(_, link)| !in_room || link.in_call)
+                .map(|(peer, _)| peer.clone())
+                .collect()
         } else {
             if !self.peers.read().await.iter().any(|p| p.peer_id == to) {
                 return;
@@ -436,7 +492,13 @@ impl Hub {
             if let Some(self_id) = self.identity.borrow().as_ref().map(|id| id.self_id.clone()) {
                 let echo: Arc<[u8]> = Arc::from(with_from(kind, &self_id, 0, payload));
                 match kind {
-                    KIND_AUDIO | KIND_SCREEN_START | KIND_SCREEN_FRAME | KIND_SCREEN_STOP => {
+                    KIND_AUDIO
+                    | KIND_SCREEN_START
+                    | KIND_SCREEN_FRAME
+                    | KIND_SCREEN_STOP
+                    | KIND_VIDEO_START
+                    | KIND_VIDEO_FRAME
+                    | KIND_VIDEO_STOP => {
                         let _ = self.media.send((source, echo));
                     }
                     KIND_HEARTBEAT | KIND_CALL_INVITE | KIND_CALL_ACCEPT | KIND_CALL_DECLINE
@@ -866,6 +928,7 @@ async fn stream_session(hub: Arc<Hub>, socket: WebSocket) {
             }
         }
     }
+    hub.calls.lock().await.remove(&my_id);
     hub.subscribers.fetch_sub(1, Ordering::SeqCst);
 }
 
@@ -1154,10 +1217,17 @@ fn valid_payload(kind: u8, payload: &[u8]) -> bool {
                 && std::str::from_utf8(&payload[TEXT_ID_LEN..]).is_ok()
         }
         KIND_VOICE_JOIN => payload.is_empty() || payload == [1u8],
-        KIND_VOICE_LEAVE | KIND_SCREEN_START | KIND_SCREEN_STOP | KIND_TYPING
-        | KIND_CALL_INVITE | KIND_CALL_ACCEPT | KIND_CALL_DECLINE | KIND_CALL_CANCEL => {
-            payload.is_empty()
+        KIND_CALL_INVITE | KIND_CALL_ACCEPT => {
+            payload.is_empty() || payload == [0u8] || payload == [1u8]
         }
+        KIND_VOICE_LEAVE
+        | KIND_SCREEN_START
+        | KIND_SCREEN_STOP
+        | KIND_TYPING
+        | KIND_CALL_DECLINE
+        | KIND_CALL_CANCEL
+        | KIND_VIDEO_START
+        | KIND_VIDEO_STOP => payload.is_empty(),
         KIND_HEARTBEAT => payload.is_empty(),
         KIND_TEXT_ACK => {
             payload.len() == TEXT_ID_LEN && payload.iter().all(|b| b.is_ascii_graphic())
@@ -1173,6 +1243,9 @@ fn valid_payload(kind: u8, payload: &[u8]) -> bool {
         }
         KIND_SCREEN_FRAME => {
             payload.len() >= 2 && payload.len() <= MAX_SCREEN && payload.starts_with(&[0xff, 0xd8])
+        }
+        KIND_VIDEO_FRAME => {
+            payload.len() >= 2 && payload.len() <= MAX_VIDEO && payload.starts_with(&[0xff, 0xd8])
         }
         _ => false,
     }

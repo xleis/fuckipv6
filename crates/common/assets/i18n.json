@@ -4153,7 +4153,13 @@
       "node.networks.title": "Connected networks",
       "node.networks.manage": "Manage networks",
       "node.networks.peers": "{count} nodes",
-      "node.networks.empty": "No connected networks yet."
+      "node.networks.empty": "No connected networks yet.",
+      "message.video_call": "Video call",
+      "message.video_conference": "Video conference",
+      "message.camera_on": "Turn camera on",
+      "message.camera_off": "Turn camera off",
+      "message.camera_error": "Unable to turn the camera on",
+      "message.load_earlier": "Load earlier messages"
     },
     "zh-CN": {
       "action.acknowledge_membership_policy": "确认最新成员策略",
@@ -8307,7 +8313,13 @@
       "node.networks.title": "已连接网络",
       "node.networks.manage": "管理网络",
       "node.networks.peers": "{count} 个节点",
-      "node.networks.empty": "还没有连接的网络。"
+      "node.networks.empty": "还没有连接的网络。",
+      "message.video_call": "视频通话",
+      "message.video_conference": "视频会议",
+      "message.camera_on": "打开摄像头",
+      "message.camera_off": "关闭摄像头",
+      "message.camera_error": "无法打开摄像头",
+      "message.load_earlier": "加载更早消息"
     }
   },
   "schema_version": 1

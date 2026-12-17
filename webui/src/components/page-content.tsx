@@ -5750,17 +5750,16 @@ function RelayCapabilityDetails({
   snapshot,
   locale,
   onExportRelayAudit,
-  onRequestAction,
+  onToggleRelay,
+  relayPending,
 }: {
   snapshot: NodeSnapshot;
   locale: Locale;
   onExportRelayAudit?: (
     request: RelayAuditExportRequest,
   ) => Promise<RelayAuditExportReceipt>;
-  onRequestAction(
-    actionId: string,
-    values?: Record<string, string | number | boolean>,
-  ): void;
+  onToggleRelay(networkName: string, enabled: boolean): void;
+  relayPending: boolean;
 }) {
   const services = snapshot.embedded_services ?? [];
   const relayGuidance = (
@@ -5839,13 +5838,9 @@ function RelayCapabilityDetails({
                       <button
                         type="button"
                         className="secondary-button"
-                        disabled={!hosted}
+                        disabled={!hosted || relayPending}
                         onClick={() =>
-                          onRequestAction("set_relay_role", {
-                            network_name: network.name,
-                            role: "relay",
-                            enabled: !relayEnabled,
-                          })
+                          onToggleRelay(network.name, !relayEnabled)
                         }
                       >
                         <Power size={15} aria-hidden="true" />
@@ -6093,6 +6088,9 @@ function CapabilityPage({
   locale,
   kind,
   recentDiagnostics,
+  page,
+  manifestActions,
+  onSubmitAction,
   onRequestAction,
   onExportRelayAudit,
 }: {
@@ -6100,6 +6098,9 @@ function CapabilityPage({
   locale: Locale;
   kind: "exit" | "relay";
   recentDiagnostics: NodeDiagnosticsSnapshot | null;
+  page: NodeUiPage;
+  manifestActions?: NodeUiAction[];
+  onSubmitAction?: TopologyActionSubmit;
   onRequestAction(
     actionId: string,
     values?: Record<string, string | number | boolean>,
@@ -6108,6 +6109,56 @@ function CapabilityPage({
     request: RelayAuditExportRequest,
   ) => Promise<RelayAuditExportReceipt>;
 }) {
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    text: string;
+    error: boolean;
+  } | null>(null);
+  const findAction = (actionId: string) =>
+    page.actions.find((entry) => entry.id === actionId) ??
+    manifestActions?.find((entry) => entry.id === actionId);
+  async function runAction(
+    actionId: string,
+    values: ActionValues,
+    successKey: string,
+  ): Promise<void> {
+    const action = findAction(actionId);
+    if (!action || !onSubmitAction || pendingAction) return;
+    setPendingAction(actionId);
+    setFeedback(null);
+    try {
+      const result = await onSubmitAction(action, values, () => {});
+      if (result.outcome?.status === "rejected") {
+        setFeedback({
+          text: problemTextWithRecovery(result.outcome.data, locale),
+          error: true,
+        });
+        return;
+      }
+      if (
+        !result.outcome ||
+        (result.operation && result.operation.state !== "succeeded")
+      ) {
+        setFeedback({
+          text: label(
+            locale,
+            result.operation?.error?.message_key ??
+              "common.operation_failed_generic",
+          ),
+          error: true,
+        });
+        return;
+      }
+      setFeedback({ text: label(locale, successKey), error: false });
+    } catch {
+      setFeedback({
+        text: label(locale, "common.operation_failed_generic"),
+        error: true,
+      });
+    } finally {
+      setPendingAction(null);
+    }
+  }
   const capability = snapshot.capabilities?.capabilities.find(
     (item) => item.kind === kind,
   );
@@ -6192,7 +6243,7 @@ function CapabilityPage({
             <button
               type="button"
               className={exitOn ? "secondary-button" : "primary-button"}
-              disabled={!exitCapable}
+              disabled={!exitCapable || pendingAction !== null}
               title={
                 exitBlocked && exitBlockedReasons.length > 0
                   ? exitBlockedReasons.join(
@@ -6200,9 +6251,15 @@ function CapabilityPage({
                     )
                   : undefined
               }
-              onClick={() =>
-                onRequestAction("toggle_local_exit", { enabled: !exitOn })
-              }
+              onClick={() => {
+                void runAction(
+                  "set_local_exit_capability",
+                  { enabled: !exitOn },
+                  exitOn
+                    ? "node.functions.shared_off_feedback"
+                    : "node.functions.shared_on_feedback",
+                );
+              }}
             >
               <Power size={15} aria-hidden="true" />
               {label(
@@ -6388,8 +6445,29 @@ function CapabilityPage({
           snapshot={snapshot}
           locale={locale}
           onExportRelayAudit={onExportRelayAudit}
-          onRequestAction={onRequestAction}
+          relayPending={pendingAction !== null}
+          onToggleRelay={(networkName, enabled) => {
+            void runAction(
+              "set_relay_role",
+              {
+                network_name: networkName,
+                role: "relay",
+                enabled,
+              },
+              enabled
+                ? "node.functions.relay_on_feedback"
+                : "node.functions.relay_off_feedback",
+            );
+          }}
         />
+      ) : null}
+      {feedback ? (
+        <div
+          className={`state-notice ${feedback.error ? "danger" : ""}`}
+          role="status"
+        >
+          {feedback.text}
+        </div>
       ) : null}
     </div>
   );
@@ -7307,6 +7385,9 @@ export function PageContent(props: PageContentProps) {
           locale={locale}
           kind="relay"
           recentDiagnostics={props.recentDiagnostics}
+          page={page}
+          manifestActions={props.manifestActions}
+          onSubmitAction={props.onSubmitAction}
           onRequestAction={props.onRequestAction}
           onExportRelayAudit={props.onExportRelayAudit}
         />

@@ -4457,7 +4457,7 @@ function NetworkExitPage(props: PageContentProps) {
           <p>{label(locale, "network.exit.page_description")}</p>
         </div>
         <label className="proxy-network-picker">
-          <span>
+          <span className="proxy-network-label">
             <Network size={15} aria-hidden="true" />
             {label(locale, "network.exit.network_label")}
           </span>

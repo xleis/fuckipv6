@@ -1069,6 +1069,11 @@ function NodeRuntime(props: PageContentProps) {
   const [profileAvatar, setProfileAvatar] = useState("");
   const [profileError, setProfileError] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
+  const [featurePending, setFeaturePending] = useState<string | null>(null);
+  const [featureFeedback, setFeatureFeedback] = useState<{
+    text: string;
+    error: boolean;
+  } | null>(null);
   const [fileRoot, setFileRoot] = useState("");
   const [fileNetwork, setFileNetwork] = useState("");
   const [fileDisplayName, setFileDisplayName] = useState("共享文件");
@@ -1153,6 +1158,52 @@ function NodeRuntime(props: PageContentProps) {
       setProfileError(label(locale, "common.operation_failed_generic"));
     } finally {
       setProfileSaving(false);
+    }
+  }
+
+  async function runFeature(
+    actionId: string,
+    values: ActionValues,
+    successKey: string,
+  ): Promise<void> {
+    if (featurePending) return;
+    const action = (manifestActions ?? props.page.actions).find(
+      (candidate) => candidate.id === actionId,
+    );
+    if (!action || !onSubmitAction) return;
+    setFeaturePending(actionId);
+    setFeatureFeedback(null);
+    try {
+      const submission = await onSubmitAction(action, values, () => {});
+      if (submission.outcome?.status === "rejected") {
+        setFeatureFeedback({
+          text: outcomeSummary(submission.outcome, locale),
+          error: true,
+        });
+        return;
+      }
+      if (!submission.outcome) {
+        setFeatureFeedback({
+          text: label(locale, "common.operation_failed_generic"),
+          error: true,
+        });
+        return;
+      }
+      setFeatureFeedback({
+        text: label(locale, successKey),
+        error: false,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["node-snapshot"] });
+    } catch (error) {
+      setFeatureFeedback({
+        text:
+          error instanceof Error
+            ? error.message
+            : label(locale, "common.operation_failed_generic"),
+        error: true,
+      });
+    } finally {
+      setFeaturePending(null);
     }
   }
 
@@ -1378,16 +1429,20 @@ function NodeRuntime(props: PageContentProps) {
           <button
             type="button"
             className={exitEnabled ? "secondary-button" : "primary-button"}
-            disabled={!exitSupported}
+            disabled={!exitSupported || featurePending !== null}
             title={
               !exitSupported && exitUnsupportedHint
                 ? exitUnsupportedHint
                 : undefined
             }
             onClick={() =>
-              onRequestAction("set_local_exit_capability", {
-                enabled: !exitEnabled,
-              })
+              void runFeature(
+                "set_local_exit_capability",
+                { enabled: !exitEnabled },
+                exitEnabled
+                  ? "node.functions.shared_off_feedback"
+                  : "node.functions.shared_on_feedback",
+              )
             }
           >
             <Power size={15} aria-hidden="true" />
@@ -1581,12 +1636,19 @@ function NodeRuntime(props: PageContentProps) {
                     <button
                       type="button"
                       className={relayEnabled ? "secondary-button" : "primary-button"}
+                      disabled={featurePending !== null}
                       onClick={() =>
-                        onRequestAction("set_relay_role", {
-                          network_name: network.name,
-                          role: "relay",
-                          enabled: !relayEnabled,
-                        })
+                        void runFeature(
+                          "set_relay_role",
+                          {
+                            network_name: network.name,
+                            role: "relay",
+                            enabled: !relayEnabled,
+                          },
+                          relayEnabled
+                            ? "node.functions.relay_off_feedback"
+                            : "node.functions.relay_on_feedback",
+                        )
                       }
                     >
                       {label(
@@ -1624,6 +1686,14 @@ function NodeRuntime(props: PageContentProps) {
             )}
           </button>
         </div>
+        {featureFeedback ? (
+          <div
+            className={`state-notice ${featureFeedback.error ? "danger" : ""}`}
+            role="status"
+          >
+            {featureFeedback.text}
+          </div>
+        ) : null}
       </section>
 
       <section className="surface-card node-networks-card">
@@ -3225,6 +3295,7 @@ function InternetExit({
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
   const [saved, setSaved] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   if (!config || !action || !onSubmitAction) return null;
   const pending = isActionPending?.(action, { network_name: selectedNetwork });
   const submit = onSubmitAction;
@@ -3243,31 +3314,35 @@ function InternetExit({
       );
   const canSelectExit = options.some(({ peer }) => peer.peer_id === target);
   const enabled = mode !== "mesh_only";
-  const changed =
-    mode !== config.routing_mode ||
-    (mode !== "mesh_only" && target !== currentId);
+  const busy = Boolean(blocked || pending || submitting);
 
-  async function apply(event: FormEvent) {
-    event.preventDefault();
+  async function applyValues(
+    nextMode: NodeRoutingMode,
+    nextTarget: string,
+  ): Promise<void> {
     if (
       !action ||
       !config ||
-      !changed ||
       blocked ||
       pending ||
-      (mode !== "mesh_only" && !canSelectExit)
+      submitting ||
+      (nextMode !== "mesh_only" &&
+        !options.some(({ peer }) => peer.peer_id === nextTarget))
     )
       return;
+    setModeDraft(nextMode);
+    setTargetDraft(nextMode === "mesh_only" ? null : nextTarget);
     setFailure("");
     setSaved(false);
+    setSubmitting(true);
     try {
       const result = await submit(
         action,
         {
           network_name: selectedNetwork,
-          mode,
+          mode: nextMode,
           is_exit_node: config.exit_node_enabled,
-          ...(mode === "mesh_only" ? {} : { exit_node: target }),
+          ...(nextMode === "mesh_only" ? {} : { exit_node: nextTarget }),
         },
         () => {},
       );
@@ -3291,11 +3366,20 @@ function InternetExit({
       }
     } catch {
       setFailure(label(locale, "common.operation_failed_generic"));
+    } finally {
+      setSubmitting(false);
     }
   }
 
   return (
-    <form id="internet-exit-form" className="internet-exit-form" onSubmit={apply}>
+    <form
+      id="internet-exit-form"
+      className="internet-exit-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void applyValues(mode, target);
+      }}
+    >
       <div className="preference-row">
         <div className="preference-copy">
           <span>{label(locale, "network.exit.preference_title")}</span>
@@ -3322,22 +3406,20 @@ function InternetExit({
                 aria-pressed={active}
                 className={active ? "active" : ""}
                 disabled={
-                  Boolean(blocked || pending) ||
+                  busy ||
                   active ||
                   (value === "on" && options.length === 0)
                 }
                 key={value}
                 type="button"
                 onClick={() => {
-                  setModeDraft(
+                  const nextMode: NodeRoutingMode =
                     value === "on"
                       ? mode === "mesh_only"
                         ? "bypass_mainland"
                         : mode
-                      : "mesh_only",
-                  );
-                  setFailure("");
-                  setSaved(false);
+                      : "mesh_only";
+                  void applyValues(nextMode, target);
                 }}
               >
                 {label(locale, key)}
@@ -3356,11 +3438,9 @@ function InternetExit({
                 name="internet-exit-rule"
                 value={rule}
                 checked={mode === rule}
-                disabled={Boolean(blocked || pending)}
+                disabled={busy}
                 onChange={() => {
-                  setModeDraft(rule);
-                  setFailure("");
-                  setSaved(false);
+                  void applyValues(rule, target);
                 }}
               />
               <span className="exit-rule-copy">
@@ -3379,11 +3459,9 @@ function InternetExit({
           <Select
             id="internet-exit-device"
             value={canSelectExit ? target : ""}
-            disabled={Boolean(blocked || pending)}
+            disabled={busy}
             onChange={(event) => {
-              setTargetDraft(event.target.value);
-              setFailure("");
-              setSaved(false);
+              void applyValues(mode, event.target.value);
             }}
           >
             {!canSelectExit && (
@@ -3413,22 +3491,6 @@ function InternetExit({
           {label(locale, "routing.save.success")}
         </p>
       ) : null}
-      <div className="dialog-actions">
-        <button
-          type="submit"
-          className="primary-button"
-          disabled={
-            !changed ||
-            Boolean(blocked || pending) ||
-            (mode !== "mesh_only" && !canSelectExit)
-          }
-        >
-          {label(
-            locale,
-            pending ? "common.operation_in_progress" : "network.exit.apply",
-          )}
-        </button>
-      </div>
     </form>
   );
 }

@@ -1189,6 +1189,20 @@ function NodeRuntime(props: PageContentProps) {
         });
         return;
       }
+      if (
+        submission.operation &&
+        submission.operation.state !== "succeeded"
+      ) {
+        setFeatureFeedback({
+          text: label(
+            locale,
+            submission.operation.error?.message_key ??
+              "common.operation_failed_generic",
+          ),
+          error: true,
+        });
+        return;
+      }
       setFeatureFeedback({
         text: label(locale, successKey),
         error: false,

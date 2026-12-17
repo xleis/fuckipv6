@@ -31,6 +31,7 @@ use tokio_tungstenite::{
 use super::admin_recovery::{AdminRecoveryService, AdminRecoveryStore};
 use super::coordinator_candidates::{CoordinatorCandidateStore, GOVERNANCE_FROZEN_ERROR};
 use super::exit_availability::ExitAvailabilityObservationRegistry;
+use super::exit_region::ExitNodeRegionRegistry;
 use super::network_activity::NetworkActivityMirror;
 use super::exit_contribution::ExitContributionRequestStore;
 use super::invitations::{load_trusted_network_record, InvitationStore};
@@ -113,6 +114,7 @@ pub struct SignalingServer {
     exit_contribution_store: Option<Arc<ExitContributionRequestStore>>,
     coordinator_candidate_store: Option<Arc<CoordinatorCandidateStore>>,
     exit_availability: Arc<ExitAvailabilityObservationRegistry>,
+    exit_node_regions: Arc<ExitNodeRegionRegistry>,
     network_activity: Arc<NetworkActivityMirror>,
     network_record_path: Option<PathBuf>,
     node_identity: Option<Arc<Identity>>,
@@ -136,6 +138,7 @@ impl SignalingServer {
             exit_contribution_store: None,
             coordinator_candidate_store: None,
             exit_availability: Arc::new(ExitAvailabilityObservationRegistry::default()),
+            exit_node_regions: Arc::new(ExitNodeRegionRegistry::default()),
             network_activity: Arc::new(NetworkActivityMirror::default()),
             network_record_path: None,
             node_identity: None,
@@ -156,6 +159,7 @@ impl SignalingServer {
             exit_contribution_store: None,
             coordinator_candidate_store: None,
             exit_availability: Arc::new(ExitAvailabilityObservationRegistry::default()),
+            exit_node_regions: Arc::new(ExitNodeRegionRegistry::default()),
             network_activity: Arc::new(NetworkActivityMirror::default()),
             network_record_path: None,
             node_identity: None,
@@ -467,6 +471,7 @@ impl SignalingServer {
                     let exit_contribution_store = self.exit_contribution_store.clone();
                     let coordinator_candidate_store = self.coordinator_candidate_store.clone();
                     let exit_availability = self.exit_availability.clone();
+                    let exit_node_regions = self.exit_node_regions.clone();
                     let network_activity = self.network_activity.clone();
                     let network_record_path = self.network_record_path.clone();
                     let node_identity = self.node_identity.clone();
@@ -486,6 +491,7 @@ impl SignalingServer {
                             exit_contribution_store,
                             coordinator_candidate_store,
                             exit_availability,
+                            exit_node_regions,
                             network_activity,
                             network_record_path,
                             node_identity,
@@ -579,6 +585,7 @@ async fn handle_connection(
     exit_contribution_store: Option<Arc<ExitContributionRequestStore>>,
     coordinator_candidate_store: Option<Arc<CoordinatorCandidateStore>>,
     exit_availability: Arc<ExitAvailabilityObservationRegistry>,
+    exit_node_regions: Arc<ExitNodeRegionRegistry>,
     network_activity: Arc<NetworkActivityMirror>,
     network_record_path: Option<PathBuf>,
     node_identity: Option<Arc<Identity>>,
@@ -613,6 +620,7 @@ async fn handle_connection(
                 exit_contribution_store.as_deref(),
                 coordinator_candidate_store.as_deref(),
                 exit_availability.as_ref(),
+                exit_node_regions.as_ref(),
                 network_activity.as_ref(),
                 network_record_path.as_deref(),
                 node_identity.as_deref(),
@@ -662,6 +670,7 @@ async fn handle_connection_message(
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
+    exit_node_regions: &ExitNodeRegionRegistry,
     network_activity: &NetworkActivityMirror,
     network_record_path: Option<&std::path::Path>,
     node_identity: Option<&Identity>,
@@ -684,6 +693,7 @@ async fn handle_connection_message(
                 exit_contribution_store,
                 coordinator_candidate_store,
                 exit_availability,
+                exit_node_regions,
                 network_activity,
                 network_record_path,
                 node_identity,
@@ -721,6 +731,7 @@ async fn handle_binary_message(
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
+    exit_node_regions: &ExitNodeRegionRegistry,
     network_activity: &NetworkActivityMirror,
     network_record_path: Option<&std::path::Path>,
     node_identity: Option<&Identity>,
@@ -750,6 +761,7 @@ async fn handle_binary_message(
                 exit_contribution_store,
                 coordinator_candidate_store,
                 exit_availability,
+                exit_node_regions,
                 network_activity,
                 network_record_path,
                 node_identity,
@@ -820,6 +832,7 @@ async fn handle_signaling_message(
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
+    exit_node_regions: &ExitNodeRegionRegistry,
     network_activity: &NetworkActivityMirror,
     network_record_path: Option<&std::path::Path>,
     node_identity: Option<&Identity>,
@@ -1251,6 +1264,20 @@ async fn handle_signaling_message(
             )
             .await?;
         }
+        SignalingMessage::ExitNodeRegionReport { network_id, region } => {
+            handle_exit_node_region_report(
+                network_id,
+                region,
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                member_lifecycle_store,
+                exit_contribution_store,
+                exit_node_regions,
+            )
+            .await?;
+        }
         SignalingMessage::CoordinatorCandidateConfigUpdate {
             expected_revision,
             config,
@@ -1507,6 +1534,7 @@ fn is_server_originated_response(message: &SignalingMessage) -> bool {
             | SignalingMessage::ExitContributionAuthorizationListAck { .. }
             | SignalingMessage::ExitContributionChanged { .. }
             | SignalingMessage::ExitAvailabilityReportAck { .. }
+            | SignalingMessage::ExitNodeRegionReportAck { .. }
             | SignalingMessage::NetworkJoinPreviewAck { .. }
             | SignalingMessage::CoordinatorCandidateConfigAck { .. }
             | SignalingMessage::CoordinatorCandidateDeclarationAck { .. }
@@ -3223,6 +3251,101 @@ async fn handle_exit_availability_report(
         SignalingMessage::ExitAvailabilityReportAck {
             network_id,
             observed_at_unix_ms,
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_exit_node_region_report(
+    network_id: NetworkId,
+    region: Option<String>,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+    client_id: &Option<String>,
+    join_request_store: Option<&JoinRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    exit_contribution_store: Option<&ExitContributionRequestStore>,
+    exit_node_regions: &ExitNodeRegionRegistry,
+) -> Result<()> {
+    let Some((actor, _public_key)) =
+        authenticated_join_actor(session_manager, tx, client_id).await?
+    else {
+        return Ok(());
+    };
+    let record =
+        match trusted_exit_network_record(join_request_store, exit_contribution_store, &network_id) {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::warn!(%error, "读取 Exit 归属地权威成员名单失败");
+                send_binary(
+                    tx,
+                    session_manager,
+                    SignalingMessage::protocol_error(
+                        ErrorCode::Forbidden,
+                        "exit_region.error.member_required",
+                    ),
+                )?;
+                return Ok(());
+            }
+        };
+    if !record.members.contains(&actor) {
+        send_binary(
+            tx,
+            session_manager,
+            SignalingMessage::protocol_error(
+                ErrorCode::Forbidden,
+                "exit_region.error.member_required",
+            ),
+        )?;
+        return Ok(());
+    }
+    if let Some(store) = member_lifecycle_store {
+        let lifecycle = match store.record(&network_id, &actor) {
+            Ok(lifecycle) => lifecycle,
+            Err(error) => {
+                tracing::warn!(%error, "读取 Exit 归属地成员生命周期失败");
+                send_binary(
+                    tx,
+                    session_manager,
+                    SignalingMessage::protocol_error(
+                        ErrorCode::Forbidden,
+                        "exit_region.error.member_required",
+                    ),
+                )?;
+                return Ok(());
+            }
+        };
+        if lifecycle.is_some_and(|record| !record.status.grants_network_access()) {
+            send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::protocol_error(
+                    ErrorCode::Forbidden,
+                    "exit_region.error.member_required",
+                ),
+            )?;
+            return Ok(());
+        }
+    }
+    if let Err(error) = exit_node_regions.observe(
+        network_id.clone(),
+        actor,
+        region,
+        unix_time_ms(),
+    ) {
+        send_binary(
+            tx,
+            session_manager,
+            SignalingMessage::protocol_error(ErrorCode::BadRequest, &error.to_string()),
+        )?;
+        return Ok(());
+    }
+    send_binary(
+        tx,
+        session_manager,
+        SignalingMessage::ExitNodeRegionReportAck {
+            network_id: network_id.clone(),
+            entries: exit_node_regions.entries(&network_id, &record.members),
         },
     )
 }

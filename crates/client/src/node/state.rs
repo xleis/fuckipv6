@@ -44,6 +44,15 @@ pub struct NodeSourceReadFailure {
     pub last_success_at_unix_ms: Option<u64>,
 }
 
+/// One member's self-reported Exit node region, projected for display.
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+pub struct NodeExitRegionSnapshot {
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    pub region: String,
+    pub observed_at_unix_ms: u64,
+}
+
 /// Stable, transport-neutral state rendered by every node UI adapter.
 #[derive(Debug, Clone, Default, PartialEq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeSnapshot {
@@ -136,6 +145,10 @@ pub struct NodeSnapshot {
     /// policy locally. Missing entries from older nodes deserialize as empty.
     #[serde(default)]
     pub exit_selections: Vec<NodeExitSelectionSnapshot>,
+    /// Self-reported Exit node regions keyed by network and member. Display
+    /// metadata only; missing entries stay absent instead of being inferred.
+    #[serde(default)]
+    pub exit_node_regions: Vec<NodeExitRegionSnapshot>,
     /// Durable local membership acknowledgements, one per stable network ID.
     /// This projection contains no private keys, peer addresses or topology.
     #[serde(default)]
@@ -2227,6 +2240,33 @@ impl NodeStateStore {
             .insert(network_id, unix_time_ms());
         self.update(|_| {}).await;
         true
+    }
+
+    pub async fn set_exit_node_regions(
+        &self,
+        network_id: NetworkId,
+        entries: Vec<fuckipv6_common::protocol::ExitNodeRegionEntry>,
+    ) {
+        let next = entries
+            .into_iter()
+            .map(|entry| NodeExitRegionSnapshot {
+                network_id: network_id.clone(),
+                node_id: entry.node_id,
+                region: entry.region,
+                observed_at_unix_ms: entry.observed_at_unix_ms,
+            })
+            .collect::<Vec<_>>();
+        self.update(|snapshot| {
+            let mut merged = snapshot
+                .exit_node_regions
+                .iter()
+                .filter(|entry| entry.network_id != network_id)
+                .cloned()
+                .collect::<Vec<_>>();
+            merged.extend(next);
+            snapshot.exit_node_regions = merged;
+        })
+        .await;
     }
 
     pub async fn member_directory(&self, network_id: &NetworkId) -> Option<NetworkMemberDirectory> {

@@ -561,6 +561,27 @@ pub enum SignalingMessage {
         network_id: NetworkId,
         entries: Vec<ActivityEntry>,
     },
+
+    // Self-reported Exit region metadata. The Coordinator keeps the latest
+    // value per authenticated member and answers with the entries belonging
+    // to that member's network. Appended last so postcard tags stay stable.
+    ExitNodeRegionReport {
+        network_id: NetworkId,
+        #[serde(default)]
+        region: Option<String>,
+    },
+    ExitNodeRegionReportAck {
+        network_id: NetworkId,
+        entries: Vec<ExitNodeRegionEntry>,
+    },
+}
+
+/// One member's self-reported Exit node region (ISO 3166-1 alpha-2 code).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExitNodeRegionEntry {
+    pub node_id: NodeId,
+    pub region: String,
+    pub observed_at_unix_ms: u64,
 }
 
 /// One CAS-protected item in an atomic batch approval transaction.

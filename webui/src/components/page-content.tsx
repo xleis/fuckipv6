@@ -1,5 +1,7 @@
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
 import { Select } from "./select";
+import { CountryFlag, regionDisplay } from "./country-flag";
+import "../proxy-page.css";
 import {
   clearBackground,
   setBackgroundImage,
@@ -3282,7 +3284,7 @@ function InternetExit({
   const resolution = snapshot.exit_selections?.find(
     (item) => item.network_id === networkId,
   )?.resolution;
-  const options = (resolution?.selectable_exits ?? []).flatMap((id) => {
+  const options = (resolution?.selectable_exits ?? []).flatMap((id, index) => {
     const peer = snapshot.peers.find(
       (item) =>
         item.network_name === selectedNetwork &&
@@ -3290,65 +3292,74 @@ function InternetExit({
         (item.peer_id === id || `node_${item.peer_id}` === id),
     );
     if (!peer) return [];
-    const name = snapshot.topology?.nodes.find(
-      (node) => node.node_id === id,
+    const displayName = snapshot.topology?.nodes.find(
+      (node) => node.node_id === id || node.node_id === `node_${peer.peer_id}`,
     )?.display_name;
-    return [{ peer, name: name || peer.virtual_ipv4 || peer.virtual_ipv6 }];
+    const region = (snapshot.exit_node_regions ?? []).find(
+      (entry) =>
+        entry.network_id === networkId &&
+        (entry.node_id === peer.peer_id || entry.node_id === `node_${peer.peer_id}`),
+    )?.region;
+    return [
+      {
+        peer,
+        name:
+          displayName ||
+          `${label(locale, "network.exit.node_fallback")} ${index + 1}`,
+        region,
+      },
+    ];
   });
-  const currentExit =
-    config?.exit_node &&
-    options.find(({ peer }) =>
-      [
-        peer.peer_id,
-        `node_${peer.peer_id}`,
-        peer.virtual_ipv4,
-        peer.virtual_ipv6,
-      ].includes(config.exit_node),
-    );
+  const currentExit = config?.exit_node
+    ? options.find(({ peer }) =>
+        [
+          peer.peer_id,
+          `node_${peer.peer_id}`,
+          peer.virtual_ipv4,
+          peer.virtual_ipv6,
+        ].includes(config.exit_node),
+      )
+    : undefined;
   const [modeDraft, setModeDraft] = useState<NodeRoutingMode | null>(null);
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
   const [saved, setSaved] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const lastModeRef = useRef<NodeRoutingMode>("bypass_mainland");
   if (!config || !action || !onSubmitAction) return null;
   const pending = isActionPending?.(action, { network_name: selectedNetwork });
+  const busy = Boolean(pending || applying);
   const submit = onSubmitAction;
   const mode = modeDraft ?? config.routing_mode;
-  const currentId = currentExit ? currentExit.peer.peer_id : "";
+  const configuredMode = config.routing_mode;
+  const enabled = mode !== "mesh_only";
   const target =
     targetDraft ??
-    (config.exit_node || config.routing_mode !== "mesh_only"
-      ? currentId
-      : (options[0]?.peer.peer_id ?? ""));
+    currentExit?.peer.peer_id ??
+    options[0]?.peer.peer_id ??
+    "";
+  const selectedOption =
+    options.find(({ peer }) => peer.peer_id === target) ?? undefined;
   const blocked = interactionBlocked
     ? label(locale, pageStateDefinition(interactionBlocked).titleKey)
     : blockReasonText(
         executionBlockReason(action, snapshot, selectedNetwork),
         locale,
       );
-  const canSelectExit = options.some(({ peer }) => peer.peer_id === target);
-  const enabled = mode !== "mesh_only";
-  const busy = Boolean(blocked || pending || submitting);
+  const disabled = Boolean(blocked || busy);
+  const regionName = selectedOption
+    ? regionDisplay(selectedOption.region, locale).name ||
+      label(locale, "network.exit.node_unknown_region")
+    : "";
 
-  async function applyValues(
-    nextMode: NodeRoutingMode,
-    nextTarget: string,
-  ): Promise<void> {
-    if (
-      !action ||
-      !config ||
-      blocked ||
-      pending ||
-      submitting ||
-      (nextMode !== "mesh_only" &&
-        !options.some(({ peer }) => peer.peer_id === nextTarget))
-    )
-      return;
-    setModeDraft(nextMode);
-    setTargetDraft(nextMode === "mesh_only" ? null : nextTarget);
+  async function apply(nextMode: NodeRoutingMode, nextTarget: string) {
+    if (!action || !config || blocked || busy) return;
+    if (nextMode !== "mesh_only" && !nextTarget) return;
     setFailure("");
     setSaved(false);
-    setSubmitting(true);
+    setApplying(true);
+    setModeDraft(nextMode);
+    setTargetDraft(nextMode === "mesh_only" ? null : nextTarget);
     try {
       const result = await submit(
         action,
@@ -3361,11 +3372,15 @@ function InternetExit({
         () => {},
       );
       if (result.outcome?.status === "rejected") {
+        setModeDraft(null);
+        setTargetDraft(null);
         setFailure(problemTextWithRecovery(result.outcome.data, locale));
       } else if (
         !result.outcome ||
         (result.operation && result.operation.state !== "succeeded")
       ) {
+        setModeDraft(null);
+        setTargetDraft(null);
         setFailure(
           label(
             locale,
@@ -3379,133 +3394,210 @@ function InternetExit({
         setSaved(true);
       }
     } catch {
+      setModeDraft(null);
+      setTargetDraft(null);
       setFailure(label(locale, "common.operation_failed_generic"));
     } finally {
-      setSubmitting(false);
+      setApplying(false);
     }
   }
 
+  function toggle() {
+    if (disabled) return;
+    if (enabled) {
+      if (configuredMode !== "mesh_only") {
+        lastModeRef.current = configuredMode;
+      }
+      void apply("mesh_only", "");
+      return;
+    }
+    const nextTarget = selectedOption?.peer.peer_id ?? options[0]?.peer.peer_id;
+    if (!nextTarget) return;
+    const nextMode: NodeRoutingMode =
+      configuredMode === "mesh_only" ? lastModeRef.current : configuredMode;
+    void apply(nextMode, nextTarget);
+  }
+
   return (
-    <form
-      id="internet-exit-form"
-      className="internet-exit-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void applyValues(mode, target);
-      }}
-    >
-      <div className="preference-row">
-        <div className="preference-copy">
-          <span>{label(locale, "network.exit.preference_title")}</span>
-          <small>
-            {enabled
-              ? label(locale, "network.exit.on_hint")
-              : label(locale, "network.exit.off_hint")}
-          </small>
+    <div className="proxy-stack">
+      <section className={`proxy-hero ${enabled ? "is-on" : ""}`}>
+        <div className="proxy-hero-main">
+          <span className={`proxy-hero-icon ${enabled ? "is-on" : ""}`}>
+            {enabled ? <ShieldCheck size={26} /> : <WifiOff size={26} />}
+          </span>
+          <div className="proxy-hero-copy">
+            <span className="proxy-eyebrow">
+              {label(locale, "network.exit.title")}
+            </span>
+            <h3>
+              {enabled
+                ? regionName
+                  ? label(locale, "network.exit.hero_route").replace(
+                      "{region}",
+                      regionName,
+                    )
+                  : label(locale, "network.exit.hero_on_fallback")
+                : label(locale, "network.exit.hero_off_title")}
+            </h3>
+            <p>
+              {enabled
+                ? selectedOption
+                  ? `${selectedOption.name} · ${regionName}`
+                  : label(locale, "network.exit.hero_on_desc")
+                : label(locale, "network.exit.hero_off_desc")}
+            </p>
+          </div>
         </div>
-        <div
-          className="policy-mode-switch exit-mode-switch"
-          role="group"
-          aria-label={label(locale, "network.exit.title")}
-        >
-          {(
-            [
-              ["off", "network.exit.switch_off"],
-              ["on", "network.exit.switch_on"],
-            ] as const
-          ).map(([value, key]) => {
-            const active = (value === "on") === enabled;
-            return (
-              <button
-                aria-pressed={active}
-                className={active ? "active" : ""}
-                disabled={
-                  busy ||
-                  active ||
-                  (value === "on" && options.length === 0)
-                }
-                key={value}
-                type="button"
-                onClick={() => {
-                  const nextMode: NodeRoutingMode =
-                    value === "on"
-                      ? mode === "mesh_only"
-                        ? "bypass_mainland"
-                        : mode
-                      : "mesh_only";
-                  void applyValues(nextMode, target);
-                }}
-              >
-                {label(locale, key)}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      {enabled ? (
-        <fieldset className="exit-rule-picker">
-          <legend>{label(locale, "network.exit.rule_title")}</legend>
-          {(["bypass_mainland", "global_proxy"] as const).map((rule) => (
-            <label className="exit-rule-option" key={rule}>
-              <input
-                type="radio"
-                name="internet-exit-rule"
-                value={rule}
-                checked={mode === rule}
-                disabled={busy}
-                onChange={() => {
-                  void applyValues(rule, target);
-                }}
-              />
-              <span className="exit-rule-copy">
-                <strong>{label(locale, `choice.routing.${rule}`)}</strong>
-                <span>{label(locale, `network.exit.rule.${rule}`)}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-      ) : null}
-      {enabled && options.length > 0 ? (
-        <div className="preference-row">
-          <label htmlFor="internet-exit-device">
-            {label(locale, "network.exit.provider")}
-          </label>
-          <Select
-            id="internet-exit-device"
-            value={canSelectExit ? target : ""}
-            disabled={busy}
-            onChange={(event) => {
-              void applyValues(mode, event.target.value);
-            }}
+        <div className="proxy-hero-control">
+          <span
+            className={`proxy-status-chip ${enabled ? "is-on" : ""} ${
+              busy ? "is-busy" : ""
+            }`}
           >
-            {!canSelectExit && (
-              <option value="" disabled>
-                {label(locale, "form.choose")}
-              </option>
-            )}
-            {options.map(({ peer, name }) => (
-              <option key={peer.peer_id} value={peer.peer_id}>
-                {name}
-              </option>
-            ))}
-          </Select>
+            <span className="proxy-status-dot" />
+            {busy
+              ? label(locale, "network.exit.hero_applying")
+              : enabled
+                ? label(locale, "network.exit.hero_ready")
+                : label(locale, "network.exit.hero_off_status")}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label={label(locale, "network.exit.switch_aria")}
+            className={`proxy-switch ${enabled ? "is-on" : ""}`}
+            disabled={disabled || (!enabled && options.length === 0)}
+            onClick={toggle}
+          >
+            <span className="proxy-switch-thumb" />
+          </button>
         </div>
+      </section>
+
+      <section className="proxy-section">
+        <div className="proxy-section-head">
+          <div>
+            <h3>{label(locale, "network.exit.node_section_title")}</h3>
+            <p>{label(locale, "network.exit.node_section_hint")}</p>
+          </div>
+          {options.length > 0 ? (
+            <span className="proxy-count">
+              {label(locale, "network.exit.node_count").replace(
+                "{count}",
+                String(options.length),
+              )}
+            </span>
+          ) : null}
+        </div>
+        {options.length > 0 ? (
+          <div className="proxy-node-grid" role="listbox" aria-label={label(locale, "network.exit.node_section_title")}>
+            {options.map((option) => {
+              const active = enabled && selectedOption?.peer.peer_id === option.peer.peer_id;
+              const region = regionDisplay(option.region, locale);
+              return (
+                <button
+                  key={option.peer.peer_id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className={`proxy-node-card ${active ? "is-selected" : ""}`}
+                  disabled={disabled}
+                  onClick={() =>
+                    void apply(
+                      enabled ? mode : lastModeRef.current,
+                      option.peer.peer_id,
+                    )
+                  }
+                >
+                  <CountryFlag region={option.region} size="lg" />
+                  <span className="proxy-node-copy">
+                    <strong>
+                      {region.name ||
+                        label(locale, "network.exit.node_unknown_region")}
+                    </strong>
+                    <span>{option.name}</span>
+                  </span>
+                  <span className="proxy-node-tail">
+                    {region.code ? (
+                      <span className="proxy-node-code">{region.code}</span>
+                    ) : null}
+                    <span className={`proxy-node-check ${active ? "is-on" : ""}`}>
+                      {active ? <Check size={14} /> : null}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="proxy-empty">
+            <Globe2 size={28} aria-hidden="true" />
+            <strong>{label(locale, "network.exit.no_nodes_title")}</strong>
+            <span>{label(locale, "network.exit.no_nodes_hint")}</span>
+          </div>
+        )}
+      </section>
+
+      {enabled ? (
+        <section className="proxy-section">
+          <div className="proxy-section-head">
+            <div>
+              <h3>{label(locale, "network.exit.scope_title")}</h3>
+              <p>{label(locale, "network.exit.scope_hint")}</p>
+            </div>
+          </div>
+          <div className="proxy-scope-grid">
+            {(
+              [
+                ["bypass_mainland", "scope_overseas", "scope_overseas_hint"],
+                ["global_proxy", "scope_all", "scope_all_hint"],
+              ] as const
+            ).map(([value, titleKey, hintKey]) => {
+              const active = mode === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  className={`proxy-scope-card ${active ? "is-selected" : ""}`}
+                  aria-pressed={active}
+                  disabled={disabled}
+                  onClick={() =>
+                    void apply(value, selectedOption?.peer.peer_id ?? options[0]?.peer.peer_id ?? "")
+                  }
+                >
+                  <span className="proxy-scope-icon">
+                    {value === "bypass_mainland" ? (
+                      <Globe2 size={20} />
+                    ) : (
+                      <Waypoints size={20} />
+                    )}
+                  </span>
+                  <span className="proxy-scope-copy">
+                    <strong>{label(locale, `network.exit.${titleKey}`)}</strong>
+                    <span>{label(locale, `network.exit.${hintKey}`)}</span>
+                  </span>
+                  <span className={`proxy-scope-check ${active ? "is-on" : ""}`}>
+                    {active ? <Check size={14} /> : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       ) : null}
-      {enabled && options.length === 0 ? (
-        <p className="muted-copy">
-          {label(locale, "network.exit.unavailable")}
-        </p>
-      ) : null}
+
       {failure || blocked ? (
         <p className="form-error" role="alert">
           {failure || blocked}
         </p>
       ) : saved ? (
-        <p className="routing-save-success" role="status">
-          {label(locale, "routing.save.success")}
+        <p className="proxy-saved" role="status">
+          <CheckCircle2 size={16} />
+          {label(locale, "network.exit.saved")}
         </p>
       ) : null}
-    </form>
+    </div>
   );
 }
 
@@ -4337,8 +4429,7 @@ function NetworkExitPage(props: PageContentProps) {
     locale,
     selectedNetwork,
     onSelectNetwork,
-    recentDiagnostics,
-    onRequestAction,
+    page,
   } = props;
   const configs = snapshot.configuration?.networks ?? [];
   const networkName = configs.some(
@@ -4346,29 +4437,30 @@ function NetworkExitPage(props: PageContentProps) {
   )
     ? selectedNetwork
     : configs[0]?.network_name;
-  if (!networkName) return empty(label(locale, "common.no_data"));
-  const config = configs.find((item) => item.network_name === networkName)!;
-  const summary = (snapshot.routing_summaries ?? []).find(
-    (item) => item.network_name === networkName,
-  );
-  const routes = [
-    ...config.direct_cidrs.map((cidr) => ({ cidr, kind: "direct" as const })),
-    ...config.proxy_cidrs.map((cidr) => ({ cidr, kind: "proxy" as const })),
-  ];
-  const modeLabel = label(locale, `choice.routing.${config.routing_mode}`);
-  const exitLabel = config.exit_node || label(locale, "network.exit.no_exit");
-  const statusLabel = summary
-    ? label(locale, `routing.status.${summary.status}`)
-    : label(locale, "common.unknown");
+  if (!networkName)
+    return (
+      <div className="proxy-page">
+        <div className="proxy-empty">
+          <Globe2 size={28} aria-hidden="true" />
+          <strong>{label(locale, "network.exit.no_nodes_title")}</strong>
+        </div>
+      </div>
+    );
+  const canEdit =
+    page.actions.some((entry) => entry.id === "update_routing") &&
+    Boolean(props.onSubmitAction);
   return (
-    <div className="routing-workspace">
-      <header className="routing-workspace-header">
-        <div>
-          <h2>{label(locale, "network.exit.page_heading")}</h2>
+    <div className="proxy-page">
+      <header className="proxy-page-header">
+        <div className="proxy-page-heading">
+          <h2 className="sr-only">{label(locale, "network.exit.page_heading")}</h2>
           <p>{label(locale, "network.exit.page_description")}</p>
         </div>
-        <label className="form-field routing-network-picker">
-          <span>{label(locale, "common.choose_network")}</span>
+        <label className="proxy-network-picker">
+          <span>
+            <Network size={15} aria-hidden="true" />
+            {label(locale, "network.exit.network_label")}
+          </span>
           <Select
             value={networkName}
             onChange={(event) => onSelectNetwork(event.target.value)}
@@ -4381,88 +4473,17 @@ function NetworkExitPage(props: PageContentProps) {
           </Select>
         </label>
       </header>
-      <section className="surface-card network-exit-choice">
-        <div className="card-heading">
-          <div>
-            <h3>{label(locale, "network.exit.current_state")}</h3>
-            <p>{label(locale, "network.exit.policy_description")}</p>
-          </div>
-          <DoorOpen size={20} aria-hidden="true" />
+      {canEdit ? (
+        <InternetExit key={networkName} {...props} selectedNetwork={networkName} />
+      ) : (
+        <div className="proxy-empty">
+          <ShieldCheck size={28} aria-hidden="true" />
+          <strong>{label(locale, "network.exit.read_only")}</strong>
         </div>
-        <div className="proxy-status-hero">
-          <div>
-            <span className="proxy-status-label">
-              {label(locale, "network.exit.title")}
-            </span>
-            <strong>{modeLabel}</strong>
-            <small>
-              {exitLabel} · {statusLabel} ·{" "}
-              {label(locale, "routing.workspace.rules_count")}{" "}
-              {summary ? summary.enabled_rule_count : "—"}
-            </small>
-          </div>
-          <span
-            className={`status-pill ${
-              summary?.status === "current" ? "ok" : "warn"
-            }`}
-          >
-            {statusLabel}
-          </span>
-        </div>
-        <InternetExit
-          key={networkName}
-          {...props}
-          selectedNetwork={networkName}
-        />
-      </section>
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "network.exit.custom_routes")}</h3>
-        </div>
-        {routes.length ? (
-          <div className="table-shell">
-            <table>
-              <thead>
-                <tr>
-                  <th>{label(locale, "routing.workspace.destination")}</th>
-                  <th>{label(locale, "routing.workspace.action")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {routes.map(({ cidr, kind }, index) => (
-                  <tr key={`${kind}-${cidr}-${index}`}>
-                    <td>
-                      <code>{cidr}</code>
-                    </td>
-                    <td>
-                      <span className={`routing-kind routing-kind-${kind}`}>
-                        {label(locale, `routing.workspace.${kind}`)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="routing-empty-routes">
-            {label(locale, "routing.workspace.no_custom_routes")}
-          </p>
-        )}
-      </section>
-      <section className="surface-card">
-        <div className="card-heading">
-          <h3>{label(locale, "network.exit.details_title")}</h3>
-        </div>
-        <ExitGovernanceCard snapshot={snapshot} locale={locale} />
-        <ExitQualityCard
-          snapshot={snapshot}
-          locale={locale}
-          diagnostics={recentDiagnostics}
-          onRequestAction={onRequestAction}
-        />
-        <ExitActivityTimeline snapshot={snapshot} locale={locale} />
-      </section>
+      )}
+      <p className="proxy-footnote">
+        {label(locale, "network.exit.footnote")}
+      </p>
     </div>
   );
 }

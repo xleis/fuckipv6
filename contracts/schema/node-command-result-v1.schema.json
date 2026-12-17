@@ -7147,6 +7147,32 @@
       ],
       "type": "string"
     },
+    "NodeExitRegionSnapshot": {
+      "description": "One member's self-reported Exit node region, projected for display.",
+      "properties": {
+        "network_id": {
+          "$ref": "#/$defs/NetworkId"
+        },
+        "node_id": {
+          "$ref": "#/$defs/NodeId"
+        },
+        "observed_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "region": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "network_id",
+        "node_id",
+        "region",
+        "observed_at_unix_ms"
+      ],
+      "type": "object"
+    },
     "NodeExitSelectionSnapshot": {
       "description": "One network's administrator-owned Exit selection policy plus the exact\ndeny-first resolution produced by the trusted runtime. Older snapshots omit\nthis field and therefore must not infer an authorized Exit.",
       "properties": {
@@ -9421,6 +9447,14 @@
         "exit_node_capabilities": {
           "$ref": "#/$defs/ExitNodeCapabilities",
           "description": "Runtime capability truth for this host. Adapters must disable Exit Node\nactions when `supported` is false and render the typed reasons instead\nof inferring success from configuration alone."
+        },
+        "exit_node_regions": {
+          "default": [],
+          "description": "Self-reported Exit node regions keyed by network and member. Display\nmetadata only; missing entries stay absent instead of being inferred.",
+          "items": {
+            "$ref": "#/$defs/NodeExitRegionSnapshot"
+          },
+          "type": "array"
         },
         "exit_selections": {
           "default": [],

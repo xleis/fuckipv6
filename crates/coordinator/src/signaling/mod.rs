@@ -2,6 +2,7 @@ pub mod admin_recovery;
 pub mod blacklist;
 pub mod coordinator_candidates;
 pub mod exit_availability;
+pub mod exit_region;
 pub mod exit_contribution;
 mod groups;
 pub mod invitations;

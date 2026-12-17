@@ -2155,6 +2155,13 @@ export type NodeExecuteAdminRecoveryCommand = {
   "request_id": AdminRecoveryRequestId;
 };
 
+export type NodeExitRegionSnapshot = {
+  "network_id": NetworkId;
+  "node_id": NodeId;
+  "observed_at_unix_ms": number;
+  "region": string;
+};
+
 export type NodeExitSelectionSnapshot = {
   "directory_generated_at_unix_ms"?: number | null;
   "directory_received_at_unix_ms"?: number | null;
@@ -2849,6 +2856,7 @@ export type NodeSnapshot = {
   "discovery_index"?: NodeDiscoveryIndexSnapshot;
   "embedded_services"?: Array<NodeEmbeddedServiceSnapshot>;
   "exit_node_capabilities"?: ExitNodeCapabilities;
+  "exit_node_regions"?: Array<NodeExitRegionSnapshot>;
   "exit_selections"?: Array<NodeExitSelectionSnapshot>;
   "file_capability"?: NodeFileCapabilitySnapshot;
   "identity"?: NodeIdentitySnapshot | null;

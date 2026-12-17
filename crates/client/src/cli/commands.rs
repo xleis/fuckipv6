@@ -898,7 +898,7 @@ impl ClientRuntime {
         match self
             .signaling
             .send(SignalingMessage::ExitAvailabilityReport {
-                network_id,
+                network_id: network_id.clone(),
                 available,
                 reason_code: reason_code.map(str::to_owned),
             }) {
@@ -907,6 +907,17 @@ impl ClientRuntime {
                 trigger,
                 error = %error,
                 "发送本机 Exit 可用性上报失败"
+            ),
+        }
+        match self.signaling.send(SignalingMessage::ExitNodeRegionReport {
+            network_id,
+            region: self.config.exit_node.region.clone(),
+        }) {
+            Ok(()) => self.stats.record_signaling_sent().await,
+            Err(error) => tracing::warn!(
+                trigger,
+                error = %error,
+                "发送本机 Exit 归属地上报失败"
             ),
         }
     }
@@ -7207,6 +7218,20 @@ async fn handle_runtime_signaling_event(
     event: SignalingEvent,
 ) -> Result<()> {
     runtime.stats.record_signaling_received().await;
+    if let SignalingEvent::ExitNodeRegions {
+        network_id,
+        entries,
+    } = &event
+    {
+        if runtime.network_id.as_ref() == Some(network_id) {
+            if let Some(state) = runtime.node_state.as_ref() {
+                state
+                    .set_exit_node_regions(network_id.clone(), entries.clone())
+                    .await;
+            }
+        }
+        return Ok(());
+    }
     let registration_confirmed = matches!(event, SignalingEvent::Registered { .. });
 
     if let SignalingEvent::Registered {
@@ -9655,6 +9680,8 @@ async fn handle_signaling_event(
                 "Coordinator 选举状态变更通知: network={network_id}, proposal={proposal_id:?}, stage={stage:?}"
             );
         }
+
+        SignalingEvent::ExitNodeRegions { .. } => {}
 
         SignalingEvent::Error { code, message } => {
             tracing::error!("信令错误 {}: {}", code, message);

@@ -115,7 +115,6 @@ import { PageContent } from "./components/page-content";
 import { StateNotice } from "./components/state-notice";
 import {
   TRAFFIC_POLICY_ACTION_IDS,
-  TrafficRoutingWorkflow,
   type TrafficPolicyDraftMemo,
 } from "./components/traffic-routing-workflow";
 import {
@@ -969,12 +968,6 @@ function AppShell({
   const handleConfigurationDraftChange = useCallback(
     (configurationDraft: ConfigurationDraftMemo | null) => {
       onUiSessionChange({ configurationDraft });
-    },
-    [onUiSessionChange],
-  );
-  const handleTrafficPolicyDraftChange = useCallback(
-    (trafficPolicyDraft: TrafficPolicyDraftMemo | null) => {
-      onUiSessionChange({ trafficPolicyDraft });
     },
     [onUiSessionChange],
   );
@@ -1952,32 +1945,6 @@ function AppShell({
                           onDraftChange={handleConfigurationDraftChange}
                           onSubmit={submitConfigurationAction}
                         />
-                      ) : null}
-                      {activePage.id === "exit_node" &&
-                      activePage.actions.some((action) =>
-                        TRAFFIC_POLICY_ACTION_IDS.has(action.id),
-                      ) ? (
-                        <section className="surface-card">
-                          <div className="card-heading">
-                            <h3>{label(locale, "network.exit.advanced")}</h3>
-                          </div>
-                          <TrafficRoutingWorkflow
-                            actions={activePage.actions.filter((action) =>
-                              TRAFFIC_POLICY_ACTION_IDS.has(action.id),
-                            )}
-                            snapshot={snapshot}
-                            selectedNetwork={selectedNetwork}
-                            locale={locale}
-                            pendingAction={pendingActionFor(
-                              TRAFFIC_POLICY_ACTION_IDS,
-                            )}
-                            interactionBlocked={interactionBlocked}
-                            draft={uiSession.trafficPolicyDraft}
-                            onDraftChange={handleTrafficPolicyDraftChange}
-                            onSubmit={submitConfigurationAction}
-                            onNavigate={navigate}
-                          />
-                        </section>
                       ) : null}
                     </>
                   }

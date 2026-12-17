@@ -19,6 +19,7 @@ use fuckipv6_common::{
     JoinRequestReviewResult, NatType, PeerInfo, RelayEndpoint, SignalingMessage, VirtualIps,
     MAX_SIGNALING_MESSAGE_SIZE,
 };
+use fuckipv6_common::protocol::ExitNodeRegionEntry;
 use futures::{SinkExt, StreamExt};
 use std::collections::{BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
@@ -3361,6 +3362,14 @@ fn signaling_message_to_event(msg: SignalingMessage) -> Option<SignalingEvent> {
             stage,
         }),
 
+        SignalingMessage::ExitNodeRegionReportAck {
+            network_id,
+            entries,
+        } => Some(SignalingEvent::ExitNodeRegions {
+            network_id,
+            entries,
+        }),
+
         SignalingMessage::MemberDirectoryList { .. }
         | SignalingMessage::MemberDirectoryListAck { .. }
         | SignalingMessage::JoinRequestSubmit { .. }
@@ -3414,6 +3423,12 @@ fn signaling_message_to_event(msg: SignalingMessage) -> Option<SignalingEvent> {
 /// 信令事件
 #[derive(Debug, Clone)]
 pub enum SignalingEvent {
+    /// Latest Coordinator-projected Exit node regions for one network.
+    ExitNodeRegions {
+        network_id: NetworkId,
+        entries: Vec<ExitNodeRegionEntry>,
+    },
+
     /// 注册成功
     Registered {
         assigned_ip: Ipv6Addr,

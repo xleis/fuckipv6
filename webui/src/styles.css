@@ -677,6 +677,13 @@ button:disabled {
   color: var(--text-muted);
   font-size: var(--font-size-xs);
 }
+.page-heading:has(.page-command-toolbar) .page-heading-copy {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.page-heading:has(.page-command-toolbar) .page-heading-actions {
+  flex: 1 1 320px;
+}
 .page-stack {
   display: grid;
   gap: var(--space-4);

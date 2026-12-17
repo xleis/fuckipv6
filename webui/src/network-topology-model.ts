@@ -1,6 +1,7 @@
 import type { ComboData, EdgeData, GraphData, NodeData } from "@antv/g6";
 import { label } from "./contract/invariants";
 import { tr } from "./i18n";
+import { nodeAvatarEmoji, nodeAvatarImage } from "./node-avatar";
 import type {
   CapabilityKind,
   MembershipRole,
@@ -175,6 +176,7 @@ export function buildNetworkTopologyGraph(
   nodeNames: ReadonlyMap<string, string> | undefined,
   palette: NetworkTopologyPalette,
   fontScale: number,
+  selfAvatar?: string | null,
 ): NetworkTopologyGraphModel {
   const nodes: NodeData[] = [];
   const combos: ComboData[] = [];
@@ -372,6 +374,9 @@ export function buildNetworkTopologyGraph(
             ? palette.text
             : palette.borderStrong;
       const name = resolveNodeName(node, nodeNames, locale);
+      const avatarToken = node.is_self ? selfAvatar : null;
+      const avatarImage = nodeAvatarImage(avatarToken);
+      const avatarEmoji = nodeAvatarEmoji(avatarToken);
       nodes.push({
         id: nodeInstanceId(networkId, memberId),
         type: "network-member",
@@ -401,6 +406,8 @@ export function buildNetworkTopologyGraph(
           nameY: TOPOLOGY_NODE_GEOMETRY.labelY,
           nameWidth: TOPOLOGY_NODE_GEOMETRY.labelWidth,
           fontFamily,
+          avatarImage: avatarImage ?? "",
+          avatarEmoji: avatarEmoji ?? "",
         } as unknown as NodeData["style"],
       });
     }

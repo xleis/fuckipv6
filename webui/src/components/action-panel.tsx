@@ -4608,8 +4608,77 @@ export function ActionPanel(props: ActionPanelProps) {
           {quickActions.map((action) =>
             commandButton(action, "icon-button page-command-icon", true),
           )}
-          {extraActions.map((action) =>
-            commandButton(action, "secondary-button page-command-action"),
+          {extraActions.length > 0 ? (
+            <button
+              type="button"
+              className="icon-button page-command-more"
+              aria-label={label(locale, "common.more_actions")}
+              aria-expanded={menuOpen}
+              aria-controls={menuId}
+              onClick={() => setMenuOpen((current) => !current)}
+            >
+              <MoreHorizontal size={17} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {menuOpen ? (
+        <div
+          className="page-command-menu"
+          id={menuId}
+          role="menu"
+          aria-label={label(locale, "common.actions_panel_title")}
+        >
+          <label className="action-search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              aria-label={label(locale, "common.actions_search_placeholder")}
+              placeholder={label(locale, "common.actions_search_placeholder")}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query ? (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={label(locale, "common.actions_search_clear")}
+                onClick={() => setQuery("")}
+              >
+                <X size={14} />
+              </button>
+            ) : null}
+          </label>
+          {matchingActions.length === 0 ? (
+            <p className="empty-copy" role="status">
+              {label(locale, "common.actions_no_results")}
+            </p>
+          ) : (
+            <div className="page-command-menu-groups">
+              {menuGroups.map((group) => (
+                <section
+                  key={group.group}
+                  className="page-command-menu-group"
+                  aria-labelledby={`${groupHeadingId}-${group.group}`}
+                >
+                  <h2 id={`${groupHeadingId}-${group.group}`}>
+                    {group.heading}
+                  </h2>
+                  {group.actions.flatMap(menuItems)}
+                </section>
+              ))}
+              {uncategorized.length ? (
+                <section
+                  className="page-command-menu-group"
+                  aria-labelledby={`${groupHeadingId}-other`}
+                >
+                  <h2 id={`${groupHeadingId}-other`}>
+                    {label(locale, "common.actions_unavailable_heading")}
+                  </h2>
+                  {uncategorized.flatMap(menuItems)}
+                </section>
+              ) : null}
+            </div>
           )}
         </div>
       ) : null}

@@ -1,6 +1,6 @@
 import { BaseCombo, BaseNode, ExtensionCategory, register } from "@antv/g6";
 import type { BaseComboStyleProps, BaseNodeStyleProps } from "@antv/g6";
-import { Circle, Path, Rect, Text } from "@antv/g";
+import { Circle, Image, Path, Rect, Text } from "@antv/g";
 import type { Group } from "@antv/g";
 
 export type NetworkMemberSegmentStyle = {
@@ -26,6 +26,8 @@ export type NetworkMemberStyleProps = BaseNodeStyleProps & {
   nameY: number;
   nameWidth: number;
   fontFamily: string;
+  avatarImage: string;
+  avatarEmoji: string;
 };
 
 export type NetworkGroupStyleProps = BaseComboStyleProps & {
@@ -128,20 +130,89 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
       );
     }
 
-    this.upsert(
-      "dot",
-      Circle,
-      {
-        cx: 0,
-        cy: 0,
-        r: attributes.dotRadius,
-        fill: attributes.dotFill,
-        stroke: attributes.dotStroke,
-        lineWidth: attributes.dotLineWidth,
-        pointerEvents: "none",
-      },
-      container,
-    );
+    if (attributes.avatarImage || attributes.avatarEmoji) {
+      this.upsert("dot", Circle, false, container);
+      if (attributes.avatarImage) {
+        this.upsert("avatar-emoji", Text, false, container);
+        const clip = this.upsert(
+          "avatar-clip",
+          Circle,
+          {
+            cx: 0,
+            cy: 0,
+            r: attributes.dotRadius,
+            fill: "transparent",
+            pointerEvents: "none",
+          },
+          container,
+        );
+        this.upsert(
+          "avatar-image",
+          Image,
+          {
+            x: -attributes.dotRadius,
+            y: -attributes.dotRadius,
+            width: attributes.dotRadius * 2,
+            height: attributes.dotRadius * 2,
+            src: attributes.avatarImage,
+            clipPath: clip ?? null,
+            pointerEvents: "none",
+          },
+          container,
+        );
+      } else {
+        this.upsert("avatar-image", Image, false, container);
+        this.upsert("avatar-clip", Circle, false, container);
+        this.upsert(
+          "avatar-emoji",
+          Text,
+          {
+            x: 0,
+            y: 0,
+            text: attributes.avatarEmoji,
+            fontSize: attributes.dotRadius * 2,
+            fontFamily,
+            textAlign: "center",
+            textBaseline: "middle",
+            pointerEvents: "none",
+          },
+          container,
+        );
+      }
+      this.upsert(
+        "avatar-outline",
+        Circle,
+        {
+          cx: 0,
+          cy: 0,
+          r: attributes.dotRadius,
+          fill: "transparent",
+          stroke: attributes.dotStroke,
+          lineWidth: attributes.dotLineWidth,
+          pointerEvents: "none",
+        },
+        container,
+      );
+    } else {
+      this.upsert("avatar-image", Image, false, container);
+      this.upsert("avatar-emoji", Text, false, container);
+      this.upsert("avatar-clip", Circle, false, container);
+      this.upsert("avatar-outline", Circle, false, container);
+      this.upsert(
+        "dot",
+        Circle,
+        {
+          cx: 0,
+          cy: 0,
+          r: attributes.dotRadius,
+          fill: attributes.dotFill,
+          stroke: attributes.dotStroke,
+          lineWidth: attributes.dotLineWidth,
+          pointerEvents: "none",
+        },
+        container,
+      );
+    }
 
     this.upsert(
       "name",

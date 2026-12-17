@@ -356,6 +356,7 @@ function NetworkTopologyCanvas({
   nodeAddresses,
   onOpenNetwork,
   activeNetworkId,
+  selfAvatar,
 }: {
   topology: TopologySnapshot;
   locale: Locale;
@@ -363,6 +364,7 @@ function NetworkTopologyCanvas({
   nodeAddresses?: ReadonlyMap<string, string[]>;
   onOpenNetwork?: (networkId: string) => void;
   activeNetworkId?: string | null;
+  selfAvatar?: string | null;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -587,8 +589,9 @@ function NetworkTopologyCanvas({
         nodeNames,
         theme.palette,
         theme.fontScale,
+        selfAvatar,
       ),
-    [topology, locale, nodeNames, theme],
+    [topology, locale, nodeNames, theme, selfAvatar],
   );
   const summary = model.summary;
   const lookups = useMemo(() => {
@@ -1131,6 +1134,7 @@ export function NetworkTopologyFlow({
   nodeAddresses,
   onOpenNetwork,
   activeNetworkId,
+  selfAvatar,
 }: {
   topology: TopologySnapshot | null;
   locale: Locale;
@@ -1138,6 +1142,7 @@ export function NetworkTopologyFlow({
   nodeAddresses?: ReadonlyMap<string, string[]>;
   onOpenNetwork?: (networkId: string) => void;
   activeNetworkId?: string | null;
+  selfAvatar?: string | null;
 }) {
   const hasBoundaries = (topology?.boundaries?.length ?? 0) > 0;
   if (!topology || !hasBoundaries) {
@@ -1155,6 +1160,7 @@ export function NetworkTopologyFlow({
       nodeAddresses={nodeAddresses}
       onOpenNetwork={onOpenNetwork}
       activeNetworkId={activeNetworkId}
+      selfAvatar={selfAvatar}
     />
   );
 }

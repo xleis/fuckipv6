@@ -7300,6 +7300,7 @@ function NetworksPage(props: PageContentProps) {
         nodeAddresses={nodeAddresses}
         onOpenNetwork={focusNetwork}
         activeNetworkId={context.id ?? null}
+        selfAvatar={snapshot.identity?.avatar ?? null}
       />
       <div className="network-workbench-overlay">
         <div className="network-workbench-overlay-copy">

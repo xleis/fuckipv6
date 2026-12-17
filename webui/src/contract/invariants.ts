@@ -312,6 +312,7 @@ const OUTCOME_STATUSES = new Set([
   "invitation_redeemed",
   "network_left",
   "membership_policy_acknowledged",
+  "local_exit_capability",
   "configuration",
   "configuration_preview",
   "configuration_applied",

@@ -188,6 +188,14 @@ impl TopologyNetworkInput {
     }
 }
 
+/// How traffic between two nodes is currently carried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TopologyPath {
+    Direct,
+    Relay,
+}
+
 /// A single observation of a data-plane link. Observations are deduplicated by
 /// unordered node pair at build time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +205,8 @@ pub struct TopologyLinkObservation {
     pub network_id: NetworkId,
     pub observed_at_unix_ms: u64,
     pub active: bool,
+    pub path: Option<TopologyPath>,
+    pub relay_node_id: Option<NodeId>,
 }
 
 impl TopologyLinkObservation {
@@ -213,7 +223,20 @@ impl TopologyLinkObservation {
             network_id,
             observed_at_unix_ms,
             active,
+            path: None,
+            relay_node_id: None,
         }
+    }
+
+    pub fn with_path(mut self, path: TopologyPath) -> Self {
+        self.path = Some(path);
+        self
+    }
+
+    pub fn with_relay(mut self, relay_node_id: NodeId) -> Self {
+        self.path = Some(TopologyPath::Relay);
+        self.relay_node_id = Some(relay_node_id);
+        self
     }
 }
 
@@ -402,10 +425,22 @@ impl TopologyBuilder {
                         networks: Vec::new(),
                         state: TopologyConnectionState::Stale,
                         observed_at_unix_ms: None,
+                        path: None,
+                        relay_node_id: None,
                     });
             if !entry.networks.contains(&observation.network_id) {
                 entry.networks.push(observation.network_id.clone());
                 entry.networks.sort();
+            }
+            let fresher = entry
+                .observed_at_unix_ms
+                .is_none_or(|current| observation.observed_at_unix_ms >= current);
+            if fresher {
+                entry.path = observation.path;
+                entry.relay_node_id = match observation.path {
+                    Some(TopologyPath::Relay) => observation.relay_node_id.clone(),
+                    _ => None,
+                };
             }
             entry.observed_at_unix_ms = Some(
                 entry
@@ -532,6 +567,12 @@ pub struct TopologyConnection {
     pub state: TopologyConnectionState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_at_unix_ms: Option<u64>,
+    /// Data path of the freshest observation: direct or relayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<TopologyPath>,
+    /// Node currently relaying this connection, when the path is relayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_node_id: Option<NodeId>,
 }
 
 /// Aggregated remainder of an oversized network.

@@ -2581,6 +2581,7 @@ export type NodeNetworkSnapshot = {
   "p2p_endpoints"?: Array<string>;
   "p2p_listen_addr"?: string | null;
   "peer_count": number;
+  "relay_provider_node_id"?: NodeId | null;
   "roles": Array<NodeNetworkRole>;
   "status": NodeNetworkStatus;
   "traffic": NodeTrafficSnapshot;
@@ -3598,6 +3599,7 @@ export type ProjectedNodeNetworkSnapshot = {
   "p2p_endpoints"?: Array<string>;
   "p2p_listen_addr"?: string | null;
   "peer_count"?: number | null;
+  "relay_provider_node_id"?: NodeId | null;
   "roles"?: Array<NodeNetworkRole> | null;
   "status"?: NodeNetworkStatus | null;
   "traffic"?: NodeTrafficSnapshot | null;
@@ -3807,6 +3809,8 @@ export type TopologyConnection = {
   "from": NodeId;
   "networks"?: Array<NetworkId>;
   "observed_at_unix_ms"?: number | null;
+  "path"?: TopologyPath | null;
+  "relay_node_id"?: NodeId | null;
   "state": TopologyConnectionState;
   "to": NodeId;
 };
@@ -3832,6 +3836,8 @@ export type TopologyNodeNetwork = {
   "role": MembershipRole;
   "status": NetworkMemberStatus;
 };
+
+export type TopologyPath = "direct" | "relay";
 
 export type TopologySnapshot = {
   "boundaries": Array<TopologyBoundary>;
@@ -4430,6 +4436,7 @@ export const RELAY_REACHABILITY_STATE_VALUES = ["unknown", "reachable", "unreach
 export const RESOURCE_KIND_VALUES = ["network", "ownership", "membership", "group", "security_policy", "traffic_policy", "capability", "relay", "exit_grant", "file_share", "audit", "coordinator_term", "keys"] as const;
 export const TOPOLOGY_CONNECTION_STATE_VALUES = ["active", "idle", "stale"] as const;
 export const TOPOLOGY_NODE_HEALTH_VALUES = ["healthy", "unknown", "degraded", "unreachable"] as const;
+export const TOPOLOGY_PATH_VALUES = ["direct", "relay"] as const;
 export const TRAFFIC_DECISION_REASON_VALUES = ["first_match", "default"] as const;
 export const TRAFFIC_DEFAULT_CONFIRMED_BY_VALUES = ["owner", "administrator"] as const;
 export const TRAFFIC_FAILURE_DECISION_REASON_VALUES = ["default_fail_closed", "not_allowed_by_policy", "explicit_direct_fallback", "unsafe_failure_class", "reject_rule", "fixed_exit", "fixed_network", "direct_action_has_no_alternate"] as const;

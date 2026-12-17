@@ -718,6 +718,29 @@ function NetworkTopologyCanvas({
               />
               {label(locale, `topology.connection.${connection.state}`)}
             </dd>
+            {connection.path ? (
+              <>
+                <dt>{label(locale, "topology.connection.path")}</dt>
+                <dd>
+                  {connection.path === "relay"
+                    ? label(locale, "topology.connection.relay")
+                    : label(locale, "topology.connection.direct")}
+                </dd>
+              </>
+            ) : null}
+            {connection.relay_node_id ? (
+              <>
+                <dt>{label(locale, "topology.connection.relay_server")}</dt>
+                <dd>
+                  {shortNodeLabel(
+                    connection.relay_node_id,
+                    lookups.nodes.get(connection.relay_node_id)?.display_name,
+                    nodeNames,
+                    label(locale, "topology.node.unnamed"),
+                  )}
+                </dd>
+              </>
+            ) : null}
             <dt>{label(locale, "member_directory.observed_at")}</dt>
             <dd>
               {connection.observed_at_unix_ms

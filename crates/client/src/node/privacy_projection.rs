@@ -180,6 +180,9 @@ pub struct ProjectedNodeNetworkSnapshot {
     /// Advertised P2P endpoints, hidden with the node's real network addresses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub p2p_endpoints: Vec<SocketAddr>,
+    /// Node currently relaying this network's traffic, when relay is in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_provider_node_id: Option<NodeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
@@ -994,6 +997,8 @@ impl<'a> SnapshotProjector<'a> {
             self.field_visible(policy, PrivacyField::NodeTrafficStatistics, &viewer, state);
         let local_paths = self.field_visible(policy, PrivacyField::NodeLocalPaths, &viewer, state);
         let roles = self.field_visible(policy, PrivacyField::TopologyRole, &viewer, state);
+        let connections_visible =
+            self.field_visible(policy, PrivacyField::TopologyConnections, &viewer, state);
 
         Ok(Some(ProjectedNodeNetworkSnapshot {
             name: network.name.clone(),
@@ -1016,6 +1021,9 @@ impl<'a> SnapshotProjector<'a> {
             } else {
                 Vec::new()
             },
+            relay_provider_node_id: connections_visible
+                .then(|| network.relay_provider_node_id.clone())
+                .flatten(),
         }))
     }
 
@@ -1245,6 +1253,8 @@ impl<'a> SnapshotProjector<'a> {
                         networks,
                         state: connection.state,
                         observed_at_unix_ms: connection.observed_at_unix_ms,
+                        path: connection.path,
+                        relay_node_id: connection.relay_node_id.clone(),
                     })
                 })
                 .collect();

@@ -178,6 +178,9 @@ pub struct NetworkSessionSnapshot {
     pub dataplane: DataplaneMetricsSnapshot,
     #[serde(default)]
     pub connections: Vec<crate::stats::TrafficConnection>,
+    /// Node id of the relay server currently carrying this network's traffic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_provider_node_id: Option<NodeId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -372,6 +375,7 @@ pub struct NetworkSessionHandle {
     pub p2p: P2pEngine,
     pub stats: StatsCollector,
     pub(crate) control_tx: Option<mpsc::UnboundedSender<RuntimeCommand>>,
+    pub(crate) relay_state: Option<crate::cli::commands::RelayState>,
 }
 
 #[derive(Clone, Default)]
@@ -534,6 +538,7 @@ pub fn spawn_server(
         p2p,
         stats,
         control_tx: None,
+        relay_state: None,
     };
     let registry = MultiNetworkRegistry::new_with_session(handle);
     spawn_multi_server_at(default_addr(), registry)
@@ -554,6 +559,7 @@ pub(crate) fn spawn_server_with_control(
         p2p,
         stats,
         control_tx: None,
+        relay_state: None,
     };
     let registry = MultiNetworkRegistry::new_with_session(handle);
     spawn_multi_server_with_control_at(default_addr(), registry, control_tx)
@@ -574,6 +580,7 @@ pub fn spawn_server_at(
         p2p,
         stats,
         control_tx: None,
+        relay_state: None,
     };
     let registry = MultiNetworkRegistry::new_with_session(handle);
     spawn_multi_server_at(addr, registry)
@@ -1368,6 +1375,10 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
             max_uptime = snap.uptime_secs;
         }
 
+        let relay_provider_node_id = match &s.relay_state {
+            Some(relay_state) => relay_state.provider_node_id().await,
+            None => None,
+        };
         net_snapshots.push(NetworkSessionSnapshot {
             network_name: s.network_name.clone(),
             tun_name: s.tun_name.clone(),
@@ -1378,6 +1389,7 @@ pub(crate) async fn multi_status_snapshot(registry: &MultiNetworkRegistry) -> St
             peers: peers.clone(),
             global: snap.global,
             connections: s.stats.connections(),
+            relay_provider_node_id,
             dataplane: snap
                 .dataplane
                 .expect("network status always includes dataplane metrics"),

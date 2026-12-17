@@ -1313,6 +1313,13 @@ pub fn project_topology_snapshot(
                 connection
                     .networks
                     .retain(|network| kept_networks.contains(network));
+                if connection
+                    .relay_node_id
+                    .as_ref()
+                    .is_some_and(|relay| !kept_node_ids.contains(relay))
+                {
+                    connection.relay_node_id = None;
+                }
                 connection
             })
             .collect()

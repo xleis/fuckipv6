@@ -526,6 +526,7 @@ fn update_network_from_runtime(
     existing.uptime_secs = network.uptime_secs;
     existing.peer_count = network.peers.len();
     existing.traffic = node_traffic_snapshot(&network.global);
+    existing.relay_provider_node_id = network.relay_provider_node_id.clone();
 }
 
 fn node_traffic_snapshot(global: &ipc::GlobalStatsSnapshot) -> NodeTrafficSnapshot {

@@ -8743,7 +8743,7 @@ struct RelayHandle {
 }
 
 #[derive(Clone, Default)]
-struct RelayState {
+pub(crate) struct RelayState {
     slot: Arc<RwLock<Option<RelayHandle>>>,
     next_generation: Arc<AtomicU64>,
     reconnecting: Arc<AtomicBool>,
@@ -8774,6 +8774,15 @@ impl RelayState {
 
     async fn relay_handle(&self) -> Option<RelayHandle> {
         self.slot.read().await.clone()
+    }
+
+    /// Node id of the relay server currently carrying this runtime's traffic.
+    pub(crate) async fn provider_node_id(&self) -> Option<NodeId> {
+        self.slot
+            .read()
+            .await
+            .as_ref()
+            .map(|relay| relay.provider_node_id.clone())
     }
 
     async fn install_relay(
@@ -9053,6 +9062,10 @@ impl OutboundDispatcher {
 
     async fn relay_handle(&self) -> Option<RelayHandle> {
         self.relay_state.relay_handle().await
+    }
+
+    pub(crate) fn relay_state(&self) -> RelayState {
+        self.relay_state.clone()
     }
 
     async fn install_relay(

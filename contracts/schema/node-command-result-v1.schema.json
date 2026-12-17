@@ -8692,6 +8692,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "relay_provider_node_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Node currently relaying this network's traffic, when relay is in use."
+        },
         "roles": {
           "items": {
             "$ref": "#/$defs/NodeNetworkRole"
@@ -11973,6 +11984,28 @@
             "null"
           ]
         },
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TopologyPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Data path of the freshest observation: direct or relayed."
+        },
+        "relay_node_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Node currently relaying this connection, when the path is relayed."
+        },
         "state": {
           "$ref": "#/$defs/TopologyConnectionState"
         },
@@ -12082,6 +12115,14 @@
         "health"
       ],
       "type": "object"
+    },
+    "TopologyPath": {
+      "description": "How traffic between two nodes is currently carried.",
+      "enum": [
+        "direct",
+        "relay"
+      ],
+      "type": "string"
     },
     "TopologySnapshot": {
       "description": "Server-owned, privacy-filtered topology projection.",

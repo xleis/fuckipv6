@@ -3947,6 +3947,30 @@ public final class NodeContractV1 {
         }
     }
 
+    public enum TopologyPath {
+        DIRECT("direct"),
+        RELAY("relay");
+
+        private final String wireName;
+
+        TopologyPath(String wireName) {
+            this.wireName = wireName;
+        }
+
+        public String wireName() {
+            return wireName;
+        }
+
+        public static TopologyPath fromWireName(String value) {
+            for (TopologyPath candidate : values()) {
+                if (candidate.wireName.equals(value)) {
+                    return candidate;
+                }
+            }
+            throw new IllegalArgumentException("unknown TopologyPath wire value: " + value);
+        }
+    }
+
     public enum TrafficDecisionReason {
         FIRST_MATCH("first_match"),
         DEFAULT("default");
@@ -8092,13 +8116,14 @@ public final class NodeContractV1 {
         public final List<String> p2p_endpoints;
         public final String p2p_listen_addr;
         public final Long peer_count;
+        public final String relay_provider_node_id;
         public final List<NodeNetworkRole> roles;
         public final NodeNetworkStatus status;
         public final NodeTrafficSnapshot traffic;
         public final String tun_name;
         public final Long uptime_secs;
 
-        public NodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, List<String> p2p_endpoints, String p2p_listen_addr, Long peer_count, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
+        public NodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, List<String> p2p_endpoints, String p2p_listen_addr, Long peer_count, String relay_provider_node_id, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
             this.assigned_ipv4 = assigned_ipv4;
             this.assigned_ipv6 = assigned_ipv6;
             this.devices = devices;
@@ -8108,6 +8133,7 @@ public final class NodeContractV1 {
             this.p2p_endpoints = p2p_endpoints;
             this.p2p_listen_addr = p2p_listen_addr;
             this.peer_count = peer_count;
+            this.relay_provider_node_id = relay_provider_node_id;
             this.roles = roles;
             this.status = status;
             this.traffic = traffic;
@@ -9502,13 +9528,14 @@ public final class NodeContractV1 {
         public final List<String> p2p_endpoints;
         public final String p2p_listen_addr;
         public final Long peer_count;
+        public final String relay_provider_node_id;
         public final List<NodeNetworkRole> roles;
         public final NodeNetworkStatus status;
         public final NodeTrafficSnapshot traffic;
         public final String tun_name;
         public final Long uptime_secs;
 
-        public ProjectedNodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, List<String> p2p_endpoints, String p2p_listen_addr, Long peer_count, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
+        public ProjectedNodeNetworkSnapshot(String assigned_ipv4, String assigned_ipv6, NodeNetworkDeviceCounts devices, Long last_disconnected_at_unix_ms, String name, NodeNatSnapshot nat, List<String> p2p_endpoints, String p2p_listen_addr, Long peer_count, String relay_provider_node_id, List<NodeNetworkRole> roles, NodeNetworkStatus status, NodeTrafficSnapshot traffic, String tun_name, Long uptime_secs) {
             this.assigned_ipv4 = assigned_ipv4;
             this.assigned_ipv6 = assigned_ipv6;
             this.devices = devices;
@@ -9518,6 +9545,7 @@ public final class NodeContractV1 {
             this.p2p_endpoints = p2p_endpoints;
             this.p2p_listen_addr = p2p_listen_addr;
             this.peer_count = peer_count;
+            this.relay_provider_node_id = relay_provider_node_id;
             this.roles = roles;
             this.status = status;
             this.traffic = traffic;
@@ -9864,14 +9892,18 @@ public final class NodeContractV1 {
         public final String from;
         public final List<String> networks;
         public final Long observed_at_unix_ms;
+        public final TopologyPath path;
+        public final String relay_node_id;
         public final TopologyConnectionState state;
         public final String to;
 
-        public TopologyConnection(String connection_id, String from, List<String> networks, Long observed_at_unix_ms, TopologyConnectionState state, String to) {
+        public TopologyConnection(String connection_id, String from, List<String> networks, Long observed_at_unix_ms, TopologyPath path, String relay_node_id, TopologyConnectionState state, String to) {
             this.connection_id = connection_id;
             this.from = from;
             this.networks = networks;
             this.observed_at_unix_ms = observed_at_unix_ms;
+            this.path = path;
+            this.relay_node_id = relay_node_id;
             this.state = state;
             this.to = to;
         }

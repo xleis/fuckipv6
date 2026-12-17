@@ -14,7 +14,7 @@ use fuckipv6_common::domain::{
     NetworkMemberStatus, NetworkVisibility, NodeId, NodeLocalAccessPolicy, OperationRecovery,
     RelayAuthorizationAuditSnapshot, RelayGovernanceAuditSnapshot, RelayHealthSnapshot,
     RelayHealthStatus, RelayLifecycleState, TopologyBuilder, TopologyLinkObservation,
-    TopologyMemberInput, TopologyNetworkInput, TopologySnapshot, TopologyViewer,
+    TopologyMemberInput, TopologyNetworkInput, TopologyPath, TopologySnapshot, TopologyViewer,
     TrafficRoutingPageModel, TrafficSessionSnapshot,
 };
 use fuckipv6_common::ExitNodeCapabilities;
@@ -741,21 +741,57 @@ fn project_topology(
         networks.push(input);
     }
 
+    let relay_providers_by_name: BTreeMap<&str, &NodeId> = snapshot
+        .networks
+        .iter()
+        .filter_map(|network| {
+            network
+                .relay_provider_node_id
+                .as_ref()
+                .map(|provider| (network.name.as_str(), provider))
+        })
+        .collect();
     let mut links = Vec::new();
     for peer in &snapshot.peers {
         let Some(network_id) = network_ids_by_name.get(peer.network_name.as_str()) else {
             continue;
         };
-        let Ok(peer_id) = NodeId::parse(peer.peer_id.clone()) else {
+        // Peer ids are the key-derived node id without its `node_` prefix.
+        let Ok(peer_id) = NodeId::parse(format!("node_{}", peer.peer_id)) else {
             continue;
         };
-        links.push(TopologyLinkObservation::new(
+        if peer_id == viewer {
+            continue;
+        }
+        let path = match peer.last_tx_path {
+            Some(crate::stats::PeerTrafficPath::Relay) => Some(TopologyPath::Relay),
+            Some(crate::stats::PeerTrafficPath::Direct) => Some(TopologyPath::Direct),
+            None => peer.p2p_active.then_some(TopologyPath::Direct),
+        };
+        let mut observation = TopologyLinkObservation::new(
             viewer.clone(),
             peer_id,
             network_id.clone(),
             now_ms,
-            peer.online && peer.p2p_active,
-        ));
+            peer.online && (peer.p2p_active || path == Some(TopologyPath::Relay)),
+        );
+        match path {
+            Some(TopologyPath::Relay) => {
+                observation = observation.with_path(TopologyPath::Relay);
+                if let Some(provider) = relay_providers_by_name
+                    .get(peer.network_name.as_str())
+                    .copied()
+                    .filter(|provider| *provider != &viewer)
+                {
+                    observation = observation.with_relay(provider.clone());
+                }
+            }
+            Some(TopologyPath::Direct) => {
+                observation = observation.with_path(TopologyPath::Direct);
+            }
+            None => {}
+        }
+        links.push(observation);
     }
 
     let visible = networks
@@ -1607,6 +1643,9 @@ pub struct NodeNetworkSnapshot {
     /// connections: LAN/global source addresses plus STUN-mapped addresses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub p2p_endpoints: Vec<SocketAddr>,
+    /// Node currently relaying this network's traffic, when relay is in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_provider_node_id: Option<NodeId>,
 }
 
 /// NAT behaviour of the local P2P transport, in stable wire form.

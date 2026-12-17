@@ -1,5 +1,6 @@
 import type { ComboData, EdgeData, GraphData, NodeData } from "@antv/g6";
 import { label } from "./contract/invariants";
+import { tr } from "./i18n";
 import type {
   CapabilityKind,
   MembershipRole,
@@ -112,6 +113,22 @@ function resolveNodeName(
   const mapped = lookupNodeName(nodeNames, node.node_id);
   if (mapped) return mapped;
   return label(locale, "topology.node.unnamed");
+}
+
+function resolveRelayName(
+  topology: TopologySnapshot | null,
+  nodeNames: ReadonlyMap<string, string> | undefined,
+  locale: Locale,
+  relayNodeId: string,
+): string {
+  const node = topology?.nodes.find(
+    (candidate) => candidate.node_id === relayNodeId,
+  );
+  if (node) return resolveNodeName(node, nodeNames, locale);
+  return (
+    lookupNodeName(nodeNames, relayNodeId) ??
+    relayNodeId.replace(/^node_/, "").slice(0, 8)
+  );
 }
 
 function healthTone(
@@ -455,6 +472,21 @@ export function buildNetworkTopologyGraph(
       const state = connection.state;
       const active = state === "active";
       const stale = state === "stale";
+      const relayed = connection.path === "relay";
+      const relayName =
+        relayed && connection.relay_node_id
+          ? resolveRelayName(
+              topology,
+              nodeNames,
+              locale,
+              connection.relay_node_id,
+            )
+          : undefined;
+      const edgeLabel = relayed
+        ? relayName
+          ? tr(locale, "topology.connection.relay_via", { name: relayName })
+          : label(locale, "topology.connection.relay")
+        : undefined;
       const curveOffset =
         list.length > 1 ? (index - (list.length - 1) / 2) * 28 : undefined;
       edges.push({
@@ -462,22 +494,45 @@ export function buildNetworkTopologyGraph(
         source: nodeInstanceId(networkId, connection.from),
         target: nodeInstanceId(networkId, connection.to),
         type: list.length > 1 ? "quadratic" : "line",
-        data: { connectionId: connection.connection_id, networkId },
+        data: {
+          connectionId: connection.connection_id,
+          networkId,
+          path: connection.path,
+          relayNodeId: connection.relay_node_id,
+        },
         style: {
           zIndex: 1,
-          stroke: active
-            ? palette.success
-            : stale
-              ? palette.warning
-              : palette.borderStrong,
+          stroke: relayed
+            ? active
+              ? palette.accent
+              : stale
+                ? palette.warning
+                : palette.borderStrong
+            : active
+              ? palette.success
+              : stale
+                ? palette.warning
+                : palette.borderStrong,
           lineWidth: active ? 1.6 : 1.3,
-          lineDash: stale ? [4, 4] : undefined,
+          lineDash: relayed ? [6, 4] : stale ? [4, 4] : undefined,
           strokeOpacity: active ? 0.85 : 0.6,
           ...(curveOffset !== undefined ? { curveOffset } : {}),
           endArrow: true,
           endArrowSize: 7,
           endArrowType: "triangle",
           increasedLineWidthForHitTesting: 14,
+          ...(edgeLabel
+            ? {
+                labelText: edgeLabel,
+                labelFill: palette.textMuted,
+                labelFontSize: 10,
+                labelBackground: true,
+                labelBackgroundFill: palette.surface,
+                labelBackgroundOpacity: 0.9,
+                labelBackgroundRadius: 4,
+                labelPadding: [2, 4],
+              }
+            : {}),
         } as unknown as EdgeData["style"],
       });
     });

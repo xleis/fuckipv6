@@ -1171,6 +1171,7 @@ impl NetworkRuntimeLauncher for LiveNetworkRuntimeLauncher {
                     p2p,
                     stats,
                     control_tx: Some(routing_control.clone()),
+                    relay_state: Some(runtime.outbound.relay_state()),
                 })
                 .await;
             runtime.attach_node_state(state.clone()).await;
@@ -6090,6 +6091,7 @@ impl NetworkRuntimeActor {
             traffic: NodeTrafficSnapshot::default(),
             nat: None,
             p2p_endpoints: Vec::new(),
+            relay_provider_node_id: None,
         })
         .await;
 
@@ -6151,6 +6153,7 @@ impl NetworkRuntimeActor {
             traffic: NodeTrafficSnapshot::default(),
             nat: Some(started.nat),
             p2p_endpoints: started.p2p_endpoints,
+            relay_provider_node_id: None,
         })
         .await;
         self.state
@@ -6357,6 +6360,7 @@ impl NetworkRuntimeActor {
                 traffic: NodeTrafficSnapshot::default(),
                 nat: None,
                 p2p_endpoints: Vec::new(),
+                relay_provider_node_id: None,
             })
             .await;
         }

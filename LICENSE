@@ -1,21 +1,168 @@
-MIT License
+# LingXi 源码可用许可证 1.1
+# LingXi Source Available License 1.1
 
-Copyright (c) 2026 fuckipv6 contributors
+**任何人均可免费为自己的项目采用本许可。** 复制本文并填写文末附表即可，详见第 10 条。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+**Anyone may adopt this license for their own projects free of charge.** Copy this text and complete the Schedule. See § 10.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+**重要提示**　本许可借鉴 MIT 的授权结构，允许符合条件的商用、修改及分发。Anthropic 集团不获软件授权。请勿将受保护材料转交该集团或为其开放专门访问权限。其他企业及个人，包括该集团的合作方，均可按本许可使用软件。请先阅读第 2、4、5、7、8 条及附表，了解限制、声明、终止与免责。本许可不提供 MIT 许可选项。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+**IMPORTANT** This independent source-available license draws on the MIT grant structure and permits commercial use, modification and distribution subject to its terms. The Anthropic Group receives no software license. Do not transfer Covered Material to the Group or give it specific access. Other organizations and individuals, including its partners, may use the Software on these terms. Read §§ 2, 4, 5, 7, 8 and the Schedule for limits, notices, termination and disclaimers. No MIT alternative is offered.
+
+## 1. 适用范围与当事人 / Scope and parties
+
+**1.1** “许可人”指以本许可发布相关材料的每一位著作权人或有权许可者，各自仅就其有权许可的部分授权。“你”指依据本许可行事的自然人或组织。代表组织行事时，该组织也须具备许可资格。未经授权，个人不能代表组织接受条款。“集团”指第 2.1 条的 Anthropic 集团。
+
+“Licensor” means each copyright holder or other authorized licensor releasing material under this license, each granting rights only to the extent of its authority. “You” means the individual or organization acting under this license. If acting for an organization, the organization must also qualify. An individual may accept for an organization only with authority. “Group” means the Anthropic Group in § 2.1.
+
+**1.2** “软件”指随本许可发布且在附表 A 所定范围内的源代码、目标代码及随附文档，包括其在修改版、合并作品或其他载体中保留的受著作权保护的表达。具有独立许可的第三方材料依其各自条款处理。独立代码、运行输出、数据集、模型权重和标识不因与软件一同提供或由软件生成而自动受本许可约束。其包含的软件部分仍适用本许可。
+
+“Software” means source code, object code and accompanying documentation released under this license within Schedule A, including protected expression from them retained in modifications, combined works or other media. Separately licensed third-party material remains under its own terms. Independent code, outputs, datasets, model weights and logos are not automatically covered by bundling or generation. Software incorporated in them remains covered.
+
+**1.3** 许可人按本文提出许可要约。你在有合理机会审阅条款后，以本许可为依据行使原本须经许可的权利，即表示接受。依法无需许可的浏览或行使独立权利无需接受。本许可不限制任何人依法无需许可即可实施的行为，包括适用的合理使用、法定例外，也不削减其他有效授权或平台条款独立授予的权利。
+
+Licensor offers permission on these terms. Exercising a right that would otherwise require permission in reliance on this license after a reasonable opportunity to review it signifies acceptance. Viewing permitted by law or exercising independent rights requires no acceptance. Nothing here limits acts lawful without permission, including applicable fair use and statutory exceptions, or diminishes rights independently granted under another valid license or platform terms.
+
+## 2. 排除对象 / Exclusions
+
+**2.1** “Anthropic 集团”包括 Anthropic, PBC（美国特拉华州）、Anthropic Ireland, Limited（爱尔兰）、因合并或重组而承继上述任一实体全部或实质全部人工智能业务的主体，以及直接或间接控制上述任一主体、受其控制或与其受同一主体控制的组织（均以所列两家实体或前述承继主体为控制关系的判断基准）。更名不改变身份。“控制”指拥有超过半数表决权、有权任免过半数治理机构成员，或依有约束力的安排有权决定经营管理方针。
+
+“Anthropic Group” includes Anthropic, PBC (Delaware, USA), Anthropic Ireland, Limited (Ireland), successors to all or substantially all of either entity’s AI business by merger or reorganization, and organizations directly or indirectly controlling, controlled by or under common control with any of the foregoing principals or successors. A change of name does not change identity. “Control” means holding more than half the voting power, the power to appoint or remove a majority of the governing body, or the power under a binding arrangement to direct management policies.
+
+**2.2** 只有第 2.1 条所列集团成员被排除在软件授权之外。集团以外的个人和组织，包括合作商、投资者、客户、云服务商、模型提供商及承包商，均可取得许可。雇佣、投资、委托、合作、采购、集成或转售关系本身不影响资格。身份依各次行为发生时的事实判断。代表集团行事者不能代集团取得软件许可。
+
+Only members of the Group defined in § 2.1 are excluded from the software grant. Other individuals and organizations, including partners, investors, customers, cloud providers, model providers and contractors, are eligible. Employment, investment, commissioning, partnership, procurement, integration or resale alone does not affect eligibility. Status is assessed at the time of each act. A representative cannot obtain a software license for the Group.
+
+**2.3** 合作方可以在与集团合作的业务中自行处理软件，亦可向集团交付不含受保护材料且无法据以还原该材料的独立结果。只要没有发生第 4 条规定的转交或开放访问，集团因合作而获益本身不违反本许可。
+
+Partners may process the Software themselves in work involving the Group and may deliver independent results to the Group that neither contain nor permit reconstruction of Covered Material. A benefit to the Group alone does not violate this license absent a transfer or grant of access under § 4.
+
+## 3. 权利授予 / Grant
+
+**3.1** 每位许可人向取得软件副本且符合第 2 条资格的你授予全球、免费、非专有的著作权许可，有效期为相关著作权的存续期。授权受第 4 条限制，以遵守第 5 条及附表中有效的特定条件为前提，并受第 7 条约束。你可以为商业或非商业目的使用、运行、复制、修改、翻译、改编、合并、汇编、发表、展示、发行、出租、通过信息网络传播软件，制作衍生作品，提供托管服务，出售副本，亦可按第 5 条再许可。
+
+Within §§ 2 and 4, subject to compliance with § 5 and valid specific conditions in the Schedule, each Licensor grants you, as an eligible recipient of a copy, a worldwide, royalty-free, nonexclusive copyright license for the applicable copyright term, subject to § 7. For commercial or noncommercial purposes you may use, run, reproduce, modify, translate, adapt, merge, compile, publish, display, distribute, rent and make the Software available over networks, prepare derivative works, offer hosted services, sell copies and sublicense under § 5.
+
+**3.2** 本许可不转让所有权，不明示授予专利权、商标权或代表许可人背书的权利。法律允许的事实性署名和来源说明不受影响。未授予的权利由相应权利人保留。
+
+No ownership passes. No express patent or trademark license or authority to claim endorsement is granted. Lawful factual attribution and identification of origin remain unaffected. All ungranted rights remain with their respective holders.
+
+## 4. 代码转交与访问权限 / Transfers and access
+
+**4.1** “受保护材料”包括软件及其中任何受著作权保护的片段，无论以源码、二进制、补丁、截图、提示词、上下文、索引、日志、缓存、备份、数据集或其他形式存在。编码、分拆、转换后的信息，只要接收方可用其能够合理取得的工具、密钥或其他数据还原上述表达，也在其内。仅含独立事实、抽象思想或无法还原该表达的统计量的信息不在其内。
+
+“Covered Material” includes the Software and any copyright-protected excerpt, whether in source, binaries, patches, screenshots, prompts, context, indexes, logs, caches, backups, datasets or other forms. Encoded, fragmented or transformed information is included when the recipient can reconstruct such expression with reasonably available tools, keys or other data. Independent facts, abstract ideas or statistics from which that expression cannot be reconstructed are outside this definition.
+
+**4.2 禁止转交与专门开放访问。** 在行使本许可授予的权利时，你不得直接或经任何中间方采取下列行为。
+
+**Prohibited transfers and specific access.** In exercising the licensed rights, you must not do either of the following, directly or through intermediaries.
+
+- **(a)** 向集团发送、交付、同步或转发受保护材料，或将其交由集团运营的系统处理。通过第三方接口、网关、代理、数据集、遥测、日志、人工支持或分包商转交同样受限。集团系统接收材料作瞬时推理即属于处理，无须另有人工阅读、训练或留存。  
+  Send, deliver, synchronize or relay Covered Material to the Group, or submit it to a Group-operated system for processing. This includes transfers through third-party interfaces, gateways, agents, datasets, telemetry, logs, human support or subcontractors. Receipt by a Group system for transient inference counts, even without human review, training or retention.
+- **(b)** 向集团或专门替其接收材料的代理人提供实际可用的特定读取、检索或还原权限，例如为集团开通私有仓库账号、提供有效访问令牌、共享非公开下载链接或向其开放含代码的存储空间。授予该权限时即构成提供，无须等到对方实际下载。  
+  Give the Group or an agent specifically receiving material for it effective, particularized permission to read, retrieve or reconstruct it, for example through a private repository account, valid token, nonpublic download link or shared code storage. Such access is provided when enabled, even before a download.
+
+**4.3 允许自由选择工具。** 你可以使用任何集团以外的模型提供商、云服务、第三方接口、模型网关、本地模型或自建系统处理受保护材料，无须列入名单或事先获批。适用第 4.2 条时，以本次处理实际传送的内容、接收者及已开放的具体权限为准。模型名称、品牌及供应商之间的合作关系均不单独决定是否违反本许可。
+
+**Choice of tools.** You may process Covered Material using any model provider outside the Group, cloud service outside the Group, third-party interface, model gateway, local model or self-hosted system without a list or prior approval. Apply § 4.2 to the actual content transmitted, recipients and specific permissions enabled in that workflow. Model names, brands and provider partnerships are not independently determinative.
+
+**4.4 本地安装、路由与其他处理。** 在同一设备安装、登录或运行 Claude 等工具，使用集团服务处理无关内容，或在平台上提供可选的集团模型，均不单独构成违反。尚未触发且未向集团提供第 4.2(b) 条权限的备用路线也不构成转交。若自动回退、上下文上传、仓库同步或诊断报告实际向集团传送受保护材料，则适用第 4.2 条。集团无法读取、解密或合理还原内容且不参与明文处理的纯密文传输或存储不构成本条所称转交。
+
+**Local installation, routing and other processing.** Merely installing, signing in to or running tools such as Claude on the same device, using Group services for unrelated content or offering optional Group models on a platform is permitted. An unused fallback route that provides no § 4.2(b) access is not a transfer. Section 4.2 applies if automatic fallback, context uploads, repository synchronization or diagnostic reports actually send Covered Material to the Group. Transit or storage solely of ciphertext that the Group cannot read, decrypt or reasonably reconstruct, without Group processing of plaintext, is not a transfer under this section.
+
+**4.5 一般公开分发。** 依第 5 条面向不特定公众正常发布源代码、镜像、软件包或补丁，以及公开 Fork 和提交合并请求，均在授权范围内。仅因集团与公众享有同样的浏览机会，或其自行从公开渠道取得材料，不将该行为归责于发布者。本款不授权集团使用软件，亦不涵盖假借公开发布进行的定向交付、代收或为集团专设的同步。
+
+**General public distribution.** Ordinary publication of source code, mirrors, packages or patches to the general public, public forks and pull requests are permitted under § 5. A publisher is not responsible merely because the Group has the same viewing opportunity as the public or independently retrieves material from public sources. This grants the Group no software rights and does not cover targeted delivery, collection on its behalf or dedicated synchronization disguised as public distribution.
+
+## 5. 声明、分发与再许可 / Notices, distribution and sublicensing
+
+**5.1** 复制软件的全部或实质部分须保留适用的著作权声明及本许可全文（含发布时的附表）。在同一项目、产品或受控构建环境中，可统一随附一份可供相关接收人查阅且标明适用范围的文本。二进制或嵌入式分发可将其随附于同一交付中的文档、许可文件或可离线查看的法律声明界面。对外分发时，应显著提示第 2、4、7、8 条和附表中的限制，并提供可实际使用的条款说明渠道。
+
+Retain applicable copyright notices and this entire license, including the Schedule as released, with all copies or substantial portions of the Software. A single accessible copy identifying its scope may accompany the same project, product or controlled build environment. Binary or embedded distributions may carry them in accompanying documentation, a license file or an offline legal-notices screen in the same delivery. When distributing externally, prominently flag the limits in §§ 2, 4, 7, 8 and the Schedule and provide a usable means to request an explanation.
+
+**5.2** 每位合格接收人可直接依据原许可人提供的本许可获得授权。对软件本身的再许可不得超出本许可范围，须保留相同的排除、条件和直接授权。你可以为自有新增部分另定条款，包括闭源商业条款，无须仅因本许可而公开源代码。不得将所含软件表示为仅受其他许可约束，或冒称有权免除原许可人的条件。
+
+Each eligible recipient may take a direct license from the original Licensors on these terms. Sublicenses of the Software must stay within this grant and preserve the same exclusions, conditions and direct offer. You may separately license your own additions, including on proprietary commercial terms. This license alone imposes no source disclosure requirement. Do not represent incorporated Software as governed solely by other terms or purport to waive the original Licensors’ conditions.
+
+**5.3** 仅为代码审查、推理、编译、托管等技术处理产生的请求或工作副本，可在提交方项目中统一保存第 5.1 条所列文本，无须在每次请求中重复附带。服务商仅为完成处理而接收该材料时，不视为对外分发。向其另行授予独立复用权或由其对外分发时，仍须遵守第 5.1、5.2 条。所有情形均适用第 4 条。
+
+For requests or working copies solely for technical processing such as code review, inference, compilation or hosting, the § 5.1 texts may be retained centrally in the submitting project without repeating them in each request. Receipt solely to perform the processing is not external distribution. A grant of independent reuse rights to a provider or external distribution by it remains subject to §§ 5.1–5.2. Section 4 applies throughout.
+
+## 6. 项目附表与版本 / Project Schedule and versions
+
+**6.1** 文末附表是软件许可的一部分。每个采用者可为自己有权许可的项目填写独立附表。空白项适用所列默认值。附表可确定适用材料、独立许可材料、官方渠道、特定项目说明及联络信息。附表不得改写正文、增加主体或模型供应商限制、缩减正文授权、解除第 4 条限制或限制第 10 条的文本复用。冲突时以正文为准。实质修改正文或另加限制适用第 10.3 条。
+
+The Schedule forms part of the software license. Each adopter may complete a separate Schedule for a project they are authorized to license. Blank entries take the stated defaults. The Schedule may identify covered and separately licensed material, official channels, project clarifications and contact information. It cannot amend the body, add party or model-provider restrictions, narrow the grant, waive § 4 or restrict text reuse under § 10. The body controls conflicts. Substantive changes or added restrictions are subject to § 10.3.
+
+**6.2** 以相应副本发布时所附文本为准。网页、名单、后续提交或新版许可不自动改变此前副本的条款。下游不得改写原附表来变更已有软件的许可。另行取得的授权仅在授予者有权许可的范围内生效。
+
+The text attached at release controls for that copy. Websites, lists, later commits or new license versions do not automatically change earlier terms. Downstream parties may not alter the original Schedule to change rights in existing Software. Separate grants operate only within the grantor’s authority.
+
+## 7. 超出授权、终止和补救 / Scope, termination and remedies
+
+**7.1** 不符合第 2 条资格或超出第 4 条范围的行为，自始不在授权内。发现不合规时须立即停止相关行为，撤销可控的访问凭证或共享权限，在合法且可行的范围内要求接收方停止处理、删除或隔离误传材料，并采取合理措施防止再次发生。原合格接收人可在不另行向集团开放访问的前提下，仅为阻断、移除或依法留存实施必要的最小限度处理。
+
+Acts outside § 2 eligibility or § 4 scope are unauthorized from the outset. On discovery, immediately cease noncompliant activity, revoke access credentials or sharing permissions within your control, request cessation and deletion or isolation of misdirected material where lawful and feasible, and take reasonable preventive measures. A previously eligible recipient may perform the minimum processing necessary for containment, removal or legally required retention without opening further access to the Group.
+
+**7.2** 故意违反第 4 条，或在发现违规后仍继续该违规行为的，你对该发布版本的许可立即终止，恢复须取得相关许可人的书面同意。其他违反许可条件的情形，自你发现或收到足以识别问题的通知之较早日起 30 个自然日内未纠正的，该版本许可于期限届满时终止，终止后恢复同样须取得相关许可人的书面同意。纠正包括停止行为、补齐遗漏并完成第 7.1 条所需的合理处置。期限不授权继续违规，纠正后，先前超出授权范围的行为仍不因此获得追溯授权。
+
+Intentional violation of § 4 or continuing a violation after discovery immediately terminates your license to that release. Reinstatement requires written consent from the relevant Licensors. For other breaches of conditions, the license to that release terminates if not cured within 30 calendar days of discovery or receipt of reasonably specific notice, whichever is earlier. Reinstatement after such termination likewise requires written consent from the relevant Licensors. Cure includes cessation, supplying omissions and completing the reasonable response required by § 7.1. The period does not authorize ongoing breaches, and cure does not retroactively license past acts.
+
+**7.3** 终止不影响其他合格接收人已独立取得且持续遵守的许可，不影响已经发生的责任。许可人可依法主张停止侵害、赔偿损失或其他适用救济。第 7.2 条的恢复要求对同一发布版本的其他副本同样适用。终止后，第 7 条关于善后和责任的约定及第 8、9 条在其性质所需范围内继续有效。
+
+Termination leaves independently obtained, compliant rights of other eligible recipients and accrued liabilities intact. Licensors may seek cessation, damages or other available relief under applicable law. The reinstatement requirement in § 7.2 also covers other copies of the same release. The response and liability provisions of § 7 and §§ 8–9 survive as their nature requires.
+
+## 8. 免责声明与责任限制 / Warranty disclaimer and liability limits
+
+**8.1 在法律允许的最大范围内，软件按现状提供。** 许可人及作者不就适销性、特定用途适用性、不侵权、准确性、持续可用性或无缺陷作明示或默示保证。本许可不承诺维护、更新或技术支持。
+
+**TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE SOFTWARE IS PROVIDED AS IS.** Licensors and authors disclaim express and implied warranties of merchantability, fitness for a particular purpose, noninfringement, accuracy, availability and freedom from defects. No maintenance, updates or support are promised here.
+
+**8.2 在法律允许的最大范围内，** 许可人及作者对因软件或其使用、分发产生的合同、侵权或其他责任，包括数据丢失、利润损失和业务中断所致损害，均予排除。**上述免责与限责不适用于人身损害、因故意或重大过失造成的财产损失、欺诈或法律禁止免除或限制的其他责任。**
+
+**TO THE MAXIMUM EXTENT PERMITTED BY LAW,** Licensors and authors exclude liability in contract, tort or otherwise arising from the Software or its use or distribution, including damages for data loss, lost profits and interruption of business. **No disclaimer or limitation applies to personal injury, property loss caused intentionally or by gross negligence, fraud or any other liability that cannot lawfully be excluded or limited.**
+
+## 9. 解释与争议 / Interpretation and disputes
+
+在适用法律允许的范围内，中英文有歧义时以中文为准。本文不预选准据法或专属法院，由适用的法律选择和管辖规则确定。条款无效或不可执行时，其余可独立实施的部分继续有效。应在法律允许的范围内保留原授权边界。许可人应依请求通过附表 E 所列渠道或发布渠道解释重要条款。
+
+To the extent permitted by law, the Chinese text prevails in case of divergence. No governing law or exclusive court is preselected. Applicable conflict-of-laws and jurisdiction rules govern. If a term is invalid or unenforceable, the independently operable remainder continues in effect. Preserve the intended grant boundaries to the extent lawful. On request, Licensors shall explain important terms through the channel in Schedule E or the release channel.
+
+## 10. 任何人均可采用本许可文本 / Anyone may adopt this license text
+
+**10.1 独立授权。** 在本许可文本权利人有权授权的范围内，任何个人或组织均获全球、免费、非专有、在有关著作权存续期内有效且不可撤销的许可，可为任何目的复制、采用、展示、翻译及分发本许可文本，包括将其用于自己的商业或非商业项目、仓库、软件包或许可证目录。无需逐次申请、登记、付费或取得 LingXi 或其他采用者的批准。第 1 至 9 条及任何项目附表对软件的限制不适用于本条授予的文本使用权。本条不授予任何项目代码、项目专有附表内容或标志的权利。
+
+**Independent grant.** To the extent authorized by the rights holders in this license text, every individual and organization receives a worldwide, royalty-free, nonexclusive, irrevocable license for the applicable copyright term to copy, adopt, display, translate and distribute the license text for any purpose, including in their own commercial or noncommercial projects, repositories, packages or license catalogs. No separate application, registration, payment or approval from LingXi or any other adopter is required. Software restrictions in §§ 1–9 and any project Schedule do not apply to these text rights. This clause grants no rights in project code, project-specific Schedule content or logos.
+
+**10.2 沿用名称。** 保持正文实质内容不变时，可保留本许可名称和版本号，替换为自己项目的附表、权利人、版权年份和联系信息。排版调整以及附加明确标为参考的忠实译文不属于实质修改。采用者仍是其项目的相应许可人，无须将 LingXi 列为软件作者或著作权人。可以如实指称本许可，不得虚称获得认可、赞助或存在隶属关系。
+
+**Use of name.** With the operative terms intact, you may retain the license name and version and supply your own project Schedule, rights holders, copyright years and contact information. Formatting and faithful supplemental translations clearly labeled for reference are not substantive changes. Adopters remain the respective licensors of their projects and need not credit LingXi as the software author or copyright holder. Factual reference to this license is allowed. False claims of endorsement, sponsorship or affiliation are prohibited.
+
+**10.3 衍生文本。** 任何人均可改编并发布新的许可文本。若改动实质条款、删减正文或增加限制，发布时须使用可明确区分且不含 LingXi 的新名称和标识，并标明已修改。可如实说明来源。任何人不得据此更改他人已发布软件所附的许可条件。
+
+**Adapted texts.** Anyone may adapt and publish a new license text. If changing operative terms, omitting clauses or adding restrictions, use a distinct new name and identifier without LingXi and mark the text as modified when publishing. Factual attribution of origin is permitted. This does not authorize changes to the terms attached to software already released by others.
+
+---
+
+## 项目附表 / Project Schedule
+
+**A · 适用材料与著作权 / Material and copyright**  
+Copyright (c) 2026 xleis  
+默认适用随本许可发布的本项目代码和随附文档，另有许可标记的部分除外。著作权人和年份依随附的各项著作权声明。  
+Default: project code and accompanying documentation released with this license, except separately marked material. Copyright holders and years as stated in accompanying copyright notices.
+
+**B · 独立许可材料 / Separately licensed material**  
+默认依文件内及随附的第三方许可声明。  
+Default: as identified in file-level and accompanying third-party license notices.
+
+**C · 官方发布渠道 / Official release channels**  
+默认依项目发布记录。仅供核验来源，不限制第 4.5 条规定的公开分发。  
+Default: see project release records. For provenance only, without limiting public distribution under § 4.5.
+
+**D · 项目适用说明 / Project clarifications**  
+默认无。可说明编译产物、运行库、插件、生成内容或数据的边界。  
+Default: none. May clarify coverage of compiled artifacts, runtimes, plugins, generated content or data.
+
+**E · 项目、发布标识与联络 / Project, release identifier and contact**  
+FuckIPv6  
+条款说明请联系原发布渠道。 / Contact the original release channel for explanations.

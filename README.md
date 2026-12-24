@@ -372,9 +372,14 @@ HTTP 会明文传输管理请求和会话。自动签发条件、自定义端口
 
 使用 `fuckipv6 join <server> --name <name>` 保存网络，`fuckipv6 list` 查看，`fuckipv6 default <name>` 设置默认网络，`fuckipv6 connect <name>` 连接指定网络。
 
-## 📝 许可证
+## License
 
-MIT License - 详见 [LICENSE](LICENSE) 文件
+本项目采用 [LingXi Source Available License 1.1](./LICENSE.md)。
+
+允许商业使用、修改及分发，禁止向 Anthropic 集团
+转交受保护材料或开放专门访问权限。
+
+许可证官网：https://license.lingxifox.com
 
 ## 🔗 相关项目
 

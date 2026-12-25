@@ -624,7 +624,7 @@ impl CoordinatorElectionProposal {
                         "coordinator election proposal conflicts with another network term",
                     ));
                 }
-                if term.lease_status_at(now_unix_ms).is_writable() {
+                if !term.can_start_next_election_at(now_unix_ms) {
                     return Err(DomainError::new(
                         "domain.coordinator_election_lease_active",
                         "coordinator election cannot start while the current lease is writable",
@@ -697,7 +697,7 @@ impl CoordinatorElectionProposal {
                         "coordinator election proposal conflicts with another network term",
                     ));
                 }
-                if term.lease_status_at(now_unix_ms).is_writable() {
+                if !term.can_start_next_election_at(now_unix_ms) {
                     return Err(DomainError::new(
                         "domain.coordinator_election_lease_active",
                         "coordinator election cannot start while the current lease is writable",
@@ -772,7 +772,7 @@ impl CoordinatorElectionProposal {
                         "coordinator election proposal conflicts with another network term",
                     ));
                 }
-                if term.lease_status_at(now_unix_ms).is_writable() {
+                if !term.can_start_next_election_at(now_unix_ms) {
                     return Err(DomainError::new(
                         "domain.coordinator_election_lease_active",
                         "coordinator election cannot start while the current lease is writable",
@@ -1221,6 +1221,25 @@ impl CoordinatorTerm {
             }
             .into(),
         }
+    }
+
+    /// Returns true once the current term can be succeeded by a new election.
+    /// Once a lease enters `RenewalDue` at its vote-expiry ceiling, `renew_term_lease`
+    /// can no longer extend it, so allowing the next election early avoids a
+    /// governance-freeze gap between terms.
+    pub fn can_start_next_election_at(&self, now_unix_ms: u64) -> bool {
+        let lease = self.lease_status_at(now_unix_ms);
+        if !lease.is_writable() {
+            return true;
+        }
+        if lease.state != CoordinatorLeaseState::RenewalDue {
+            return false;
+        }
+        self.majority_votes
+            .iter()
+            .map(|vote| vote.expires_at_unix_ms)
+            .min()
+            .is_none_or(|vote_expiry| self.expires_at_unix_ms >= vote_expiry)
     }
 
     pub fn validate_against_candidate_config(
@@ -2648,6 +2667,12 @@ impl CoordinatorCandidateStatus {
                     .cmp(&right.priority)
                     .then_with(|| left.node_id.cmp(&right.node_id))
             })
+    }
+
+    pub fn can_start_election(&self, now_unix_ms: u64) -> bool {
+        self.latest_term
+            .as_ref()
+            .is_none_or(|term| term.can_start_next_election_at(now_unix_ms))
     }
 
     /// Recompute the control-plane projection after attaching a persisted

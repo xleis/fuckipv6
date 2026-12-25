@@ -4480,6 +4480,15 @@ pub(crate) fn denied(request_id: u64, denial: &CommandDenial) -> NodeCommandResu
             "执行此节点命令需要重新认证",
         )
         .with_message_key("permission.recent_authentication_required")
+    } else if denial.code == PermissionDenialCode::CoordinatorGovernanceFrozen.as_str() {
+        // The caller is authorised; the Coordinator simply has no writable
+        // term right now. Say so instead of reporting a missing permission.
+        NodeProblem::new(
+            NodeProblemCode::Unavailable,
+            "协调器治理暂时冻结，请稍后重试",
+        )
+        .with_message_key("permission.coordinator_governance_frozen")
+        .retryable(true)
     } else {
         NodeProblem::new(
             NodeProblemCode::PermissionDenied,

@@ -1849,7 +1849,9 @@ function AppShell({
                     <ActionPanel
                       key={activePage.id}
                       showToolbar={
-                        !["settings", "mesh_dns"].includes(activePage.id)
+                        !["settings", "mesh_dns", "networks"].includes(
+                          activePage.id,
+                        )
                       }
                       pageId={activePage.id}
                       actions={activeActions.filter(

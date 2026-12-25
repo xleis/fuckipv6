@@ -72,9 +72,9 @@ fn splitmix64(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
-/// A proposal is intentionally shorter than the protocol maximum. This bounds
-/// how long a stalled election can delay the next deterministic candidate.
-pub(super) const COORDINATOR_TAKEOVER_PROPOSAL_VALIDITY_MS: u64 = 2 * 60 * 1000;
+/// Match the protocol's 5-minute vote validity ceiling so healthy networks do
+/// not churn leadership terms every two minutes.
+pub(super) const COORDINATOR_TAKEOVER_PROPOSAL_VALIDITY_MS: u64 = 5 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CoordinatorTakeoverDecision {
@@ -171,7 +171,7 @@ fn decide_candidate_takeover(
         }
     }
 
-    if status.lease.is_writable() {
+    if !status.can_start_election(now_unix_ms) {
         return Ok(CoordinatorTakeoverDecision::Wait);
     }
     let preferred = status.preferred_election_candidate().ok_or_else(|| {

@@ -123,6 +123,7 @@ import {
 } from "../api/session";
 import {
   blockReasonText,
+  coordinatorGovernanceFreezeReason,
   executionBlockReason,
   i18n,
   label,
@@ -145,6 +146,7 @@ import {
 import { t, tr } from "../i18n";
 import { resolveNetworkMembershipId } from "../members";
 import {
+  networkActionVisible,
   networkContext,
   networkInventory,
 } from "../network-workspace";
@@ -7172,48 +7174,87 @@ function Settings({
   );
 }
 
+type NetworkInspectorTab = "overview" | "members" | "governance";
+
+const MEMBER_WORKSPACE_ACTIONS = [
+  "create_invitation",
+  "list_invitations",
+  "list_network_members",
+  "list_join_requests",
+  "get_blacklist",
+] as const;
+
+const GOVERNANCE_WORKSPACE_ACTIONS = [
+  "update_network_profile",
+  "list_network_groups",
+  "update_coordinator_candidates",
+  "get_policy",
+  "test_policy",
+  "get_network_allocation",
+  "update_network_allocation",
+  "publish_network_discovery",
+  "update_network_discovery",
+  "unpublish_network_discovery",
+  "stop_networks",
+  "leave_network",
+] as const;
+
+const RELATED_NETWORK_VIEWS = [
+  ["mesh_network", "nav.mesh_network", Waypoints],
+  ["mesh_dns", "nav.mesh_dns", Server],
+  ["relay", "nav.relay", RadioTower],
+  ["traffic", "nav.traffic", Activity],
+  ["activity", "nav.activity", FileText],
+] as const;
+
 function NetworksPage(props: PageContentProps) {
   const {
     page,
     snapshot,
     locale,
     selectedNetwork,
+    availablePages,
+    manifestActions = [],
     onNavigate,
     onRequestAction,
     onSelectNetwork,
   } = props;
+  const [inspectorTab, setInspectorTab] =
+    useState<NetworkInspectorTab>("overview");
   const topology = snapshot.topology ?? null;
+  const inventory = useMemo(() => networkInventory(snapshot), [snapshot]);
+  const activeNetworkName = useMemo(() => {
+    if (selectedNetwork && inventory.some((item) => item.name === selectedNetwork)) {
+      return selectedNetwork;
+    }
+    return inventory[0]?.name ?? selectedNetwork;
+  }, [inventory, selectedNetwork]);
   const context = useMemo(
-    () => networkContext(snapshot, selectedNetwork),
-    [snapshot, selectedNetwork],
+    () => networkContext(snapshot, activeNetworkName),
+    [snapshot, activeNetworkName],
   );
   const pendingConsents = (snapshot.memberships ?? []).filter(
     (membership) =>
       membership.policy_confirmation_required &&
       membership.current_terms?.exit_contribution_scope === "all_members",
   );
-  const headingActions = (
-    <>
-      {props.headingActions}
-      <button
-        className="secondary-button"
-        type="button"
-        onClick={() => onRequestAction("join_network")}
-      >
-        <UserPlus size={16} aria-hidden="true" />{" "}
-        {label(locale, "action.join_network")}
-      </button>
-      <button
-        className="icon-button"
-        type="button"
-        aria-label={label(locale, "nav.network_discovery")}
-        title={label(locale, "nav.network_discovery")}
-        onClick={() => onNavigate("network_discovery")}
-      >
-        <Compass size={18} aria-hidden="true" />
-      </button>
-    </>
+  const governanceFreezeReason = useMemo(
+    () =>
+      activeNetworkName
+        ? coordinatorGovernanceFreezeReason(snapshot, activeNetworkName)
+        : null,
+    [snapshot, activeNetworkName],
   );
+  const visibleActionMap = useMemo(() => {
+    const map = new Map<string, NodeUiAction>();
+    const source = manifestActions.length ? manifestActions : page.actions;
+    for (const action of source) {
+      if (networkActionVisible(action, context)) {
+        map.set(action.id, action);
+      }
+    }
+    return map;
+  }, [context, manifestActions, page.actions]);
   const nodeNames = useMemo(() => {
     const names = new Map<string, string>();
     const addName = (nodeId: string | null | undefined, name: string | null | undefined) => {
@@ -7291,19 +7332,64 @@ function NetworksPage(props: PageContentProps) {
     });
     return { networks: boundaries.length, nodes: nodeIds.size };
   }, [topology]);
+  const networkPeers = useMemo(
+    () =>
+      snapshot.peers.filter(
+        (peer) => peer.network_name === activeNetworkName,
+      ),
+    [snapshot.peers, activeNetworkName],
+  );
+  const memberNodes = useMemo(() => {
+    if (!context.id || !topology?.nodes) return [];
+    return topology.nodes
+      .map((node) => {
+        const membership = node.networks.find(
+          (entry) => entry.network_id === context.id,
+        );
+        return membership ? { node, membership } : null;
+      })
+      .filter(
+        (
+          entry,
+        ): entry is {
+          node: NonNullable<typeof topology.nodes>[number];
+          membership: NonNullable<typeof topology.nodes>[number]["networks"][number];
+        } => entry !== null,
+      );
+  }, [context.id, topology]);
+  const activeEntry = inventory.find((item) => item.name === activeNetworkName);
+  const activeStatus = activeEntry?.status ?? null;
+  const activeTone = statusTone(activeStatus ?? "unknown");
+  const coordinatorStatus = context.service?.coordinator_candidates ?? null;
+  const coordinatorWritable =
+    coordinatorStatus?.control_plane?.governance_writable ?? null;
+  const coordinatorTerm = coordinatorStatus?.latest_term?.term ?? null;
+  const memberActions = MEMBER_WORKSPACE_ACTIONS.flatMap((id) => {
+    const action = visibleActionMap.get(id);
+    return action ? [action] : [];
+  });
+  const governanceActions = GOVERNANCE_WORKSPACE_ACTIONS.flatMap((id) => {
+    const action = visibleActionMap.get(id);
+    return action ? [action] : [];
+  });
+  const lifecycleAction =
+    activeStatus === "online"
+      ? visibleActionMap.get("restart_networks")
+      : visibleActionMap.get("start_networks");
+
   return (
-    <div className="network-workbench network-workbench-full">
-      <NetworkTopologyFlow
-        topology={topology}
-        locale={locale}
-        nodeNames={nodeNames}
-        nodeAddresses={nodeAddresses}
-        onOpenNetwork={focusNetwork}
-        activeNetworkId={context.id ?? null}
-        selfAvatar={snapshot.identity?.avatar ?? null}
-      />
-      <div className="network-workbench-overlay">
-        <div className="network-workbench-overlay-copy">
+    <div className="network-workbench network-workbench-split">
+      <section className="network-canvas-pane" aria-label={label(locale, page.title_key)}>
+        <NetworkTopologyFlow
+          topology={topology}
+          locale={locale}
+          nodeNames={nodeNames}
+          nodeAddresses={nodeAddresses}
+          onOpenNetwork={focusNetwork}
+          activeNetworkId={context.id ?? null}
+          selfAvatar={snapshot.identity?.avatar ?? null}
+        />
+        <div className="network-canvas-bar">
           <div className="network-workbench-heading">
             <h1 className="sr-only" id="page-title">
               {label(locale, page.title_key)}
@@ -7313,18 +7399,110 @@ function NetworksPage(props: PageContentProps) {
                 {tr(locale, "topology.hero.counts", topologyCounts)}
               </span>
             ) : null}
-            {context.exists ? (
-              <span className="network-workbench-focus">
-                <strong>{context.name}</strong>
-                {context.role ? (
-                  <span>
-                    {label(locale, `join_request.role.${context.role}`)}
-                  </span>
-                ) : null}
-              </span>
-            ) : null}
           </div>
+          <div className="network-canvas-actions">
+            {visibleActionMap.has("create_network") ? (
+              <button
+                className="primary-button"
+                type="button"
+                onClick={() => onRequestAction("create_network")}
+              >
+                <Plus size={15} aria-hidden="true" />{" "}
+                {label(locale, "action.create_network")}
+              </button>
+            ) : null}
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => onRequestAction("join_network")}
+            >
+              <UserPlus size={15} aria-hidden="true" />{" "}
+              {label(locale, "action.join_network")}
+            </button>
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={label(locale, "nav.network_discovery")}
+              title={label(locale, "nav.network_discovery")}
+              onClick={() => onNavigate("network_discovery")}
+            >
+              <Compass size={17} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <aside className="network-inspector-pane">
+        <div className="network-rail-section">
+          <div className="network-section-head">
+            <span className="network-section-label">
+              {label(locale, "network.workspace.joined_networks")}
+            </span>
+            <span className="network-section-count">
+              {formatInteger(locale, inventory.length)}
+            </span>
+          </div>
+          {inventory.length > 0 ? (
+            <div className="network-rail-list" role="listbox" aria-label={label(locale, "network.workspace.joined_networks")}>
+              {inventory.map((entry) => {
+                const entryContext = networkContext(snapshot, entry.name);
+                const selected = entry.name === activeNetworkName;
+                const tone = statusTone(entry.status ?? "unknown");
+                const boundary = snapshot.topology?.boundaries.find(
+                  (item) =>
+                    (entryContext.id && item.network_id === entryContext.id) ||
+                    item.name === entry.name,
+                );
+                return (
+                  <button
+                    key={entry.name}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`network-rail-item${selected ? " selected" : ""}`}
+                    onClick={() => onSelectNetwork(entry.name)}
+                  >
+                    <span className="network-rail-item-main">
+                      <span className={`status-dot ${tone}`} aria-hidden="true" />
+                      <span className="network-rail-name">{entry.name}</span>
+                    </span>
+                    <span className="network-rail-meta">
+                      {entryContext.role
+                        ? label(locale, `join_request.role.${entryContext.role}`)
+                        : null}
+                      {boundary?.member_count != null ? (
+                        <span className="tabular-nums">
+                          {formatInteger(locale, boundary.member_count)}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="network-empty-pane">
+              <strong>{label(locale, "network.workspace.empty_title")}</strong>
+              <p>{label(locale, "network.workspace.empty_body")}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="network-inspector-actions-slot">
+          {props.headingActions}
           {props.pageStatus}
+          {governanceFreezeReason ? (
+            <div className="inline-notice warning" role="status" data-governance="frozen">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <div>
+                <strong>{label(locale, "coordinator_governance.frozen.title")}</strong>
+                <span>
+                  {label(locale, `coordinator_governance.reason.${governanceFreezeReason}`)}
+                </span>
+                <small>{label(locale, "coordinator_governance.frozen.recovery")}</small>
+              </div>
+            </div>
+          ) : null}
           {pendingConsents.map((membership) => (
             <MembershipExitConsent
               key={membership.network_id}
@@ -7333,8 +7511,309 @@ function NetworksPage(props: PageContentProps) {
             />
           ))}
         </div>
-        <div className="network-workbench-actions">{headingActions}</div>
-      </div>
+
+        {context.exists ? (
+          <div className="network-inspector-body">
+            <header className="network-inspector-header">
+              <div className="network-inspector-title-group">
+                <h2>{context.name}</h2>
+                <div className="network-inspector-submeta">
+                  <span className={`network-status-inline ${activeTone}`}>
+                    <span className={`status-dot ${activeTone}`} aria-hidden="true" />
+                    {label(
+                      locale,
+                      activeStatus
+                        ? `status.network.${activeStatus}`
+                        : "common.unknown",
+                    )}
+                  </span>
+                  {context.role ? (
+                    <span className="network-role-inline">
+                      {label(locale, `join_request.role.${context.role}`)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              {lifecycleAction ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => onRequestAction(lifecycleAction.id)}
+                >
+                  {activeStatus === "online" ? (
+                    <RefreshCw size={14} aria-hidden="true" />
+                  ) : (
+                    <Power size={14} aria-hidden="true" />
+                  )}{" "}
+                  {label(locale, lifecycleAction.label_key)}
+                </button>
+              ) : null}
+            </header>
+
+            <div className="network-inspector-tabs" role="tablist">
+              {(
+                [
+                  ["overview", "network.workspace.tab.overview"],
+                  ["members", "network.workspace.tab.members"],
+                  ["governance", "network.workspace.tab.governance"],
+                ] as const
+              ).map(([tabId, labelKey]) => (
+                <button
+                  key={tabId}
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === tabId}
+                  className={`network-inspector-tab${inspectorTab === tabId ? " active" : ""}`}
+                  onClick={() => setInspectorTab(tabId)}
+                >
+                  {label(locale, labelKey)}
+                </button>
+              ))}
+            </div>
+
+            {inspectorTab === "overview" ? (
+              <div className="network-inspector-panel" role="tabpanel">
+                <dl className="network-kv-grid">
+                  <div>
+                    <dt>{label(locale, "routing.workspace.interface_name")}</dt>
+                    <dd>
+                      <code>
+                        {context.network?.tun_name || context.config?.tun_name || "—"}
+                      </code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>IPv4</dt>
+                    <dd>
+                      <code>{context.network?.assigned_ipv4 || "—"}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>IPv6</dt>
+                    <dd>
+                      <code>{context.network?.assigned_ipv6 || "—"}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{label(locale, "routing.workspace.mtu")}</dt>
+                    <dd className="tabular-nums">{context.config?.mtu || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>{label(locale, "network.workspace.coordinator")}</dt>
+                    <dd>
+                      {coordinatorWritable === null ? (
+                        "—"
+                      ) : (
+                        <span
+                          className={`network-status-inline ${coordinatorWritable ? "good" : "warn"}`}
+                        >
+                          <span
+                            className={`status-dot ${coordinatorWritable ? "good" : "warn"}`}
+                            aria-hidden="true"
+                          />
+                          {label(
+                            locale,
+                            coordinatorWritable
+                              ? "network.workspace.coordinator_writable"
+                              : "network.workspace.coordinator_frozen",
+                          )}
+                          {coordinatorTerm != null ? ` · #${coordinatorTerm}` : ""}
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{label(locale, "discovery.result.capabilities")}</dt>
+                    <dd>
+                      {context.capabilities.size
+                        ? [...context.capabilities]
+                            .map((kind) => label(locale, `capability.${kind}`))
+                            .join(" · ")
+                        : "—"}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="network-subsection">
+                  <div className="network-section-head">
+                    <span className="network-section-label">
+                      {label(locale, "network.workspace.peers_section")}
+                    </span>
+                    <span className="network-section-count">
+                      {formatInteger(locale, networkPeers.length)}
+                    </span>
+                  </div>
+                  {networkPeers.length > 0 ? (
+                    <ul className="network-peer-list">
+                      {networkPeers.map((peer) => {
+                        const peerLabel =
+                          peer.display_name?.trim() ||
+                          nodeNames.get(peer.peer_id) ||
+                          peer.peer_id;
+                        const peerIp = peer.virtual_ipv4 || peer.virtual_ipv6 || "—";
+                        const pathTone =
+                          peer.last_tx_path === "direct" ||
+                          (peer.p2p_active && peer.p2p_healthy)
+                            ? "good"
+                            : peer.online
+                              ? "warn"
+                              : "muted";
+                        return (
+                          <li key={peer.peer_id} className="network-peer-row">
+                            <div className="network-peer-main">
+                              <span className={`status-dot ${pathTone}`} aria-hidden="true" />
+                              <span className="network-peer-name">{peerLabel}</span>
+                            </div>
+                            <div className="network-peer-meta">
+                              <code>{peerIp}</code>
+                              <span className="tabular-nums">
+                                {peer.rtt_us != null
+                                  ? `${Math.max(1, Math.round(peer.rtt_us / 1000))} ms`
+                                  : "—"}
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="network-muted-note">
+                      {label(locale, "network.workspace.no_peers")}
+                    </p>
+                  )}
+                </div>
+
+                <div className="network-subsection">
+                  <div className="network-section-head">
+                    <span className="network-section-label">
+                      {label(locale, "network.workspace.shortcuts_section")}
+                    </span>
+                  </div>
+                  <div className="network-shortcut-grid">
+                    {RELATED_NETWORK_VIEWS.filter(([id]) =>
+                      availablePages.has(id),
+                    ).map(([id, key, Icon]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="network-action-row"
+                        onClick={() => onNavigate(id, context.name)}
+                      >
+                        <span className="network-action-row-copy">
+                          <Icon size={15} aria-hidden="true" />
+                          <span>{label(locale, key)}</span>
+                        </span>
+                        <ChevronRight size={14} aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {inspectorTab === "members" ? (
+              <div className="network-inspector-panel" role="tabpanel">
+                {memberNodes.length > 0 ? (
+                  <div className="network-subsection">
+                    <div className="network-section-head">
+                      <span className="network-section-label">
+                        {label(locale, "network.discovery.members")}
+                      </span>
+                      <span className="network-section-count">
+                        {formatInteger(locale, memberNodes.length)}
+                      </span>
+                    </div>
+                    <ul className="network-peer-list">
+                      {memberNodes.map(({ node, membership }) => {
+                        const memberTone =
+                          membership.presence.state === "online"
+                            ? "good"
+                            : "muted";
+                        const memberName =
+                          node.display_name?.trim() ||
+                          nodeNames.get(node.node_id) ||
+                          node.node_id;
+                        return (
+                          <li key={node.node_id} className="network-peer-row">
+                            <div className="network-peer-main">
+                              <span
+                                className={`status-dot ${memberTone}`}
+                                aria-hidden="true"
+                              />
+                              <span className="network-peer-name">{memberName}</span>
+                            </div>
+                            <div className="network-peer-meta">
+                              <span>
+                                {label(locale, `join_request.role.${membership.role}`)}
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {memberActions.length > 0 ? (
+                  <div className="network-subsection">
+                    <div className="network-section-head">
+                      <span className="network-section-label">
+                        {label(locale, "network.workspace.actions_section")}
+                      </span>
+                    </div>
+                    <div className="network-action-list">
+                      {memberActions.map((action) => (
+                        <button
+                          key={action.id}
+                          type="button"
+                          className={
+                            action.id === "create_invitation"
+                              ? "primary-button network-action-primary"
+                              : "network-action-row"
+                          }
+                          onClick={() => onRequestAction(action.id)}
+                        >
+                          <span>{label(locale, action.label_key)}</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {inspectorTab === "governance" ? (
+              <div className="network-inspector-panel" role="tabpanel">
+                {governanceActions.length > 0 ? (
+                  <div className="network-action-list">
+                    {governanceActions.map((action) => {
+                      const danger =
+                        action.id === "leave_network" ||
+                        action.id === "stop_networks";
+                      return (
+                        <button
+                          key={action.id}
+                          type="button"
+                          className={`network-action-row${danger ? " danger" : ""}`}
+                          onClick={() => onRequestAction(action.id)}
+                        >
+                          <span>{label(locale, action.label_key)}</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="network-muted-note">
+                    {label(locale, "common.no_data")}
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </aside>
     </div>
   );
 }

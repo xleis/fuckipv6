@@ -1180,7 +1180,9 @@ export function defaultFieldValue(
 ): string | boolean {
   const network = defaultNetworkName(snapshot, selectedNetwork);
   if (action.id === "create_invitation") {
-    if (field.id === "max_uses" || field.id === "expires_in_ms") return "0";
+    // Invitations default to the narrowest grant: one redemption, one day.
+    if (field.id === "max_uses") return "1";
+    if (field.id === "expires_in_ms") return String(24 * 60 * 60 * 1000);
     if (field.id === "network_id") {
       const targets = invitationNetworkOptions(snapshot);
       return targets.find(({ text }) => text === network)?.value ?? targets[0]?.value ?? "";

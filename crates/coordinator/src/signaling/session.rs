@@ -55,6 +55,7 @@ pub struct SessionManager {
     certificate_allowlist: Arc<StdRwLock<HashMap<ClientId, [u8; 32]>>>,
     data_plane_membership: Arc<StdRwLock<Option<Arc<DataPlaneMembershipAuthority>>>>,
     member_observations: Arc<StdRwLock<HashMap<NodeId, NetworkMemberPresence>>>,
+    member_display_names: Arc<StdRwLock<HashMap<NodeId, String>>>,
 }
 
 /// Data-plane authorization always re-reads the authoritative roster. A
@@ -307,6 +308,7 @@ impl SessionManager {
             certificate_allowlist: Arc::new(StdRwLock::new(HashMap::new())),
             data_plane_membership: Arc::new(StdRwLock::new(None)),
             member_observations: Arc::new(StdRwLock::new(HashMap::new())),
+            member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
         })
     }
 
@@ -336,6 +338,7 @@ impl SessionManager {
             certificate_allowlist: Arc::new(StdRwLock::new(HashMap::new())),
             data_plane_membership: Arc::new(StdRwLock::new(None)),
             member_observations: Arc::new(StdRwLock::new(HashMap::new())),
+            member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
         })
     }
 
@@ -1114,6 +1117,40 @@ impl SessionManager {
     /// Presence observations for the member directory. A disconnect is only
     /// recorded for a session that belonged to the current authoritative
     /// roster; approvals alone never create a presence claim.
+    pub(crate) fn record_member_display_name(
+        &self,
+        node_id: NodeId,
+        display_name: Option<String>,
+    ) {
+        let sanitized = display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control))
+            .map(str::to_owned);
+        if let Ok(mut names) = self.member_display_names.write() {
+            match sanitized {
+                Some(name) => {
+                    names.insert(node_id, name);
+                }
+                None => {
+                    names.remove(&node_id);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn member_display_names(&self) -> BTreeMap<NodeId, String> {
+        self.member_display_names
+            .read()
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|(node, name)| (node.clone(), name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) async fn member_presence(
         &self,
         now_unix_ms: u64,

@@ -50,6 +50,7 @@ import {
   Upload,
   Settings as SettingsIcon,
   UserPlus,
+  Users,
   Wifi,
   WifiOff,
   Waypoints,
@@ -4755,9 +4756,11 @@ function ExitQualityCard({
               key={`${peer.network_name}:${peer.peer_id}`}
             >
               <div className="exit-governance-candidate-heading">
-                <code>
-                  {peer.network_name} / {peer.peer_id}
-                </code>
+                <span>
+                  {peer.network_name} ·{" "}
+                  {peer.display_name?.trim() ||
+                    label(locale, "topology.node.unnamed")}
+                </span>
                 <span className={`status-pill ${peer.online ? "good" : "bad"}`}>
                   {label(
                     locale,
@@ -7177,27 +7180,49 @@ function Settings({
 type NetworkInspectorTab = "overview" | "members" | "governance";
 
 const MEMBER_WORKSPACE_ACTIONS = [
-  "create_invitation",
-  "list_invitations",
-  "list_network_members",
-  "list_join_requests",
-  "get_blacklist",
+  ["create_invitation", UserPlus],
+  ["list_invitations", KeyRound],
+  ["list_network_members", Users],
+  ["list_join_requests", ShieldCheck],
+  ["get_blacklist", AlertTriangle],
 ] as const;
 
-const GOVERNANCE_WORKSPACE_ACTIONS = [
-  "update_network_profile",
-  "list_network_groups",
-  "update_coordinator_candidates",
-  "get_policy",
-  "test_policy",
-  "get_network_allocation",
-  "update_network_allocation",
-  "publish_network_discovery",
-  "update_network_discovery",
-  "unpublish_network_discovery",
-  "stop_networks",
-  "leave_network",
+const GOVERNANCE_CONFIG_ACTIONS = [
+  ["update_network_profile", Pencil],
+  ["get_network_allocation", Globe2],
+  ["update_network_allocation", SettingsIcon],
+  ["publish_network_discovery", Compass],
+  ["update_network_discovery", Compass],
+  ["unpublish_network_discovery", Compass],
 ] as const;
+
+const GOVERNANCE_ACCESS_ACTIONS = [
+  ["list_network_groups", Users],
+  ["update_coordinator_candidates", RadioTower],
+  ["get_policy", ShieldCheck],
+  ["test_policy", CheckCircle2],
+] as const;
+
+const GOVERNANCE_DANGER_ACTIONS = [
+  ["stop_networks", Power],
+  ["leave_network", Trash2],
+] as const;
+
+const CAPABILITY_META: Record<
+  string,
+  { Icon: LucideIcon; tone: "info" | "good" | "warn" | "muted" }
+> = {
+  coordinator: { Icon: RadioTower, tone: "info" },
+  relay: { Icon: Waypoints, tone: "muted" },
+  exit: { Icon: DoorOpen, tone: "good" },
+  file: { Icon: FileText, tone: "warn" },
+};
+
+function roleToneClass(role: string | null | undefined): string {
+  if (role === "owner") return "network-role-owner";
+  if (role === "administrator") return "network-role-admin";
+  return "network-role-member";
+}
 
 const RELATED_NETWORK_VIEWS = [
   ["mesh_network", "nav.mesh_network", Waypoints],
@@ -7363,19 +7388,30 @@ function NetworksPage(props: PageContentProps) {
   const coordinatorStatus = context.service?.coordinator_candidates ?? null;
   const coordinatorWritable =
     coordinatorStatus?.control_plane?.governance_writable ?? null;
-  const coordinatorTerm = coordinatorStatus?.latest_term?.term ?? null;
-  const memberActions = MEMBER_WORKSPACE_ACTIONS.flatMap((id) => {
+  const onlineMemberCount = memberNodes.filter(
+    ({ membership }) => membership.presence.state === "online",
+  ).length;
+  const memberActions = MEMBER_WORKSPACE_ACTIONS.flatMap(([id, Icon]) => {
     const action = visibleActionMap.get(id);
-    return action ? [action] : [];
+    return action ? [{ action, Icon }] : [];
   });
-  const governanceActions = GOVERNANCE_WORKSPACE_ACTIONS.flatMap((id) => {
+  const configActions = GOVERNANCE_CONFIG_ACTIONS.flatMap(([id, Icon]) => {
     const action = visibleActionMap.get(id);
-    return action ? [action] : [];
+    return action ? [{ action, Icon }] : [];
+  });
+  const accessActions = GOVERNANCE_ACCESS_ACTIONS.flatMap(([id, Icon]) => {
+    const action = visibleActionMap.get(id);
+    return action ? [{ action, Icon }] : [];
+  });
+  const dangerActions = GOVERNANCE_DANGER_ACTIONS.flatMap(([id, Icon]) => {
+    const action = visibleActionMap.get(id);
+    return action ? [{ action, Icon }] : [];
   });
   const lifecycleAction =
     activeStatus === "online"
       ? visibleActionMap.get("restart_networks")
       : visibleActionMap.get("start_networks");
+  const unnamedNodeLabel = label(locale, "topology.node.unnamed");
 
   return (
     <div className="network-workbench network-workbench-split">
@@ -7467,11 +7503,14 @@ function NetworksPage(props: PageContentProps) {
                       <span className="network-rail-name">{entry.name}</span>
                     </span>
                     <span className="network-rail-meta">
-                      {entryContext.role
-                        ? label(locale, `join_request.role.${entryContext.role}`)
-                        : null}
+                      {entryContext.role ? (
+                        <span className={roleToneClass(entryContext.role)}>
+                          {label(locale, `join_request.role.${entryContext.role}`)}
+                        </span>
+                      ) : null}
                       {boundary?.member_count != null ? (
-                        <span className="tabular-nums">
+                        <span className="network-rail-count tabular-nums">
+                          <Users size={12} aria-hidden="true" />
                           {formatInteger(locale, boundary.member_count)}
                         </span>
                       ) : null}
@@ -7528,7 +7567,7 @@ function NetworksPage(props: PageContentProps) {
                     )}
                   </span>
                   {context.role ? (
-                    <span className="network-role-inline">
+                    <span className={`network-role-inline ${roleToneClass(context.role)}`}>
                       {label(locale, `join_request.role.${context.role}`)}
                     </span>
                   ) : null}
@@ -7575,31 +7614,29 @@ function NetworksPage(props: PageContentProps) {
               <div className="network-inspector-panel" role="tabpanel">
                 <dl className="network-kv-grid">
                   <div>
-                    <dt>{label(locale, "routing.workspace.interface_name")}</dt>
-                    <dd>
-                      <code>
-                        {context.network?.tun_name || context.config?.tun_name || "—"}
-                      </code>
+                    <dt className="network-kv-label">
+                      <Users size={13} aria-hidden="true" />
+                      <span>{label(locale, "network.workspace.online_members")}</span>
+                    </dt>
+                    <dd className="tabular-nums">
+                      <span className={onlineMemberCount > 0 ? "tone-good" : "tone-muted"}>
+                        {formatInteger(locale, onlineMemberCount)}
+                      </span>
+                      <span className="tone-muted">
+                        {" / "}
+                        {formatInteger(locale, memberNodes.length)}
+                      </span>
                     </dd>
                   </div>
                   <div>
-                    <dt>IPv4</dt>
-                    <dd>
-                      <code>{context.network?.assigned_ipv4 || "—"}</code>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>IPv6</dt>
-                    <dd>
-                      <code>{context.network?.assigned_ipv6 || "—"}</code>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{label(locale, "routing.workspace.mtu")}</dt>
-                    <dd className="tabular-nums">{context.config?.mtu || "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>{label(locale, "network.workspace.coordinator")}</dt>
+                    <dt className="network-kv-label">
+                      {coordinatorWritable === false ? (
+                        <AlertTriangle size={13} aria-hidden="true" />
+                      ) : (
+                        <ShieldCheck size={13} aria-hidden="true" />
+                      )}
+                      <span>{label(locale, "network.workspace.coordinator")}</span>
+                    </dt>
                     <dd>
                       {coordinatorWritable === null ? (
                         "—"
@@ -7617,19 +7654,56 @@ function NetworksPage(props: PageContentProps) {
                               ? "network.workspace.coordinator_writable"
                               : "network.workspace.coordinator_frozen",
                           )}
-                          {coordinatorTerm != null ? ` · #${coordinatorTerm}` : ""}
                         </span>
                       )}
                     </dd>
                   </div>
                   <div>
-                    <dt>{label(locale, "discovery.result.capabilities")}</dt>
+                    <dt className="network-kv-label">
+                      <Globe2 size={13} aria-hidden="true" />
+                      <span>IPv4</span>
+                    </dt>
                     <dd>
-                      {context.capabilities.size
-                        ? [...context.capabilities]
-                            .map((kind) => label(locale, `capability.${kind}`))
-                            .join(" · ")
-                        : "—"}
+                      <code>{context.network?.assigned_ipv4 || "—"}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="network-kv-label">
+                      <Globe2 size={13} aria-hidden="true" />
+                      <span>IPv6</span>
+                    </dt>
+                    <dd>
+                      <code>{context.network?.assigned_ipv6 || "—"}</code>
+                    </dd>
+                  </div>
+                  <div className="network-kv-span">
+                    <dt className="network-kv-label">
+                      <Network size={13} aria-hidden="true" />
+                      <span>{label(locale, "discovery.result.capabilities")}</span>
+                    </dt>
+                    <dd>
+                      {context.capabilities.size ? (
+                        <span className="network-cap-list">
+                          {[...context.capabilities].map((kind) => {
+                            const meta = CAPABILITY_META[kind] ?? {
+                              Icon: Server,
+                              tone: "muted" as const,
+                            };
+                            const CapIcon = meta.Icon;
+                            return (
+                              <span
+                                key={kind}
+                                className={`network-cap-item tone-${meta.tone}`}
+                              >
+                                <CapIcon size={13} aria-hidden="true" />
+                                <span>{label(locale, `capability.${kind}`)}</span>
+                              </span>
+                            );
+                          })}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </dd>
                   </div>
                 </dl>
@@ -7649,27 +7723,47 @@ function NetworksPage(props: PageContentProps) {
                         const peerLabel =
                           peer.display_name?.trim() ||
                           nodeNames.get(peer.peer_id) ||
-                          peer.peer_id;
+                          unnamedNodeLabel;
                         const peerIp = peer.virtual_ipv4 || peer.virtual_ipv6 || "—";
-                        const pathTone =
+                        const isDirect =
                           peer.last_tx_path === "direct" ||
-                          (peer.p2p_active && peer.p2p_healthy)
-                            ? "good"
-                            : peer.online
-                              ? "warn"
-                              : "muted";
+                          (peer.p2p_active && peer.p2p_healthy);
+                        const pathTone = isDirect
+                          ? "good"
+                          : peer.online
+                            ? "warn"
+                            : "muted";
+                        const rttMs =
+                          peer.rtt_us != null
+                            ? Math.max(1, Math.round(peer.rtt_us / 1000))
+                            : null;
+                        const rttTone =
+                          rttMs != null ? latencyTone(rttMs) : "muted";
                         return (
                           <li key={peer.peer_id} className="network-peer-row">
                             <div className="network-peer-main">
                               <span className={`status-dot ${pathTone}`} aria-hidden="true" />
                               <span className="network-peer-name">{peerLabel}</span>
+                              {peer.online ? (
+                                <span className={`network-path-tag tone-${pathTone}`}>
+                                  {isDirect ? (
+                                    <Wifi size={12} aria-hidden="true" />
+                                  ) : (
+                                    <Waypoints size={12} aria-hidden="true" />
+                                  )}
+                                  {label(
+                                    locale,
+                                    isDirect
+                                      ? "network.workspace.path_direct"
+                                      : "network.workspace.path_relay",
+                                  )}
+                                </span>
+                              ) : null}
                             </div>
                             <div className="network-peer-meta">
                               <code>{peerIp}</code>
-                              <span className="tabular-nums">
-                                {peer.rtt_us != null
-                                  ? `${Math.max(1, Math.round(peer.rtt_us / 1000))} ms`
-                                  : "—"}
+                              <span className={`tabular-nums tone-${rttTone}`}>
+                                {rttMs != null ? `${rttMs} ms` : "—"}
                               </span>
                             </div>
                           </li>
@@ -7732,7 +7826,7 @@ function NetworksPage(props: PageContentProps) {
                         const memberName =
                           node.display_name?.trim() ||
                           nodeNames.get(node.node_id) ||
-                          node.node_id;
+                          unnamedNodeLabel;
                         return (
                           <li key={node.node_id} className="network-peer-row">
                             <div className="network-peer-main">
@@ -7741,9 +7835,14 @@ function NetworksPage(props: PageContentProps) {
                                 aria-hidden="true"
                               />
                               <span className="network-peer-name">{memberName}</span>
+                              {node.is_self ? (
+                                <span className="network-self-tag">
+                                  {label(locale, "network.workspace.self_badge")}
+                                </span>
+                              ) : null}
                             </div>
                             <div className="network-peer-meta">
-                              <span>
+                              <span className={roleToneClass(membership.role)}>
                                 {label(locale, `join_request.role.${membership.role}`)}
                               </span>
                             </div>
@@ -7762,7 +7861,7 @@ function NetworksPage(props: PageContentProps) {
                       </span>
                     </div>
                     <div className="network-action-list">
-                      {memberActions.map((action) => (
+                      {memberActions.map(({ action, Icon }) => (
                         <button
                           key={action.id}
                           type="button"
@@ -7773,7 +7872,10 @@ function NetworksPage(props: PageContentProps) {
                           }
                           onClick={() => onRequestAction(action.id)}
                         >
-                          <span>{label(locale, action.label_key)}</span>
+                          <span className="network-action-row-copy">
+                            <Icon size={15} aria-hidden="true" />
+                            <span>{label(locale, action.label_key)}</span>
+                          </span>
                           <ChevronRight size={14} aria-hidden="true" />
                         </button>
                       ))}
@@ -7785,30 +7887,91 @@ function NetworksPage(props: PageContentProps) {
 
             {inspectorTab === "governance" ? (
               <div className="network-inspector-panel" role="tabpanel">
-                {governanceActions.length > 0 ? (
-                  <div className="network-action-list">
-                    {governanceActions.map((action) => {
-                      const danger =
-                        action.id === "leave_network" ||
-                        action.id === "stop_networks";
-                      return (
+                {configActions.length > 0 ? (
+                  <div className="network-subsection">
+                    <div className="network-section-head">
+                      <span className="network-section-label">
+                        {label(locale, "network.workspace.group_config")}
+                      </span>
+                    </div>
+                    <div className="network-action-list">
+                      {configActions.map(({ action, Icon }) => (
                         <button
                           key={action.id}
                           type="button"
-                          className={`network-action-row${danger ? " danger" : ""}`}
+                          className="network-action-row"
                           onClick={() => onRequestAction(action.id)}
                         >
-                          <span>{label(locale, action.label_key)}</span>
+                          <span className="network-action-row-copy">
+                            <Icon size={15} aria-hidden="true" />
+                            <span>{label(locale, action.label_key)}</span>
+                          </span>
                           <ChevronRight size={14} aria-hidden="true" />
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
                   </div>
-                ) : (
+                ) : null}
+
+                {accessActions.length > 0 ? (
+                  <div className="network-subsection">
+                    <div className="network-section-head">
+                      <span className="network-section-label">
+                        {label(locale, "network.workspace.group_governance")}
+                      </span>
+                    </div>
+                    <div className="network-action-list">
+                      {accessActions.map(({ action, Icon }) => (
+                        <button
+                          key={action.id}
+                          type="button"
+                          className="network-action-row"
+                          onClick={() => onRequestAction(action.id)}
+                        >
+                          <span className="network-action-row-copy">
+                            <Icon size={15} aria-hidden="true" />
+                            <span>{label(locale, action.label_key)}</span>
+                          </span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {dangerActions.length > 0 ? (
+                  <div className="network-subsection">
+                    <div className="network-section-head">
+                      <span className="network-section-label tone-bad">
+                        {label(locale, "network.workspace.group_danger")}
+                      </span>
+                    </div>
+                    <div className="network-action-list">
+                      {dangerActions.map(({ action, Icon }) => (
+                        <button
+                          key={action.id}
+                          type="button"
+                          className="network-action-row danger"
+                          onClick={() => onRequestAction(action.id)}
+                        >
+                          <span className="network-action-row-copy">
+                            <Icon size={15} aria-hidden="true" />
+                            <span>{label(locale, action.label_key)}</span>
+                          </span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {configActions.length === 0 &&
+                accessActions.length === 0 &&
+                dangerActions.length === 0 ? (
                   <p className="network-muted-note">
                     {label(locale, "common.no_data")}
                   </p>
-                )}
+                ) : null}
               </div>
             ) : null}
           </div>

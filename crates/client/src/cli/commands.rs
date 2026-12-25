@@ -920,6 +920,23 @@ impl ClientRuntime {
                 "发送本机 Exit 归属地上报失败"
             ),
         }
+        if let Some(state) = self.node_state.as_ref() {
+            let display_name = state
+                .snapshot()
+                .await
+                .identity
+                .and_then(|identity| identity.display_name);
+            if let Err(error) = self
+                .signaling
+                .send(SignalingMessage::NodeDisplayNameReport { display_name })
+            {
+                tracing::debug!(
+                    trigger,
+                    error = %error,
+                    "发送本机节点名称上报失败"
+                );
+            }
+        }
     }
 
     async fn publish_traffic_session(&self) {

@@ -45,6 +45,7 @@ pub(crate) async fn build_member_directory(
     };
     let presence = sessions.member_presence(now_unix_ms).await;
     let fingerprints = sessions.member_identity_fingerprints().await;
+    let display_names = sessions.member_display_names();
     let viewer_role = role_for_viewer(&record, actor);
 
     Ok(NetworkMemberDirectory {
@@ -64,6 +65,7 @@ pub(crate) async fn build_member_directory(
             &lifecycle_records,
             &presence,
             &fingerprints,
+            &display_names,
             now_unix_ms,
             exit_availability,
         ),
@@ -79,6 +81,7 @@ fn project_members(
     lifecycle_records: &[MemberLifecycleRecord],
     presence: &BTreeMap<NodeId, NetworkMemberPresence>,
     fingerprints: &BTreeMap<NodeId, String>,
+    display_names: &BTreeMap<NodeId, String>,
     now_unix_ms: u64,
     exit_availability: &ExitAvailabilityObservationRegistry,
 ) -> Vec<NetworkMember> {
@@ -196,7 +199,10 @@ fn project_members(
         };
         members.push(NetworkMember {
             node_id: node_id.clone(),
-            display_name: profile.and_then(|request| request.applicant.display_name.clone()),
+            display_name: display_names
+                .get(&node_id)
+                .cloned()
+                .or_else(|| profile.and_then(|request| request.applicant.display_name.clone())),
             identity_fingerprint: profile
                 .map(|request| request.applicant.public_key_fingerprint.clone()),
             role,

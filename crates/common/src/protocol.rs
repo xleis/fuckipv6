@@ -574,6 +574,15 @@ pub enum SignalingMessage {
         network_id: NetworkId,
         entries: Vec<ExitNodeRegionEntry>,
     },
+
+    // Self-reported node display name. Appended last so postcard tags stay
+    // stable. The Coordinator stores the latest sanitized value per
+    // authenticated member and projects it into the member directory so peers
+    // see human-readable names instead of internal node IDs.
+    NodeDisplayNameReport {
+        #[serde(default)]
+        display_name: Option<String>,
+    },
 }
 
 /// One member's self-reported Exit node region (ISO 3166-1 alpha-2 code).

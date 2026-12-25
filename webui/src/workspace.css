@@ -556,11 +556,96 @@ summary:focus-visible {
   line-height: 1.5;
 }
 
-.network-shortcut-grid,
+.network-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-2);
+}
+
 .network-action-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.network-kv-span {
+  grid-column: 1 / -1;
+}
+
+.network-kv-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.network-rail-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.network-role-owner {
+  color: var(--accent);
+  font-weight: var(--font-weight-medium);
+}
+
+.network-role-admin {
+  color: var(--info);
+  font-weight: var(--font-weight-medium);
+}
+
+.network-role-member {
+  color: var(--text-muted);
+}
+
+.tone-good {
+  color: var(--accent);
+}
+
+.tone-warn {
+  color: var(--warning);
+}
+
+.tone-bad {
+  color: var(--danger);
+}
+
+.tone-info {
+  color: var(--info);
+}
+
+.tone-muted {
+  color: var(--text-muted);
+}
+
+.network-cap-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  white-space: normal;
+}
+
+.network-cap-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.network-self-tag {
+  color: var(--accent);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  flex: none;
+}
+
+.network-path-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--font-size-xs);
+  flex: none;
 }
 
 .network-action-primary {

@@ -323,12 +323,6 @@ function MemberDetail({
         <summary>{label(locale, "settings.advanced")}</summary>
         <dl className="member-detail-grid">
         <div>
-          <dt>{label(locale, "member_directory.node_id")}</dt>
-          <dd>
-            <code>{member.node_id}</code>
-          </dd>
-        </div>
-        <div>
           <dt>{label(locale, "member_directory.fingerprint")}</dt>
           <dd>
             <code>{memberFingerprintText(locale, member)}</code>
@@ -850,8 +844,7 @@ export function MemberDirectoryCard({
             {label(locale, `choice.member_lifecycle.${dialog.action}`)}
           </h4>
           <p className="member-governance-target">
-            <strong>{memberName(dialog.member)}</strong>{" "}
-            <code>{dialog.member.node_id}</code>
+            <strong>{memberName(dialog.member)}</strong>
           </p>
           {dialog.preview ? (
             <>

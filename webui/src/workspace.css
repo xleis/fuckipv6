@@ -556,12 +556,6 @@ summary:focus-visible {
   line-height: 1.5;
 }
 
-.network-shortcut-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1) var(--space-2);
-}
-
 .network-action-list {
   display: flex;
   flex-direction: column;

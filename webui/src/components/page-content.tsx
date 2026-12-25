@@ -7224,21 +7224,12 @@ function roleToneClass(role: string | null | undefined): string {
   return "network-role-member";
 }
 
-const RELATED_NETWORK_VIEWS = [
-  ["mesh_network", "nav.mesh_network", Waypoints],
-  ["mesh_dns", "nav.mesh_dns", Server],
-  ["relay", "nav.relay", RadioTower],
-  ["traffic", "nav.traffic", Activity],
-  ["activity", "nav.activity", FileText],
-] as const;
-
 function NetworksPage(props: PageContentProps) {
   const {
     page,
     snapshot,
     locale,
     selectedNetwork,
-    availablePages,
     manifestActions = [],
     onNavigate,
     onRequestAction,
@@ -7775,32 +7766,6 @@ function NetworksPage(props: PageContentProps) {
                       {label(locale, "network.workspace.no_peers")}
                     </p>
                   )}
-                </div>
-
-                <div className="network-subsection">
-                  <div className="network-section-head">
-                    <span className="network-section-label">
-                      {label(locale, "network.workspace.shortcuts_section")}
-                    </span>
-                  </div>
-                  <div className="network-shortcut-grid">
-                    {RELATED_NETWORK_VIEWS.filter(([id]) =>
-                      availablePages.has(id),
-                    ).map(([id, key, Icon]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className="network-action-row"
-                        onClick={() => onNavigate(id, context.name)}
-                      >
-                        <span className="network-action-row-copy">
-                          <Icon size={15} aria-hidden="true" />
-                          <span>{label(locale, key)}</span>
-                        </span>
-                        <ChevronRight size={14} aria-hidden="true" />
-                      </button>
-                    ))}
-                  </div>
                 </div>
               </div>
             ) : null}

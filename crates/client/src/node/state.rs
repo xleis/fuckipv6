@@ -710,9 +710,13 @@ fn project_topology(
     let active_capabilities_for_member = |network_name: &str,
                                           network_id: &NetworkId,
                                           node_id: &NodeId,
+                                          reported_capabilities: Option<&[CapabilityKind]>,
                                           exit_available: bool|
      -> Vec<CapabilityKind> {
         let mut caps = std::collections::BTreeSet::new();
+        if let Some(reported) = reported_capabilities {
+            caps.extend(reported.iter().copied());
+        }
         let is_self = node_id == &viewer;
         let network = snapshot
             .networks
@@ -779,6 +783,7 @@ fn project_topology(
                         &membership.network_name,
                         &network_id,
                         &member.node_id,
+                        member.capabilities.as_deref(),
                         exit_available,
                     );
                     let mut entry = TopologyMemberInput::new(member.node_id.clone(), member.role)
@@ -815,6 +820,7 @@ fn project_topology(
                     &membership.network_name,
                     &network_id,
                     &member,
+                    None,
                     false,
                 );
                 let mut entry = TopologyMemberInput::new(member.clone(), membership.role)

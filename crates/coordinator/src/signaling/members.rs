@@ -47,6 +47,7 @@ pub(crate) async fn build_member_directory(
     let fingerprints = sessions.member_identity_fingerprints().await;
     let display_names = sessions.member_display_names();
     let avatars = sessions.member_avatars();
+    let active_capabilities = sessions.member_active_capabilities(network_id);
     let viewer_role = role_for_viewer(&record, actor);
 
     Ok(NetworkMemberDirectory {
@@ -68,6 +69,7 @@ pub(crate) async fn build_member_directory(
             &fingerprints,
             &display_names,
             &avatars,
+            &active_capabilities,
             now_unix_ms,
             exit_availability,
         ),
@@ -85,6 +87,7 @@ fn project_members(
     fingerprints: &BTreeMap<NodeId, String>,
     display_names: &BTreeMap<NodeId, String>,
     avatars: &BTreeMap<NodeId, String>,
+    active_capabilities: &BTreeMap<NodeId, Vec<CapabilityKind>>,
     now_unix_ms: u64,
     exit_availability: &ExitAvailabilityObservationRegistry,
 ) -> Vec<NetworkMember> {
@@ -176,9 +179,22 @@ fn project_members(
             NetworkMemberPresence::unknown()
         };
         let capabilities = if lifecycle_state.grants_network_access() {
-            approved_request
-                .map(|request| request.grant_preview.capabilities.clone())
-                .or_else(|| redemption.map(|redemption| redemption.capabilities.clone()))
+            if let Some(reported) = active_capabilities.get(&node_id) {
+                Some(reported.clone())
+            } else {
+                let mut inferred = BTreeSet::new();
+                if role == MembershipRole::Owner {
+                    inferred.insert(CapabilityKind::Coordinator);
+                }
+                if exit_availability
+                    .project(&record.network_id, &node_id, None, now_unix_ms)
+                    .state
+                    == fuckipv6_common::domain::ExitAvailabilityState::Available
+                {
+                    inferred.insert(CapabilityKind::Exit);
+                }
+                (!inferred.is_empty()).then(|| inferred.into_iter().collect())
+            }
         } else if lifecycle_state == MemberLifecycleStatus::PendingApproval {
             pending_request.map(|request| request.grant_preview.capabilities.clone())
         } else {

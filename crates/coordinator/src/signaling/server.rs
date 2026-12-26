@@ -1292,6 +1292,20 @@ async fn handle_signaling_message(
                 session_manager.record_member_avatar(actor, avatar);
             }
         }
+        SignalingMessage::NodeActiveCapabilitiesReport {
+            network_id,
+            capabilities,
+        } => {
+            if let Some((actor, _)) =
+                authenticated_join_actor(session_manager, tx, client_id).await?
+            {
+                session_manager.record_member_active_capabilities(
+                    network_id,
+                    actor,
+                    capabilities,
+                );
+            }
+        }
         SignalingMessage::CoordinatorCandidateConfigUpdate {
             expected_revision,
             config,

@@ -68,7 +68,13 @@ function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCo
     if (peer.online !== true || !active.has(peer.network_name)) continue;
     if (nonnegative(peer.rtt_us)) rtts.push(peer.rtt_us / 1_000);
     if (nonnegative(peer.rtt_variation_us)) variations.push(peer.rtt_variation_us / 1_000);
-    if (nonnegative(peer.loss_probe_count) && peer.loss_probe_count > 0 && nonnegative(peer.loss_rate) && peer.loss_rate <= 1) {
+    if (
+      (peer.p2p_active || nonnegative(peer.rtt_us)) &&
+      nonnegative(peer.loss_probe_count) &&
+      peer.loss_probe_count > 0 &&
+      nonnegative(peer.loss_rate) &&
+      peer.loss_rate <= 1
+    ) {
       probes += peer.loss_probe_count;
       lost += Math.round(peer.loss_rate * peer.loss_probe_count);
     }

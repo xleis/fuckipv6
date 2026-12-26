@@ -590,6 +590,15 @@ pub enum SignalingMessage {
         #[serde(default)]
         avatar: Option<String>,
     },
+
+    // Self-reported active capabilities actually provided by this node on a
+    // network (distinct from invitation grants). Appended last so postcard tags
+    // stay stable; older Coordinators ignore the frame.
+    NodeActiveCapabilitiesReport {
+        network_id: NetworkId,
+        #[serde(default)]
+        capabilities: Vec<crate::domain::CapabilityKind>,
+    },
 }
 
 /// One member's self-reported Exit node region (ISO 3166-1 alpha-2 code).

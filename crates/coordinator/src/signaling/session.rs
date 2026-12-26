@@ -57,6 +57,14 @@ pub struct SessionManager {
     member_observations: Arc<StdRwLock<HashMap<NodeId, NetworkMemberPresence>>>,
     member_display_names: Arc<StdRwLock<HashMap<NodeId, String>>>,
     member_avatars: Arc<StdRwLock<HashMap<NodeId, String>>>,
+    member_active_capabilities: Arc<
+        StdRwLock<
+            HashMap<
+                (fuckipv6_common::domain::NetworkId, NodeId),
+                Vec<fuckipv6_common::domain::CapabilityKind>,
+            >,
+        >,
+    >,
 }
 
 /// Data-plane authorization always re-reads the authoritative roster. A
@@ -311,6 +319,7 @@ impl SessionManager {
             member_observations: Arc::new(StdRwLock::new(HashMap::new())),
             member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
             member_avatars: Arc::new(StdRwLock::new(HashMap::new())),
+            member_active_capabilities: Arc::new(StdRwLock::new(HashMap::new())),
         })
     }
 
@@ -342,6 +351,7 @@ impl SessionManager {
             member_observations: Arc::new(StdRwLock::new(HashMap::new())),
             member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
             member_avatars: Arc::new(StdRwLock::new(HashMap::new())),
+            member_active_capabilities: Arc::new(StdRwLock::new(HashMap::new())),
         })
     }
 
@@ -1183,6 +1193,38 @@ impl SessionManager {
                 avatars
                     .iter()
                     .map(|(node, avatar)| (node.clone(), avatar.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn record_member_active_capabilities(
+        &self,
+        network_id: fuckipv6_common::domain::NetworkId,
+        node_id: NodeId,
+        capabilities: Vec<fuckipv6_common::domain::CapabilityKind>,
+    ) {
+        let mut deduped: Vec<fuckipv6_common::domain::CapabilityKind> = capabilities
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        deduped.truncate(4);
+        if let Ok(mut map) = self.member_active_capabilities.write() {
+            map.insert((network_id, node_id), deduped);
+        }
+    }
+
+    pub(crate) fn member_active_capabilities(
+        &self,
+        network_id: &fuckipv6_common::domain::NetworkId,
+    ) -> BTreeMap<NodeId, Vec<fuckipv6_common::domain::CapabilityKind>> {
+        self.member_active_capabilities
+            .read()
+            .map(|map| {
+                map.iter()
+                    .filter(|((net, _), _)| net == network_id)
+                    .map(|((_, node), caps)| (node.clone(), caps.clone()))
                     .collect()
             })
             .unwrap_or_default()

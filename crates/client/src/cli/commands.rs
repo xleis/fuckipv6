@@ -910,7 +910,7 @@ impl ClientRuntime {
             ),
         }
         match self.signaling.send(SignalingMessage::ExitNodeRegionReport {
-            network_id,
+            network_id: network_id.clone(),
             region: self.config.exit_node.region.clone(),
         }) {
             Ok(()) => self.stats.record_signaling_sent().await,
@@ -921,9 +921,12 @@ impl ClientRuntime {
             ),
         }
         if let Some(state) = self.node_state.as_ref() {
-            let identity = state.snapshot().await.identity;
-            let display_name = identity.as_ref().and_then(|id| id.display_name.clone());
-            let avatar = identity.and_then(|id| id.avatar);
+            let snapshot = state.snapshot().await;
+            let display_name = snapshot
+                .identity
+                .as_ref()
+                .and_then(|id| id.display_name.clone());
+            let avatar = snapshot.identity.as_ref().and_then(|id| id.avatar.clone());
             if let Err(error) = self
                 .signaling
                 .send(SignalingMessage::NodeDisplayNameReport { display_name })
@@ -942,6 +945,61 @@ impl ClientRuntime {
                     trigger,
                     error = %error,
                     "发送本机节点头像上报失败"
+                );
+            }
+            let resolved_name = snapshot
+                .memberships
+                .iter()
+                .find(|m| m.network_id == network_id.as_str())
+                .map(|m| m.network_name.as_str());
+            let mut active_caps = std::collections::BTreeSet::new();
+            let embedded = resolved_name.and_then(|name| {
+                snapshot
+                    .embedded_services
+                    .iter()
+                    .find(|service| service.network_name == name)
+            });
+            let network = resolved_name.and_then(|name| {
+                snapshot
+                    .networks
+                    .iter()
+                    .find(|entry| entry.name == name)
+            });
+            if embedded.is_some_and(|service| {
+                service.status == crate::node::NodeEmbeddedServiceStatus::Running
+            }) {
+                active_caps.insert(fuckipv6_common::domain::CapabilityKind::Coordinator);
+            }
+            if embedded.is_some_and(|service| {
+                service.relay_status == crate::node::NodeEmbeddedServiceStatus::Running
+            }) || network
+                .is_some_and(|entry| entry.roles.contains(&crate::node::NodeNetworkRole::Relay))
+            {
+                active_caps.insert(fuckipv6_common::domain::CapabilityKind::Relay);
+            }
+            if snapshot.local_exit.owner_exit_enabled
+                || network.is_some_and(|entry| {
+                    entry.roles.contains(&crate::node::NodeNetworkRole::ExitNode)
+                })
+            {
+                active_caps.insert(fuckipv6_common::domain::CapabilityKind::Exit);
+            }
+            if snapshot.file_capability.network_id.as_ref() == Some(&network_id)
+                && snapshot.file_capability.state == fuckipv6_common::domain::CapabilityState::Enabled
+            {
+                active_caps.insert(fuckipv6_common::domain::CapabilityKind::File);
+            }
+            if let Err(error) = self
+                .signaling
+                .send(SignalingMessage::NodeActiveCapabilitiesReport {
+                    network_id,
+                    capabilities: active_caps.into_iter().collect(),
+                })
+            {
+                tracing::debug!(
+                    trigger,
+                    error = %error,
+                    "发送本机活跃能力上报失败"
                 );
             }
         }

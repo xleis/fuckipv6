@@ -44,6 +44,98 @@ export type NetworkGroupStyleProps = BaseComboStyleProps & {
 };
 
 const MAX_SEGMENTS = 4;
+const AVATAR_CANVAS_SIZE = 128;
+const circularAvatarCache = new Map<string, HTMLImageElement>();
+const circularAvatarPending = new Map<string, Set<() => void>>();
+
+function getCircularAvatarImage(
+  src: string,
+  onReady: () => void,
+): HTMLImageElement | null {
+  const cached = circularAvatarCache.get(src);
+  if (cached) return cached;
+
+  let listeners = circularAvatarPending.get(src);
+  if (listeners) {
+    listeners.add(onReady);
+    return null;
+  }
+
+  listeners = new Set([onReady]);
+  circularAvatarPending.set(src, listeners);
+
+  const flush = () => {
+    const callbacks = circularAvatarPending.get(src);
+    circularAvatarPending.delete(src);
+    callbacks?.forEach((cb) => cb());
+  };
+
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    circularAvatarPending.delete(src);
+    return null;
+  }
+
+  const raw = new window.Image();
+  raw.onload = () => {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = AVATAR_CANVAS_SIZE;
+      canvas.height = AVATAR_CANVAS_SIZE;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        circularAvatarCache.set(src, raw);
+        flush();
+        return;
+      }
+      ctx.beginPath();
+      ctx.arc(
+        AVATAR_CANVAS_SIZE / 2,
+        AVATAR_CANVAS_SIZE / 2,
+        AVATAR_CANVAS_SIZE / 2,
+        0,
+        Math.PI * 2,
+      );
+      ctx.closePath();
+      ctx.clip();
+
+      const sw = raw.naturalWidth || raw.width || AVATAR_CANVAS_SIZE;
+      const sh = raw.naturalHeight || raw.height || AVATAR_CANVAS_SIZE;
+      const side = Math.min(sw, sh);
+      const sx = (sw - side) / 2;
+      const sy = (sh - side) / 2;
+      ctx.drawImage(
+        raw,
+        sx,
+        sy,
+        side,
+        side,
+        0,
+        0,
+        AVATAR_CANVAS_SIZE,
+        AVATAR_CANVAS_SIZE,
+      );
+
+      const circular = new window.Image();
+      circular.onload = () => {
+        circularAvatarCache.set(src, circular);
+        flush();
+      };
+      circular.onerror = () => {
+        circularAvatarCache.set(src, raw);
+        flush();
+      };
+      circular.src = canvas.toDataURL("image/png");
+    } catch {
+      circularAvatarCache.set(src, raw);
+      flush();
+    }
+  };
+  raw.onerror = () => {
+    circularAvatarPending.delete(src);
+  };
+  raw.src = src;
+  return null;
+}
 
 export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
   protected drawKeyShape(
@@ -130,35 +222,36 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
       );
     }
 
-    if (attributes.avatarImage || attributes.avatarEmoji) {
+    const avatarRadius = Math.max(
+      attributes.dotRadius,
+      attributes.ringRadius - 2.5,
+    );
+    const circularImage = attributes.avatarImage
+      ? getCircularAvatarImage(attributes.avatarImage, () => {
+          this.render(this.parsedAttributes, this);
+        })
+      : null;
+
+    if (circularImage || attributes.avatarEmoji) {
       this.upsert("dot", Circle, false, container);
-      if (attributes.avatarImage) {
+      this.upsert("avatar-clip", Circle, false, container);
+      if (circularImage) {
         this.upsert("avatar-emoji", Text, false, container);
-        this.upsert("avatar-clip", Circle, false, container);
-        const clip = new Circle({
-          style: {
-            cx: 0,
-            cy: 0,
-            r: attributes.dotRadius,
-          },
-        });
         this.upsert(
           "avatar-image",
           Image,
           {
-            x: -attributes.dotRadius,
-            y: -attributes.dotRadius,
-            width: attributes.dotRadius * 2,
-            height: attributes.dotRadius * 2,
-            src: attributes.avatarImage,
-            clipPath: clip,
+            x: -avatarRadius,
+            y: -avatarRadius,
+            width: avatarRadius * 2,
+            height: avatarRadius * 2,
+            src: circularImage,
             pointerEvents: "none",
           },
           container,
         );
       } else {
         this.upsert("avatar-image", Image, false, container);
-        this.upsert("avatar-clip", Circle, false, container);
         this.upsert(
           "avatar-emoji",
           Text,
@@ -166,7 +259,7 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
             x: 0,
             y: 0,
             text: attributes.avatarEmoji,
-            fontSize: attributes.dotRadius * 2,
+            fontSize: avatarRadius * 1.5,
             fontFamily,
             textAlign: "center",
             textBaseline: "middle",
@@ -181,10 +274,10 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
         {
           cx: 0,
           cy: 0,
-          r: attributes.dotRadius,
+          r: avatarRadius,
           fill: "transparent",
           stroke: attributes.dotStroke,
-          lineWidth: attributes.dotLineWidth,
+          lineWidth: 1,
           pointerEvents: "none",
         },
         container,

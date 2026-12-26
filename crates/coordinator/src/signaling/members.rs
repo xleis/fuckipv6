@@ -46,6 +46,7 @@ pub(crate) async fn build_member_directory(
     let presence = sessions.member_presence(now_unix_ms).await;
     let fingerprints = sessions.member_identity_fingerprints().await;
     let display_names = sessions.member_display_names();
+    let avatars = sessions.member_avatars();
     let viewer_role = role_for_viewer(&record, actor);
 
     Ok(NetworkMemberDirectory {
@@ -66,6 +67,7 @@ pub(crate) async fn build_member_directory(
             &presence,
             &fingerprints,
             &display_names,
+            &avatars,
             now_unix_ms,
             exit_availability,
         ),
@@ -82,6 +84,7 @@ fn project_members(
     presence: &BTreeMap<NodeId, NetworkMemberPresence>,
     fingerprints: &BTreeMap<NodeId, String>,
     display_names: &BTreeMap<NodeId, String>,
+    avatars: &BTreeMap<NodeId, String>,
     now_unix_ms: u64,
     exit_availability: &ExitAvailabilityObservationRegistry,
 ) -> Vec<NetworkMember> {
@@ -235,6 +238,7 @@ fn project_members(
                 .and_then(|request| request.approved_at_unix_ms)
                 .or_else(|| redemption.map(|redemption| redemption.joined_at_unix_ms))
                 .or_else(|| (role == MembershipRole::Owner).then_some(record.created_at_unix_ms)),
+            avatar: avatars.get(&node_id).cloned(),
         });
     }
 

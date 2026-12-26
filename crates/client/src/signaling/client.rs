@@ -3373,6 +3373,7 @@ fn signaling_message_to_event(msg: SignalingMessage) -> Option<SignalingEvent> {
         SignalingMessage::MemberDirectoryList { .. }
         | SignalingMessage::MemberDirectoryListAck { .. }
         | SignalingMessage::NodeDisplayNameReport { .. }
+        | SignalingMessage::NodeAvatarReport { .. }
         | SignalingMessage::JoinRequestSubmit { .. }
         | SignalingMessage::JoinRequestList { .. }
         | SignalingMessage::JoinRequestReview { .. }

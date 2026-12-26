@@ -251,30 +251,50 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     activeKeyRef.current = activeKey;
   });
 
-  const peerName = (peer: Peer): string =>
-    peer.display_name?.trim() ||
-    snapshot.topology?.nodes.find((node) => node.node_id === peer.peer_id || node.node_id === `node_${peer.peer_id}`)
-      ?.display_name?.trim() ||
-    snapshot.memberships?.find((member) => member.node_id === peer.peer_id)?.display_name?.trim() ||
-    peer.virtual_ipv4 ||
-    peer.virtual_ipv6 ||
-    "—";
+  const bareNodeId = (id: string | null | undefined): string =>
+    (id ?? "").replace(/^node_/, "");
 
-  const nameFor = (peerId: string): string => {
-    const peer = snapshot.peers.find((p) => p.peer_id === peerId);
-    if (peer) return peerName(peer);
-    const topo = snapshot.topology?.nodes.find((n) => n.node_id === peerId || n.node_id === `node_${peerId}`);
-    const topoName = topo?.display_name?.trim();
-    if (topoName) return topoName;
-    const member = snapshot.memberships?.find((m) => m.node_id === peerId);
-    const memberName = member?.display_name?.trim();
-    if (memberName) return memberName;
-    return peerId ? `${peerId.slice(0, 8)}…` : t("message.call_self");
+  const sameNodeId = (
+    left: string | null | undefined,
+    right: string | null | undefined,
+  ): boolean => {
+    const a = bareNodeId(left);
+    const b = bareNodeId(right);
+    return Boolean(a && b && a === b);
   };
 
   const selfName = snapshot.identity?.display_name?.trim() || t("message.call_self");
   const selfSeed = snapshot.identity?.node_id ?? activeNetwork;
   const selfId = snapshot.identity?.node_id ?? "";
+
+  const peerName = (peer: Peer): string =>
+    peer.display_name?.trim() ||
+    snapshot.topology?.nodes.find((node) => sameNodeId(node.node_id, peer.peer_id))
+      ?.display_name?.trim() ||
+    snapshot.memberships?.find((member) => sameNodeId(member.node_id, peer.peer_id))
+      ?.display_name?.trim() ||
+    t("topology.node.unnamed");
+
+  const nameFor = (peerId: string): string => {
+    if (!peerId || sameNodeId(peerId, selfId)) return selfName;
+    const peer = snapshot.peers.find((p) => sameNodeId(p.peer_id, peerId));
+    if (peer) return peerName(peer);
+    const topo = snapshot.topology?.nodes.find((n) => sameNodeId(n.node_id, peerId));
+    const topoName = topo?.display_name?.trim();
+    if (topoName) return topoName;
+    const member = snapshot.memberships?.find((m) => sameNodeId(m.node_id, peerId));
+    const memberName = member?.display_name?.trim();
+    if (memberName) return memberName;
+    return t("topology.node.unnamed");
+  };
+
+  const avatarTokenFor = (seed: string): string | null | undefined => {
+    if (!seed || seed === selfSeed || sameNodeId(seed, selfId)) {
+      return snapshot.identity?.avatar;
+    }
+    const topo = snapshot.topology?.nodes.find((n) => sameNodeId(n.node_id, seed));
+    return topo?.avatar ?? null;
+  };
 
   const roster = snapshot.peers
     .filter((p) => p.network_name === activeNetwork)
@@ -1432,8 +1452,9 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
 
   function avatar(name: string, seed: string, small = false) {
     const { initials, hue } = nodeAvatar(name, seed);
-    const image = seed === selfSeed ? nodeAvatarImage(snapshot.identity?.avatar) : null;
-    const emoji = seed === selfSeed ? nodeAvatarEmoji(snapshot.identity?.avatar) : null;
+    const token = avatarTokenFor(seed);
+    const image = nodeAvatarImage(token);
+    const emoji = nodeAvatarEmoji(token);
     return (
       <span
         className={`mp-avatar has-initials${small ? " is-small" : ""}`}

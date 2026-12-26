@@ -1229,6 +1229,7 @@ impl<'a> SnapshotProjector<'a> {
                     (!networks.is_empty()).then(|| TopologyNode {
                         node_id: node.node_id.clone(),
                         display_name: node.display_name.clone(),
+                        avatar: node.avatar.clone(),
                         is_self: node.is_self,
                         health: node.health,
                         capabilities: node.capabilities.clone(),

@@ -61,7 +61,7 @@ import type {
   NodeUiPage,
   NetworkMemberDirectory,
 } from "../../../contracts/typescript/node-contract-v1";
-import { NODE_AVATAR_PRESETS } from "../node-avatar";
+import { NODE_AVATAR_PRESETS, nodeAvatarImage } from "../node-avatar";
 import {
   ADMIN_RECOVERY_STATE_VALUES,
   CAPABILITY_KIND_VALUES,
@@ -3190,7 +3190,11 @@ export function validateActionValues(
       }
     } else if (field.validation === "node_avatar") {
       const avatar = String(value).trim();
-      if (avatar && !NODE_AVATAR_PRESETS.some((preset) => preset.token === avatar)) {
+      if (
+        avatar &&
+        !NODE_AVATAR_PRESETS.some((preset) => preset.token === avatar) &&
+        !nodeAvatarImage(avatar)
+      ) {
         errors.push(label(locale, "validation.node_avatar_invalid"));
       }
     } else if (field.validation === "fingerprint") {

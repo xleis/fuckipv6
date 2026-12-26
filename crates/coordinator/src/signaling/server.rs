@@ -1285,6 +1285,13 @@ async fn handle_signaling_message(
                 session_manager.record_member_display_name(actor, display_name);
             }
         }
+        SignalingMessage::NodeAvatarReport { avatar } => {
+            if let Some((actor, _)) =
+                authenticated_join_actor(session_manager, tx, client_id).await?
+            {
+                session_manager.record_member_avatar(actor, avatar);
+            }
+        }
         SignalingMessage::CoordinatorCandidateConfigUpdate {
             expected_revision,
             config,

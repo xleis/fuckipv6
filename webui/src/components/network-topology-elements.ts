@@ -134,18 +134,14 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
       this.upsert("dot", Circle, false, container);
       if (attributes.avatarImage) {
         this.upsert("avatar-emoji", Text, false, container);
-        const clip = this.upsert(
-          "avatar-clip",
-          Circle,
-          {
+        this.upsert("avatar-clip", Circle, false, container);
+        const clip = new Circle({
+          style: {
             cx: 0,
             cy: 0,
             r: attributes.dotRadius,
-            fill: "transparent",
-            pointerEvents: "none",
           },
-          container,
-        );
+        });
         this.upsert(
           "avatar-image",
           Image,
@@ -155,7 +151,7 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
             width: attributes.dotRadius * 2,
             height: attributes.dotRadius * 2,
             src: attributes.avatarImage,
-            clipPath: clip ?? null,
+            clipPath: clip,
             pointerEvents: "none",
           },
           container,

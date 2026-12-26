@@ -788,6 +788,14 @@ fn project_topology(
                     if let Some(display_name) = &member.display_name {
                         entry = entry.with_display_name(display_name.clone());
                     }
+                    let member_avatar = member.avatar.as_ref().or_else(|| {
+                        (member.node_id == viewer)
+                            .then(|| snapshot.identity.as_ref().and_then(|id| id.avatar.as_ref()))
+                            .flatten()
+                    });
+                    if let Some(avatar) = member_avatar {
+                        entry = entry.with_avatar(avatar.clone());
+                    }
                     input = input.with_member(entry);
                 }
             }
@@ -809,12 +817,17 @@ fn project_topology(
                     &member,
                     false,
                 );
-                input = input.with_member(
-                    TopologyMemberInput::new(member, membership.role)
-                        .with_status(status)
-                        .with_presence(presence)
-                        .with_capabilities(provided),
-                );
+                let mut entry = TopologyMemberInput::new(member.clone(), membership.role)
+                    .with_status(status)
+                    .with_presence(presence)
+                    .with_capabilities(provided);
+                if member == viewer {
+                    if let Some(avatar) = snapshot.identity.as_ref().and_then(|id| id.avatar.as_ref())
+                    {
+                        entry = entry.with_avatar(avatar.clone());
+                    }
+                }
+                input = input.with_member(entry);
             }
         }
         networks.push(input);

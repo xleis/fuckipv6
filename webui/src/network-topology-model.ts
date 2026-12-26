@@ -374,7 +374,7 @@ export function buildNetworkTopologyGraph(
             ? palette.text
             : palette.borderStrong;
       const name = resolveNodeName(node, nodeNames, locale);
-      const avatarToken = node.is_self ? selfAvatar : null;
+      const avatarToken = node.avatar ?? (node.is_self ? selfAvatar : null);
       const avatarImage = nodeAvatarImage(avatarToken);
       const avatarEmoji = nodeAvatarEmoji(avatarToken);
       nodes.push({

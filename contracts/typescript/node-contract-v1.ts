@@ -3818,6 +3818,7 @@ export type TopologyConnection = {
 export type TopologyConnectionState = "active" | "idle" | "stale";
 
 export type TopologyNode = {
+  "avatar"?: string | null;
   "capabilities"?: Array<CapabilityKind>;
   "display_name"?: string | null;
   "health": TopologyNodeHealth;

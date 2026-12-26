@@ -583,6 +583,13 @@ pub enum SignalingMessage {
         #[serde(default)]
         display_name: Option<String>,
     },
+
+    // Self-reported node avatar (preset token or bounded data:image URL).
+    // Appended last so postcard tags stay stable; older Coordinators ignore it.
+    NodeAvatarReport {
+        #[serde(default)]
+        avatar: Option<String>,
+    },
 }
 
 /// One member's self-reported Exit node region (ISO 3166-1 alpha-2 code).

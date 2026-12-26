@@ -921,11 +921,9 @@ impl ClientRuntime {
             ),
         }
         if let Some(state) = self.node_state.as_ref() {
-            let display_name = state
-                .snapshot()
-                .await
-                .identity
-                .and_then(|identity| identity.display_name);
+            let identity = state.snapshot().await.identity;
+            let display_name = identity.as_ref().and_then(|id| id.display_name.clone());
+            let avatar = identity.and_then(|id| id.avatar);
             if let Err(error) = self
                 .signaling
                 .send(SignalingMessage::NodeDisplayNameReport { display_name })
@@ -934,6 +932,16 @@ impl ClientRuntime {
                     trigger,
                     error = %error,
                     "发送本机节点名称上报失败"
+                );
+            }
+            if let Err(error) = self
+                .signaling
+                .send(SignalingMessage::NodeAvatarReport { avatar })
+            {
+                tracing::debug!(
+                    trigger,
+                    error = %error,
+                    "发送本机节点头像上报失败"
                 );
             }
         }

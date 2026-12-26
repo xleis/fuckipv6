@@ -56,6 +56,7 @@ pub struct SessionManager {
     data_plane_membership: Arc<StdRwLock<Option<Arc<DataPlaneMembershipAuthority>>>>,
     member_observations: Arc<StdRwLock<HashMap<NodeId, NetworkMemberPresence>>>,
     member_display_names: Arc<StdRwLock<HashMap<NodeId, String>>>,
+    member_avatars: Arc<StdRwLock<HashMap<NodeId, String>>>,
 }
 
 /// Data-plane authorization always re-reads the authoritative roster. A
@@ -309,6 +310,7 @@ impl SessionManager {
             data_plane_membership: Arc::new(StdRwLock::new(None)),
             member_observations: Arc::new(StdRwLock::new(HashMap::new())),
             member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
+            member_avatars: Arc::new(StdRwLock::new(HashMap::new())),
         })
     }
 
@@ -339,6 +341,7 @@ impl SessionManager {
             data_plane_membership: Arc::new(StdRwLock::new(None)),
             member_observations: Arc::new(StdRwLock::new(HashMap::new())),
             member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
+            member_avatars: Arc::new(StdRwLock::new(HashMap::new())),
         })
     }
 
@@ -1146,6 +1149,40 @@ impl SessionManager {
                 names
                     .iter()
                     .map(|(node, name)| (node.clone(), name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn record_member_avatar(&self, node_id: NodeId, avatar: Option<String>) {
+        let sanitized = avatar
+            .as_deref()
+            .map(str::trim)
+            .filter(|val| {
+                !val.is_empty()
+                    && val.chars().count() <= 400_000
+                    && !val.chars().any(char::is_control)
+            })
+            .map(str::to_owned);
+        if let Ok(mut avatars) = self.member_avatars.write() {
+            match sanitized {
+                Some(val) => {
+                    avatars.insert(node_id, val);
+                }
+                None => {
+                    avatars.remove(&node_id);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn member_avatars(&self) -> BTreeMap<NodeId, String> {
+        self.member_avatars
+            .read()
+            .map(|avatars| {
+                avatars
+                    .iter()
+                    .map(|(node, avatar)| (node.clone(), avatar.clone()))
                     .collect()
             })
             .unwrap_or_default()

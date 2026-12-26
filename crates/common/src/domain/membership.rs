@@ -682,6 +682,8 @@ pub struct NetworkMember {
     pub exit_availability: super::exit_contribution::ExitContributionAvailability,
     #[serde(default)]
     pub joined_at_unix_ms: Option<u64>,
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 impl Serialize for NetworkMember {
@@ -713,6 +715,8 @@ impl Serialize for NetworkMember {
                 exit_availability: &'a super::exit_contribution::ExitContributionAvailability,
                 #[serde(skip_serializing_if = "Option::is_none")]
                 joined_at_unix_ms: &'a Option<u64>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                avatar: &'a Option<String>,
             }
 
             HumanReadable {
@@ -730,6 +734,7 @@ impl Serialize for NetworkMember {
                 presence: &self.presence,
                 exit_availability: &self.exit_availability,
                 joined_at_unix_ms: &self.joined_at_unix_ms,
+                avatar: &self.avatar,
             }
             .serialize(serializer)
         } else {
@@ -749,6 +754,7 @@ impl Serialize for NetworkMember {
                 presence: &'a NetworkMemberPresence,
                 exit_availability: &'a super::exit_contribution::ExitContributionAvailability,
                 joined_at_unix_ms: &'a Option<u64>,
+                avatar: &'a Option<String>,
             }
 
             Wire {
@@ -766,6 +772,7 @@ impl Serialize for NetworkMember {
                 presence: &self.presence,
                 exit_availability: &self.exit_availability,
                 joined_at_unix_ms: &self.joined_at_unix_ms,
+                avatar: &self.avatar,
             }
             .serialize(serializer)
         }

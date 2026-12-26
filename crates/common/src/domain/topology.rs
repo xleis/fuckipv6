@@ -107,6 +107,7 @@ impl TopologyViewer {
 pub struct TopologyMemberInput {
     pub node_id: NodeId,
     pub display_name: Option<String>,
+    pub avatar: Option<String>,
     pub role: MembershipRole,
     pub status: NetworkMemberStatus,
     pub presence: NetworkMemberPresence,
@@ -118,6 +119,7 @@ impl TopologyMemberInput {
         Self {
             node_id,
             display_name: None,
+            avatar: None,
             role,
             status: NetworkMemberStatus::Approved,
             presence: NetworkMemberPresence::unknown(),
@@ -127,6 +129,11 @@ impl TopologyMemberInput {
 
     pub fn with_display_name(mut self, display_name: impl Into<String>) -> Self {
         self.display_name = Some(display_name.into());
+        self
+    }
+
+    pub fn with_avatar(mut self, avatar: impl Into<String>) -> Self {
+        self.avatar = Some(avatar.into());
         self
     }
 
@@ -294,8 +301,8 @@ impl TopologyBuilder {
     pub fn build(self) -> DomainResult<TopologySnapshot> {
         let mut boundaries = Vec::new();
         let mut clusters = Vec::new();
-        // `node_id -> (display name, per-network entries)`
-        let mut nodes: BTreeMap<NodeId, (Option<String>, Vec<TopologyNodeNetwork>)> =
+        // `node_id -> (display name, avatar, per-network entries)`
+        let mut nodes: BTreeMap<NodeId, (Option<String>, Option<String>, Vec<TopologyNodeNetwork>)> =
             BTreeMap::new();
         let mut visible_networks = BTreeSet::new();
 
@@ -358,14 +365,20 @@ impl TopologyBuilder {
             for member in visible {
                 let entry = nodes
                     .entry(member.node_id.clone())
-                    .or_insert_with(|| (None, Vec::new()));
+                    .or_insert_with(|| (None, None, Vec::new()));
                 if entry.0.is_none() {
                     entry.0 = member
                         .display_name
                         .clone()
                         .filter(|name| !name.trim().is_empty());
                 }
-                entry.1.push(TopologyNodeNetwork {
+                if entry.1.is_none() {
+                    entry.1 = member
+                        .avatar
+                        .clone()
+                        .filter(|avatar| !avatar.trim().is_empty());
+                }
+                entry.2.push(TopologyNodeNetwork {
                     network_id: network.network_id.clone(),
                     role: member.role,
                     status: member.status,
@@ -377,7 +390,7 @@ impl TopologyBuilder {
         }
 
         let mut projected = Vec::with_capacity(nodes.len());
-        for (node_id, (display_name, mut entries)) in nodes {
+        for (node_id, (display_name, avatar, mut entries)) in nodes {
             entries.sort_by(|left, right| left.network_id.cmp(&right.network_id));
             let mut capabilities = BTreeSet::new();
             for entry in &entries {
@@ -392,6 +405,7 @@ impl TopologyBuilder {
                 is_self: node_id == self.viewer.node_id,
                 node_id,
                 display_name,
+                avatar,
                 capabilities: capabilities.into_iter().collect(),
                 health,
                 networks: entries,
@@ -533,6 +547,8 @@ pub struct TopologyNode {
     pub node_id: NodeId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
     pub is_self: bool,
     pub health: TopologyNodeHealth,
     #[serde(default)]

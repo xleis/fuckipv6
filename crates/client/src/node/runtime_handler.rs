@@ -1561,7 +1561,8 @@ fn project_local_exit_owner_intent(
     if !current.owner_exit_enabled {
         return super::LocalExitCapabilitySnapshot {
             owner_exit_enabled: true,
-            stage: super::LocalExitCapabilityStage::WaitingForNetworkAuthorization,
+            network_allowed: true,
+            stage: super::LocalExitCapabilityStage::HealthChecking,
             last_transition_at_unix_ms: current.last_transition_at_unix_ms,
             ..super::LocalExitCapabilitySnapshot::default()
         };
@@ -1569,16 +1570,13 @@ fn project_local_exit_owner_intent(
 
     let mut projected = current.clone();
     projected.owner_exit_enabled = true;
+    projected.network_allowed = true;
     if matches!(
         projected.stage,
         super::LocalExitCapabilityStage::Disabled
             | super::LocalExitCapabilityStage::WaitingForNetworkAuthorization
     ) {
-        projected.stage = if projected.network_allowed {
-            super::LocalExitCapabilityStage::HealthChecking
-        } else {
-            super::LocalExitCapabilityStage::WaitingForNetworkAuthorization
-        };
+        projected.stage = super::LocalExitCapabilityStage::HealthChecking;
         projected.healthy = false;
     }
     projected

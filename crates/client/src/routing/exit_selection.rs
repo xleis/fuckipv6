@@ -290,23 +290,13 @@ pub(crate) fn exit_selection_availability_map(
     now_unix_ms: u64,
 ) -> BTreeMap<NodeId, ExitContributionAvailability> {
     directory
-        .exit_selection_policy
-        .available_exits
+        .members
         .iter()
-        .map(|exit| {
-            let observed = directory
-                .members
-                .iter()
-                .find(|member| &member.node_id == exit)
-                .map(|member| exit_member_availability(member, now_unix_ms))
-                .unwrap_or_else(|| ExitContributionAvailability {
-                    state: ExitAvailabilityState::Unavailable,
-                    source: ExitAvailabilitySource::NotObserved,
-                    observed_at_unix_ms: None,
-                    declared_available: None,
-                    reason_code: Some("exit.selection.exit_not_in_roster".into()),
-                });
-            (exit.clone(), observed)
+        .map(|member| {
+            (
+                member.node_id.clone(),
+                exit_member_availability(member, now_unix_ms),
+            )
         })
         .collect()
 }

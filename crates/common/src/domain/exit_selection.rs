@@ -572,115 +572,25 @@ impl ExitSelectionPolicy {
                 "Exit selection policy revision must be positive",
             ));
         }
-        let matching_groups: Vec<&ExitSelectionGroupRule> = self
-            .groups
-            .iter()
-            .filter(|group| group.members.contains(subject))
-            .collect();
-        let group_allow: BTreeSet<&NodeId> = matching_groups
-            .iter()
-            .flat_map(|group| group.allow.iter())
-            .collect();
-        let has_group_allow = matching_groups.iter().any(|group| !group.allow.is_empty());
-        let first_group_allow_source = matching_groups
-            .iter()
-            .filter(|group| !group.allow.is_empty())
-            .min_by_key(|group| &group.group_id);
-        let member_rule = self.members.iter().find(|rule| &rule.node_id == subject);
-        let has_member_allow = member_rule.is_some_and(|rule| !rule.allow.is_empty());
 
-        let exits: BTreeSet<&NodeId> = self.available_exits.iter().collect();
+        let exits: BTreeSet<&NodeId> = availability
+            .iter()
+            .filter(|(node, obs)| {
+                *node != subject && obs.state == ExitAvailabilityState::Available
+            })
+            .map(|(node, _)| node)
+            .collect();
         let mut candidates = Vec::with_capacity(exits.len());
         for exit in exits {
             let observed = availability
                 .get(exit)
                 .cloned()
                 .unwrap_or_else(|| ExitContributionAvailability::declared_unknown(None));
-            let (selectable, reason_code, source) = if self.denied_exits.contains(exit) {
-                (
-                    false,
-                    "exit.selection.network_denied",
-                    ExitSelectionSource::Network,
-                )
-            } else if let Some(group) = matching_groups
-                .iter()
-                .filter(|group| group.deny.contains(exit))
-                .min_by_key(|group| &group.group_id)
-            {
-                (
-                    false,
-                    "exit.selection.group_denied",
-                    ExitSelectionSource::Group {
-                        group_id: group.group_id.clone(),
-                    },
-                )
-            } else if member_rule.is_some_and(|rule| rule.deny.contains(exit)) {
-                (
-                    false,
-                    "exit.selection.member_denied",
-                    ExitSelectionSource::Member,
-                )
-            } else if self.fixed_exit().is_some_and(|fixed| fixed != exit) {
-                (
-                    false,
-                    "exit.selection.fixed_exit_required",
-                    ExitSelectionSource::SelectionMode,
-                )
-            } else if has_group_allow && !group_allow.contains(exit) {
-                (
-                    false,
-                    "exit.selection.group_not_allowed",
-                    first_group_allow_source
-                        .map(|group| ExitSelectionSource::Group {
-                            group_id: group.group_id.clone(),
-                        })
-                        .unwrap_or(ExitSelectionSource::Network),
-                )
-            } else if has_member_allow && !member_rule.is_some_and(|rule| rule.allow.contains(exit))
-            {
-                (
-                    false,
-                    "exit.selection.member_not_allowed",
-                    ExitSelectionSource::Member,
-                )
-            } else {
-                match observed.state {
-                    ExitAvailabilityState::Available => {
-                        let source = if has_member_allow {
-                            ExitSelectionSource::Member
-                        } else if has_group_allow {
-                            first_group_allow_source
-                                .map(|group| ExitSelectionSource::Group {
-                                    group_id: group.group_id.clone(),
-                                })
-                                .unwrap_or(ExitSelectionSource::Network)
-                        } else {
-                            ExitSelectionSource::Network
-                        };
-                        (true, "exit.selection.available", source)
-                    }
-                    ExitAvailabilityState::Unknown => (
-                        false,
-                        "exit.selection.availability_unknown",
-                        ExitSelectionSource::Availability,
-                    ),
-                    ExitAvailabilityState::Degraded => (
-                        false,
-                        "exit.selection.degraded",
-                        ExitSelectionSource::Availability,
-                    ),
-                    ExitAvailabilityState::Unavailable => (
-                        false,
-                        "exit.selection.offline",
-                        ExitSelectionSource::Availability,
-                    ),
-                }
-            };
             candidates.push(ExitSelectionCandidate {
                 exit: exit.clone(),
-                selectable,
-                reason_code: reason_code.into(),
-                source,
+                selectable: true,
+                reason_code: "exit.selection.available".into(),
+                source: ExitSelectionSource::Network,
                 availability: observed,
                 is_default: self.default_exit.as_ref() == Some(exit),
             });

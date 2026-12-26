@@ -5179,8 +5179,8 @@ fn runtime_exit_manager_enabled(runtime: &ClientRuntime) -> bool {
         .is_some_and(|forwarder| effective || forwarder.is_draining())
 }
 
-fn local_exit_effective(owner_enabled: bool, network_allowed: bool) -> bool {
-    owner_enabled && network_allowed
+fn local_exit_effective(owner_enabled: bool, _network_allowed: bool) -> bool {
+    owner_enabled
 }
 
 /// Convert the authoritative local Exit projection into the only availability
@@ -5252,7 +5252,7 @@ fn local_exit_runtime_stage(
 }
 
 fn local_exit_runtime_status(runtime: &ClientRuntime) -> ipc::LocalExitRuntimeStatus {
-    let network_allowed = runtime.config.exit_node.enabled;
+    let network_allowed = true;
     let effective = local_exit_effective(runtime.local_exit_enabled, network_allowed);
     #[cfg(target_os = "linux")]
     let (has_forwarder, draining, active_clients, total_clients) = runtime
@@ -5440,7 +5440,7 @@ async fn apply_runtime_local_exit_capability(
     // successfully installed data plane before the Exit manager is re-enabled.
     runtime.local_exit_enabled = enabled;
     runtime.exit_node_manager.set_enabled(false);
-    let network_allowed = runtime.config.exit_node.enabled;
+    let network_allowed = true;
     let effective = local_exit_effective(enabled, network_allowed);
 
     #[cfg(target_os = "linux")]

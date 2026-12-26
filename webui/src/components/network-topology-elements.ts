@@ -224,7 +224,7 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
 
     const avatarRadius = Math.max(
       attributes.dotRadius,
-      attributes.ringRadius - 2.5,
+      attributes.ringRadius - attributes.ringLineWidth / 2,
     );
     const circularImage = attributes.avatarImage
       ? getCircularAvatarImage(attributes.avatarImage, () => {
@@ -235,6 +235,7 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
     if (circularImage || attributes.avatarEmoji) {
       this.upsert("dot", Circle, false, container);
       this.upsert("avatar-clip", Circle, false, container);
+      this.upsert("avatar-outline", Circle, false, container);
       if (circularImage) {
         this.upsert("avatar-emoji", Text, false, container);
         this.upsert(
@@ -268,20 +269,6 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
           container,
         );
       }
-      this.upsert(
-        "avatar-outline",
-        Circle,
-        {
-          cx: 0,
-          cy: 0,
-          r: avatarRadius,
-          fill: "transparent",
-          stroke: attributes.dotStroke,
-          lineWidth: 1,
-          pointerEvents: "none",
-        },
-        container,
-      );
     } else {
       this.upsert("avatar-image", Image, false, container);
       this.upsert("avatar-emoji", Text, false, container);

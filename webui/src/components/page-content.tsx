@@ -7145,8 +7145,6 @@ const GOVERNANCE_CONFIG_ACTIONS = [
 const GOVERNANCE_ACCESS_ACTIONS = [
   ["list_network_groups", Users],
   ["update_coordinator_candidates", RadioTower],
-  ["get_policy", ShieldCheck],
-  ["test_policy", CheckCircle2],
 ] as const;
 
 const GOVERNANCE_DANGER_ACTIONS = [

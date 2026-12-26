@@ -838,16 +838,18 @@ function TopStatus({
           {!healthy ? <span>{status.detail}</span> : null}
         </div>
       </div>
-      <div
-        className={`top-status traffic ${traffic.tone}`}
-        aria-label={label(locale, "traffic.session.title")}
-      >
-        <span className="top-status-dot" aria-hidden="true" />
-        <div>
-          <strong>{traffic.label}</strong>
-          {traffic.detail ? <span>{traffic.detail}</span> : null}
+      {traffic.id !== "idle" || traffic.detail ? (
+        <div
+          className={`top-status traffic ${traffic.tone}`}
+          aria-label={label(locale, "traffic.session.title")}
+        >
+          <span className="top-status-dot" aria-hidden="true" />
+          <div>
+            <strong>{traffic.label}</strong>
+            {traffic.detail ? <span>{traffic.detail}</span> : null}
+          </div>
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }

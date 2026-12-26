@@ -1060,9 +1060,7 @@ function NodeRuntime(props: PageContentProps) {
   const {
     snapshot,
     locale,
-    selectedNetwork,
     availablePages,
-    onSelectNetwork,
     onNavigate,
     onRequestAction,
     onSubmitAction,
@@ -1111,13 +1109,6 @@ function NodeRuntime(props: PageContentProps) {
   const fileMembership = fileMemberships.find(
     (membership) => membership.network_name === fileNetworkName,
   );
-  const proxyConfigs = snapshot.configuration?.networks ?? [];
-  const proxyNetwork = proxyConfigs.some(
-    (config) => config.network_name === selectedNetwork,
-  )
-    ? selectedNetwork
-    : (proxyConfigs[0]?.network_name ?? "");
-  const messageAvailable = availablePages.has("message");
   const logsAvailable = availablePages.has("logs");
   const embeddedServices = snapshot.embedded_services ?? [];
   const relayNetworks = snapshot.networks.filter((network) =>
@@ -1427,8 +1418,10 @@ function NodeRuntime(props: PageContentProps) {
         <div className="node-function-row node-feature-row">
           <div className="node-feature-copy">
             <div className="node-feature-title">
+              <DoorOpen size={16} className="tone-good" aria-hidden="true" />
               <strong>{label(locale, "node.functions.shared_internet")}</strong>
-              <span className={`status-pill ${statusTone(exitEnabled ? "enabled" : "disabled")}`}>
+              <span className={`network-status-inline ${exitEnabled ? "good" : "muted"}`}>
+                <span className={`status-dot ${exitEnabled ? "good" : "muted"}`} aria-hidden="true" />
                 {exitStatus}
               </span>
             </div>
@@ -1476,12 +1469,17 @@ function NodeRuntime(props: PageContentProps) {
 
         <div className="node-function-row" aria-labelledby="node-file-title">
           <div className="card-heading">
-            <h4 id="node-file-title">
-              {label(locale, "node.functions.file_share")}
+            <h4 id="node-file-title" className="node-feature-title">
+              <FileText size={16} className="tone-warn" aria-hidden="true" />
+              <span>{label(locale, "node.functions.file_share")}</span>
             </h4>
             <span
-              className={`status-pill ${statusTone(fileCapability?.state ?? "unknown")}`}
+              className={`network-status-inline ${fileEnabled ? "good" : "muted"}`}
             >
+              <span
+                className={`status-dot ${fileEnabled ? "good" : "muted"}`}
+                aria-hidden="true"
+              />
               {label(
                 locale,
                 `status.capability.${fileCapability?.state ?? "unknown"}`,
@@ -1571,13 +1569,6 @@ function NodeRuntime(props: PageContentProps) {
                     ? label(locale, "node.functions.file_pending")
                     : label(locale, "node.functions.file_enable")}
                 </button>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => onNavigate("files")}
-                >
-                  {label(locale, "node.functions.open_files")}
-                </button>
               </div>
             </form>
           )}
@@ -1597,40 +1588,12 @@ function NodeRuntime(props: PageContentProps) {
           ) : null}
         </div>
 
-        <div className="node-function-row node-proxy-section">
-          <div className="card-heading">
-            <h4>{label(locale, "page.exit_node")}</h4>
-            <Globe2 size={17} aria-hidden="true" />
-          </div>
-          <p className="muted-copy">
-            {label(locale, "node.functions.proxy_hint")}
-          </p>
-          {proxyNetwork ? (
-            <>
-              <label className="form-field node-proxy-network">
-                <span>{label(locale, "common.choose_network")}</span>
-                <Select
-                  value={proxyNetwork}
-                  onChange={(event) => onSelectNetwork(event.target.value)}
-                >
-                  {proxyConfigs.map((config) => (
-                    <option key={config.network_name} value={config.network_name}>
-                      {config.network_name}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              <InternetExit {...props} selectedNetwork={proxyNetwork} />
-            </>
-          ) : (
-            empty(label(locale, "common.no_data"))
-          )}
-        </div>
-
         <div className="node-function-row">
           <div className="card-heading">
-            <h4>{label(locale, "runtime.relay_identity.title")}</h4>
-            <RadioTower size={17} aria-hidden="true" />
+            <h4 className="node-feature-title">
+              <Waypoints size={16} className="tone-info" aria-hidden="true" />
+              <span>{label(locale, "runtime.relay_identity.title")}</span>
+            </h4>
           </div>
           <p className="muted-copy">
             {label(locale, "node.functions.relay_hint")}
@@ -1638,12 +1601,17 @@ function NodeRuntime(props: PageContentProps) {
           {relayNetworks.length ? (
             <div className="node-network-list">
               {relayNetworks.map((network) => {
-                const relayEnabled = network.roles.includes("relay");
+                const service = embeddedServices.find(
+                  (entry) => entry.network_name === network.name,
+                );
+                const relayEnabled =
+                  network.roles.includes("relay") ||
+                  service?.relay_status === "running";
                 return (
                   <div className="node-network-row" key={network.name}>
                     <div>
                       <strong>{network.name}</strong>
-                      <small>
+                      <small className={relayEnabled ? "tone-good" : "tone-muted"}>
                         {label(
                           locale,
                           relayEnabled
@@ -1686,25 +1654,39 @@ function NodeRuntime(props: PageContentProps) {
           )}
         </div>
 
-        <div className="node-function-row node-message-row">
-          <div>
-            <strong>{label(locale, "node.functions.messages")}</strong>
-            <small>{label(locale, "node.functions.messages_hint")}</small>
+        {embeddedServices.length ? (
+          <div className="node-function-row">
+            <div className="card-heading">
+              <h4 className="node-feature-title">
+                <RadioTower size={16} className="tone-info" aria-hidden="true" />
+                <span>{label(locale, "capability.coordinator")}</span>
+              </h4>
+            </div>
+            <div className="node-network-list">
+              {embeddedServices.map((service) => {
+                const running = service.status === "running";
+                return (
+                  <div className="node-network-row" key={service.network_name}>
+                    <div>
+                      <strong>{service.network_name}</strong>
+                    </div>
+                    <span className={`network-status-inline ${running ? "good" : "muted"}`}>
+                      <span
+                        className={`status-dot ${running ? "good" : "muted"}`}
+                        aria-hidden="true"
+                      />
+                      {label(
+                        locale,
+                        running ? "status.service.running" : "status.service.stopped",
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={!messageAvailable}
-            onClick={() => onNavigate("message")}
-          >
-            {label(
-              locale,
-              messageAvailable
-                ? "node.functions.open_messages"
-                : "node.functions.messages_unavailable",
-            )}
-          </button>
-        </div>
+        ) : null}
+
         {featureFeedback ? (
           <div
             className={`state-notice ${featureFeedback.error ? "danger" : ""}`}
@@ -1713,42 +1695,6 @@ function NodeRuntime(props: PageContentProps) {
             {featureFeedback.text}
           </div>
         ) : null}
-      </section>
-
-      <section className="surface-card node-networks-card">
-        <div className="card-heading">
-          <h3>{label(locale, "node.networks.title")}</h3>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => onNavigate("networks")}
-          >
-            {label(locale, "node.networks.manage")}
-          </button>
-        </div>
-        {snapshot.networks.length ? (
-          <div className="node-network-list">
-            {snapshot.networks.map((network) => (
-              <div className="node-network-row" key={network.name}>
-                <div>
-                  <strong>{network.name}</strong>
-                  <small>
-                    {tr(locale, "node.networks.peers", {
-                      count: network.peer_count,
-                    })}
-                  </small>
-                </div>
-                <span
-                  className={`status-pill ${statusTone(network.status)}`}
-                >
-                  {label(locale, `status.network.${network.status}`)}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="muted-copy">{label(locale, "node.networks.empty")}</p>
-        )}
       </section>
     </div>
   );

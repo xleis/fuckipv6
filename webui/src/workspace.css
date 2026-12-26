@@ -703,17 +703,25 @@ summary:focus-visible {
   }
 }
 
-/* 网络分组其余页面遵循单背景原则：退化卡片壳为留白与标题组织。 */
+/* 网络分组与节点功能页遵循单背景原则：退化卡片壳为留白与标题组织。 */
 #root .workspace :is(
   .mesh-network-card,
   .activity-filter-card,
   .activity-timeline-card,
-  .traffic-chart-card
+  .traffic-chart-card,
+  .node-profile-card,
+  .node-functions
 ) {
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.node-feature-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .module-list {

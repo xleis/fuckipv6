@@ -696,6 +696,70 @@ fn project_topology(
     let viewer = NodeId::parse(snapshot.identity.as_ref()?.node_id.clone()).ok()?;
     let mut networks: Vec<TopologyNetworkInput> = Vec::new();
     let mut network_ids_by_name: BTreeMap<String, NetworkId> = BTreeMap::new();
+    let relay_providers_by_name: BTreeMap<&str, &NodeId> = snapshot
+        .networks
+        .iter()
+        .filter_map(|network| {
+            network
+                .relay_provider_node_id
+                .as_ref()
+                .map(|provider| (network.name.as_str(), provider))
+        })
+        .collect();
+    let local_exit_enabled = snapshot.local_exit.owner_exit_enabled;
+    let active_capabilities_for_member = |network_name: &str,
+                                          network_id: &NetworkId,
+                                          node_id: &NodeId,
+                                          exit_available: bool|
+     -> Vec<CapabilityKind> {
+        let mut caps = std::collections::BTreeSet::new();
+        let is_self = node_id == &viewer;
+        let network = snapshot
+            .networks
+            .iter()
+            .find(|entry| entry.name == network_name);
+        let embedded = snapshot
+            .embedded_services
+            .iter()
+            .find(|service| service.network_name == network_name);
+
+        if (is_self
+            && embedded.is_some_and(|service| service.status == NodeEmbeddedServiceStatus::Running))
+            || embedded
+                .and_then(|service| service.coordinator_candidates.as_ref())
+                .is_some_and(|status| status.current_leader.as_ref() == Some(node_id))
+        {
+            caps.insert(CapabilityKind::Coordinator);
+        }
+
+        if (is_self
+            && (embedded
+                .is_some_and(|service| service.relay_status == NodeEmbeddedServiceStatus::Running)
+                || network.is_some_and(|entry| entry.roles.contains(&NodeNetworkRole::Relay))))
+            || relay_providers_by_name.get(network_name) == Some(&node_id)
+        {
+            caps.insert(CapabilityKind::Relay);
+        }
+
+        if exit_available
+            || (is_self
+                && (local_exit_enabled
+                    || network
+                        .is_some_and(|entry| entry.roles.contains(&NodeNetworkRole::ExitNode))))
+        {
+            caps.insert(CapabilityKind::Exit);
+        }
+
+        if is_self
+            && snapshot.file_capability.network_id.as_ref() == Some(network_id)
+            && snapshot.file_capability.state == CapabilityState::Enabled
+        {
+            caps.insert(CapabilityKind::File);
+        }
+
+        caps.into_iter().collect()
+    };
+
     for membership in &snapshot.memberships {
         if !membership.state.can_access_network_resources() {
             continue;
@@ -709,10 +773,18 @@ fn project_topology(
         match directories.get(&network_id) {
             Some(directory) => {
                 for member in &directory.members {
+                    let exit_available = member.exit_availability.state
+                        == fuckipv6_common::domain::ExitAvailabilityState::Available;
+                    let provided = active_capabilities_for_member(
+                        &membership.network_name,
+                        &network_id,
+                        &member.node_id,
+                        exit_available,
+                    );
                     let mut entry = TopologyMemberInput::new(member.node_id.clone(), member.role)
                         .with_status(member.status)
                         .with_presence(member.presence.clone())
-                        .with_capabilities(member.capabilities.clone().unwrap_or_default());
+                        .with_capabilities(provided);
                     if let Some(display_name) = &member.display_name {
                         entry = entry.with_display_name(display_name.clone());
                     }
@@ -731,26 +803,23 @@ fn project_topology(
                     local_membership_projection(network.map(|n| n.status), now_ms);
                 let member =
                     NodeId::parse(membership.node_id.clone()).unwrap_or_else(|_| viewer.clone());
+                let provided = active_capabilities_for_member(
+                    &membership.network_name,
+                    &network_id,
+                    &member,
+                    false,
+                );
                 input = input.with_member(
                     TopologyMemberInput::new(member, membership.role)
                         .with_status(status)
-                        .with_presence(presence),
+                        .with_presence(presence)
+                        .with_capabilities(provided),
                 );
             }
         }
         networks.push(input);
     }
 
-    let relay_providers_by_name: BTreeMap<&str, &NodeId> = snapshot
-        .networks
-        .iter()
-        .filter_map(|network| {
-            network
-                .relay_provider_node_id
-                .as_ref()
-                .map(|provider| (network.name.as_str(), provider))
-        })
-        .collect();
     let mut links = Vec::new();
     for peer in &snapshot.peers {
         let Some(network_id) = network_ids_by_name.get(peer.network_name.as_str()) else {

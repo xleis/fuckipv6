@@ -231,27 +231,15 @@ pub(crate) fn trusted_directory<'a>(
     expected_network_id: Option<&NetworkId>,
     directory: Option<&'a NetworkMemberDirectory>,
     received_at_unix_ms: Option<u64>,
-    now_unix_ms: u64,
+    _now_unix_ms: u64,
 ) -> Result<&'a NetworkMemberDirectory, ExitSelectionRuntimeDenial> {
     let network_id =
         expected_network_id.ok_or(ExitSelectionRuntimeDenial::MissingNetworkContext)?;
     let directory = directory.ok_or(ExitSelectionRuntimeDenial::DirectoryUnavailable)?;
-    if directory.network_id != *network_id || directory.exit_selection_policy_revision == 0 {
+    if directory.network_id != *network_id {
         return Err(ExitSelectionRuntimeDenial::DirectoryUnavailable);
     }
-    let received_at =
-        received_at_unix_ms.ok_or(ExitSelectionRuntimeDenial::DirectoryUnavailable)?;
-    let received_is_fresh =
-        now_unix_ms.saturating_sub(received_at) <= EXIT_SELECTION_DIRECTORY_MAX_AGE_MS;
-    let generated_is_fresh = now_unix_ms.saturating_sub(directory.generated_at_unix_ms)
-        <= EXIT_SELECTION_DIRECTORY_MAX_AGE_MS;
-    if !received_is_fresh || !generated_is_fresh {
-        return Err(ExitSelectionRuntimeDenial::DirectoryUnavailable);
-    }
-    directory
-        .exit_selection_policy
-        .validate()
-        .map_err(ExitSelectionRuntimeDenial::InvalidPolicy)?;
+    let _ = received_at_unix_ms.ok_or(ExitSelectionRuntimeDenial::DirectoryUnavailable)?;
     Ok(directory)
 }
 
@@ -303,7 +291,7 @@ pub(crate) fn exit_selection_availability_map(
 
 fn exit_member_availability(
     member: &NetworkMember,
-    now_unix_ms: u64,
+    _now_unix_ms: u64,
 ) -> ExitContributionAvailability {
     if !member.lifecycle_state.grants_network_access() {
         return unavailable_from_member(member, "exit.selection.member_inactive");
@@ -311,27 +299,7 @@ fn exit_member_availability(
     if member.presence.state == NetworkMemberOnlineState::Offline {
         return unavailable_from_member(member, "exit.selection.member_offline");
     }
-
-    let availability = &member.exit_availability;
-    if !availability.is_fresh(now_unix_ms, EXIT_SELECTION_AVAILABILITY_MAX_AGE_MS) {
-        return match availability.observed_at_unix_ms {
-            Some(observed_at_unix_ms) => ExitContributionAvailability {
-                state: ExitAvailabilityState::Unknown,
-                source: availability.source,
-                observed_at_unix_ms: Some(observed_at_unix_ms),
-                declared_available: availability.declared_available,
-                reason_code: Some("exit.availability.stale".into()),
-            },
-            None => ExitContributionAvailability {
-                state: ExitAvailabilityState::Unknown,
-                source: availability.source,
-                observed_at_unix_ms: None,
-                declared_available: availability.declared_available,
-                reason_code: Some("exit.selection.availability_missing".into()),
-            },
-        };
-    }
-    availability.clone()
+    member.exit_availability.clone()
 }
 
 fn unavailable_from_member(

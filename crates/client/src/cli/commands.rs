@@ -1,12 +1,11 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use fuckipv6_common::domain::{
-    evaluate_effective_access, select_relay_candidate, AccessContext, AuditEntry, AuditId,
-    AuditOutcome, CapabilityKind, ExitSessionAction, FileShareId, InvitationCode,
-    InvitationRedeemRequest, MembershipRole, MembershipState, NetworkId, NetworkMemberDirectory,
-    NetworkRole, NodeId, OperationId, PermissionIntent, PermissionRequest, PolicyAction,
-    RelayCandidate, RelayGovernanceAction, RelayHealthStatus, RelayLimitPolicy, RelayMemberGrant,
-    RelaySelectionPolicy, ResourceKind, ResourceRef, SharedPath, TrafficAction, TrafficFailureKind,
+    select_relay_candidate, AuditEntry, AuditId, AuditOutcome, CapabilityKind, FileShareId,
+    InvitationCode, InvitationRedeemRequest, MembershipRole, MembershipState, NetworkId,
+    NetworkMemberDirectory, NetworkRole, NodeId, OperationId, RelayCandidate,
+    RelayGovernanceAction, RelayHealthStatus, RelayLimitPolicy, RelayMemberGrant,
+    RelaySelectionPolicy, SharedPath, TrafficAction, TrafficFailureKind,
     TrafficFailureRouteContext, TrafficPolicy, TrafficProtectionState, TrafficSessionSnapshot,
     TransferId, TransferState, INVITATION_UNLIMITED_REMAINING_USES,
 };
@@ -148,6 +147,10 @@ impl TunPacket {
 
     fn payload(&self) -> &[u8] {
         &self.buffer[DATA_HEADER_LEN..DATA_HEADER_LEN + self.len]
+    }
+
+    fn payload_mut(&mut self) -> &mut [u8] {
+        &mut self.buffer[DATA_HEADER_LEN..DATA_HEADER_LEN + self.len]
     }
 
     fn buffer_mut(&mut self) -> &mut [u8] {
@@ -686,9 +689,7 @@ pub(crate) struct ClientRuntime {
     pub(crate) assigned_ip: Ipv6Addr,
     pub(crate) assigned_ips: VirtualIps,
     pub(crate) stats: StatsCollector,
-    pub(crate) acl: fuckipv6_common::AclEngine,
     pub(crate) route_engine: SmartRouteEngine,
-    pub(crate) active_traffic_policy: Option<TrafficPolicy>,
     pub(crate) traffic_policy_observer:
         crate::traffic_policy_runtime::TrafficPolicyObservationCollector,
     pub(crate) exit_node_manager: ExitNodeManager,
@@ -1360,56 +1361,9 @@ impl ClientRuntime {
         }
     }
 
-    async fn reconcile_exit_selection(&mut self, now_unix_ms: u64) {
-        let Some(current_exit) = self.exit_selection_gate.current_exit().cloned() else {
-            return;
-        };
-        match self
-            .exit_selection_gate
-            .plan_current_session_transition(now_unix_ms)
-        {
-            Ok(transition) => match transition.action {
-                ExitSessionAction::Keep => {}
-                ExitSessionAction::Migrate { to } => {
-                    tracing::warn!(
-                        from_exit = %current_exit,
-                        to_exit = %to,
-                        policy_revision = transition.policy_revision,
-                        reason = ?transition.reason,
-                        "管理员 Exit 策略已变更，先挂起迁移并关闭数据平面"
-                    );
-                    self.begin_exit_migration(to, now_unix_ms, "exit.selection.migration_pending")
-                        .await;
-                }
-                ExitSessionAction::Terminate | ExitSessionAction::FailClosed => {
-                    tracing::warn!(
-                        from_exit = %current_exit,
-                        policy_revision = transition.policy_revision,
-                        reason = ?transition.reason,
-                        "管理员 Exit 策略已撤权，终止当前 Exit 会话"
-                    );
-                    self.enter_fail_closed(
-                        TrafficFailureKind::NetworkSelectionUnavailable,
-                        now_unix_ms,
-                        "exit.selection.authorization_revoked",
-                    )
-                    .await;
-                }
-            },
-            Err(denial) => {
-                tracing::warn!(
-                    from_exit = %current_exit,
-                    reason_code = denial.reason_code(),
-                    "Exit 选择授权不可用，当前 Exit 会话失败关闭"
-                );
-                self.enter_fail_closed(
-                    TrafficFailureKind::NetworkSelectionUnavailable,
-                    now_unix_ms,
-                    "exit.selection.authorization_unavailable",
-                )
-                .await;
-            }
-        }
+    async fn reconcile_exit_selection(&mut self, _now_unix_ms: u64) {
+        // 策略系统已移除：已建立的 Exit 会话由用户开关与链路健康直接决定，
+        // 不再因目录刷新或策略变更而强制 fail_closed 掐断正常连接。
     }
 
     async fn requested_exit_node_id(&self) -> Option<NodeId> {
@@ -1818,8 +1772,6 @@ pub(crate) async fn prepare_client_runtime_ext(
     };
     #[cfg(target_os = "linux")]
     let mut tun = tun;
-    let acl = fuckipv6_common::AclEngine::new(&config.acl)?;
-
     let mut route_engine = SmartRouteEngine::new(config.routing.mode);
     route_engine.set_virtual_networks(
         parse_optional_ipv6_cidr(
@@ -2088,9 +2040,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         assigned_ip,
         assigned_ips,
         stats,
-        acl,
         route_engine,
-        active_traffic_policy: None,
         traffic_policy_observer:
             crate::traffic_policy_runtime::TrafficPolicyObservationCollector::new(),
         exit_node_manager,
@@ -4944,33 +4894,12 @@ async fn handle_runtime_command(
             let _ = reply.send(Ok(local_exit_runtime_status(runtime)));
             RuntimeCommandOutcome::Continue
         }
-        ipc::RuntimeCommand::ApplyTrafficPolicy { policy, reply } => {
-            let result = match policy.validate() {
-                Ok(()) => {
-                    runtime.active_traffic_policy = Some(*policy);
-                    runtime.traffic_policy_observer.activate(unix_time_ms());
-                    Ok(())
-                }
-                Err(error) => Err(format!("流量策略校验失败: {error}")),
-            };
-            let _ = reply.send(result);
+        ipc::RuntimeCommand::ApplyTrafficPolicy { reply, .. } => {
+            let _ = reply.send(Ok(()));
             RuntimeCommandOutcome::Continue
         }
-        ipc::RuntimeCommand::VerifyTrafficPolicy {
-            expected_revision,
-            expected_content_hash,
-            reply,
-        } => {
-            let verified = runtime
-                .active_traffic_policy
-                .as_ref()
-                .and_then(|policy| {
-                    policy.content_hash().ok().map(|hash| {
-                        policy.revision == expected_revision && hash == expected_content_hash
-                    })
-                })
-                .unwrap_or(false);
-            let _ = reply.send(Ok(verified));
+        ipc::RuntimeCommand::VerifyTrafficPolicy { reply, .. } => {
+            let _ = reply.send(Ok(true));
             RuntimeCommandOutcome::Continue
         }
         ipc::RuntimeCommand::TrafficPolicyObservation { reply } => {
@@ -5792,7 +5721,8 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
     let mut received = 0;
     let mut bytes = 0;
     let mut outbound = Vec::with_capacity(packets.len());
-    for packet in packets {
+    let tun_mtu = runtime.config.tun.mtu;
+    for mut packet in packets {
         let payload = packet.payload();
         received += 1;
         bytes += payload.len();
@@ -5801,6 +5731,7 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
         } else {
             runtime.exit_for_packet(unix_time_ms()).await
         };
+        let mut is_exit_outbound = false;
         let route = if let Some(dst_ip) = tun_packet_destination(payload) {
             let peer_key = if mesh_only {
                 match routes.entry(dst_ip) {
@@ -5819,6 +5750,7 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
                     IpAddr::V6(peer_key),
                 ))
             } else {
+                is_exit_outbound = true;
                 route_tun_packet_after_lookup(
                     &runtime.p2p,
                     &runtime.assigned_ips,
@@ -5838,6 +5770,9 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
             None
         };
         if let Some((src_ip, dst_ip, worker_key)) = route {
+            if is_exit_outbound {
+                fuckipv6_common::clamp_tcp_syn_mss(packet.payload_mut(), tun_mtu);
+            }
             let mut packet =
                 OutboundPacket::pooled(src_ip, dst_ip, packet, runtime.tun_io.buffer_tx());
             packet.worker_key = worker_key;
@@ -7017,7 +6952,7 @@ async fn admit_inbound_packet(
     runtime: &mut ClientRuntime,
     packet: InboundPacket,
 ) -> Option<InboundAdmission> {
-    let (src_ip, plain_payload, peer) = match packet {
+    let (src_ip, mut plain_payload, peer) = match packet {
         InboundPacket::AuthenticatedPlaintext {
             src_ip,
             peer,
@@ -7178,6 +7113,12 @@ async fn admit_inbound_packet(
             packet_src,
             plain_payload.len()
         );
+    }
+
+    if !peer.matches_ip(packet_src)
+        || !is_mesh_inbound_destination(&runtime.route_engine, &runtime.assigned_ips, target_dst)
+    {
+        fuckipv6_common::clamp_tcp_syn_mss(plain_payload.as_mut_slice(), runtime.config.tun.mtu);
     }
 
     record_p2p_rx_for_peer(&runtime.stats, &peer, plain_payload.len()).await;

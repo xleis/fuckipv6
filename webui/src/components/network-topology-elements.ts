@@ -1,5 +1,5 @@
-import { BaseCombo, BaseNode, ExtensionCategory, register } from "@antv/g6";
-import type { BaseComboStyleProps, BaseNodeStyleProps } from "@antv/g6";
+import { BaseCombo, BaseNode, ExtensionCategory, Quadratic, register } from "@antv/g6";
+import type { BaseComboStyleProps, BaseNodeStyleProps, QuadraticStyleProps } from "@antv/g6";
 import { Circle, Image, Path, Rect, Text } from "@antv/g";
 import type { Group } from "@antv/g";
 
@@ -28,6 +28,16 @@ export type NetworkMemberStyleProps = BaseNodeStyleProps & {
   fontFamily: string;
   avatarImage: string;
   avatarEmoji: string;
+  online?: boolean;
+  pulseColor?: string;
+  backdropFill?: string;
+};
+
+export type NetworkLinkStyleProps = QuadraticStyleProps & {
+  flowActive?: boolean;
+  flowColor?: string;
+  flowDuration?: number;
+  flowDash?: number[];
 };
 
 export type NetworkGroupStyleProps = BaseComboStyleProps & {
@@ -164,6 +174,55 @@ export class NetworkMemberElement extends BaseNode<NetworkMemberStyleProps> {
   ) {
     const fontFamily = attributes.fontFamily;
     this.drawKeyShape(attributes, container);
+
+    // Soft breathing pulse halo for online nodes
+    const pulse = this.upsert(
+      "pulse",
+      Circle,
+      attributes.online
+        ? {
+            cx: 0,
+            cy: 0,
+            r: attributes.ringRadius + 2,
+            fill: "transparent",
+            stroke: attributes.pulseColor || attributes.dotStroke,
+            lineWidth: 1.8,
+            strokeOpacity: 0.45,
+            pointerEvents: "none",
+          }
+        : false,
+      container,
+    );
+    if (pulse && attributes.online) {
+      const existing = pulse.getAnimations();
+      if (existing.length === 0) {
+        pulse.animate(
+          [
+            { r: attributes.ringRadius + 2, strokeOpacity: 0.5 },
+            { r: attributes.ringRadius + 13, strokeOpacity: 0 },
+          ],
+          {
+            duration: 2400,
+            iterations: Infinity,
+            easing: "ease-out",
+          },
+        );
+      }
+    }
+
+    // Solid backdrop inside ring so edges never bleed through
+    this.upsert(
+      "backdrop",
+      Circle,
+      {
+        cx: 0,
+        cy: 0,
+        r: Math.max(4, attributes.ringRadius - 1),
+        fill: attributes.backdropFill || "#292724",
+        pointerEvents: "none",
+      },
+      container,
+    );
 
     const segments = attributes.segments ?? [];
     const single = segments.length <= 1 ? segments[0] : undefined;
@@ -328,13 +387,13 @@ export class NetworkGroupElement extends BaseCombo<NetworkGroupStyleProps> {
         y: -height / 2,
         width,
         height,
-        radius: 0,
+        radius: 14,
         fill: attributes.boxFill,
         fillOpacity: attributes.boxFillOpacity,
         stroke: attributes.boxStroke,
         lineWidth: attributes.boxLineWidth,
         lineDash: attributes.boxDash,
-        lineCap: "butt",
+        lineCap: "round",
         pointerEvents: "all",
         cursor: "grab",
       },
@@ -372,5 +431,71 @@ export class NetworkGroupElement extends BaseCombo<NetworkGroupStyleProps> {
   }
 }
 
+export class NetworkLinkElement extends Quadratic {
+  render(
+    attributes: Required<NetworkLinkStyleProps> = this.parsedAttributes as Required<NetworkLinkStyleProps>,
+    container: Group = this,
+  ) {
+    super.render(attributes, container);
+    const keyShape = this.shapeMap.key as Path | undefined;
+    const pathD = keyShape?.attr("d");
+    const active = Boolean(attributes.flowActive);
+
+    const halo = this.upsert(
+      "halo",
+      Path,
+      active && pathD
+        ? {
+            d: pathD,
+            fill: "none",
+            stroke: attributes.flowColor || attributes.stroke || "#72c492",
+            lineWidth: (Number(attributes.lineWidth) || 2) + 5,
+            strokeOpacity: 0.14,
+            lineCap: "round",
+            pointerEvents: "none",
+          }
+        : false,
+      container,
+    );
+    void halo;
+
+    const dash = attributes.flowDash ?? [8, 16];
+    const cycle = dash.reduce((acc, v) => acc + v, 0) || 24;
+    const flow = this.upsert(
+      "flow",
+      Path,
+      active && pathD
+        ? {
+            d: pathD,
+            fill: "none",
+            stroke: attributes.flowColor || attributes.stroke || "#72c492",
+            lineWidth: (Number(attributes.lineWidth) || 2) + 0.8,
+            strokeOpacity: 0.95,
+            lineDash: dash,
+            lineCap: "round",
+            pointerEvents: "none",
+          }
+        : false,
+      container,
+    );
+
+    if (flow && active) {
+      const duration = Math.max(450, Number(attributes.flowDuration) || 1100);
+      const existing = flow.getAnimations();
+      if (existing.length === 0) {
+        flow.animate(
+          [{ lineDashOffset: 0 }, { lineDashOffset: -cycle * 2 }],
+          {
+            duration,
+            iterations: Infinity,
+            easing: "linear",
+          },
+        );
+      }
+    }
+  }
+}
+
 register(ExtensionCategory.NODE, "network-member", NetworkMemberElement);
 register(ExtensionCategory.COMBO, "network-group", NetworkGroupElement);
+register(ExtensionCategory.EDGE, "network-link", NetworkLinkElement);

@@ -7704,6 +7704,38 @@ function NetworksPage(props: PageContentProps) {
       : visibleActionMap.get("start_networks");
   const unnamedNodeLabel = label(locale, "topology.node.unnamed");
 
+  const peerMetrics = useMemo(() => {
+    const map = new Map<
+      string,
+      { rttMs?: number; path?: "direct" | "relay"; active?: boolean; isExit?: boolean }
+    >();
+    const activeExitIds = new Set<string>();
+    for (const summary of snapshot.routing_summaries ?? []) {
+      if (summary.effective_target?.kind === "exit" && summary.effective_target.node_id) {
+        activeExitIds.add(summary.effective_target.node_id);
+        activeExitIds.add(`node_${summary.effective_target.node_id}`);
+      }
+    }
+    for (const peer of snapshot.peers ?? []) {
+      const rttMs =
+        typeof peer.rtt_us === "number" && Number.isFinite(peer.rtt_us) && peer.rtt_us > 0
+          ? peer.rtt_us / 1000
+          : undefined;
+      const isExit =
+        snapshot.traffic_session?.state === "protected" &&
+        (activeExitIds.has(peer.peer_id) || activeExitIds.has(`node_${peer.peer_id}`));
+      const metric = {
+        rttMs,
+        path: peer.last_tx_path ?? (peer.p2p_active ? ("direct" as const) : ("relay" as const)),
+        active: Boolean(peer.online),
+        isExit,
+      };
+      map.set(peer.peer_id, metric);
+      map.set(`node_${peer.peer_id}`, metric);
+    }
+    return map;
+  }, [snapshot.peers, snapshot.routing_summaries, snapshot.traffic_session?.state]);
+
   return (
     <div className="network-workbench network-workbench-split">
       <section className="network-canvas-pane" aria-label={label(locale, page.title_key)}>
@@ -7715,6 +7747,7 @@ function NetworksPage(props: PageContentProps) {
           onOpenNetwork={focusNetwork}
           activeNetworkId={context.id ?? null}
           selfAvatar={snapshot.identity?.avatar ?? null}
+          peerMetrics={peerMetrics}
         />
         <div className="network-canvas-bar">
           <div className="network-workbench-heading">
@@ -8263,7 +8296,7 @@ export function PageContent(props: PageContentProps) {
       content = <NetworkDiscovery {...props} />;
       break;
     case "message":
-      content = <MessagePage snapshot={snapshot} locale={locale} />;
+      content = <div className="page-stack" />;
       break;
     case "mesh_dns":
       content = <DhcpDnsPage {...props} />;
@@ -8322,77 +8355,101 @@ export function PageContent(props: PageContentProps) {
     default:
       content = empty(label(locale, "common.unknown_page"));
   }
+  const isMessagePage = page.id === "message";
+  const persistentMessageNode = (
+    <section
+      className="page-content"
+      aria-label={label(locale, "nav.message")}
+      style={isMessagePage ? undefined : { display: "none" }}
+    >
+      {isMessagePage ? props.pageStatus : null}
+      <MessagePage
+        snapshot={snapshot}
+        locale={locale}
+        active={isMessagePage}
+        onOpenMessages={() => props.onNavigate("message")}
+      />
+      {isMessagePage ? props.footer : null}
+    </section>
+  );
+
   if (page.id === "activity") {
     // 活动页把首屏高度全部留给事件表：标题只保留给读屏，画面上不再占一行。
     return (
-      <section
-        className="page-content page-content-activity"
-        aria-labelledby="page-title"
-      >
-        <h1 className="sr-only" id="page-title">
-          {label(locale, page.title_key)}
-        </h1>
-        {props.pageStatus}
-        {content}
-        {props.footer}
-      </section>
+      <>
+        <section
+          className="page-content page-content-activity"
+          aria-labelledby="page-title"
+        >
+          <h1 className="sr-only" id="page-title">
+            {label(locale, page.title_key)}
+          </h1>
+          {props.pageStatus}
+          {content}
+          {props.footer}
+        </section>
+        {persistentMessageNode}
+      </>
     );
   }
   if (page.id === "networks") {
     return (
-      <section
-        className="page-content page-content-topology"
-        aria-labelledby="page-title"
-      >
-        {content}
-        {props.footer}
-      </section>
+      <>
+        <section
+          className="page-content page-content-topology"
+          aria-labelledby="page-title"
+        >
+          {content}
+          {props.footer}
+        </section>
+        {persistentMessageNode}
+      </>
     );
   }
   if (page.id === "message") {
-    return (
-      <section className="page-content" aria-label={label(locale, page.title_key)}>
-        {props.pageStatus}
-        {content}
-        {props.footer}
-      </section>
-    );
+    return persistentMessageNode;
   }
   if (page.id === "overview") {
     return (
+      <>
+        <section className="page-content" aria-labelledby="page-title">
+          {props.headingActions}
+          {props.pageStatus}
+          {content}
+          {props.footer}
+        </section>
+        {persistentMessageNode}
+      </>
+    );
+  }
+  return (
+    <>
       <section className="page-content" aria-labelledby="page-title">
-        {props.headingActions}
+        <header className="page-heading">
+          <h1 id="page-title">{label(locale, page.title_key)}</h1>
+          {props.headingActions || page.id === "network_discovery" ? (
+            <div className="page-heading-actions">
+              {page.id === "network_discovery" ? (
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label={label(locale, "network.back_to_networks")}
+                  title={label(locale, "network.back_to_networks")}
+                  onClick={() => props.onNavigate("networks")}
+                >
+                  <ArrowLeft size={18} aria-hidden="true" />
+                </button>
+              ) : null}
+              {props.headingActions}
+            </div>
+          ) : null}
+        </header>
         {props.pageStatus}
         {content}
         {props.footer}
       </section>
-    );
-  }
-  return (
-    <section className="page-content" aria-labelledby="page-title">
-      <header className="page-heading">
-        <h1 id="page-title">{label(locale, page.title_key)}</h1>
-        {props.headingActions || page.id === "network_discovery" ? (
-          <div className="page-heading-actions">
-            {page.id === "network_discovery" ? (
-              <button
-                className="icon-button"
-                type="button"
-                aria-label={label(locale, "network.back_to_networks")}
-                title={label(locale, "network.back_to_networks")}
-                onClick={() => props.onNavigate("networks")}
-              >
-                <ArrowLeft size={18} aria-hidden="true" />
-              </button>
-            ) : null}
-            {props.headingActions}
-          </div>
-        ) : null}
-      </header>
-      {props.pageStatus}
-      {content}
-      {props.footer}
-    </section>
+      {persistentMessageNode}
+    </>
   );
 }
 

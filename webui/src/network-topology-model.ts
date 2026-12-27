@@ -54,11 +54,11 @@ export type NetworkTopologyGraphModel = {
 };
 
 export const TOPOLOGY_NODE_GEOMETRY = {
-  hitRadius: 24,
-  dotRadius: 5.5,
-  ringRadius: 12,
-  labelY: 30,
-  labelWidth: 108,
+  hitRadius: 30,
+  dotRadius: 7,
+  ringRadius: 18,
+  labelY: 36,
+  labelWidth: 124,
 } as const;
 
 export const CAPABILITY_ORDER: CapabilityKind[] = [
@@ -68,13 +68,20 @@ export const CAPABILITY_ORDER: CapabilityKind[] = [
   "file",
 ];
 
-const NODE_CELL_WIDTH = 116;
-const NODE_CELL_HEIGHT = 96;
-const NETWORK_PAD_X = 28;
-const NETWORK_PAD_TOP = 48;
-const NETWORK_PAD_BOTTOM = 28;
-const NETWORK_GAP = 56;
-const RING_LINE_WIDTH = 2.6;
+const NODE_CELL_WIDTH = 168;
+const NODE_CELL_HEIGHT = 136;
+const NETWORK_PAD_X = 42;
+const NETWORK_PAD_TOP = 54;
+const NETWORK_PAD_BOTTOM = 40;
+const NETWORK_GAP = 64;
+const RING_LINE_WIDTH = 3;
+
+export type TopologyPeerMetric = {
+  rttMs?: number;
+  path?: "direct" | "relay";
+  active?: boolean;
+  isExit?: boolean;
+};
 
 type Point = { x: number; y: number };
 
@@ -177,6 +184,7 @@ export function buildNetworkTopologyGraph(
   palette: NetworkTopologyPalette,
   fontScale: number,
   selfAvatar?: string | null,
+  peerMetrics?: ReadonlyMap<string, TopologyPeerMetric>,
 ): NetworkTopologyGraphModel {
   const nodes: NodeData[] = [];
   const combos: ComboData[] = [];
@@ -242,15 +250,27 @@ export function buildNetworkTopologyGraph(
     const count = members.length;
     const cols = count <= 1 ? 1 : count <= 4 ? 2 : count <= 9 ? 3 : 4;
     const rows = Math.max(1, Math.ceil(count / cols));
-    const width =
-      (cols - 1) * NODE_CELL_WIDTH +
-      TOPOLOGY_NODE_GEOMETRY.hitRadius * 2 +
-      NETWORK_PAD_X * 2;
-    const height =
-      (rows - 1) * NODE_CELL_HEIGHT +
-      TOPOLOGY_NODE_GEOMETRY.hitRadius * 2 +
-      NETWORK_PAD_TOP +
-      NETWORK_PAD_BOTTOM;
+    let width: number;
+    let height: number;
+    if (count >= 2 && count <= 8) {
+      const radius = count === 2 ? 96 : count === 3 ? 104 : 112 + (count - 4) * 16;
+      width = radius * 2 + TOPOLOGY_NODE_GEOMETRY.hitRadius * 2 + NETWORK_PAD_X * 2;
+      height =
+        (count === 2 ? 64 : radius * 2) +
+        TOPOLOGY_NODE_GEOMETRY.hitRadius * 2 +
+        NETWORK_PAD_TOP +
+        NETWORK_PAD_BOTTOM;
+    } else {
+      width =
+        (cols - 1) * NODE_CELL_WIDTH +
+        TOPOLOGY_NODE_GEOMETRY.hitRadius * 2 +
+        NETWORK_PAD_X * 2;
+      height =
+        (rows - 1) * NODE_CELL_HEIGHT +
+        TOPOLOGY_NODE_GEOMETRY.hitRadius * 2 +
+        NETWORK_PAD_TOP +
+        NETWORK_PAD_BOTTOM;
+    }
     return {
       boundary,
       index,
@@ -304,18 +324,42 @@ export function buildNetworkTopologyGraph(
   const instancePositions = new Map<string, Point>();
   for (const layout of layouts) {
     const networkId = layout.boundary.network_id;
-    const startX =
-      layout.center.x - ((layout.cols - 1) * NODE_CELL_WIDTH) / 2;
-    const startY =
-      layout.center.y - ((layout.rows - 1) * NODE_CELL_HEIGHT) / 2;
-    layout.members.forEach((memberId, index) => {
-      const point = {
-        x: startX + (index % layout.cols) * NODE_CELL_WIDTH,
-        y: startY + Math.floor(index / layout.cols) * NODE_CELL_HEIGHT,
-      };
-      instancePositions.set(nodeInstanceId(networkId, memberId), point);
-      renderedNodeIds.add(memberId);
-    });
+    const count = layout.members.length;
+    if (count === 2) {
+      const radius = 96;
+      layout.members.forEach((memberId, idx) => {
+        const point = {
+          x: layout.center.x + (idx === 0 ? -radius : radius),
+          y: layout.center.y + 4,
+        };
+        instancePositions.set(nodeInstanceId(networkId, memberId), point);
+        renderedNodeIds.add(memberId);
+      });
+    } else if (count >= 3 && count <= 8) {
+      const radius = count === 3 ? 104 : 112 + (count - 4) * 16;
+      layout.members.forEach((memberId, idx) => {
+        const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / count;
+        const point = {
+          x: layout.center.x + radius * Math.cos(angle),
+          y: layout.center.y + 8 + radius * Math.sin(angle),
+        };
+        instancePositions.set(nodeInstanceId(networkId, memberId), point);
+        renderedNodeIds.add(memberId);
+      });
+    } else {
+      const startX =
+        layout.center.x - ((layout.cols - 1) * NODE_CELL_WIDTH) / 2;
+      const startY =
+        layout.center.y - ((layout.rows - 1) * NODE_CELL_HEIGHT) / 2;
+      layout.members.forEach((memberId, index) => {
+        const point = {
+          x: startX + (index % layout.cols) * NODE_CELL_WIDTH,
+          y: startY + Math.floor(index / layout.cols) * NODE_CELL_HEIGHT,
+        };
+        instancePositions.set(nodeInstanceId(networkId, memberId), point);
+        renderedNodeIds.add(memberId);
+      });
+    }
   }
 
   for (const layout of layouts) {
@@ -408,6 +452,9 @@ export function buildNetworkTopologyGraph(
           fontFamily,
           avatarImage: avatarImage ?? "",
           avatarEmoji: avatarEmoji ?? "",
+          online,
+          pulseColor: node.is_self ? palette.accent : tone,
+          backdropFill: palette.surface,
         } as unknown as NodeData["style"],
       });
     }
@@ -489,18 +536,59 @@ export function buildNetworkTopologyGraph(
               connection.relay_node_id,
             )
           : undefined;
-      const edgeLabel = relayed
+      const metric =
+        peerMetrics?.get(connection.to) ??
+        peerMetrics?.get(connection.from) ??
+        peerMetrics?.get(connection.to.replace(/^node_/, "")) ??
+        peerMetrics?.get(connection.from.replace(/^node_/, ""));
+      const rttLabel =
+        metric?.rttMs !== undefined ? `${Math.round(metric.rttMs)} ms` : undefined;
+      const isExitLink = Boolean(metric?.isExit);
+      const baseLabel = relayed
         ? relayName
           ? tr(locale, "topology.connection.relay_via", { name: relayName })
           : label(locale, "topology.connection.relay")
-        : undefined;
+        : isExitLink
+          ? locale.startsWith("zh")
+            ? "出口"
+            : "Exit"
+          : locale.startsWith("zh")
+            ? "直连"
+            : "Direct";
+      const edgeLabel =
+        active || relayed || rttLabel
+          ? rttLabel
+            ? `${baseLabel} · ${rttLabel}`
+            : baseLabel
+          : undefined;
       const curveOffset =
-        list.length > 1 ? (index - (list.length - 1) / 2) * 28 : undefined;
+        list.length > 1
+          ? (index - (list.length - 1) / 2) * 34
+          : 18;
+      const strokeColor = isExitLink && active
+        ? palette.accent
+        : relayed
+          ? active
+            ? palette.warning
+            : stale
+              ? palette.warning
+              : palette.borderStrong
+          : active
+            ? palette.success
+            : stale
+              ? palette.warning
+              : palette.borderStrong;
+      const flowDuration =
+        metric?.rttMs !== undefined
+          ? Math.max(600, Math.min(2000, Math.round(550 + metric.rttMs * 4)))
+          : relayed
+            ? 1600
+            : 1050;
       edges.push({
         id: `${networkId}::${connection.connection_id}`,
         source: nodeInstanceId(networkId, connection.from),
         target: nodeInstanceId(networkId, connection.to),
-        type: list.length > 1 ? "quadratic" : "line",
+        type: "network-link",
         data: {
           connectionId: connection.connection_id,
           networkId,
@@ -509,35 +597,33 @@ export function buildNetworkTopologyGraph(
         },
         style: {
           zIndex: 1,
-          stroke: relayed
-            ? active
-              ? palette.accent
-              : stale
-                ? palette.warning
-                : palette.borderStrong
-            : active
-              ? palette.success
-              : stale
-                ? palette.warning
-                : palette.borderStrong,
-          lineWidth: active ? 1.6 : 1.3,
-          lineDash: relayed ? [6, 4] : stale ? [4, 4] : undefined,
-          strokeOpacity: active ? 0.85 : 0.6,
-          ...(curveOffset !== undefined ? { curveOffset } : {}),
+          stroke: strokeColor,
+          lineWidth: active ? (isExitLink ? 2.2 : 1.8) : 1.2,
+          lineDash: relayed ? [5, 5] : stale ? [4, 4] : undefined,
+          strokeOpacity: active ? 0.45 : 0.35,
+          curveOffset,
           endArrow: true,
-          endArrowSize: 7,
-          endArrowType: "triangle",
-          increasedLineWidthForHitTesting: 14,
+          endArrowSize: 6,
+          endArrowType: "vee",
+          increasedLineWidthForHitTesting: 16,
+          flowActive: active,
+          flowColor: strokeColor,
+          flowDuration,
+          flowDash: relayed ? [6, 14] : [10, 16],
           ...(edgeLabel
             ? {
                 labelText: edgeLabel,
-                labelFill: palette.textMuted,
+                labelFill: active ? palette.text : palette.textMuted,
                 labelFontSize: 10,
+                labelFontFamily: fontFamily,
                 labelBackground: true,
                 labelBackgroundFill: palette.surface,
-                labelBackgroundOpacity: 0.9,
-                labelBackgroundRadius: 4,
-                labelPadding: [2, 4],
+                labelBackgroundStroke: palette.borderSoft,
+                labelBackgroundLineWidth: 1,
+                labelBackgroundOpacity: 0.92,
+                labelBackgroundRadius: 6,
+                labelPadding: [2, 6],
+                labelAutoRotate: false,
               }
             : {}),
         } as unknown as EdgeData["style"],

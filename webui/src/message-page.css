@@ -1032,3 +1032,95 @@
 .mp-earlier:hover {
   color: var(--text);
 }
+
+/* Floating global incoming-call overlay when user is on another tab */
+.mp-incoming-toast {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--surface, #292724);
+  border: 1px solid color-mix(in srgb, var(--accent, #72c492) 55%, transparent);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.42);
+  color: var(--text, #e8e3dc);
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.mp-incoming-toast-pulse {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent, #72c492) 18%, transparent);
+  color: var(--accent, #72c492);
+  flex-shrink: 0;
+  animation: mp-ring-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes mp-ring-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent, #72c492) 45%, transparent);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
+.mp-incoming-toast-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mp-incoming-toast-copy strong {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-incoming-toast-copy span {
+  font-size: 12px;
+  color: var(--text-muted, #a59e92);
+}
+
+.mp-incoming-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mp-incoming-toast-accept,
+.mp-incoming-toast-decline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mp-incoming-toast-accept {
+  background: var(--accent, #72c492);
+  color: #121a15;
+}
+
+.mp-incoming-toast-decline {
+  background: color-mix(in srgb, var(--danger, #ea9290) 20%, transparent);
+  color: var(--danger, #ea9290);
+}

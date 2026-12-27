@@ -17,6 +17,7 @@ import {
   CAPABILITY_ORDER,
   type NetworkTopologyPalette,
   type NetworkTopologySummary,
+  type TopologyPeerMetric,
 } from "../network-topology-model";
 import "./network-topology-elements";
 
@@ -357,6 +358,7 @@ function NetworkTopologyCanvas({
   onOpenNetwork,
   activeNetworkId,
   selfAvatar,
+  peerMetrics,
 }: {
   topology: TopologySnapshot;
   locale: Locale;
@@ -365,6 +367,7 @@ function NetworkTopologyCanvas({
   onOpenNetwork?: (networkId: string) => void;
   activeNetworkId?: string | null;
   selfAvatar?: string | null;
+  peerMetrics?: ReadonlyMap<string, TopologyPeerMetric>;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -590,8 +593,9 @@ function NetworkTopologyCanvas({
         theme.palette,
         theme.fontScale,
         selfAvatar,
+        peerMetrics,
       ),
-    [topology, locale, nodeNames, theme, selfAvatar],
+    [topology, locale, nodeNames, theme, selfAvatar, peerMetrics],
   );
   const summary = model.summary;
   const lookups = useMemo(() => {
@@ -1135,6 +1139,7 @@ export function NetworkTopologyFlow({
   onOpenNetwork,
   activeNetworkId,
   selfAvatar,
+  peerMetrics,
 }: {
   topology: TopologySnapshot | null;
   locale: Locale;
@@ -1143,6 +1148,7 @@ export function NetworkTopologyFlow({
   onOpenNetwork?: (networkId: string) => void;
   activeNetworkId?: string | null;
   selfAvatar?: string | null;
+  peerMetrics?: ReadonlyMap<string, TopologyPeerMetric>;
 }) {
   const hasBoundaries = (topology?.boundaries?.length ?? 0) > 0;
   if (!topology || !hasBoundaries) {
@@ -1161,6 +1167,7 @@ export function NetworkTopologyFlow({
       onOpenNetwork={onOpenNetwork}
       activeNetworkId={activeNetworkId}
       selfAvatar={selfAvatar}
+      peerMetrics={peerMetrics}
     />
   );
 }

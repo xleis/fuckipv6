@@ -249,6 +249,11 @@ async fn handle(
     {
         return Ok(screencast_frame(request.uri().query()).await);
     }
+    if request.method() == hyper::Method::POST
+        && request.uri().path() == "/api/v1/desktop/notify"
+    {
+        return Ok(handle_desktop_notify(request).await);
+    }
     request
         .headers_mut()
         .insert(header::USER_AGENT, SERVICE_USER_AGENT.parse().unwrap());
@@ -332,6 +337,99 @@ fn backend_error_response(error: BackendError, is_api: bool) -> Response<Body> {
                 .boxed_unsync(),
         )
         .expect("desktop error response uses valid headers")
+}
+
+async fn handle_desktop_notify(request: Request<Incoming>) -> Response<Body> {
+    let Ok(collected) = request.into_body().collect().await else {
+        return empty_response(StatusCode::BAD_REQUEST);
+    };
+    let bytes = collected.to_bytes();
+    if bytes.len() > 8192 {
+        return empty_response(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return empty_response(StatusCode::BAD_REQUEST);
+    };
+    let title = value
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("fuckipv6")
+        .chars()
+        .take(120)
+        .collect::<String>();
+    let body = value
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .chars()
+        .take(400)
+        .collect::<String>();
+    let urgent = value
+        .get("urgent")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    tokio::spawn(async move {
+        dispatch_os_notification(&title, &body, urgent).await;
+    });
+    empty_response(StatusCode::NO_CONTENT)
+}
+
+async fn dispatch_os_notification(title: &str, body: &str, urgent: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let urgency = if urgent { "critical" } else { "normal" };
+        let expire_ms = if urgent { "15000" } else { "6000" };
+        let _ = tokio::process::Command::new("notify-send")
+            .args([
+                "-a",
+                "fuckipv6",
+                "-u",
+                urgency,
+                "-t",
+                expire_ms,
+                "--",
+                title,
+                body,
+            ])
+            .status()
+            .await;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let sound = if urgent { " sound name \"Glass\"" } else { "" };
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"{}",
+            esc(body),
+            esc(title),
+            sound
+        );
+        let _ = tokio::process::Command::new("osascript")
+            .args(["-e", &script])
+            .status()
+            .await;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let esc = |s: &str| s.replace('\'', "''");
+        let script = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
+             $tpl = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+             $nodes = $tpl.GetElementsByTagName('text'); \
+             $nodes.Item(0).AppendChild($tpl.CreateTextNode('{}')) > $null; \
+             $nodes.Item(1).AppendChild($tpl.CreateTextNode('{}')) > $null; \
+             $toast = [Windows.UI.Notifications.ToastNotification]::new($tpl); \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('fuckipv6').Show($toast);",
+            esc(title),
+            esc(body)
+        );
+        let _ = tokio::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .status()
+            .await;
+        let _ = urgent;
+    }
 }
 
 fn empty_response(status: StatusCode) -> Response<Body> {

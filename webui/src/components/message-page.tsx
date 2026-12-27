@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Camera,
@@ -48,6 +49,15 @@ import {
   isDesktopShell,
 } from "./message-media";
 import { Select } from "./select";
+import {
+  initMessageAlerts,
+  playMessageChime,
+  sendSystemNotification,
+  startIncomingRing,
+  startOutgoingRingback,
+  stopRing,
+  updateDocumentTitle,
+} from "./message-alerts";
 import "../message-page.css";
 
 type Peer = NodeSnapshot["peers"][number];
@@ -189,9 +199,39 @@ function durationLabel(seconds: number): string {
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${pad(minutes)}:${pad(secs)}`;
 }
 
-export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; locale: Locale }) {
+export function MessagePage({
+  snapshot,
+  locale,
+  active = true,
+  onOpenMessages,
+}: {
+  snapshot: NodeSnapshot;
+  locale: Locale;
+  active?: boolean;
+  onOpenMessages?: () => void;
+}) {
   const t = (key: string) => translate(locale, key);
   const tr = (key: string, params: Record<string, string | number>) => translateParams(locale, key, params);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const isZh = locale.startsWith("zh");
+
+  useEffect(() => initMessageAlerts(), []);
+  useEffect(() => () => stopRing(), []);
+
+  function peerLabel(id: string): string {
+    const bare = id.startsWith("node_") ? id.slice(5) : id;
+    const withPrefix = id.startsWith("node_") ? id : `node_${id}`;
+    const topoNode = snapshot.topology?.nodes.find(
+      (n) => n.node_id === withPrefix || n.node_id === bare,
+    );
+    if (topoNode?.display_name?.trim()) return topoNode.display_name.trim();
+    const peer = snapshot.peers.find(
+      (p) => p.peer_id === bare || p.peer_id === withPrefix,
+    );
+    if (peer?.display_name?.trim()) return peer.display_name.trim();
+    return isZh ? "成员" : "Member";
+  }
 
   const onlineNetworks = snapshot.networks.filter((n) => n.status === "online");
   const firstNetwork = onlineNetworks[0]?.name ?? "";
@@ -209,6 +249,12 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   const [fullscreen, setFullscreen] = useState(false);
   const [notice, setNotice] = useState("");
   const [unread, setUnread] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const total = Object.values(unread).reduce((sum, n) => sum + n, 0);
+    const incomingCaller =
+      call && call.phase === "incoming" ? peerLabel(call.peer) : undefined;
+    updateDocumentTitle(total, incomingCaller);
+  }, [unread, call, snapshot.peers, snapshot.topology]);
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>(loadHistory);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
@@ -539,6 +585,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
   function clearRingTimer() {
     window.clearTimeout(ringTimerRef.current);
     ringTimerRef.current = undefined;
+    stopRing();
   }
 
   function endCall(sendKind?: number, note?: string) {
@@ -634,6 +681,7 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
     });
     sendNow(encodeFrame(KIND_CALL_INVITE, peerId, video ? new Uint8Array([1]) : EMPTY));
     clearRingTimer();
+    startOutgoingRingback();
     ringTimerRef.current = window.setTimeout(() => {
       const current = callRef.current;
       if (current && current.phase === "outgoing" && current.peer === peerId) {
@@ -1065,11 +1113,25 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
         const mine = frame.from === selfId;
         appendMessage(key, { id, from: mine ? "self" : frame.from, text, at: timestamp(), status: "sent" });
         clearTyping(key, frame.from);
-        if (!mine && (activeKey !== key || document.visibilityState === "hidden")) {
+        const hiddenOrOther = !activeRef.current || activeKey !== key || document.visibilityState === "hidden";
+        if (!mine && hiddenOrOther) {
           setUnread((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
           setDivider((prev) => (prev[key] ? prev : { ...prev, [key]: id }));
+          playMessageChime();
+          const sender = peerLabel(frame.from);
+          const preview = text.length > 80 ? `${text.slice(0, 80)}…` : text;
+          sendSystemNotification({
+            title: frame.scope === 0 ? `${activeNetwork} · ${sender}` : sender,
+            body: preview,
+            tag: `fuckipv6-msg-${key}`,
+            onClick: () => {
+              onOpenMessages?.();
+              selectConversation(key);
+            },
+          });
         } else if (!mine && activeKey === key && !nearBottomRef.current) {
           setUnseen((count) => count + 1);
+          playMessageChime();
         }
         break;
       }
@@ -1120,7 +1182,21 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
           since: 0,
         });
         clearRingTimer();
+        startIncomingRing();
         const caller = frame.from;
+        const callerName = peerLabel(caller);
+        sendSystemNotification({
+          title: isZh
+            ? `${callerName} ${video ? "视频通话来电" : "语音通话来电"}`
+            : `${callerName} (${video ? "Incoming video call" : "Incoming voice call"})`,
+          body: isZh ? "点击返回 fuckipv6 接听或挂断" : "Click to answer or decline in fuckipv6",
+          tag: `fuckipv6-call-${caller}`,
+          urgent: true,
+          onClick: () => {
+            onOpenMessages?.();
+            selectConversation(conv);
+          },
+        });
         ringTimerRef.current = window.setTimeout(() => {
           const current = callRef.current;
           if (current && current.phase === "incoming" && current.peer === caller) endCall(KIND_CALL_DECLINE);
@@ -2098,6 +2174,50 @@ export function MessagePage({ snapshot, locale }: { snapshot: NodeSnapshot; loca
           )}
         </section>
       </div>
+      {call && call.phase === "incoming" && !active && typeof document !== "undefined"
+        ? createPortal(
+            <div className="mp-incoming-toast" role="alertdialog" aria-live="assertive">
+              <div className="mp-incoming-toast-pulse">
+                <Phone size={20} />
+              </div>
+              <div className="mp-incoming-toast-copy">
+                <strong>{peerLabel(call.peer)}</strong>
+                <span>
+                  {isZh
+                    ? call.video
+                      ? "视频通话来电中…"
+                      : "语音通话来电中…"
+                    : call.video
+                      ? "Incoming video call…"
+                      : "Incoming voice call…"}
+                </span>
+              </div>
+              <div className="mp-incoming-toast-actions">
+                <button
+                  type="button"
+                  className="mp-incoming-toast-accept"
+                  onClick={() => {
+                    onOpenMessages?.();
+                    selectConversation(call.conv);
+                    void acceptCall();
+                  }}
+                >
+                  <Phone size={16} />
+                  <span>{isZh ? "接听" : "Answer"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mp-incoming-toast-decline"
+                  onClick={() => endCall(KIND_CALL_DECLINE)}
+                >
+                  <PhoneOff size={16} />
+                  <span>{isZh ? "挂断" : "Decline"}</span>
+                </button>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

@@ -2448,6 +2448,7 @@ impl NodeStateStore {
         if self.local_directory_evidence_seen.load(Ordering::Acquire) {
             snapshot.refresh_exit_selections(&evidence.directories, &evidence.received_at, now_ms);
         }
+        fill_geoip_exit_regions(&mut snapshot);
         let published = snapshot.clone();
         self.updates.send_replace(published.clone());
         if let Some(events) = &self.events {
@@ -2491,6 +2492,7 @@ impl NodeStateStore {
         if self.local_directory_evidence_seen.load(Ordering::Acquire) {
             snapshot.refresh_exit_selections(&evidence.directories, &evidence.received_at, now_ms);
         }
+        fill_geoip_exit_regions(&mut snapshot);
         let published = snapshot.clone();
         self.updates.send_replace(published.clone());
         if let Some(events) = &self.events {
@@ -2823,7 +2825,7 @@ impl Default for NodeStateStore {
 
 /// Fill missing Exit Node region codes from the embedded RIR GeoIPv4 database
 /// using each peer's observed public endpoints.
-fn fill_geoip_exit_regions(snapshot: &mut NodeSnapshot) {
+pub(crate) fn fill_geoip_exit_regions(snapshot: &mut NodeSnapshot) {
     let mut existing = std::collections::HashSet::<(String, String)>::new();
     for entry in &snapshot.exit_node_regions {
         if !entry.region.trim().is_empty() {
@@ -2852,7 +2854,9 @@ fn fill_geoip_exit_regions(snapshot: &mut NodeSnapshot) {
         }
         let country = peer.endpoints.iter().find_map(|addr| match addr.ip() {
             std::net::IpAddr::V4(v4) => fuckipv6_common::geoip::lookup_ipv4_country(v4),
-            std::net::IpAddr::V6(_) => None,
+            std::net::IpAddr::V6(v6) => v6
+                .to_ipv4_mapped()
+                .and_then(fuckipv6_common::geoip::lookup_ipv4_country),
         });
         let Some(country) = country else {
             continue;

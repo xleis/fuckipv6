@@ -36,7 +36,8 @@ use super::event::{NodeEvent, NodeEventKind};
 use super::state::{
     LocalExitCapabilitySnapshot, NodeAccessControlSnapshot, NodeCapabilityRegistrySnapshot,
     NodeConfigurationSnapshot, NodeControlHealth, NodeEmbeddedServiceSnapshot,
-    NodeEmbeddedServiceStatus, NodeExitSelectionSnapshot, NodeInterfaceAddress, NodeInterfaceKind,
+    NodeEmbeddedServiceStatus, NodeExitRegionSnapshot, NodeExitSelectionSnapshot,
+    NodeInterfaceAddress, NodeInterfaceKind,
     NodeInterfaceOwnership, NodeInterfaceStatus, NodeLogEntry, NodeNetworkMembershipSnapshot,
     NodeNetworkRole, NodeNetworkSnapshot, NodeNetworkStatus, NodePeerSnapshot,
     NodePermissionSnapshot, NodeProblem, NodeRelayTrafficConnection, NodeRoutingSummarySnapshot,
@@ -114,6 +115,8 @@ pub struct ProjectedNodeSnapshot {
     pub network_profiles: Vec<super::state::NodeNetworkProfileSnapshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exit_selections: Vec<NodeExitSelectionSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exit_node_regions: Vec<NodeExitRegionSnapshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memberships: Vec<NodeNetworkMembershipSnapshot>,
     #[serde(default)]
@@ -1399,6 +1402,7 @@ pub fn project_node_snapshot(
         traffic_exit_name: owner.then(|| snapshot.traffic_exit_name.clone()).flatten(),
         network_profiles: snapshot.network_profiles.clone(),
         exit_selections,
+        exit_node_regions: snapshot.exit_node_regions.clone(),
         memberships: if owner {
             snapshot.memberships.clone()
         } else {

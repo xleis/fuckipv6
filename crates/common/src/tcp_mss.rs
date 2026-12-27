@@ -91,7 +91,8 @@ pub fn clamp_tcp_syn_mss(packet: &mut [u8], tun_mtu: u16) -> bool {
                         return false;
                     }
                     tcp[pos + 2..pos + 4].copy_from_slice(&max_mss.to_be_bytes());
-                    update_tcp_checksum_u16(tcp, current_mss, max_mss);
+                    let odd_offset = ((pos + 2) & 1) == 1;
+                    update_tcp_checksum_u16(tcp, current_mss, max_mss, odd_offset);
                     return true;
                 }
                 pos += opt_len;
@@ -102,13 +103,16 @@ pub fn clamp_tcp_syn_mss(packet: &mut [u8], tun_mtu: u16) -> bool {
     false
 }
 
-/// Incremental RFC 1624 checksum update for one aligned 16-bit big-endian field.
+/// Incremental RFC 1624 checksum update for one 16-bit big-endian field at either
+/// even or odd byte offset within the TCP header.
 #[inline]
-fn update_tcp_checksum_u16(tcp: &mut [u8], old_val: u16, new_val: u16) {
+fn update_tcp_checksum_u16(tcp: &mut [u8], old_val: u16, new_val: u16, odd_offset: bool) {
+    let old_word = if odd_offset { old_val.swap_bytes() } else { old_val };
+    let new_word = if odd_offset { new_val.swap_bytes() } else { new_val };
     let old_csum = u16::from_be_bytes([tcp[16], tcp[17]]);
     let mut sum = (!old_csum) as u32;
-    sum += (!old_val) as u32;
-    sum += new_val as u32;
+    sum += (!old_word) as u32;
+    sum += new_word as u32;
     while (sum >> 16) != 0 {
         sum = (sum & 0xffff) + (sum >> 16);
     }

@@ -501,15 +501,14 @@ static CN_IPV6_PREFIXES: &[(u128, u8)] = &[
 
 /// 返回内置的中国大陆 IPv4/IPv6 直连网段。
 ///
-/// 该列表与 [`is_mainland_china_ip`] 使用同一份前缀数据。系统路由接管
-/// 需要把这些网段明确旁路到物理网络，避免仅靠用户态判定时丢包。
+/// IPv4 使用内置 RIR GeoIP 数据库（`CN` 全量精确合并网段），与 [`is_mainland_china_ip`]
+/// 严格一致；避免粗粒度 `/8` 误伤香港/新加坡/日本等海外节点。
 pub fn mainland_china_cidrs() -> Vec<IpNet> {
-    let mut networks = Vec::with_capacity(CN_IPV4_PREFIXES.len() + CN_IPV6_PREFIXES.len());
+    let v4_cidrs = crate::geoip::mainland_china_ipv4_cidrs();
+    let mut networks = Vec::with_capacity(v4_cidrs.len() + CN_IPV6_PREFIXES.len());
 
-    for &(prefix, prefix_len) in CN_IPV4_PREFIXES {
-        if let Ok(network) = Ipv4Net::new(Ipv4Addr::from(prefix), prefix_len) {
-            networks.push(IpNet::V4(network));
-        }
+    for network in v4_cidrs {
+        networks.push(IpNet::V4(network));
     }
     for &(prefix, prefix_len) in CN_IPV6_PREFIXES {
         if let Ok(network) = Ipv6Net::new(Ipv6Addr::from(prefix), prefix_len) {
@@ -527,18 +526,7 @@ pub fn is_mainland_china_ip(ip: IpAddr) -> bool {
             if is_private_or_local(IpAddr::V4(v4)) {
                 return false;
             }
-            let ip_u32 = u32::from(v4);
-            for &(prefix, mask_len) in CN_IPV4_PREFIXES {
-                let mask = if mask_len == 0 {
-                    0
-                } else {
-                    !((1u32 << (32 - mask_len)) - 1)
-                };
-                if (ip_u32 & mask) == (prefix & mask) {
-                    return true;
-                }
-            }
-            false
+            crate::geoip::is_mainland_china_ipv4(v4)
         }
         IpAddr::V6(v6) => {
             if is_private_or_local(IpAddr::V6(v6)) {

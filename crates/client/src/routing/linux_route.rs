@@ -247,6 +247,15 @@ impl LinuxRouteManager {
                 }
             }
 
+            if mode == RoutingMode::BypassMainland {
+                let mainland = fuckipv6_common::routing::mainland_china_cidrs();
+                for family in [Family::V4, Family::V6] {
+                    if manager.active_families.contains(&family) {
+                        install_mainland_throw_routes(family, manager.table_id, &mainland).await?;
+                    }
+                }
+            }
+
             for (index, network) in bypasses.iter().enumerate() {
                 let family = family_of_network(*network);
                 if !manager.family_active(family) {
@@ -297,7 +306,9 @@ impl LinuxRouteManager {
     }
 
     pub fn has_dns_guard(&self) -> bool {
-        self.dns_guard.is_some()
+        self.dns_guard
+            .as_ref()
+            .is_some_and(|guard| !guard.uses_resolvectl())
     }
 
     /// Validate the real client -> TUN -> P2P -> Exit data path without
@@ -513,7 +524,7 @@ impl LinuxRouteManager {
         // host traffic is still outside the tunnel. If /etc/resolv.conf is
         // locked (e.g. chattr +i) or otherwise unwritable, keep the verified
         // proxy routes active instead of rolling back the whole proxy.
-        match DohDnsGuard::install().await {
+        match DohDnsGuard::install(&self.tun_name).await {
             Ok(guard) => self.dns_guard = guard,
             Err(error) => {
                 self.dns_guard = None;
@@ -1334,15 +1345,8 @@ fn build_bypass_cidrs(
         }
     }
 
-    if mode == RoutingMode::BypassMainland {
-        for network in fuckipv6_common::routing::mainland_china_cidrs() {
-            if (matches!(network, IpNet::V4(_)) && assigned_ips.ipv4.is_some())
-                || (matches!(network, IpNet::V6(_)) && assigned_ips.ipv6.is_some())
-            {
-                bypasses.insert(network);
-            }
-        }
-    }
+    // Mainland China CIDRs are installed as O(1) FIB `throw` routes inside the
+    // dedicated proxy table via `ip -batch -` instead of linear `ip rule` entries.
 
     for endpoint in control_endpoints {
         let address = endpoint.ip();
@@ -1677,20 +1681,68 @@ fn recovery_protocol_matches(value: &str) -> bool {
         .any(|part| part.eq_ignore_ascii_case(ROUTE_PROTOCOL) || part.eq_ignore_ascii_case("openr"))
 }
 
-async fn remove_table_route(family: Family, table_id: u32, tun_name: &str) -> Result<()> {
+async fn install_mainland_throw_routes(
+    family: Family,
+    table_id: u32,
+    cidrs: &[IpNet],
+) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut batch = String::with_capacity(cidrs.len() * 44);
+    let mut count = 0usize;
+    for net in cidrs {
+        if family_of_network(*net) != family {
+            continue;
+        }
+        batch.push_str(&format!(
+            "route replace throw {net} table {table_id} proto {ROUTE_PROTOCOL}\n"
+        ));
+        count += 1;
+    }
+    if count == 0 {
+        return Ok(());
+    }
+
+    let mut command = family_command(family);
+    command.args(["-batch", "-"]);
+    command.stdin(std::process::Stdio::piped());
+    command.stdout(std::process::Stdio::null());
+    command.stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().context("启动 ip -batch 写入大陆分流路由失败")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(batch.as_bytes())
+            .await
+            .context("向 ip -batch 写入大陆分流路由失败")?;
+    }
+    let output = timeout(Duration::from_secs(10), child.wait_with_output())
+        .await
+        .context("执行 ip -batch 写入大陆分流路由超时")?
+        .context("等待 ip -batch 执行结果失败")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("写入 {:?} 大陆分流 throw 路由失败: {}", family, stderr.trim());
+    }
+    tracing::info!(
+        "已通过内核 FIB 表安装 {:?} 大陆直连分流路由: table={}, entries={}",
+        family,
+        table_id,
+        count
+    );
+    Ok(())
+}
+
+async fn remove_table_route(family: Family, table_id: u32, _tun_name: &str) -> Result<()> {
     let mut command = family_command(family);
     command.args([
         "route",
-        "del",
+        "flush",
         "table",
         &table_id.to_string(),
-        "default",
-        "dev",
-        tun_name,
         "proto",
         ROUTE_PROTOCOL,
     ]);
-    run_command(command, "删除代理默认路由", true).await
+    run_command(command, "清理代理路由表", true).await
 }
 
 fn remove_table_route_sync(family: Family, table_id: u32, tun_name: &str) -> Result<()> {

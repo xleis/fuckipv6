@@ -117,6 +117,7 @@ pub(crate) struct DohDnsGuard {
     backup_path: PathBuf,
     nsswitch_conf_path: PathBuf,
     nsswitch_backup_path: PathBuf,
+    resolvectl_interface: Option<String>,
     _lock: File,
 }
 
@@ -126,8 +127,8 @@ impl DohDnsGuard {
     /// A second client in a multi-network runtime does not own the host DNS
     /// configuration; in that case `Ok(None)` is returned so it can continue
     /// using the bridge installed by the first runtime.
-    pub(crate) async fn install() -> Result<Option<Self>> {
-        Self::install_inner()
+    pub(crate) async fn install(tun_name: &str) -> Result<Option<Self>> {
+        Self::install_inner(tun_name)
             .await
             .map_err(|error| ensure_stage(error, NetworkSetupStage::DnsSetup))
     }
@@ -146,7 +147,7 @@ impl DohDnsGuard {
         .map_err(|error| ensure_stage(error, NetworkSetupStage::DnsSetup))
     }
 
-    async fn install_inner() -> Result<Option<Self>> {
+    async fn install_inner(tun_name: &str) -> Result<Option<Self>> {
         let Some(lock) = acquire_lock()? else {
             return Ok(None);
         };
@@ -174,50 +175,68 @@ impl DohDnsGuard {
             std::fs::read(NSSWITCH_CONF_PATH).context("读取 /etc/nsswitch.conf 失败")?;
         let managed = managed_resolv_conf(&previous_resolv_conf, listen_addr.ip());
         let managed_nsswitch = managed_nsswitch_conf(&previous_nsswitch_conf);
-        if managed_nsswitch.is_some() {
-            if let Err(error) =
+
+        let mut resolvectl_interface = None;
+        let resolv_write_result: Result<()> = if managed_nsswitch.is_some() {
+            (|| {
                 save_backup_at(Path::new(NSSWITCH_BACKUP_PATH), &previous_nsswitch_conf)
-            {
-                let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
-                return Err(error).context("创建 NSS 主机解析配置备份失败");
-            }
-            if let Err(error) =
-                save_resolv_backup(&previous_resolv_conf, previous_resolv_symlink.as_deref())
-            {
-                let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
-                return Err(error);
-            }
-            if let Err(error) = install_resolv_conf(
-                Path::new(RESOLV_CONF_PATH),
-                &managed,
-                previous_resolv_symlink.is_some(),
-            ) {
-                let _ = std::fs::remove_file(BACKUP_PATH);
-                let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
-                return Err(error).context("写入 DoH 本地 DNS 配置失败");
-            }
-            if let Some(managed_nsswitch) = managed_nsswitch.as_ref() {
-                if let Err(error) = std::fs::write(NSSWITCH_CONF_PATH, managed_nsswitch) {
-                    let _ = restore_resolv_conf(
-                        Path::new(RESOLV_CONF_PATH),
-                        &previous_resolv_conf,
-                        previous_resolv_symlink.as_deref(),
-                    );
+                    .context("创建 NSS 主机解析配置备份失败")?;
+                if let Err(error) =
+                    save_resolv_backup(&previous_resolv_conf, previous_resolv_symlink.as_deref())
+                {
+                    let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
+                    return Err(error);
+                }
+                if let Err(error) = install_resolv_conf(
+                    Path::new(RESOLV_CONF_PATH),
+                    &managed,
+                    previous_resolv_symlink.is_some(),
+                ) {
                     let _ = std::fs::remove_file(BACKUP_PATH);
                     let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
-                    return Err(error).context("禁用绕过 DoH 的 systemd-resolved NSS 服务失败");
+                    return Err(error).context("写入 DoH 本地 DNS 配置失败");
                 }
-            }
+                if let Some(managed_nsswitch) = managed_nsswitch.as_ref() {
+                    if let Err(error) = std::fs::write(NSSWITCH_CONF_PATH, managed_nsswitch) {
+                        let _ = restore_resolv_conf(
+                            Path::new(RESOLV_CONF_PATH),
+                            &previous_resolv_conf,
+                            previous_resolv_symlink.as_deref(),
+                        );
+                        let _ = std::fs::remove_file(BACKUP_PATH);
+                        let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
+                        return Err(error).context("禁用绕过 DoH 的 systemd-resolved NSS 服务失败");
+                    }
+                }
+                Ok(())
+            })()
         } else {
-            save_resolv_backup(&previous_resolv_conf, previous_resolv_symlink.as_deref())?;
-            if let Err(error) = install_resolv_conf(
-                Path::new(RESOLV_CONF_PATH),
-                &managed,
-                previous_resolv_symlink.is_some(),
-            ) {
-                let _ = std::fs::remove_file(BACKUP_PATH);
-                return Err(error).context("写入 DoH 本地 DNS 配置失败");
-            }
+            (|| {
+                save_resolv_backup(&previous_resolv_conf, previous_resolv_symlink.as_deref())?;
+                if let Err(error) = install_resolv_conf(
+                    Path::new(RESOLV_CONF_PATH),
+                    &managed,
+                    previous_resolv_symlink.is_some(),
+                ) {
+                    let _ = std::fs::remove_file(BACKUP_PATH);
+                    return Err(error).context("写入 DoH 本地 DNS 配置失败");
+                }
+                Ok(())
+            })()
+        };
+
+        if let Err(file_error) = resolv_write_result {
+            tracing::warn!(
+                error = %format!("{file_error:#}"),
+                tun = tun_name,
+                "改写 /etc/resolv.conf 失败（可能带有只读或 chattr +i 锁），尝试通过 systemd-resolved (resolvectl) 接管 DNS"
+            );
+            install_via_resolvectl(tun_name, listen_addr.ip())
+                .await
+                .with_context(|| {
+                    format!("改写 /etc/resolv.conf 失败 ({file_error:#})，且 resolvectl 接管也失败")
+                })?;
+            resolvectl_interface = Some(tun_name.to_string());
         }
 
         let (shutdown, shutdown_rx) = watch::channel(false);
@@ -232,15 +251,24 @@ impl DohDnsGuard {
         ];
 
         tracing::info!(
-            "DoH DNS 已接管系统解析: listen={}, upstreams={:?}",
+            "DoH DNS 已接管系统解析: listen={}, upstreams={:?}, mode={}",
             listen_addr,
-            upstreams
+            upstreams,
+            if resolvectl_interface.is_some() {
+                "resolvectl"
+            } else {
+                "resolv.conf"
+            }
         );
 
         Ok(Some(Self {
             previous_resolv_conf,
             previous_resolv_symlink,
-            previous_nsswitch_conf: managed_nsswitch.map(|_| previous_nsswitch_conf),
+            previous_nsswitch_conf: if resolvectl_interface.is_some() {
+                None
+            } else {
+                managed_nsswitch.map(|_| previous_nsswitch_conf)
+            },
             shutdown,
             tasks,
             restored: false,
@@ -248,8 +276,13 @@ impl DohDnsGuard {
             backup_path: PathBuf::from(BACKUP_PATH),
             nsswitch_conf_path: PathBuf::from(NSSWITCH_CONF_PATH),
             nsswitch_backup_path: PathBuf::from(NSSWITCH_BACKUP_PATH),
+            resolvectl_interface,
             _lock: lock,
         }))
+    }
+
+    pub(crate) fn uses_resolvectl(&self) -> bool {
+        self.resolvectl_interface.is_some()
     }
 
     /// Stop accepting DNS requests, wait for both listeners to exit, and
@@ -292,6 +325,16 @@ impl DohDnsGuard {
                     break;
                 }
             }
+        }
+
+        if let Some(iface) = self.resolvectl_interface.clone() {
+            if let Err(error) = revert_via_resolvectl(&iface).await {
+                failures.push(format!("恢复 resolvectl DNS 配置失败: {error}"));
+            }
+            if failures.is_empty() {
+                self.restored = true;
+            }
+            return finish_shutdown(failures);
         }
 
         if failures.is_empty() {
@@ -388,6 +431,16 @@ impl Drop for DohDnsGuard {
             return;
         }
         self.abort_tasks();
+        if let Some(iface) = self.resolvectl_interface.as_deref() {
+            let _ = std::process::Command::new("resolvectl")
+                .args(["revert", iface])
+                .status();
+            let _ = std::process::Command::new("resolvectl")
+                .arg("flush-caches")
+                .status();
+            self.restored = true;
+            return;
+        }
         let mut restored = true;
         if let Some(previous_nsswitch_conf) = self.previous_nsswitch_conf.as_ref() {
             if let Err(error) = std::fs::write(&self.nsswitch_conf_path, previous_nsswitch_conf) {
@@ -875,4 +928,42 @@ fn servfail_response(query: &[u8]) -> Option<Vec<u8>> {
     response[3] = (response[3] & 0xf0) | 0x02;
     response[4..12].fill(0);
     Some(response)
+}
+
+async fn run_resolvectl(args: &[&str]) -> Result<()> {
+    let output = timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new("resolvectl")
+            .args(args)
+            .output(),
+    )
+    .await
+    .context("执行 resolvectl 超时")?
+    .context("无法启动 resolvectl")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("resolvectl {:?} 失败: {}", args, stderr.trim());
+    }
+    Ok(())
+}
+
+async fn install_via_resolvectl(tun_name: &str, listen_ip: IpAddr) -> Result<()> {
+    let ip_str = listen_ip.to_string();
+    run_resolvectl(&["dns", tun_name, &ip_str]).await?;
+    if let Err(error) = run_resolvectl(&["domain", tun_name, "~."]).await {
+        let _ = run_resolvectl(&["revert", tun_name]).await;
+        return Err(error);
+    }
+    if let Err(error) = run_resolvectl(&["default-route", tun_name, "yes"]).await {
+        let _ = run_resolvectl(&["revert", tun_name]).await;
+        return Err(error);
+    }
+    let _ = run_resolvectl(&["flush-caches"]).await;
+    Ok(())
+}
+
+async fn revert_via_resolvectl(tun_name: &str) -> Result<()> {
+    run_resolvectl(&["revert", tun_name]).await?;
+    let _ = run_resolvectl(&["flush-caches"]).await;
+    Ok(())
 }

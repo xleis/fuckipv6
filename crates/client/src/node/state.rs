@@ -2334,6 +2334,7 @@ impl NodeStateStore {
             snapshot.refresh_device_counts(&evidence, now_ms);
             snapshot.refresh_exit_selections(&evidence.directories, &evidence.received_at, now_ms);
         }
+        fill_geoip_exit_regions(&mut snapshot);
         snapshot
     }
 
@@ -2818,4 +2819,57 @@ impl Default for NodeStateStore {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Fill missing Exit Node region codes from the embedded RIR GeoIPv4 database
+/// using each peer's observed public endpoints.
+fn fill_geoip_exit_regions(snapshot: &mut NodeSnapshot) {
+    let mut existing = std::collections::HashSet::<(String, String)>::new();
+    for entry in &snapshot.exit_node_regions {
+        if !entry.region.trim().is_empty() {
+            let nid = entry.network_id.as_str().to_string();
+            let node = entry.node_id.as_str().to_string();
+            existing.insert((nid.clone(), node.clone()));
+            if let Some(stripped) = node.strip_prefix("node_") {
+                existing.insert((nid, stripped.to_string()));
+            }
+        }
+    }
+
+    let now_ms = unix_time_ms();
+    let mut additions = Vec::new();
+    for peer in &snapshot.peers {
+        let Some(network_id) = snapshot
+            .memberships
+            .iter()
+            .find(|m| m.network_name == peer.network_name)
+            .and_then(|m| NetworkId::parse(&m.network_id).ok())
+        else {
+            continue;
+        };
+        if existing.contains(&(network_id.as_str().to_string(), peer.peer_id.clone())) {
+            continue;
+        }
+        let country = peer.endpoints.iter().find_map(|addr| match addr.ip() {
+            std::net::IpAddr::V4(v4) => fuckipv6_common::geoip::lookup_ipv4_country(v4),
+            std::net::IpAddr::V6(_) => None,
+        });
+        let Some(country) = country else {
+            continue;
+        };
+        let node_id = NodeId::parse(&peer.peer_id)
+            .or_else(|_| NodeId::parse(&format!("node_{}", peer.peer_id)))
+            .ok();
+        let Some(node_id) = node_id else {
+            continue;
+        };
+        existing.insert((network_id.as_str().to_string(), peer.peer_id.clone()));
+        additions.push(NodeExitRegionSnapshot {
+            network_id,
+            node_id,
+            region: country.to_string(),
+            observed_at_unix_ms: now_ms,
+        });
+    }
+    snapshot.exit_node_regions.extend(additions);
 }

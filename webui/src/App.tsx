@@ -1,6 +1,7 @@
 import brandMark from "../../crates/client/assets/icons/brand-mark.svg?inline";
 import { Select } from "./components/select";
 import { BackgroundLayer } from "./components/background-layer";
+import { useOverviewTelemetry } from "./overview-telemetry";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   useMutation,
@@ -881,6 +882,7 @@ function AppShell({
   onUiSessionChange(patch: Partial<UiSessionMemo>): void;
   queryClient: QueryClient;
 }): JSX.Element {
+  useOverviewTelemetry(snapshot, lastAuthoritativeAt);
   const messageSupport = useQuery({
     queryKey: ["message-support"],
     staleTime: Infinity,

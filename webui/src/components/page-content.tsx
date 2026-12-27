@@ -3251,59 +3251,87 @@ function InternetExit({
   isActionPending,
   onSubmitAction,
 }: PageContentProps) {
-  const config = snapshot.configuration?.networks.find(
-    (item) => item.network_name === selectedNetwork,
-  );
+  const configs = snapshot.configuration?.networks ?? [];
   const action = page.actions.find((entry) => entry.id === "update_routing");
-  const networkId = networkContext(snapshot, selectedNetwork).id;
-  const resolution = snapshot.exit_selections?.find(
-    (item) => item.network_id === networkId,
-  )?.resolution;
-  const options = (resolution?.selectable_exits ?? []).flatMap((id, index) => {
-    const peer = snapshot.peers.find(
-      (item) =>
-        item.network_name === selectedNetwork &&
-        item.online &&
-        (item.peer_id === id || `node_${item.peer_id}` === id),
-    );
-    if (!peer) return [];
-    const displayName = snapshot.topology?.nodes.find(
-      (node) => node.node_id === id || node.node_id === `node_${peer.peer_id}`,
-    )?.display_name;
-    const region = (snapshot.exit_node_regions ?? []).find(
-      (entry) =>
-        entry.network_id === networkId &&
-        (entry.node_id === peer.peer_id || entry.node_id === `node_${peer.peer_id}`),
-    )?.region;
-    return [
-      {
-        peer,
-        name:
-          displayName ||
-          `${label(locale, "network.exit.node_fallback")} ${index + 1}`,
-        region,
-      },
-    ];
-  });
-  const currentExit = config?.exit_node
-    ? options.find(({ peer }) =>
-        [
-          peer.peer_id,
-          `node_${peer.peer_id}`,
-          peer.virtual_ipv4,
-          peer.virtual_ipv6,
-        ].includes(config.exit_node),
+  const isZh = locale === "zh-CN";
+
+  const allOptions = useMemo(() => {
+    const items: Array<{
+      networkName: string;
+      networkId: string;
+      peer: NodeSnapshot["peers"][number];
+      name: string;
+      avatar?: string;
+      region?: string;
+    }> = [];
+    for (const cfg of configs) {
+      const netName = cfg.network_name;
+      const netId = networkContext(snapshot, netName).id;
+      const res = snapshot.exit_selections?.find(
+        (item) => item.network_id === netId,
+      )?.resolution;
+      const selectable = res?.selectable_exits ?? [];
+      selectable.forEach((id, index) => {
+        const peer = snapshot.peers.find(
+          (item) =>
+            item.network_name === netName &&
+            item.online &&
+            (item.peer_id === id || `node_${item.peer_id}` === id),
+        );
+        if (!peer) return;
+        const topoNode = snapshot.topology?.nodes.find(
+          (node) =>
+            node.node_id === id || node.node_id === `node_${peer.peer_id}`,
+        );
+        const region = (snapshot.exit_node_regions ?? []).find(
+          (entry) =>
+            entry.network_id === netId &&
+            (entry.node_id === peer.peer_id ||
+              entry.node_id === `node_${peer.peer_id}`),
+        )?.region;
+        items.push({
+          networkName: netName,
+          networkId: netId ?? "",
+          peer,
+          name:
+            topoNode?.display_name ||
+            `${label(locale, "network.exit.node_fallback")} ${index + 1}`,
+          avatar: topoNode?.avatar || undefined,
+          region,
+        });
+      });
+    }
+    return items;
+  }, [configs, locale, snapshot]);
+
+  const activeConfig =
+    configs.find((item) => item.routing_mode !== "mesh_only") ??
+    configs.find((item) => item.network_name === selectedNetwork) ??
+    configs[0];
+  const activeNetworkName = activeConfig?.network_name ?? selectedNetwork;
+
+  const currentExit = activeConfig?.exit_node
+    ? allOptions.find(
+        ({ peer, networkName }) =>
+          networkName === activeNetworkName &&
+          [
+            peer.peer_id,
+            `node_${peer.peer_id}`,
+            peer.virtual_ipv4,
+            peer.virtual_ipv6,
+          ].includes(activeConfig.exit_node ?? ""),
       )
     : undefined;
+
   const [modeDraft, setModeDraft] = useState<NodeRoutingMode | null>(null);
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
   const [directDraft, setDirectDraft] = useState<string[] | null>(null);
   const [proxyDraft, setProxyDraft] = useState<string[] | null>(null);
   const [directInput, setDirectInput] = useState("");
   const [proxyInput, setProxyInput] = useState("");
+  const [cidrOpen, setCidrOpen] = useState(false);
   const [cidrError, setCidrError] = useState("");
   const [failure, setFailure] = useState("");
-  const [saved, setSaved] = useState(false);
   const [applying, setApplying] = useState(false);
   const lastModeRef = useRef<NodeRoutingMode>("bypass_mainland");
   const [rateSeries, setRateSeries] = useState<Array<{ rx: number; tx: number }>>([]);
@@ -3316,7 +3344,7 @@ function InternetExit({
 
   useEffect(() => {
     if (applying || modeDraft === null) return;
-    const modeMatched = config?.routing_mode === modeDraft;
+    const modeMatched = activeConfig?.routing_mode === modeDraft;
     const targetMatched =
       modeDraft === "mesh_only" ||
       !targetDraft ||
@@ -3333,7 +3361,7 @@ function InternetExit({
     return () => window.clearTimeout(timer);
   }, [
     applying,
-    config?.routing_mode,
+    activeConfig?.routing_mode,
     currentExit?.peer.peer_id,
     modeDraft,
     targetDraft,
@@ -3342,11 +3370,17 @@ function InternetExit({
   const activePeerId =
     targetDraft ??
     currentExit?.peer.peer_id ??
-    options[0]?.peer.peer_id ??
+    allOptions[0]?.peer.peer_id ??
     "";
-  const activePeer =
-    options.find(({ peer }) => peer.peer_id === activePeerId)?.peer ??
-    currentExit?.peer;
+  const selectedOption =
+    allOptions.find(({ peer }) => peer.peer_id === activePeerId) ??
+    allOptions[0];
+  const activePeer = selectedOption?.peer;
+  const targetNetworkName = selectedOption?.networkName ?? activeNetworkName;
+  const targetConfig =
+    configs.find((item) => item.network_name === targetNetworkName) ??
+    activeConfig;
+
   const activeRxBytes =
     (activePeer?.traffic.p2p_rx_bytes ?? 0) +
     (activePeer?.traffic.tun_rx_bytes ?? 0);
@@ -3381,105 +3415,69 @@ function InternetExit({
       rx: activeRxBytes,
       tx: activeTxBytes,
     };
-    setRateSeries((items) => [...items.slice(-19), { rx: rxRate, tx: txRate }]);
+    setRateSeries((items) => [...items.slice(-23), { rx: rxRate, tx: txRate }]);
   }, [activePeer?.peer_id, activeRxBytes, activeTxBytes]);
 
-  if (!config || !action || !onSubmitAction) return null;
-  const pending = isActionPending?.(action, { network_name: selectedNetwork });
+  if (!targetConfig || !action || !onSubmitAction) return null;
+  const pending = isActionPending?.(action, {
+    network_name: targetNetworkName,
+  });
   const busy = Boolean(pending || applying);
   const submit = onSubmitAction;
-  const mode = modeDraft ?? config.routing_mode;
-  const configuredMode = config.routing_mode;
+  const mode = modeDraft ?? targetConfig.routing_mode;
+  const configuredMode = targetConfig.routing_mode;
   const enabled = mode !== "mesh_only";
-  const target = activePeerId;
-  const selectedOption =
-    options.find(({ peer }) => peer.peer_id === target) ?? undefined;
   const blocked = interactionBlocked
     ? label(locale, pageStateDefinition(interactionBlocked).titleKey)
     : blockReasonText(
-        executionBlockReason(action, snapshot, selectedNetwork),
+        executionBlockReason(action, snapshot, targetNetworkName),
         locale,
       );
   const disabled = Boolean(blocked || busy);
-  const resolvedRegion = selectedOption
-    ? regionDisplay(selectedOption.region, locale)
-    : null;
-  const regionName = resolvedRegion?.name || "";
-  const heroTargetLabel = regionName || selectedOption?.name || "";
 
-  const directList = directDraft ?? config.direct_cidrs ?? [];
-  const proxyList = proxyDraft ?? config.proxy_cidrs ?? [];
-  const cidrDirty =
-    directDraft !== null || proxyDraft !== null;
+  const directList = directDraft ?? targetConfig.direct_cidrs ?? [];
+  const proxyList = proxyDraft ?? targetConfig.proxy_cidrs ?? [];
+  const cidrDirty = directDraft !== null || proxyDraft !== null;
+  const customRuleCount = directList.length + proxyList.length;
 
   const sessionState = snapshot.traffic_session?.state ?? "idle";
-  const sessionReason = snapshot.traffic_session?.reason_code ?? "";
-  const isZh = locale === "zh-CN";
-  const linkStatus = (() => {
-    if (!enabled) {
-      return {
-        tone: "idle" as const,
-        label: isZh ? "未启用代理" : "Proxy off",
-        detail: isZh
-          ? "当前直接访问互联网，不经过出口节点"
-          : "Direct internet access without an exit node",
-      };
-    }
-    if (sessionState === "protected") {
-      return {
-        tone: "good" as const,
-        label: isZh ? "安全连接已建立" : "Protected",
-        detail: isZh
-          ? "出口链路与 DNS 保护均已验证生效"
-          : "Exit tunnel and DNS protection verified",
-      };
-    }
-    if (sessionState === "fail_closed") {
-      return {
-        tone: "bad" as const,
-        label: isZh ? "流量已阻断" : "Traffic blocked",
-        detail:
-          (sessionReason ? label(locale, sessionReason) : "") ||
-          (isZh
-            ? "未能完成出口安全握手，已阻止明文泄漏"
-            : "Exit readiness check did not pass; fail-closed active"),
-      };
-    }
-    if (sessionState === "explicit_direct_fallback") {
-      return {
-        tone: "warn" as const,
-        label: isZh ? "直连降级" : "Direct fallback",
-        detail: isZh
-          ? "当前处于显式直连回退状态"
-          : "Operating in explicit direct fallback mode",
-      };
-    }
-    return {
-      tone: "warn" as const,
-      label: isZh ? "正在建立连接" : "Connecting",
-      detail: isZh
-        ? "正在向出口节点验证安全通道与路由…"
-        : "Verifying secure tunnel and routes with exit node…",
-    };
-  })();
+  const powerState: "off" | "connecting" | "on" | "blocked" = !enabled
+    ? "off"
+    : busy || sessionState === "connecting" || sessionState === "migrating"
+      ? "connecting"
+      : sessionState === "protected"
+        ? "on"
+        : sessionState === "fail_closed"
+          ? "blocked"
+          : "connecting";
+
+  const statusText =
+    powerState === "on"
+      ? isZh
+        ? "已连接"
+        : "Connected"
+      : powerState === "connecting"
+        ? isZh
+          ? "连接中"
+          : "Connecting"
+        : powerState === "blocked"
+          ? isZh
+            ? "连接受阻"
+            : "Blocked"
+          : isZh
+            ? "点击连接"
+            : "Tap to Connect";
 
   const peerRttMs =
-    activePeer?.rtt_us != null ? (activePeer.rtt_us / 1000).toFixed(1) : null;
-  const peerLossPct =
-    activePeer?.p2p_active && activePeer.rtt_us != null
-      ? (activePeer.loss_rate * 100).toFixed(1)
-      : null;
-  const peerPathLabel = !activePeer
-    ? isZh
-      ? "未选择节点"
-      : "No node"
-    : activePeer.p2p_active
-      ? isZh
-        ? "P2P 直连"
-        : "P2P Direct"
-      : isZh
-        ? "中继转发"
-        : "Relayed";
+    activePeer?.rtt_us != null ? Math.round(activePeer.rtt_us / 1000) : null;
+  const rttTone =
+    peerRttMs === null
+      ? "muted"
+      : peerRttMs < 80
+        ? "good"
+        : peerRttMs < 180
+          ? "warn"
+          : "bad";
   const latestRate = rateSeries[rateSeries.length - 1] ?? { rx: 0, tx: 0 };
   const maxSparkRate = Math.max(
     1024,
@@ -3489,8 +3487,8 @@ function InternetExit({
     if (rateSeries.length < 2) return "";
     return rateSeries
       .map((point, idx) => {
-        const x = (idx / Math.max(1, rateSeries.length - 1)) * 120;
-        const y = 26 - (pick(point) / maxSparkRate) * 22;
+        const x = (idx / Math.max(1, rateSeries.length - 1)) * 160;
+        const y = 24 - (pick(point) / maxSparkRate) * 20;
         return `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
       })
       .join(" ");
@@ -3499,13 +3497,16 @@ function InternetExit({
   async function apply(
     nextMode: NodeRoutingMode,
     nextTarget: string,
+    nextNetworkName = targetNetworkName,
     overrides?: { directCidrs?: string[]; proxyCidrs?: string[] },
   ) {
-    if (!action || !config || blocked || busy) return;
+    if (!action || !targetConfig || blocked || busy) return;
     if (nextMode !== "mesh_only" && !nextTarget) return;
+    const netCfg =
+      configs.find((item) => item.network_name === nextNetworkName) ??
+      targetConfig;
     setFailure("");
     setCidrError("");
-    setSaved(false);
     setApplying(true);
     setModeDraft(nextMode);
     setTargetDraft(nextMode === "mesh_only" ? null : nextTarget);
@@ -3515,9 +3516,9 @@ function InternetExit({
       const result = await submit(
         action,
         {
-          network_name: selectedNetwork,
+          network_name: nextNetworkName,
           mode: nextMode,
-          is_exit_node: config.exit_node_enabled,
+          is_exit_node: netCfg.exit_node_enabled,
           ...(nextMode === "mesh_only" ? {} : { exit_node: nextTarget }),
           direct_cidrs: nextDirect.join(","),
           proxy_cidrs: nextProxy.join(","),
@@ -3544,7 +3545,6 @@ function InternetExit({
       } else {
         setDirectDraft(null);
         setProxyDraft(null);
-        setSaved(true);
       }
     } catch {
       setModeDraft(null);
@@ -3561,8 +3561,8 @@ function InternetExit({
     if (!isValidIpOrCidr(raw)) {
       setCidrError(
         isZh
-          ? `「${raw}」不是有效的 IP 或 CIDR（例如 1.1.1.1 或 10.0.0.0/8）`
-          : `"${raw}" is not a valid IP or CIDR (e.g. 1.1.1.1 or 10.0.0.0/8)`,
+          ? `「${raw}」格式无效（示例：1.1.1.1 或 10.0.0.0/8）`
+          : `Invalid IP or CIDR: "${raw}"`,
       );
       return;
     }
@@ -3595,220 +3595,135 @@ function InternetExit({
       if (configuredMode !== "mesh_only") {
         lastModeRef.current = configuredMode;
       }
-      void apply("mesh_only", "");
+      void apply("mesh_only", "", targetNetworkName);
       return;
     }
-    const nextTarget = selectedOption?.peer.peer_id ?? options[0]?.peer.peer_id;
-    if (!nextTarget) return;
+    const nextOpt = selectedOption ?? allOptions[0];
+    if (!nextOpt) return;
     const nextMode: NodeRoutingMode =
       mode === "mesh_only" ? lastModeRef.current : mode;
-    void apply(nextMode, nextTarget);
+    void apply(nextMode, nextOpt.peer.peer_id, nextOpt.networkName);
   }
 
   return (
-    <div className="proxy-stack">
-      <section
-        className={`proxy-hero ${enabled ? "is-on" : ""} ${
-          enabled && linkStatus.tone === "bad" ? "is-blocked" : ""
-        }`}
-      >
-        <div className="proxy-hero-main">
-          <span
-            className={`proxy-hero-icon ${enabled ? "is-on" : ""} ${
-              enabled && linkStatus.tone === "bad" ? "is-blocked" : ""
-            }`}
-          >
-            {!enabled ? (
-              <WifiOff size={26} />
-            ) : linkStatus.tone === "bad" ? (
-              <AlertTriangle size={26} />
+    <div className="proxy-hiddify">
+      <section className="proxy-center-stage">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={label(locale, "network.exit.switch_aria")}
+          className={`proxy-orb is-${powerState}`}
+          disabled={disabled || (!enabled && allOptions.length === 0)}
+          onClick={toggle}
+        >
+          <span className="proxy-orb-ring" aria-hidden="true" />
+          <span className="proxy-orb-core" aria-hidden="true">
+            {powerState === "on" ? (
+              <ShieldCheck size={44} strokeWidth={1.75} />
+            ) : powerState === "blocked" ? (
+              <AlertTriangle size={42} strokeWidth={1.75} />
             ) : (
-              <ShieldCheck size={26} />
+              <Power size={44} strokeWidth={1.75} />
             )}
           </span>
-          <div className="proxy-hero-copy">
-            <span className="proxy-eyebrow">
-              {label(locale, "network.exit.title")}
-            </span>
-            <h3>
-              {enabled
-                ? heroTargetLabel
-                  ? label(locale, "network.exit.hero_route").replace(
-                      "{region}",
-                      heroTargetLabel,
-                    )
-                  : label(locale, "network.exit.hero_on_fallback")
-                : label(locale, "network.exit.hero_off_title")}
-            </h3>
-            <p>
-              {enabled
-                ? `${selectedOption?.name ?? ""}${regionName ? ` · ${regionName}` : ""} · ${linkStatus.detail}`
-                : label(locale, "network.exit.hero_off_desc")}
-            </p>
-          </div>
-        </div>
-        <div className="proxy-hero-control">
-          <span
-            className={`proxy-status-chip ${enabled ? "is-on" : ""} ${
-              busy ? "is-busy" : ""
-            } ${enabled && linkStatus.tone === "bad" ? "is-blocked" : ""} ${
-              enabled && linkStatus.tone === "warn" ? "is-warn" : ""
-            }`}
-          >
-            <span className="proxy-status-dot" />
-            {busy ? label(locale, "network.exit.hero_applying") : linkStatus.label}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label={label(locale, "network.exit.switch_aria")}
-            className={`proxy-switch ${enabled ? "is-on" : ""}`}
-            disabled={disabled || (!enabled && options.length === 0)}
-            onClick={toggle}
-          >
-            <span className="proxy-switch-thumb" />
-          </button>
-        </div>
-      </section>
+        </button>
 
-      <section className="proxy-monitor-grid" aria-label={isZh ? "代理实时监控" : "Proxy Monitor"}>
-        <div className={`proxy-monitor-card is-${linkStatus.tone}`}>
-          <div className="proxy-monitor-head">
-            <ShieldCheck size={15} aria-hidden="true" />
-            <span>{isZh ? "连接状态" : "Connection"}</span>
-          </div>
-          <strong className="proxy-monitor-value">{linkStatus.label}</strong>
-          <span className="proxy-monitor-sub">
-            {activePeer?.virtual_ipv4
-              ? `${isZh ? "出口内网" : "Exit IP"} ${activePeer.virtual_ipv4}`
-              : linkStatus.detail}
-          </span>
+        <div className={`proxy-stage-status is-${powerState}`}>
+          <span className="proxy-stage-dot" />
+          <strong>{statusText}</strong>
         </div>
 
-        <div className="proxy-monitor-card">
-          <div className="proxy-monitor-head">
+        <div className="proxy-telemetry-strip">
+          <span className={`proxy-metric-pill is-${rttTone}`}>
             {activePeer?.p2p_active ? (
-              <Wifi size={15} aria-hidden="true" />
+              <Wifi size={14} aria-hidden="true" />
             ) : (
-              <RadioTower size={15} aria-hidden="true" />
+              <RadioTower size={14} aria-hidden="true" />
             )}
-            <span>{isZh ? "链路质量" : "Link Quality"}</span>
-          </div>
-          <strong className="proxy-monitor-value">
-            {peerRttMs ? `${peerRttMs} ms` : "—"}
-          </strong>
-          <span className="proxy-monitor-sub">
-            {peerPathLabel}
-            {peerLossPct !== null ? ` · ${isZh ? "丢包" : "Loss"} ${peerLossPct}%` : ""}
+            <span>{peerRttMs !== null ? `${peerRttMs} ms` : "—"}</span>
           </span>
-        </div>
-
-        <div className="proxy-monitor-card">
-          <div className="proxy-monitor-head">
-            <Activity size={15} aria-hidden="true" />
-            <span>{isZh ? "实时吞吐" : "Throughput"}</span>
-          </div>
-          <div className="proxy-monitor-rates">
-            <span className="proxy-rate-rx">
-              <ArrowDownToLine size={13} aria-hidden="true" />
-              {formatRateBps(latestRate.rx)}
-            </span>
-            <span className="proxy-rate-tx">
-              <ArrowUpFromLine size={13} aria-hidden="true" />
-              {formatRateBps(latestRate.tx)}
-            </span>
-          </div>
+          <span className="proxy-metric-pill is-rx">
+            <ArrowDownToLine size={14} aria-hidden="true" />
+            <span>{formatRateBps(latestRate.rx)}</span>
+          </span>
+          <span className="proxy-metric-pill is-tx">
+            <ArrowUpFromLine size={14} aria-hidden="true" />
+            <span>{formatRateBps(latestRate.tx)}</span>
+          </span>
           {rateSeries.length >= 2 ? (
-            <svg className="proxy-sparkline" viewBox="0 0 120 28" aria-hidden="true">
+            <svg className="proxy-strip-spark" viewBox="0 0 160 26" aria-hidden="true">
               <path d={sparkPath((p) => p.rx)} className="proxy-spark-rx" />
               <path d={sparkPath((p) => p.tx)} className="proxy-spark-tx" />
             </svg>
-          ) : (
-            <span className="proxy-monitor-sub">
-              {isZh ? "累计" : "Total"} ↓ {formatBytes(locale, activeRxBytes)} · ↑{" "}
-              {formatBytes(locale, activeTxBytes)}
-            </span>
-          )}
-        </div>
-
-        <div className="proxy-monitor-card">
-          <div className="proxy-monitor-head">
-            <Waypoints size={15} aria-hidden="true" />
-            <span>{isZh ? "分流规则" : "Routing Rules"}</span>
-          </div>
-          <strong className="proxy-monitor-value">
-            {mode === "global_proxy"
-              ? isZh
-                ? "全部流量"
-                : "Global"
-              : mode === "bypass_mainland"
-                ? isZh
-                  ? "仅境外流量"
-                  : "Bypass CN"
-                : isZh
-                  ? "仅组网内网"
-                  : "Mesh Only"}
-          </strong>
-          <span className="proxy-monitor-sub">
-            {isZh
-              ? `强制代理 ${proxyList.length} 条 · 强制直连 ${directList.length} 条`
-              : `Proxy ${proxyList.length} · Direct ${directList.length}`}
-          </span>
+          ) : null}
         </div>
       </section>
 
-      <section className="proxy-section">
-        <div className="proxy-section-head">
-          <div>
-            <h3>{label(locale, "network.exit.node_section_title")}</h3>
-            <p>{label(locale, "network.exit.node_section_hint")}</p>
-          </div>
-          {options.length > 0 ? (
-            <span className="proxy-count">
-              {label(locale, "network.exit.node_count").replace(
-                "{count}",
-                String(options.length),
-              )}
-            </span>
-          ) : null}
-        </div>
-        {options.length > 0 ? (
-          <div className="proxy-node-grid" role="listbox" aria-label={label(locale, "network.exit.node_section_title")}>
-            {options.map((option) => {
-              const active = enabled && selectedOption?.peer.peer_id === option.peer.peer_id;
+      <section className="proxy-block" aria-label={isZh ? "出口节点" : "Exit Nodes"}>
+        {allOptions.length > 0 ? (
+          <div className="proxy-node-list" role="listbox">
+            {allOptions.map((option) => {
+              const isSelected = selectedOption?.peer.peer_id === option.peer.peer_id;
+              const isActive = enabled && isSelected;
               const region = regionDisplay(option.region, locale);
+              const optRtt =
+                option.peer.rtt_us != null
+                  ? Math.round(option.peer.rtt_us / 1000)
+                  : null;
+              const optTone =
+                optRtt === null
+                  ? "muted"
+                  : optRtt < 80
+                    ? "good"
+                    : optRtt < 180
+                      ? "warn"
+                      : "bad";
               return (
                 <button
-                  key={option.peer.peer_id}
+                  key={`${option.networkName}:${option.peer.peer_id}`}
                   type="button"
                   role="option"
-                  aria-selected={active}
-                  className={`proxy-node-card ${active ? "is-selected" : ""}`}
+                  aria-selected={isSelected}
+                  className={`proxy-node-row ${isActive ? "is-active" : isSelected ? "is-selected" : ""}`}
                   disabled={disabled}
                   onClick={() =>
                     void apply(
                       enabled ? mode : lastModeRef.current,
                       option.peer.peer_id,
+                      option.networkName,
                     )
                   }
                 >
-                  <CountryFlag region={option.region} size="lg" />
-                  <span className="proxy-node-copy">
+                  <span className="proxy-avatar-flag">
+                    {option.avatar ? (
+                      <>
+                        <img
+                          src={option.avatar}
+                          alt=""
+                          className="proxy-avatar-img"
+                        />
+                        <span className="proxy-flag-badge">
+                          <CountryFlag region={option.region} size="sm" />
+                        </span>
+                      </>
+                    ) : (
+                      <CountryFlag region={option.region} size="lg" />
+                    )}
+                  </span>
+                  <span className="proxy-node-meta">
                     <strong>{option.name}</strong>
                     <span>
-                      {region.name || (isZh ? "在线出口节点" : "Online exit")}
-                      {option.peer.rtt_us != null
-                        ? ` · ${(option.peer.rtt_us / 1000).toFixed(0)} ms`
-                        : ""}
+                      {region.name || (isZh ? "自动识别中" : "Detecting")}
+                      {region.code ? ` · ${region.code}` : ""}
                     </span>
                   </span>
-                  <span className="proxy-node-tail">
-                    {region.code ? (
-                      <span className="proxy-node-code">{region.code}</span>
-                    ) : null}
-                    <span className={`proxy-node-check ${active ? "is-on" : ""}`}>
-                      {active ? <Check size={14} /> : null}
+                  <span className="proxy-node-right">
+                    <span className={`proxy-rtt-tag is-${optTone}`}>
+                      {optRtt !== null ? `${optRtt} ms` : "—"}
+                    </span>
+                    <span className={`proxy-check-dot ${isActive ? "is-on" : ""}`}>
+                      {isActive ? <Check size={13} /> : null}
                     </span>
                   </span>
                 </button>
@@ -3816,210 +3731,193 @@ function InternetExit({
             })}
           </div>
         ) : (
-          <div className="proxy-empty">
-            <Globe2 size={28} aria-hidden="true" />
-            <strong>{label(locale, "network.exit.no_nodes_title")}</strong>
-            <span>{label(locale, "network.exit.no_nodes_hint")}</span>
+          <div className="proxy-empty-flat">
+            <Globe2 size={24} aria-hidden="true" />
+            <span>{label(locale, "network.exit.no_nodes_title")}</span>
           </div>
         )}
       </section>
 
-      <section className="proxy-section">
-        <div className="proxy-section-head">
-          <div>
-            <h3>{label(locale, "network.exit.scope_title")}</h3>
-            <p>{label(locale, "network.exit.scope_hint")}</p>
-          </div>
-        </div>
-        {enabled ? (
-          <div className="proxy-scope-grid">
-            {(
-              [
-                ["bypass_mainland", "scope_overseas", "scope_overseas_hint"],
-                ["global_proxy", "scope_all", "scope_all_hint"],
-              ] as const
-            ).map(([value, titleKey, hintKey]) => {
-              const active = mode === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  className={`proxy-scope-card ${active ? "is-selected" : ""}`}
-                  aria-pressed={active}
-                  disabled={disabled}
-                  onClick={() =>
-                    void apply(value, selectedOption?.peer.peer_id ?? options[0]?.peer.peer_id ?? "")
-                  }
-                >
-                  <span className="proxy-scope-icon">
-                    {value === "bypass_mainland" ? (
-                      <Globe2 size={20} />
-                    ) : (
-                      <Waypoints size={20} />
-                    )}
-                  </span>
-                  <span className="proxy-scope-copy">
-                    <strong>{label(locale, `network.exit.${titleKey}`)}</strong>
-                    <span>{label(locale, `network.exit.${hintKey}`)}</span>
-                  </span>
-                  <span className={`proxy-scope-check ${active ? "is-on" : ""}`}>
-                    {active ? <Check size={14} /> : null}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-
-        <div className="proxy-cidr-grid">
-          <div className="proxy-cidr-panel">
-            <div className="proxy-cidr-head">
-              <strong>{isZh ? "指定走代理（IP / CIDR）" : "Force Proxy (IP / CIDR)"}</strong>
-              <span>
-                {isZh
-                  ? "这些目标始终通过出口节点访问，优先于大陆直连规则。"
-                  : "Always routed through the exit node."}
-              </span>
-            </div>
-            <div className="proxy-cidr-input-row">
-              <input
-                type="text"
-                value={proxyInput}
-                placeholder={isZh ? "如 1.1.1.1 或 8.8.8.0/24" : "e.g. 1.1.1.1 or 8.8.8.0/24"}
+      <section className="proxy-block" aria-label={isZh ? "分流模式" : "Routing Mode"}>
+        <div className="proxy-mode-bar">
+          {(
+            [
+              ["bypass_mainland", isZh ? "智能分流 · 大陆直连" : "Smart · Bypass CN"],
+              ["global_proxy", isZh ? "全局代理" : "Global"],
+            ] as const
+          ).map(([value, title]) => {
+            const active = (enabled ? mode : lastModeRef.current) === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                className={`proxy-mode-btn ${active ? "is-selected" : ""}`}
+                aria-pressed={active}
                 disabled={disabled}
-                onChange={(event) => setProxyInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    addCidr("proxy");
+                onClick={() => {
+                  lastModeRef.current = value;
+                  if (enabled && selectedOption) {
+                    void apply(
+                      value,
+                      selectedOption.peer.peer_id,
+                      selectedOption.networkName,
+                    );
                   }
                 }}
-              />
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={disabled || !proxyInput.trim()}
-                onClick={() => addCidr("proxy")}
               >
-                <Plus size={14} aria-hidden="true" />
-                {isZh ? "添加" : "Add"}
+                {value === "bypass_mainland" ? (
+                  <Globe2 size={16} aria-hidden="true" />
+                ) : (
+                  <Waypoints size={16} aria-hidden="true" />
+                )}
+                <span>{title}</span>
               </button>
-            </div>
-            <div className="proxy-cidr-list">
-              {proxyList.length > 0 ? (
-                proxyList.map((item) => (
+            );
+          })}
+          <button
+            type="button"
+            className={`proxy-mode-btn proxy-rules-toggle ${cidrOpen || customRuleCount > 0 ? "is-selected" : ""}`}
+            aria-expanded={cidrOpen}
+            onClick={() => setCidrOpen((v) => !v)}
+          >
+            <Plus size={15} aria-hidden="true" />
+            <span>
+              {isZh ? "自定义 IP" : "Custom IP"}
+              {customRuleCount > 0 ? ` (${customRuleCount})` : ""}
+            </span>
+          </button>
+        </div>
+
+        {cidrOpen ? (
+          <div className="proxy-cidr-flat">
+            <div className="proxy-cidr-col">
+              <div className="proxy-cidr-label">
+                <Waypoints size={14} aria-hidden="true" />
+                <span>{isZh ? "强制走代理" : "Force Proxy"}</span>
+              </div>
+              <div className="proxy-cidr-input-row">
+                <input
+                  type="text"
+                  value={proxyInput}
+                  placeholder="1.1.1.1 / 8.8.8.0/24"
+                  disabled={disabled}
+                  onChange={(event) => setProxyInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addCidr("proxy");
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled || !proxyInput.trim()}
+                  onClick={() => addCidr("proxy")}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="proxy-cidr-list">
+                {proxyList.map((item) => (
                   <span key={item} className="proxy-cidr-chip is-proxy">
                     <code>{item}</code>
                     <button
                       type="button"
-                      aria-label={`${isZh ? "移除" : "Remove"} ${item}`}
+                      aria-label={item}
                       disabled={disabled}
                       onClick={() => removeCidr("proxy", item)}
                     >
                       <Trash2 size={12} aria-hidden="true" />
                     </button>
                   </span>
-                ))
-              ) : (
-                <span className="proxy-cidr-empty">
-                  {isZh ? "暂未添加指定代理目标" : "No custom proxy targets"}
-                </span>
-              )}
+                ))}
+              </div>
             </div>
-          </div>
 
-          <div className="proxy-cidr-panel">
-            <div className="proxy-cidr-head">
-              <strong>{isZh ? "指定不走代理 / 直连（IP / CIDR）" : "Force Direct / Bypass (IP / CIDR)"}</strong>
-              <span>
-                {isZh
-                  ? "这些目标始终直接访问，不经过出口节点。"
-                  : "Always bypass the exit node."}
-              </span>
-            </div>
-            <div className="proxy-cidr-input-row">
-              <input
-                type="text"
-                value={directInput}
-                placeholder={isZh ? "如 223.5.5.5 或 192.168.0.0/16" : "e.g. 223.5.5.5 or 192.168.0.0/16"}
-                disabled={disabled}
-                onChange={(event) => setDirectInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    addCidr("direct");
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={disabled || !directInput.trim()}
-                onClick={() => addCidr("direct")}
-              >
-                <Plus size={14} aria-hidden="true" />
-                {isZh ? "添加" : "Add"}
-              </button>
-            </div>
-            <div className="proxy-cidr-list">
-              {directList.length > 0 ? (
-                directList.map((item) => (
+            <div className="proxy-cidr-col">
+              <div className="proxy-cidr-label">
+                <Globe2 size={14} aria-hidden="true" />
+                <span>{isZh ? "强制直连" : "Force Direct"}</span>
+              </div>
+              <div className="proxy-cidr-input-row">
+                <input
+                  type="text"
+                  value={directInput}
+                  placeholder="223.5.5.5 / 192.168.0.0/16"
+                  disabled={disabled}
+                  onChange={(event) => setDirectInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addCidr("direct");
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled || !directInput.trim()}
+                  onClick={() => addCidr("direct")}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="proxy-cidr-list">
+                {directList.map((item) => (
                   <span key={item} className="proxy-cidr-chip is-direct">
                     <code>{item}</code>
                     <button
                       type="button"
-                      aria-label={`${isZh ? "移除" : "Remove"} ${item}`}
+                      aria-label={item}
                       disabled={disabled}
                       onClick={() => removeCidr("direct", item)}
                     >
                       <Trash2 size={12} aria-hidden="true" />
                     </button>
                   </span>
-                ))
-              ) : (
-                <span className="proxy-cidr-empty">
-                  {isZh ? "暂未添加指定直连目标" : "No custom direct targets"}
-                </span>
-              )}
+                ))}
+              </div>
             </div>
-          </div>
-        </div>
 
-        {cidrError ? (
-          <p className="form-error" role="alert">
-            {cidrError}
-          </p>
-        ) : null}
+            {cidrError ? (
+              <p className="form-error" role="alert">
+                {cidrError}
+              </p>
+            ) : null}
 
-        {cidrDirty ? (
-          <div className="proxy-cidr-actions">
-            <button
-              type="button"
-              className="primary-button"
-              disabled={disabled}
-              onClick={() =>
-                void apply(
-                  mode,
-                  selectedOption?.peer.peer_id ?? options[0]?.peer.peer_id ?? "",
-                  { directCidrs: directList, proxyCidrs: proxyList },
-                )
-              }
-            >
-              <Check size={14} aria-hidden="true" />
-              {isZh ? "应用分流规则" : "Apply Routing Rules"}
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={disabled}
-              onClick={() => {
-                setDirectDraft(null);
-                setProxyDraft(null);
-                setCidrError("");
-              }}
-            >
-              {isZh ? "重置" : "Reset"}
-            </button>
+            {cidrDirty ? (
+              <div className="proxy-cidr-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={disabled}
+                  onClick={() =>
+                    void apply(
+                      mode,
+                      selectedOption?.peer.peer_id ?? "",
+                      targetNetworkName,
+                      { directCidrs: directList, proxyCidrs: proxyList },
+                    )
+                  }
+                >
+                  <Check size={14} aria-hidden="true" />
+                  {isZh ? "应用" : "Apply"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled}
+                  onClick={() => {
+                    setDirectDraft(null);
+                    setProxyDraft(null);
+                    setCidrError("");
+                  }}
+                >
+                  {isZh ? "重置" : "Reset"}
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </section>
@@ -4027,11 +3925,6 @@ function InternetExit({
       {failure || blocked ? (
         <p className="form-error" role="alert">
           {failure || blocked}
-        </p>
-      ) : saved ? (
-        <p className="proxy-saved" role="status">
-          <CheckCircle2 size={16} />
-          {label(locale, "network.exit.saved")}
         </p>
       ) : null}
     </div>
@@ -4888,39 +4781,14 @@ function NetworkExitPage(props: PageContentProps) {
     Boolean(props.onSubmitAction);
   return (
     <div className="proxy-page">
-      <header className="proxy-page-header">
-        <div className="proxy-page-heading">
-          <h2 className="sr-only">{label(locale, "network.exit.page_heading")}</h2>
-          <p>{label(locale, "network.exit.page_description")}</p>
-        </div>
-        <label className="proxy-network-picker">
-          <span className="proxy-network-label">
-            <Network size={15} aria-hidden="true" />
-            {label(locale, "network.exit.network_label")}
-          </span>
-          <Select
-            value={networkName}
-            onChange={(event) => onSelectNetwork(event.target.value)}
-          >
-            {configs.map((item) => (
-              <option key={item.network_name} value={item.network_name}>
-                {item.network_name}
-              </option>
-            ))}
-          </Select>
-        </label>
-      </header>
       {canEdit ? (
-        <InternetExit key={networkName} {...props} selectedNetwork={networkName} />
+        <InternetExit {...props} selectedNetwork={networkName} />
       ) : (
-        <div className="proxy-empty">
+        <div className="proxy-empty-flat">
           <ShieldCheck size={28} aria-hidden="true" />
           <strong>{label(locale, "network.exit.read_only")}</strong>
         </div>
       )}
-      <p className="proxy-footnote">
-        {label(locale, "network.exit.footnote")}
-      </p>
     </div>
   );
 }

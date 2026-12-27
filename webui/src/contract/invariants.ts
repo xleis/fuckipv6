@@ -3872,7 +3872,24 @@ export function buildCommand(
           timeout_ms: Number(requireValue("timeout_ms")),
         },
       };
-    case "update_routing":
+    case "update_routing": {
+      const parseCidrArray = (raw: unknown): string[] | undefined => {
+        if (raw === undefined) return undefined;
+        if (Array.isArray(raw)) {
+          return raw
+            .map((item) => String(item).trim())
+            .filter(Boolean);
+        }
+        if (typeof raw === "string") {
+          return raw
+            .split(/[\n,;]+/)
+            .map((item) => item.trim())
+            .filter(Boolean);
+        }
+        return undefined;
+      };
+      const directCidrs = parseCidrArray(values.direct_cidrs);
+      const proxyCidrs = parseCidrArray(values.proxy_cidrs);
       return {
         command: "update_routing",
         payload: {
@@ -3881,8 +3898,11 @@ export function buildCommand(
             "mesh_only" | "bypass_mainland" | "global_proxy",
           exit_node: optional(values, "exit_node"),
           is_exit_node: booleanValue(values.is_exit_node, locale),
+          ...(directCidrs !== undefined ? { direct_cidrs: directCidrs } : {}),
+          ...(proxyCidrs !== undefined ? { proxy_cidrs: proxyCidrs } : {}),
         },
       };
+    }
     case "set_local_exit_capability":
       return {
         command: "set_local_exit_capability",

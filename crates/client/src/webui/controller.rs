@@ -471,6 +471,8 @@ impl AppController {
             mode,
             exit_node,
             is_exit_node,
+            direct_cidrs: None,
+            proxy_cidrs: None,
         }))
         .await?;
 
@@ -650,6 +652,8 @@ impl AppController {
             mode,
             exit_node,
             is_exit_node,
+            direct_cidrs: None,
+            proxy_cidrs: None,
         }))
         .await?;
         self.log("节点路由配置已热更新").await;

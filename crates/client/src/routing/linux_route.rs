@@ -24,6 +24,7 @@ use super::recovery::RouteRecoverySnapshot;
 use crate::network_setup::{self, ensure_stage, NetworkSetupError, NetworkSetupStage};
 
 const ROUTE_PROTOCOL: &str = "99";
+const PROXY_OVERRIDE_PREFERENCE_START: u32 = 950;
 const STATIC_PREFERENCE_START: u32 = 1_000;
 const DYNAMIC_PREFERENCE_START: u32 = 20_000;
 const CATCH_ALL_PREFERENCE: u32 = 32_000;
@@ -112,6 +113,7 @@ struct RoutePlan {
     assigned_ips: VirtualIps,
     virtual_cidrs: Vec<IpNet>,
     direct_cidrs: Vec<IpNet>,
+    proxy_cidrs: Vec<IpNet>,
     control_endpoints: Vec<SocketAddr>,
 }
 
@@ -143,6 +145,7 @@ impl LinuxRouteManager {
         assigned_ips: &VirtualIps,
         virtual_cidrs: &[IpNet],
         direct_cidrs: &[IpNet],
+        proxy_cidrs: &[IpNet],
         control_endpoints: &[SocketAddr],
     ) -> Result<Self> {
         Self::install_inner(
@@ -151,6 +154,7 @@ impl LinuxRouteManager {
             assigned_ips,
             virtual_cidrs,
             direct_cidrs,
+            proxy_cidrs,
             control_endpoints,
         )
         .await
@@ -163,6 +167,7 @@ impl LinuxRouteManager {
         assigned_ips: &VirtualIps,
         virtual_cidrs: &[IpNet],
         direct_cidrs: &[IpNet],
+        proxy_cidrs: &[IpNet],
         control_endpoints: &[SocketAddr],
     ) -> Result<Self> {
         let tun_name = tun_name.into();
@@ -174,6 +179,7 @@ impl LinuxRouteManager {
             assigned_ips: assigned_ips.clone(),
             virtual_cidrs: virtual_cidrs.to_vec(),
             direct_cidrs: direct_cidrs.to_vec(),
+            proxy_cidrs: proxy_cidrs.to_vec(),
             control_endpoints: control_endpoints.to_vec(),
         };
         let mut manager = Self {
@@ -427,6 +433,45 @@ impl LinuxRouteManager {
             .as_ref()
             .and_then(|plan| plan.assigned_ips.ipv6)
             .is_some();
+        let proxy_cidrs = self
+            .plan
+            .as_ref()
+            .map(|plan| plan.proxy_cidrs.clone())
+            .unwrap_or_default();
+        let mut next_v4_override = PROXY_OVERRIDE_PREFERENCE_START;
+        let mut next_v6_override = PROXY_OVERRIDE_PREFERENCE_START;
+        for network in proxy_cidrs {
+            let family = family_of_network(network);
+            if !self.active_families.contains(&family) {
+                continue;
+            }
+            let pref_slot = match family {
+                Family::V4 => &mut next_v4_override,
+                Family::V6 => &mut next_v6_override,
+            };
+            if *pref_slot >= STATIC_PREFERENCE_START {
+                tracing::warn!("自定义代理网段数量超过策略路由上限，忽略超出部分: {network}");
+                continue;
+            }
+            let rule = RuleSpec {
+                family,
+                destination: Some(network),
+                fwmark: None,
+                action: RuleAction::Lookup(self.table_id),
+                preference: *pref_slot,
+            };
+            *pref_slot += 1;
+            if let Err(error) = self.install_rule(&rule).await {
+                let cleanup_error = self.remove_catch_all_rules().await.err();
+                return match cleanup_error {
+                    Some(cleanup_error) => Err(anyhow::anyhow!(
+                        "启用自定义代理网段路由失败: {error:#}; 回滚代理路由也失败: {cleanup_error:#}"
+                    )),
+                    None => Err(error).context("启用自定义代理网段路由失败，已回滚"),
+                };
+            }
+        }
+
         for family in [Family::V4, Family::V6] {
             let action = if self.active_families.contains(&family) {
                 RuleAction::Lookup(self.table_id)
@@ -550,6 +595,7 @@ impl LinuxRouteManager {
         assigned_ips: &VirtualIps,
         virtual_cidrs: &[IpNet],
         direct_cidrs: &[IpNet],
+        proxy_cidrs: &[IpNet],
         control_endpoints: &[SocketAddr],
     ) -> Result<()> {
         let previous_plan = self
@@ -573,6 +619,7 @@ impl LinuxRouteManager {
             assigned_ips: assigned_ips.clone(),
             virtual_cidrs: virtual_cidrs.to_vec(),
             direct_cidrs: direct_cidrs.to_vec(),
+            proxy_cidrs: proxy_cidrs.to_vec(),
             control_endpoints: control_endpoints.to_vec(),
         };
 
@@ -614,6 +661,7 @@ impl LinuxRouteManager {
             &plan.assigned_ips,
             &plan.virtual_cidrs,
             &plan.direct_cidrs,
+            &plan.proxy_cidrs,
             &plan.control_endpoints,
         )
         .await?;
@@ -1047,9 +1095,11 @@ impl LinuxRouteManager {
             .installed_rules
             .iter()
             .filter(|rule| {
-                rule.destination.is_none()
-                    && rule.fwmark.is_none()
-                    && rule.preference == CATCH_ALL_PREFERENCE
+                rule.fwmark.is_none()
+                    && ((rule.destination.is_none() && rule.preference == CATCH_ALL_PREFERENCE)
+                        || (rule.destination.is_some()
+                            && (PROXY_OVERRIDE_PREFERENCE_START..STATIC_PREFERENCE_START)
+                                .contains(&rule.preference)))
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -1138,6 +1188,7 @@ impl LinuxRouteManager {
             &plan.assigned_ips,
             &plan.virtual_cidrs,
             &plan.direct_cidrs,
+            &plan.proxy_cidrs,
             &plan.control_endpoints,
         )
         .await

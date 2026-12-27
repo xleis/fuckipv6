@@ -6747,6 +6747,12 @@ impl NetworkRuntimeActor {
         updated.routing_mode = command.mode;
         updated.exit_node = command.exit_node.clone();
         updated.exit_node_enabled = command.is_exit_node;
+        if let Some(direct_cidrs) = command.direct_cidrs.clone() {
+            updated.direct_cidrs = direct_cidrs;
+        }
+        if let Some(proxy_cidrs) = command.proxy_cidrs.clone() {
+            updated.proxy_cidrs = proxy_cidrs;
+        }
 
         let mut updated_roles = previous_roles.clone();
         set_role_enabled(
@@ -6879,6 +6885,8 @@ impl NetworkRuntimeActor {
             mode: previous_config.routing_mode,
             exit_node: previous_config.exit_node.clone(),
             is_exit_node: desired_roles.contains(&NodeNetworkRole::ExitNode),
+            direct_cidrs: None,
+            proxy_cidrs: None,
         };
 
         match request_runtime_routing_update(
@@ -8915,6 +8923,8 @@ async fn request_runtime_routing_update(
             mode: runtime_routing_mode_name(command.mode).into(),
             exit_node: command.exit_node.clone(),
             is_exit_node: command.is_exit_node,
+            direct_cidrs: command.direct_cidrs.clone(),
+            proxy_cidrs: command.proxy_cidrs.clone(),
             reply,
         })
         .map_err(|_| RuntimeRoutingRequestError::ControlClosed)?;
@@ -8937,6 +8947,8 @@ async fn rollback_runtime_routing(
         mode: previous.routing_mode,
         exit_node: previous.exit_node.clone(),
         is_exit_node: previous.exit_node_enabled,
+        direct_cidrs: Some(previous.direct_cidrs.clone()),
+        proxy_cidrs: Some(previous.proxy_cidrs.clone()),
     };
     request_runtime_routing_update(routing_control, &command, wait)
         .await

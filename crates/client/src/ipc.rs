@@ -47,6 +47,10 @@ pub enum IpcRequest {
         mode: String,
         exit_node: Option<String>,
         is_exit_node: bool,
+        #[serde(default)]
+        direct_cidrs: Option<Vec<String>>,
+        #[serde(default)]
+        proxy_cidrs: Option<Vec<String>>,
     },
     Disconnect,
     NodeCommand(Box<NodeCommandRequest>),
@@ -108,6 +112,8 @@ pub(crate) enum RuntimeCommand {
         mode: String,
         exit_node: Option<String>,
         is_exit_node: bool,
+        direct_cidrs: Option<Vec<String>>,
+        proxy_cidrs: Option<Vec<String>>,
         reply: oneshot::Sender<Result<RoutingUpdateResult, String>>,
     },
     StartFileTransfer {
@@ -731,7 +737,19 @@ async fn handle_client(
             mode,
             exit_node,
             is_exit_node,
-        }) => update_runtime_routing(&registry, mode, exit_node, is_exit_node).await,
+            direct_cidrs,
+            proxy_cidrs,
+        }) => {
+            update_runtime_routing(
+                &registry,
+                mode,
+                exit_node,
+                is_exit_node,
+                direct_cidrs,
+                proxy_cidrs,
+            )
+            .await
+        }
         Ok(IpcRequest::Disconnect) => disconnect_runtime(&registry).await,
         Ok(IpcRequest::NodeCommand(request)) => match commands {
             Some(commands) => match commands
@@ -813,12 +831,16 @@ async fn update_runtime_routing(
     mode: String,
     exit_node: Option<String>,
     is_exit_node: bool,
+    direct_cidrs: Option<Vec<String>>,
+    proxy_cidrs: Option<Vec<String>>,
 ) -> IpcResponse {
     let (reply, response) = oneshot::channel();
     if !registry.send_control(RuntimeCommand::UpdateRouting {
         mode,
         exit_node,
         is_exit_node,
+        direct_cidrs,
+        proxy_cidrs,
         reply,
     }) {
         return IpcResponse::Error {

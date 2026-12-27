@@ -622,6 +622,12 @@ impl SmartRouteEngine {
         self.custom_proxy_cidrs.push(cidr);
     }
 
+    /// 热更新自定义直连与代理 CIDR 列表
+    pub fn set_custom_cidrs(&mut self, direct: Vec<IpNet>, proxy: Vec<IpNet>) {
+        self.custom_direct_cidrs = direct;
+        self.custom_proxy_cidrs = proxy;
+    }
+
     /// 核心分流决策算法
     pub fn evaluate(&self, dst_ip: IpAddr) -> RoutingAction {
         // 1. 本地回环与多播地址直接直连

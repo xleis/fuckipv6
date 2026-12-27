@@ -256,6 +256,8 @@ async fn apply_route_options(
                 mode,
                 exit_node,
                 is_exit_node,
+                direct_cidrs: None,
+                proxy_cidrs: None,
             }),
         )
         .await?;

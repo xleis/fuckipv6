@@ -2345,6 +2345,10 @@ pub struct NodeUpdateRoutingCommand {
     pub mode: NodeRoutingMode,
     pub exit_node: Option<String>,
     pub is_exit_node: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_cidrs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_cidrs: Option<Vec<String>>,
 }
 
 impl NodeUpdateRoutingCommand {

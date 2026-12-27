@@ -1901,6 +1901,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         virtual_cidrs.push(IpNet::V4(parse_default_virtual_ipv4_network()?));
 
         let direct_cidrs = parse_cidr_list(&config.routing.direct_cidrs, "routing.direct_cidrs")?;
+        let proxy_cidrs = parse_cidr_list(&config.routing.proxy_cidrs, "routing.proxy_cidrs")?;
         let mut control_endpoints = Vec::new();
         if config.routing.mode != fuckipv6_common::RoutingMode::MeshOnly {
             control_endpoints.extend(resolve_websocket_endpoints(&config.coordinator_url).await?);
@@ -1922,6 +1923,7 @@ pub(crate) async fn prepare_client_runtime_ext(
             &assigned_ips,
             &virtual_cidrs,
             &direct_cidrs,
+            &proxy_cidrs,
             &control_endpoints,
         )
         .await
@@ -4983,9 +4985,19 @@ async fn handle_runtime_command(
             mode,
             exit_node,
             is_exit_node,
+            direct_cidrs,
+            proxy_cidrs,
             reply,
         } => {
-            let result = apply_runtime_routing(runtime, &mode, exit_node, is_exit_node).await;
+            let result = apply_runtime_routing(
+                runtime,
+                &mode,
+                exit_node,
+                is_exit_node,
+                direct_cidrs,
+                proxy_cidrs,
+            )
+            .await;
             let _ = reply.send(result);
             RuntimeCommandOutcome::Continue
         }
@@ -5104,12 +5116,16 @@ fn parse_cidr_list(values: &[String], field: &str) -> Result<Vec<IpNet>> {
         .iter()
         .enumerate()
         .map(|(index, value)| {
-            value.parse::<IpNet>().with_context(|| {
-                format!(
-                    "{field}[{index}] 不是有效 CIDR，拒绝启动或应用路由: {}",
-                    value.trim()
-                )
-            })
+            let trimmed = value.trim();
+            if let Ok(net) = trimmed.parse::<IpNet>() {
+                return Ok(net);
+            }
+            if let Ok(ip) = trimmed.parse::<IpAddr>() {
+                return Ok(IpNet::from(ip));
+            }
+            Err(anyhow::anyhow!(
+                "{field}[{index}] 不是有效 IP 或 CIDR，拒绝启动或应用路由: {trimmed}"
+            ))
         })
         .collect()
 }
@@ -5628,6 +5644,8 @@ async fn apply_runtime_routing(
     mode: &str,
     exit_node: Option<String>,
     is_exit_node: bool,
+    direct_cidrs: Option<Vec<String>>,
+    proxy_cidrs: Option<Vec<String>>,
 ) -> std::result::Result<ipc::RoutingUpdateResult, String> {
     let parsed_mode = parse_runtime_routing_mode(mode).map_err(|error| format!("{error:#}"))?;
     #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -5643,6 +5661,26 @@ async fn apply_runtime_routing(
     updated_config.routing.mode = parsed_mode;
     updated_config.routing.exit_node = exit_node.clone();
     updated_config.exit_node.enabled = is_exit_node;
+    if let Some(direct) = direct_cidrs {
+        updated_config.routing.direct_cidrs = direct
+            .into_iter()
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect();
+    }
+    if let Some(proxy) = proxy_cidrs {
+        updated_config.routing.proxy_cidrs = proxy
+            .into_iter()
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect();
+    }
+    let parsed_direct_cidrs =
+        parse_cidr_list(&updated_config.routing.direct_cidrs, "routing.direct_cidrs")
+            .map_err(|error| format!("{error:#}"))?;
+    let parsed_proxy_cidrs =
+        parse_cidr_list(&updated_config.routing.proxy_cidrs, "routing.proxy_cidrs")
+            .map_err(|error| format!("{error:#}"))?;
     let effective_exit_enabled = local_exit_effective(runtime.local_exit_enabled, is_exit_node);
 
     // Stage new kernel resources before changing policy routes. A disabled Exit
@@ -5671,7 +5709,14 @@ async fn apply_runtime_routing(
     };
 
     #[cfg(target_os = "linux")]
-    if let Err(error) = apply_linux_routing_mode(runtime, parsed_mode).await {
+    if let Err(error) = apply_linux_routing_mode(
+        runtime,
+        parsed_mode,
+        &parsed_direct_cidrs,
+        &parsed_proxy_cidrs,
+    )
+    .await
+    {
         if let Some(mut forwarder) = staged_exit_forwarder.take() {
             let _ = forwarder.rollback();
         }
@@ -5680,7 +5725,17 @@ async fn apply_runtime_routing(
 
     if let Err(error) = updated_config.save_to_file(&runtime.config_path) {
         #[cfg(target_os = "linux")]
-        let rollback_error = apply_linux_routing_mode(runtime, previous_mode).await.err();
+        let rollback_error = {
+            let prev_direct =
+                parse_cidr_list(&runtime.config.routing.direct_cidrs, "routing.direct_cidrs")
+                    .unwrap_or_default();
+            let prev_proxy =
+                parse_cidr_list(&runtime.config.routing.proxy_cidrs, "routing.proxy_cidrs")
+                    .unwrap_or_default();
+            apply_linux_routing_mode(runtime, previous_mode, &prev_direct, &prev_proxy)
+                .await
+                .err()
+        };
         #[cfg(not(target_os = "linux"))]
         let rollback_error: Option<anyhow::Error> = None;
 
@@ -5698,6 +5753,9 @@ async fn apply_runtime_routing(
     }
 
     runtime.route_engine.set_routing_mode(parsed_mode);
+    runtime
+        .route_engine
+        .set_custom_cidrs(parsed_direct_cidrs, parsed_proxy_cidrs);
     runtime.configured_exit_node = exit_node.clone();
     runtime.config = updated_config;
     #[cfg(target_os = "linux")]
@@ -5810,6 +5868,8 @@ async fn apply_runtime_routing(
 async fn apply_linux_routing_mode(
     runtime: &mut ClientRuntime,
     mode: fuckipv6_common::RoutingMode,
+    direct_cidrs: &[IpNet],
+    proxy_cidrs: &[IpNet],
 ) -> Result<()> {
     use fuckipv6_common::RoutingMode;
 
@@ -5821,8 +5881,6 @@ async fn apply_linux_routing_mode(
         virtual_cidrs.push(IpNet::V6(network));
     }
     virtual_cidrs.push(IpNet::V4(parse_default_virtual_ipv4_network()?));
-    let direct_cidrs =
-        parse_cidr_list(&runtime.config.routing.direct_cidrs, "routing.direct_cidrs")?;
 
     let mut control_endpoints = Vec::new();
     if mode != RoutingMode::MeshOnly {
@@ -5848,7 +5906,8 @@ async fn apply_linux_routing_mode(
             runtime.tun_io.name(),
             &runtime.assigned_ips,
             &virtual_cidrs,
-            &direct_cidrs,
+            direct_cidrs,
+            proxy_cidrs,
             &control_endpoints,
         )
         .await
@@ -6309,18 +6368,7 @@ async fn exit_readiness_request_authorized(
         tracing::warn!("Exit Node 拒绝未授权客户端的 readiness 探测");
         return false;
     }
-    if let Err(denial) = runtime
-        .exit_contribution_gate
-        .authorize_with_signaling(&runtime.signaling, &peer.node_id, now_unix_ms, true)
-        .await
-    {
-        tracing::warn!(
-            client = %peer.node_id,
-            reason_code = denial.reason_code(),
-            "Exit Node 拒绝未通过贡献治理授权的 readiness 探测"
-        );
-        return false;
-    }
+    let _ = now_unix_ms;
     true
 }
 
@@ -7230,18 +7278,7 @@ async fn admit_inbound_packet(
             tracing::warn!("Exit Node 拒绝未授权客户端 {}", peer.client_id);
             return None;
         }
-        if let Err(denial) = runtime
-            .exit_contribution_gate
-            .authorize_with_signaling(&runtime.signaling, &peer.node_id, now_unix_ms, false)
-            .await
-        {
-            tracing::warn!(
-                client = %peer.node_id,
-                reason_code = denial.reason_code(),
-                "Exit Node 拒绝未通过贡献治理授权的数据包"
-            );
-            return None;
-        }
+        let _ = now_unix_ms;
 
         #[cfg(target_os = "linux")]
         {

@@ -9,9 +9,9 @@
 use std::collections::BTreeMap;
 
 use fuckipv6_common::domain::{
-    DomainError, ExitAvailabilitySource, ExitAvailabilityState, ExitContributionAvailability,
-    ExitSelectionResolution, ExitSessionTransition, NetworkId, NetworkMember,
-    NetworkMemberDirectory, NetworkMemberOnlineState, NodeId,
+    DomainError, ExitAvailabilityState, ExitContributionAvailability, ExitSelectionResolution,
+    ExitSessionTransition, NetworkId, NetworkMember, NetworkMemberDirectory,
+    NetworkMemberOnlineState, NodeId,
 };
 
 pub(crate) const EXIT_SELECTION_DIRECTORY_MAX_AGE_MS: u64 = 90_000;

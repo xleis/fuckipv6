@@ -1887,7 +1887,7 @@ pub(crate) async fn prepare_client_runtime_ext(
     let effective_exit_enabled = local_exit_effective(local_exit_enabled, config.exit_node.enabled);
     let mut effective_exit_config = config.exit_node.clone();
     effective_exit_config.enabled = effective_exit_enabled;
-    let exit_node_manager = ExitNodeManager::new(effective_exit_config);
+    let exit_node_manager = ExitNodeManager::new(effective_exit_config.clone());
     let configured_exit_node = config.routing.exit_node.clone();
     #[cfg(target_os = "linux")]
     let (route_manager, exit_forwarder, peer_route_manager) = {
@@ -1952,7 +1952,7 @@ pub(crate) async fn prepare_client_runtime_ext(
             }
         }
         let exit_forwarder = if effective_exit_enabled {
-            LinuxExitForwarder::install(&config.exit_node, tun.name()).await
+            LinuxExitForwarder::install(&effective_exit_config, tun.name()).await
         } else {
             LinuxExitForwarder::purge_stale(tun.name())
                 .await
@@ -5510,8 +5510,10 @@ async fn apply_runtime_local_exit_capability(
             return Err(set_local_exit_runtime_problem(runtime, message));
         }
         if runtime.exit_forwarder.is_none() {
+            let mut effective_exit_config = runtime.config.exit_node.clone();
+            effective_exit_config.enabled = true;
             let forwarder =
-                match LinuxExitForwarder::install(&runtime.config.exit_node, runtime.tun_io.name())
+                match LinuxExitForwarder::install(&effective_exit_config, runtime.tun_io.name())
                     .await
                 {
                     Ok(Some(forwarder)) => forwarder,
@@ -5657,8 +5659,10 @@ async fn apply_runtime_routing(
     );
     #[cfg(target_os = "linux")]
     let mut staged_exit_forwarder = if exit_action == ExitForwardingAction::Install {
+        let mut effective_exit_config = updated_config.exit_node.clone();
+        effective_exit_config.enabled = true;
         let forwarder =
-            LinuxExitForwarder::install(&updated_config.exit_node, runtime.tun_io.name())
+            LinuxExitForwarder::install(&effective_exit_config, runtime.tun_io.name())
                 .await
                 .map_err(|error| format!("安装 Exit Node 内核转发失败: {error:#}"))?;
         Some(forwarder.ok_or_else(|| "Exit Node 配置已启用，但未创建内核转发器".to_string())?)

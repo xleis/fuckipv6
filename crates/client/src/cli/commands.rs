@@ -5957,7 +5957,7 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
                     &runtime.assigned_ips,
                     &runtime.route_engine,
                     selected_exit.as_ref(),
-                    runtime.active_traffic_policy.as_ref(),
+                    None,
                     runtime.network_id.as_ref(),
                     Some(&mut runtime.traffic_policy_observer),
                     payload,

@@ -925,7 +925,7 @@ fn drain_forward_rule(forward_chain: &str, tun_name: &str) -> Vec<String> {
     ]
 }
 
-fn client_forward_rules(forward_chain: &str, tun_name: &str, source: &str) -> [Vec<String>; 2] {
+fn client_forward_rules(forward_chain: &str, tun_name: &str, source: &str) -> [Vec<String>; 4] {
     [
         vec![
             "-I".to_string(),
@@ -956,6 +956,40 @@ fn client_forward_rules(forward_chain: &str, tun_name: &str, source: &str) -> [V
             "ESTABLISHED,RELATED".to_string(),
             "-j".to_string(),
             "ACCEPT".to_string(),
+        ],
+        vec![
+            "-I".to_string(),
+            forward_chain.to_string(),
+            "1".to_string(),
+            "-i".to_string(),
+            tun_name.to_string(),
+            "-s".to_string(),
+            source.to_string(),
+            "-p".to_string(),
+            "tcp".to_string(),
+            "--tcp-flags".to_string(),
+            "SYN,RST".to_string(),
+            "SYN".to_string(),
+            "-j".to_string(),
+            "TCPMSS".to_string(),
+            "--clamp-mss-to-pmtu".to_string(),
+        ],
+        vec![
+            "-I".to_string(),
+            forward_chain.to_string(),
+            "1".to_string(),
+            "-o".to_string(),
+            tun_name.to_string(),
+            "-d".to_string(),
+            source.to_string(),
+            "-p".to_string(),
+            "tcp".to_string(),
+            "--tcp-flags".to_string(),
+            "SYN,RST".to_string(),
+            "SYN".to_string(),
+            "-j".to_string(),
+            "TCPMSS".to_string(),
+            "--clamp-mss-to-pmtu".to_string(),
         ],
     ]
 }

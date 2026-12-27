@@ -1377,6 +1377,7 @@ fn local_ipv4_networks() -> Vec<Ipv4Net> {
         "169.254.0.0/16",
         "172.16.0.0/12",
         "192.168.0.0/16",
+        "198.18.0.0/15",
         "224.0.0.0/4",
         "255.255.255.255/32",
     ]
@@ -1386,7 +1387,7 @@ fn local_ipv4_networks() -> Vec<Ipv4Net> {
 }
 
 fn local_ipv6_networks() -> Vec<Ipv6Net> {
-    ["::1/128", "fc00::/7", "fe80::/10", "ff00::/8"]
+    ["::1/128", "2001:2::/48", "fc00::/7", "fe80::/10", "ff00::/8"]
         .into_iter()
         .filter_map(|network| network.parse().ok())
         .collect()

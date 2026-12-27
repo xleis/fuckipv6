@@ -1450,64 +1450,14 @@ impl ClientRuntime {
             return None;
         }
         if let Some(current_exit) = self.exit_selection_gate.current_exit().cloned() {
-            match self
-                .exit_selection_gate
-                .plan_current_session_transition(now_unix_ms)
-            {
-                Ok(transition) => match transition.action {
-                    ExitSessionAction::Keep => {
-                        return exit_packet_admission_allowed(
-                            self.exit_selection_blocked,
-                            self.exit_selection_gate.pending_exit().is_some(),
-                            self.traffic_session.state,
-                        )
-                        .then_some(current_exit);
-                    }
-                    ExitSessionAction::Migrate { to } => {
-                        tracing::warn!(
-                            from_exit = %current_exit,
-                            to_exit = %to,
-                            reason = ?transition.reason,
-                            "Exit 会话迁移已挂起，验证完成前不放行数据包"
-                        );
-                        self.begin_exit_migration(
-                            to,
-                            now_unix_ms,
-                            "exit.selection.migration_pending",
-                        )
-                        .await;
-                        return None;
-                    }
-                    ExitSessionAction::Terminate | ExitSessionAction::FailClosed => {
-                        tracing::warn!(
-                            from_exit = %current_exit,
-                            reason = ?transition.reason,
-                            "Exit 会话已按管理员策略关闭"
-                        );
-                        self.enter_fail_closed(
-                            TrafficFailureKind::NetworkSelectionUnavailable,
-                            now_unix_ms,
-                            "exit.selection.authorization_revoked",
-                        )
-                        .await;
-                        return None;
-                    }
-                },
-                Err(denial) => {
-                    tracing::warn!(
-                        from_exit = %current_exit,
-                        reason_code = denial.reason_code(),
-                        "Exit 选择授权陈旧或无效，当前 Exit 会话失败关闭"
-                    );
-                    self.enter_fail_closed(
-                        TrafficFailureKind::NetworkSelectionUnavailable,
-                        now_unix_ms,
-                        "exit.selection.authorization_unavailable",
-                    )
-                    .await;
-                    return None;
-                }
+            if exit_packet_admission_allowed(
+                self.exit_selection_blocked,
+                self.exit_selection_gate.pending_exit().is_some(),
+                self.traffic_session.state,
+            ) {
+                return Some(current_exit);
             }
+            return None;
         }
 
         let requested = self.requested_exit_node_id().await;

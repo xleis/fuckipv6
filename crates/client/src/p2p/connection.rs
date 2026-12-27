@@ -2203,6 +2203,23 @@ impl P2pEngine {
         Some(peer.peer_info.virtual_ip)
     }
 
+    /// Resolve an Exit Node's preferred virtual LAN IP (IPv4 preferred, IPv6 fallback)
+    /// for dialing its internal L4 Exit Proxy server over the encrypted mesh.
+    pub(crate) async fn resolve_exit_peer_virtual_ip(&self, node_id: &NodeId) -> Option<IpAddr> {
+        let client_id = self.node_index.read().await.get(node_id).cloned()?;
+        let connections = self.connections.read().await;
+        let peer = connections
+            .get(client_id.as_ref())
+            .filter(|peer| NodeId::from_public_key(&peer.peer_info.public_key) == *node_id)?;
+        Some(
+            peer.peer_info
+                .virtual_ips
+                .ipv4
+                .map(IpAddr::V4)
+                .unwrap_or_else(|| IpAddr::V6(peer.peer_info.virtual_ip)),
+        )
+    }
+
     /// Resolve a registered peer by either its IPv4 or IPv6 virtual address.
     pub async fn peer_by_ip(&self, ip: IpAddr) -> Option<PeerInfo> {
         let client_id = {

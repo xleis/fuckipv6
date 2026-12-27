@@ -1,0 +1,78 @@
+//! Token-bucket pacer in the style of quinn's `pacing.rs`, with an integer rate.
+//!
+//! The controller supplies the rate. The bucket holds a burst: normally 10 segments, but never
+//! more than 2 ms worth of traffic at the current rate, and never less than one segment so that a
+//! full bucket always admits a packet (the time cap wins over the segment target, as in quinn).
+
+use std::time::{Duration, Instant};
+
+pub const BURST_SEGMENTS: u64 = 10;
+const BURST_TIME: Duration = Duration::from_millis(2);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+pub struct Pacer {
+    tokens: u64,
+    last: Instant,
+}
+
+impl Pacer {
+    pub fn new(now: Instant) -> Pacer {
+        Pacer {
+            tokens: u64::MAX,
+            last: now,
+        }
+    }
+
+    pub(super) fn time_cap(rate: u64) -> u64 {
+        rate / (1_000_000_000 / BURST_TIME.as_nanos() as u64)
+    }
+
+    fn capacity(rate: u64, mss: u32, burst: u64) -> u64 {
+        (burst * u64::from(mss))
+            .min(Self::time_cap(rate))
+            .max(u64::from(mss))
+    }
+
+    /// Tokens in the bucket as of the last `check`.
+    pub fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
+    /// `None` if `bytes` may leave now; otherwise when enough tokens will have accumulated. The
+    /// bucket holds `burst` segments (TSO raises it from [`BURST_SEGMENTS`]), never more than 2 ms
+    /// of traffic.
+    #[inline]
+    pub fn check(
+        &mut self,
+        now: Instant,
+        bytes: u32,
+        rate: u64,
+        mss: u32,
+        burst: u64,
+    ) -> Option<Instant> {
+        let capacity = Self::capacity(rate, mss, burst);
+        // A fresh or idle bucket starts full; a shrunk window never holds more than its capacity.
+        self.tokens = self.tokens.min(capacity);
+        if now > self.last {
+            let elapsed = super::elapsed_ns(self.last, now);
+            let added = u128::from(elapsed) * u128::from(rate) / 1_000_000_000;
+            if added > 0 {
+                self.tokens = (self.tokens + added.min(u128::from(capacity)) as u64).min(capacity);
+                self.last = now;
+            }
+        }
+        let need = u64::from(bytes);
+        if self.tokens >= need {
+            return None;
+        }
+        // The deficit fits u32. Round up so the promised refill covers the segment.
+        let wait = ((need - self.tokens) * 1_000_000_000).div_ceil(rate);
+        Some(now.checked_add(Duration::from_nanos(wait)).unwrap_or(now))
+    }
+
+    pub fn sent(&mut self, bytes: u32) {
+        self.tokens = self.tokens.saturating_sub(u64::from(bytes));
+    }
+}
+

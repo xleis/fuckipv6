@@ -1597,6 +1597,11 @@ fn parse_table_route_snapshot(
         if !route_has_recovery_protocol(&tokens) || !route_uses_table(&tokens, &table) {
             continue;
         }
+        // GeoIP mainland-China direct bypasses are intentionally installed as
+        // `throw <cidr> proto 99` routes inside the dedicated proxy table.
+        if tokens.first().copied() == Some("throw") {
+            continue;
+        }
         match route_device(&tokens) {
             Some(device) if device == tun_name => counts.matching += 1,
             Some(_) => counts.stale_interface += 1,

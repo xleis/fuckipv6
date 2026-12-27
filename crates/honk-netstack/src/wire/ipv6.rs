@@ -1,0 +1,148 @@
+use std::net::{IpAddr, Ipv6Addr};
+
+use super::{IpPacket, ParseError};
+
+pub const HEADER_LEN: usize = 40;
+const MAX_EXT_HEADERS: usize = 8;
+const HOP_BY_HOP: u8 = 0;
+const ROUTING: u8 = 43;
+const FRAGMENT: u8 = 44;
+const ESP: u8 = 50;
+const AH: u8 = 51;
+const NO_NEXT: u8 = 59;
+const DEST_OPTS: u8 = 60;
+
+pub(crate) fn addrs(pkt: &[u8]) -> (Ipv6Addr, Ipv6Addr) {
+    let a = |o: usize| {
+        let mut b = [0u8; 16];
+        b.copy_from_slice(&pkt[o..o + 16]);
+        Ipv6Addr::from(b)
+    };
+    (a(8), a(24))
+}
+
+pub fn parse(pkt: &[u8]) -> Result<IpPacket, ParseError> {
+    parse_prefix(pkt, pkt.len())
+}
+
+/// Parse a bounded header prefix; extension headers must be wholly present in `pkt`.
+pub fn parse_prefix(pkt: &[u8], packet_len: usize) -> Result<IpPacket, ParseError> {
+    if pkt.len() < HEADER_LEN || pkt[0] >> 4 != 6 {
+        return Err(ParseError::Malformed);
+    }
+    let payload_len = usize::from(u16::from_be_bytes([pkt[4], pkt[5]]));
+    let end = HEADER_LEN + payload_len;
+    if end > packet_len {
+        return Err(ParseError::Malformed);
+    }
+    if payload_len == 0 && pkt[6] == HOP_BY_HOP {
+        // A zero length with hop-by-hop announces a jumbo payload, which this stack never carries.
+        return Err(ParseError::Unsupported);
+    }
+    let (off, proto) = skip_ext_headers(pkt, HEADER_LEN, end, pkt[6])?;
+    let (src, dst) = addrs(pkt);
+    Ok(IpPacket {
+        src: IpAddr::V6(src),
+        dst: IpAddr::V6(dst),
+        dscp: ((pkt[0] & 0x0F) << 4 | pkt[1] >> 4) >> 2,
+        proto,
+        hop_limit: pkt[7],
+        payload: off..end,
+    })
+}
+
+/// Walks hop-by-hop/routing/destination headers inside `pkt[off..end]`; returns the offset of
+/// the upper layer and its protocol number.
+pub(super) fn skip_ext_headers(
+    pkt: &[u8],
+    off: usize,
+    end: usize,
+    next: u8,
+) -> Result<(usize, u8), ParseError> {
+    match walk_ext_headers(pkt, off, end, next)? {
+        Walk {
+            proto: FRAGMENT, ..
+        } => Err(ParseError::Fragment),
+        Walk { off, proto, .. } => Ok((off, proto)),
+    }
+}
+
+/// Where [`walk_ext_headers`] stopped: `off` is the first byte of the header (or upper layer)
+/// of protocol `proto`, and `nh_off` the offset of the "next header" byte that announced it.
+pub(crate) struct Walk {
+    pub off: usize,
+    pub proto: u8,
+    pub nh_off: usize,
+}
+
+/// Like [`skip_ext_headers`] but stops at a fragment header (`proto == 44`) instead of failing.
+pub(crate) fn walk_ext_headers(
+    pkt: &[u8],
+    mut off: usize,
+    end: usize,
+    mut next: u8,
+) -> Result<Walk, ParseError> {
+    let mut seen = 0;
+    let mut nh_off = 6;
+    loop {
+        match next {
+            HOP_BY_HOP | ROUTING | DEST_OPTS => {
+                seen += 1;
+                if seen > MAX_EXT_HEADERS || off + 2 > end || off + 2 > pkt.len() {
+                    return Err(ParseError::Malformed);
+                }
+                let len = (usize::from(pkt[off + 1]) + 1) * 8;
+                if off + len > end || off + len > pkt.len() {
+                    return Err(ParseError::Malformed);
+                }
+                // RFC 8200 §4.4: a host must discard a routing header with segments left.
+                if next == ROUTING && pkt[off + 3] != 0 {
+                    return Err(ParseError::Unsupported);
+                }
+                next = pkt[off];
+                nh_off = off;
+                off += len;
+            }
+            ESP | AH | NO_NEXT => return Err(ParseError::Unsupported),
+            proto => return Ok(Walk { off, proto, nh_off }),
+        }
+    }
+}
+
+pub(crate) const FRAGMENT_HEADER_LEN: usize = 8;
+
+/// Writes an 8-byte fragment header: `offset` in bytes (a multiple of 8).
+pub(crate) fn emit_fragment_header(
+    buf: &mut [u8],
+    next: u8,
+    offset: usize,
+    more: bool,
+    id: u32,
+) -> Option<usize> {
+    let h = buf.get_mut(..FRAGMENT_HEADER_LEN)?;
+    let field = u16::try_from(offset).ok()? & 0xFFF8 | u16::from(more);
+    h[0] = next;
+    h[1] = 0;
+    h[2..4].copy_from_slice(&field.to_be_bytes());
+    h[4..8].copy_from_slice(&id.to_be_bytes());
+    Some(FRAGMENT_HEADER_LEN)
+}
+
+pub fn emit(
+    buf: &mut [u8],
+    src: Ipv6Addr,
+    dst: Ipv6Addr,
+    proto: u8,
+    payload_len: usize,
+) -> Option<usize> {
+    let plen = u16::try_from(payload_len).ok()?;
+    let h = buf.get_mut(..HEADER_LEN)?;
+    h[0..4].copy_from_slice(&[0x60, 0, 0, 0]);
+    h[4..6].copy_from_slice(&plen.to_be_bytes());
+    h[6] = proto;
+    h[7] = 64;
+    h[8..24].copy_from_slice(&src.octets());
+    h[24..40].copy_from_slice(&dst.octets());
+    Some(HEADER_LEN)
+}
+

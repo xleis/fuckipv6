@@ -19,6 +19,7 @@ mod exit_contribution;
 pub mod exit_node;
 pub(crate) mod exit_readiness;
 mod exit_selection;
+pub mod honk_proxy;
 pub(crate) mod leak_detection;
 pub mod recovery;
 pub mod table;

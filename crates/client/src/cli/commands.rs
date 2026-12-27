@@ -693,6 +693,10 @@ pub(crate) struct ClientRuntime {
     pub(crate) traffic_policy_observer:
         crate::traffic_policy_runtime::TrafficPolicyObservationCollector,
     pub(crate) exit_node_manager: ExitNodeManager,
+    #[allow(dead_code)]
+    pub(crate) exit_proxy_server: crate::routing::honk_proxy::ExitProxyServer,
+    pub(crate) honk_proxy: crate::routing::honk_proxy::HonkProxyBridge,
+    pub(crate) honk_tun_rx: mpsc::Receiver<Vec<u8>>,
     pub(crate) exit_contribution_gate: ExitContributionGate,
     exit_selection_gate: ExitSelectionGate,
     exit_selection_blocked: bool,
@@ -1977,6 +1981,16 @@ pub(crate) async fn prepare_client_runtime_ext(
     );
 
     let tun_io = RuntimeTunIo::new(&config, &assigned_ips, tun, &stats, native_packet_device);
+    let exit_proxy_server = crate::routing::honk_proxy::ExitProxyServer::start(
+        assigned_ips.clone(),
+        exit_node_manager.enabled_flag(),
+    )
+    .await;
+    let (honk_tun_tx, honk_tun_rx) = mpsc::channel::<Vec<u8>>(2048);
+    let honk_proxy = crate::routing::honk_proxy::HonkProxyBridge::start(
+        config.tun.mtu,
+        honk_tun_tx,
+    );
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let relay_recovery_path = if outbound.relay_handle().await.is_some() {
         PathRecoveryState::Connected
@@ -2044,6 +2058,9 @@ pub(crate) async fn prepare_client_runtime_ext(
         traffic_policy_observer:
             crate::traffic_policy_runtime::TrafficPolicyObservationCollector::new(),
         exit_node_manager,
+        exit_proxy_server,
+        honk_proxy,
+        honk_tun_rx,
         exit_contribution_gate,
         exit_selection_gate,
         exit_selection_blocked: false,
@@ -3575,6 +3592,25 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                             }
                         }
                         None => runtime.tun_io.record_kernel_batch_drop(count),
+                    }
+                }
+            }
+
+            // 从 honk-netstack 透明代理协议栈写回 TUN 设备
+            Some(first_reply) = runtime.honk_tun_rx.recv() => {
+                let mut reply_batch = Vec::with_capacity(64);
+                reply_batch.push(InboundPayload::from_vec(first_reply));
+                for _ in 0..63 {
+                    match runtime.honk_tun_rx.try_recv() {
+                        Ok(pkt) => reply_batch.push(InboundPayload::from_vec(pkt)),
+                        Err(_) => break,
+                    }
+                }
+                if let Some(slots) = runtime.tun_io.try_reserve_kernel_batch(reply_batch.len()) {
+                    let _ = runtime.tun_io.submit_kernel_batch_reserved(reply_batch, slots);
+                } else {
+                    for pkt in reply_batch {
+                        runtime.tun_io.submit_kernel_payload(pkt).await;
                     }
                 }
             }
@@ -5749,6 +5785,20 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
                     dst_ip,
                     IpAddr::V6(peer_key),
                 ))
+            } else if !mesh_only && runtime.route_engine.evaluate(dst_ip) == RoutingAction::Proxy {
+                // Feed public internet proxy packets into `honk-netstack` (L4
+                // TCP/UDP transparent proxy over fuckipv6's encrypted virtual LAN).
+                if let Some(exit_node_id) = selected_exit.as_ref() {
+                    if let Some(exit_vip) = runtime
+                        .p2p
+                        .resolve_exit_peer_virtual_ip(exit_node_id)
+                        .await
+                    {
+                        runtime.honk_proxy.set_exit_ip(Some(exit_vip));
+                        runtime.honk_proxy.ingest(payload.to_vec());
+                    }
+                }
+                None
             } else {
                 is_exit_outbound = true;
                 route_tun_packet_after_lookup(

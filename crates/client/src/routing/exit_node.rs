@@ -1,17 +1,29 @@
 use fuckipv6_common::{ExitNodeConfig, PeerInfo};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// 出口网关管理器
 #[derive(Debug, Clone)]
 pub struct ExitNodeManager {
     config: ExitNodeConfig,
+    enabled_flag: Arc<AtomicBool>,
 }
 
 impl ExitNodeManager {
     /// 创建出口网关管理器
     pub fn new(config: ExitNodeConfig) -> Self {
-        Self { config }
+        let enabled_flag = Arc::new(AtomicBool::new(config.enabled));
+        Self {
+            config,
+            enabled_flag,
+        }
+    }
+
+    /// 共享原子开关，供内部 L4 Exit 代理服务端实时感知启停状态
+    pub fn enabled_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.enabled_flag)
     }
 
     /// 当前节点是否声明为出口网关
@@ -27,6 +39,7 @@ impl ExitNodeManager {
     /// 热更新本机出口网关声明，保留白名单与其他出口配置。
     pub fn set_enabled(&mut self, enabled: bool) {
         self.config.enabled = enabled;
+        self.enabled_flag.store(enabled, Ordering::Release);
     }
 
     /// 是否允许获准客户端访问出口节点所在物理局域网。

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/common",
+    "crates/honk-netstack",
     "crates/client",
     "crates/coordinator",
     "crates/secure-session",

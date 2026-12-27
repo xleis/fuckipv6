@@ -9,7 +9,8 @@
 
 ## 交付与部署
 
-每次交付仓库改动或按用户要求发布，都从最新 `origin/main` 的同一提交构建，部署到 `xlei.cc` 和本机。交付前确认两端实际运行的版本，并打开公网 WebUI 和本机 Tauri 检查界面。回复中给出部署提交、访问入口和未通过的检查。
+每次交付仓库改动或按用户要求发布，都从最新 `origin/main` 的同一提交构建，部署到 `xlei.cc`、`relay.xlei.cc` 和本机三端。交付前确认三端实际运行的版本，并打开公网 WebUI 和本机 Tauri 检查界面。回复中给出部署提交、访问入口和未通过的检查。
 
-- `xlei.cc` 公网 WebUI 入口为 `https://xlei.cc:41868/`，由 Caddy 转发到 `fuckipv6-home.service`。更新该服务的版本时保留节点身份、配置和代理设置。
+- `xlei.cc` 公网 WebUI 入口为 `https://xlei.cc:41868/`，由 Caddy 转发到 `fuckipv6-home.service`（`/opt/fuckipv6-managed/<rev>/fuckipv6 --config-dir /root/fuckipv6-hk-share/config`）。更新该服务的版本时保留节点身份、配置和代理设置。
+- `relay.xlei.cc` 运行 `fuckipv6-home.service`（`/opt/fuckipv6-managed/<rev>/fuckipv6 --config-dir /root/fuckipv6-home/config`，本地 WebUI `127.0.0.1:28991`，`home` 节点）。每次更新同步推送静态二进制并切换 `/etc/systemd/system/fuckipv6-home.service.d/80-main-deploy.conf`，保留节点身份、配置和代理设置。
 - 本机更新 `fuckipv6.service` 的已安装程序，再以当前桌面用户启动同一构建的 `fuckipv6` 查看 Tauri。构建只使用已提交文件，避免把用户工作区里的未提交改动带入部署。

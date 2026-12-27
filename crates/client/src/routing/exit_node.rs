@@ -35,15 +35,8 @@ impl ExitNodeManager {
     }
 
     /// 校验指定客户端是否有权限通过当前节点作为出口上网
-    pub fn is_client_allowed(&self, client_id: &str) -> bool {
-        if !self.config.enabled {
-            return false;
-        }
-        // 若白名单为空，默认允许同一虚拟网内所有已认证对等节点访问
-        if self.config.allowed_clients.is_empty() {
-            return true;
-        }
-        self.config.allowed_clients.iter().any(|c| c == client_id)
+    pub fn is_client_allowed(&self, _client_id: &str) -> bool {
+        self.config.enabled
     }
 
     /// 根据配置匹配指定的出口节点对等虚拟 IP

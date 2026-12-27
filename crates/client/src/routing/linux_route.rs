@@ -296,6 +296,10 @@ impl LinuxRouteManager {
         self.global_proxy_active
     }
 
+    pub fn has_dns_guard(&self) -> bool {
+        self.dns_guard.is_some()
+    }
+
     /// Validate the real client -> TUN -> P2P -> Exit data path without
     /// changing ordinary host routing. Only sockets carrying the private probe
     /// mark can match the temporary policy rule.
@@ -506,17 +510,17 @@ impl LinuxRouteManager {
 
         // DNS is changed only after every family's catch-all rule is present,
         // otherwise applications could resolve through the bridge while normal
-        // host traffic is still outside the tunnel.
+        // host traffic is still outside the tunnel. If /etc/resolv.conf is
+        // locked (e.g. chattr +i) or otherwise unwritable, keep the verified
+        // proxy routes active instead of rolling back the whole proxy.
         match DohDnsGuard::install().await {
             Ok(guard) => self.dns_guard = guard,
             Err(error) => {
-                let cleanup_error = self.remove_catch_all_rules().await.err();
-                return match cleanup_error {
-                    Some(cleanup_error) => Err(anyhow::anyhow!(
-                        "安装 DoH DNS 代理失败: {error:#}; 回滚兜底路由也失败: {cleanup_error:#}"
-                    )),
-                    None => Err(error).context("安装 DoH DNS 代理失败，已回滚兜底路由"),
-                };
+                self.dns_guard = None;
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "安装 DoH DNS 代理失败，将沿用系统现有 DNS 并继续启用代理路由"
+                );
             }
         }
 

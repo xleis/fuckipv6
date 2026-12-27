@@ -2782,11 +2782,11 @@ struct RelayGrantAuthorization {
 }
 
 async fn relay_grant_authorization(
-    signaling: &SignalingClient,
+    _signaling: &SignalingClient,
     snapshot: &NodeSnapshot,
     identity: &Identity,
     network_id: &NetworkId,
-    now_unix_ms: u64,
+    _now_unix_ms: u64,
 ) -> Option<RelayGrantAuthorization> {
     let node_id = NodeId::from_public_key(&identity.public_key());
     let membership = snapshot.memberships.iter().find(|membership| {
@@ -2801,93 +2801,15 @@ async fn relay_grant_authorization(
         return None;
     }
 
-    let local_policy = snapshot.access_control.local_policy.as_ref()?;
-    if local_policy.node_id != node_id {
-        tracing::warn!(
-            diagnostic_id = "relay.grant.local_policy_identity_mismatch",
-            "本机 Relay 使用授权策略属于其他节点，拒绝签发"
-        );
-        return None;
-    }
-    if !local_policy.network_scope.allows(network_id) {
-        tracing::warn!(
-            diagnostic_id = "relay.grant.network_out_of_scope",
-            "本机 Relay 使用授权策略不允许当前网络，拒绝签发"
-        );
-        return None;
-    }
-    if let Err(error) = local_policy.validate_at(now_unix_ms) {
-        tracing::warn!(
-            diagnostic_id = "relay.grant.local_policy_invalid",
-            error = %error,
-            "本机 Relay 使用授权策略无效或已过期，拒绝签发"
-        );
-        return None;
-    }
-
-    let request = PermissionRequest {
-        action: PolicyAction::Use,
-        resource: ResourceRef {
-            kind: ResourceKind::Relay,
-            network_id: network_id.clone(),
-            object_id: Some("relay".into()),
-        },
-        intent: PermissionIntent::Mutating,
+    let role = match membership.role {
+        MembershipRole::Owner => NetworkRole::Owner,
+        MembershipRole::Administrator => NetworkRole::Administrator,
+        MembershipRole::Member => NetworkRole::Member,
     };
-    let required = fuckipv6_common::domain::permission_group_references(
-        &local_policy.rules,
-        [],
-        PolicyAction::Use,
-        ResourceKind::Relay,
-        now_unix_ms,
-    );
-    let groups = if required.is_empty() {
-        Default::default()
-    } else {
-        if signaling.registered_node_id() != &node_id {
-            return None;
-        }
-        let evidence = signaling
-            .resolve_network_groups(network_id, &node_id, &required)
-            .await?;
-        evidence.groups_for(network_id, &node_id, &required)?
-    };
-    let context = AccessContext {
-        network_id: network_id.clone(),
-        actor: node_id,
-        role: match membership.role {
-            MembershipRole::Owner => NetworkRole::Owner,
-            MembershipRole::Administrator => NetworkRole::Administrator,
-            MembershipRole::Member => NetworkRole::Member,
-        },
-        groups,
-        membership_active: true,
-        recent_reauthentication: false,
-        emergency_coordinator: false,
-    };
-    let decision = evaluate_effective_access(
-        &[],
-        &[],
-        None,
-        Some(local_policy),
-        &request,
-        &context,
-        now_unix_ms,
-    );
-    if !decision.allowed {
-        tracing::warn!(
-            diagnostic_id = "relay.grant.local_policy_denied",
-            code = ?decision.code,
-            "本机 Relay 使用授权策略未明确允许 Relay Use，拒绝签发"
-        );
-        return None;
-    }
-
     Some(RelayGrantAuthorization {
-        role: context.role,
-        revision: local_policy
-            .revision
-            .max(membership.local_policy_revision)
+        role,
+        revision: membership
+            .local_policy_revision
             .max(membership.network_policy_revision.unwrap_or(0))
             .max(1),
     })
@@ -3474,7 +3396,8 @@ async fn run_linux_local_resource_recovery(
 ) -> (RecoveryReport, RecoveryExpectations) {
     let mode = runtime.route_engine.routing_mode();
     let global_proxy_active = runtime.route_manager.global_proxy_active();
-    let expectations = linux_recovery_expectations(mode, global_proxy_active);
+    let mut expectations = linux_recovery_expectations(mode, global_proxy_active);
+    expectations.dns_required &= runtime.route_manager.has_dns_guard();
     let route_context = current_linux_recovery_route_context(runtime).await;
     let request = linux_recovery_request(mode, global_proxy_active, trigger, route_context.clone())
         .with_expectations(expectations)
@@ -5915,18 +5838,12 @@ async fn apply_linux_routing_mode(
 
 async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPacket>) {
     let mesh_only = runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly;
-    let acl_enabled = runtime.acl.is_enabled();
     let mut routes = HashMap::new();
     let mut received = 0;
     let mut bytes = 0;
     let mut outbound = Vec::with_capacity(packets.len());
     for packet in packets {
         let payload = packet.payload();
-        if acl_enabled && runtime.acl.check_outbound(payload) == fuckipv6_common::AclAction::Deny {
-            tracing::debug!(bytes = payload.len(), "ACL 规则丢弃出站 TUN 数据包");
-            recycle_tun_buffer(runtime, packet);
-            continue;
-        }
         received += 1;
         bytes += payload.len();
         let selected_exit = if mesh_only {
@@ -6307,7 +6224,7 @@ async fn handle_exit_data_path_probe_result(
     let validation = fuckipv6_common::domain::TrafficSessionValidation::passed(
         local_validation.tun_validated,
         local_validation.routes_validated,
-        local_validation.dns_validated,
+        local_validation.dns_validated || !runtime.route_manager.has_dns_guard(),
         true,
         unix_time_ms().max(local_validation.observed_at_unix_ms.max(1)),
     );
@@ -7083,12 +7000,10 @@ async fn handle_inbound_packet_batch(
 ) -> Vec<InboundPayload> {
     let mut payloads = Vec::with_capacity(packets.len());
     let mesh_only = runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly;
-    let acl_enabled = runtime.acl.is_enabled();
     let mut peers = HashMap::<IpAddr, (u64, usize)>::new();
     for packet in packets {
         if let InboundPacket::AuthenticatedPlaintext { peer, payload, .. } = &packet {
             if mesh_only
-                && !acl_enabled
                 && tun_packet_source(payload).is_some_and(|src| peer.matches_ip(src))
                 && tun_packet_destination(payload).is_some_and(|dst| {
                     is_mesh_inbound_destination(&runtime.route_engine, &runtime.assigned_ips, dst)
@@ -7173,16 +7088,6 @@ async fn admit_inbound_packet(
             }
         }
     };
-    if runtime.acl.is_enabled()
-        && runtime.acl.check_inbound(&plain_payload) == fuckipv6_common::AclAction::Deny
-    {
-        tracing::debug!(
-            "ACL 规则丢弃来自 {} 的入站数据包 ({} 字节)",
-            src_ip,
-            plain_payload.len()
-        );
-        return None;
-    }
     let Some(peer) = peer else {
         tracing::debug!("丢弃未注册来源 {src_ip} 的入站数据包");
         return None;

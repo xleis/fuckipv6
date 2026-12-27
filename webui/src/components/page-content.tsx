@@ -3275,6 +3275,30 @@ function InternetExit({
   const [saved, setSaved] = useState(false);
   const [applying, setApplying] = useState(false);
   const lastModeRef = useRef<NodeRoutingMode>("bypass_mainland");
+  useEffect(() => {
+    if (applying || modeDraft === null) return;
+    const modeMatched = config?.routing_mode === modeDraft;
+    const targetMatched =
+      modeDraft === "mesh_only" ||
+      !targetDraft ||
+      currentExit?.peer.peer_id === targetDraft;
+    if (modeMatched && targetMatched) {
+      setModeDraft(null);
+      setTargetDraft(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setModeDraft(null);
+      setTargetDraft(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [
+    applying,
+    config?.routing_mode,
+    currentExit?.peer.peer_id,
+    modeDraft,
+    targetDraft,
+  ]);
   if (!config || !action || !onSubmitAction) return null;
   const pending = isActionPending?.(action, { network_name: selectedNetwork });
   const busy = Boolean(pending || applying);
@@ -3338,8 +3362,6 @@ function InternetExit({
           ),
         );
       } else {
-        setModeDraft(null);
-        setTargetDraft(null);
         setSaved(true);
       }
     } catch {
@@ -3363,7 +3385,7 @@ function InternetExit({
     const nextTarget = selectedOption?.peer.peer_id ?? options[0]?.peer.peer_id;
     if (!nextTarget) return;
     const nextMode: NodeRoutingMode =
-      configuredMode === "mesh_only" ? lastModeRef.current : configuredMode;
+      mode === "mesh_only" ? lastModeRef.current : mode;
     void apply(nextMode, nextTarget);
   }
 

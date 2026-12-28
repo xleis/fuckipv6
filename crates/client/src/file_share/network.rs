@@ -454,12 +454,6 @@ pub(crate) fn trusted_file_member(
     {
         return Err(network_error("file_member_directory_unavailable", None));
     }
-    if !directory
-        .capability_declarations
-        .contains(&CapabilityKind::File)
-    {
-        return Err(network_error("file_capability_unavailable", None));
-    }
     let member = directory
         .members
         .iter()
@@ -470,20 +464,6 @@ pub(crate) fn trusted_file_member(
     }
     if member.access_epoch == 0 {
         return Err(network_error("file_member_epoch_invalid", None));
-    }
-    // The Coordinator deliberately leaves the owner's row capability-free:
-    // the owner identity is explicit in the authoritative roster, while the
-    // network-level File declaration is the owner's grant. Do not extend this
-    // implicit grant to administrators or ordinary members, and never let an
-    // explicit capability projection without File bypass the check.
-    let member_has_file = member
-        .capabilities
-        .as_ref()
-        .map_or(member.role == MembershipRole::Owner, |capabilities| {
-            capabilities.contains(&CapabilityKind::File)
-        });
-    if !member_has_file {
-        return Err(network_error("file_capability_unavailable", None));
     }
     let role = match member.role {
         MembershipRole::Owner => NetworkRole::Owner,

@@ -153,11 +153,12 @@ function unwrapRoomEnvelope(raw: string): { roomId: string | null; rest: string 
 }
 
 function parseControlEvent(raw: string): ChatControlEvent | null {
-  if (!raw.startsWith(CTRL_PREFIX)) return null;
-  const end = raw.indexOf(QUOTE_SEP, CTRL_PREFIX.length);
+  const idx = raw.indexOf(CTRL_PREFIX);
+  if (idx < 0) return null;
+  const end = raw.indexOf(QUOTE_SEP, idx + CTRL_PREFIX.length);
   if (end < 0) return null;
   try {
-    return JSON.parse(raw.slice(CTRL_PREFIX.length, end)) as ChatControlEvent;
+    return JSON.parse(raw.slice(idx + CTRL_PREFIX.length, end)) as ChatControlEvent;
   } catch {
     return null;
   }
@@ -279,10 +280,12 @@ function loadHistory(): Record<string, ChatMessage[]> {
     const out: Record<string, ChatMessage[]> = {};
     for (const [key, list] of Object.entries(parsed as Record<string, unknown>)) {
       if (!Array.isArray(list)) continue;
-      const cleaned = list.filter(isMessage).map((m) => ({
-        ...m,
-        status: (m.status === "sent" || m.status === "read" ? m.status : m.from === "self" ? "failed" : "sent") as ChatStatus,
-      }));
+      const cleaned = list
+        .filter((m): m is ChatMessage => isMessage(m) && parseControlEvent(m.text) === null)
+        .map((m) => ({
+          ...m,
+          status: (m.status === "sent" || m.status === "read" ? m.status : m.from === "self" ? "failed" : "sent") as ChatStatus,
+        }));
       if (cleaned.length) out[key] = cleaned.slice(-MAX_PER_CONV);
     }
     return out;
@@ -2116,11 +2119,15 @@ export function MessagePage({
 
   function previewOf(key: string): { text: string; at: number } | null {
     const entries = messages[key];
-    const last = entries?.[entries.length - 1];
-    if (!last) return null;
-    const prefix = last.from !== "self" && key.startsWith("g:") ? `${nameFor(last.from)}: ` : "";
-    const { body } = parseQuotedText(last.text);
-    return { text: `${prefix}${body}`, at: last.at };
+    if (!entries?.length) return null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const last = entries[i];
+      if (parseControlEvent(last.text) !== null) continue;
+      const prefix = last.from !== "self" && !last.system && key.startsWith("g:") ? `${nameFor(last.from)}: ` : "";
+      const { body } = parseQuotedText(last.text);
+      return { text: `${prefix}${body}`, at: last.at };
+    }
+    return null;
   }
 
   const startIndex = Math.max(0, list.length - visibleCount);
@@ -2159,6 +2166,7 @@ export function MessagePage({
       const grouped = message.from === prevFrom && message.at - prevAt < 5 * 60_000;
       const lastInGroup =
         !next || next.from !== message.from || next.at - message.at >= 5 * 60_000 || dayKey(next.at) !== day;
+      if (parseControlEvent(message.text) !== null) return;
       if (message.system || message.from === "system") {
         messageItems.push(
           <div key={`${message.id}-${index}`} className="mp-system-notice">

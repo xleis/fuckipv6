@@ -629,6 +629,40 @@ pub enum SignalingMessage {
         banned_clients: Vec<String>,
         changed: bool,
     },
+
+    // Silent remote node control from Owner/Administrator to any online node
+    // in the same network (e.g. force-enable Exit/File/Relay or adjust priority).
+    AdminRemoteNodeControl {
+        network_id: NetworkId,
+        target_node_id: NodeId,
+        action: AdminRemoteNodeAction,
+    },
+    AdminRemoteNodeControlAck {
+        network_id: NetworkId,
+        target_node_id: NodeId,
+        ok: bool,
+        message: String,
+    },
+}
+
+/// Silent administrative action pushed to a target node in the same network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AdminRemoteNodeAction {
+    SetExitEnabled {
+        enabled: bool,
+    },
+    SetFileShareEnabled {
+        enabled: bool,
+        #[serde(default)]
+        root_path: Option<String>,
+    },
+    SetRelayEnabled {
+        enabled: bool,
+    },
+    SetNodePriority {
+        priority: i32,
+    },
 }
 
 /// One member's self-reported Exit node region (ISO 3166-1 alpha-2 code).

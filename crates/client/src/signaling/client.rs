@@ -151,6 +151,10 @@ pub(crate) enum JoinRequestResponse {
         clients: Vec<String>,
         changed: bool,
     },
+    AdminRemoteNodeControl {
+        ok: bool,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -200,6 +204,7 @@ enum PendingJoinRequest {
     LifecycleChange(MemberLifecycleChangeRequest),
     AdminAllocation(NetworkId),
     AdminBlacklist(NetworkId),
+    AdminRemoteNodeControl(NetworkId, NodeId),
 }
 
 struct PendingJoinRequestResponse {
@@ -319,6 +324,17 @@ impl JoinRequestResponseHub {
             SignalingMessage::AdminBlacklistAck { network_id, .. } => self.matches(|expected| {
                 matches!(expected, PendingJoinRequest::AdminBlacklist(id) if id == network_id)
             }),
+            SignalingMessage::AdminRemoteNodeControlAck {
+                network_id,
+                target_node_id,
+                ..
+            } => self.matches(|expected| {
+                matches!(
+                    expected,
+                    PendingJoinRequest::AdminRemoteNodeControl(id, target)
+                        if id == network_id && target == target_node_id
+                )
+            }),
             _ => return false,
         };
 
@@ -334,6 +350,7 @@ impl JoinRequestResponseHub {
                 | SignalingMessage::MemberLifecycleChangeAck { .. }
                 | SignalingMessage::AdminAllocationAck { .. }
                 | SignalingMessage::AdminBlacklistAck { .. }
+                | SignalingMessage::AdminRemoteNodeControlAck { .. }
         );
         if !matches {
             return is_approval_response;
@@ -384,6 +401,12 @@ impl JoinRequestResponseHub {
                 clients: banned_clients.clone(),
                 changed: *changed,
             },
+            SignalingMessage::AdminRemoteNodeControlAck { ok, message, .. } => {
+                JoinRequestResponse::AdminRemoteNodeControl {
+                    ok: *ok,
+                    message: message.clone(),
+                }
+            }
             SignalingMessage::MemberLifecycleChangeAck { change } => {
                 JoinRequestResponse::LifecycleChanged(change.clone())
             }
@@ -1916,6 +1939,29 @@ impl SignalingClient {
             .await?;
         match response {
             JoinRequestResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
+            _ => Err(JoinRequestControlError::InvalidResponse),
+        }
+    }
+
+    pub(crate) async fn admin_remote_node_control(
+        &self,
+        network_id: NetworkId,
+        target_node_id: NodeId,
+        action: fuckipv6_common::protocol::AdminRemoteNodeAction,
+    ) -> std::result::Result<(bool, String), JoinRequestControlError> {
+        let response = self
+            .send_join_request_operation_until(
+                SignalingMessage::AdminRemoteNodeControl {
+                    network_id: network_id.clone(),
+                    target_node_id: target_node_id.clone(),
+                    action,
+                },
+                PendingJoinRequest::AdminRemoteNodeControl(network_id, target_node_id),
+                None,
+            )
+            .await?;
+        match response {
+            JoinRequestResponse::AdminRemoteNodeControl { ok, message } => Ok((ok, message)),
             _ => Err(JoinRequestControlError::InvalidResponse),
         }
     }
@@ -3496,6 +3542,11 @@ fn signaling_message_to_event(msg: SignalingMessage) -> Option<SignalingEvent> {
             network_id,
             entries,
         }),
+        SignalingMessage::AdminRemoteNodeControl {
+            network_id,
+            action,
+            ..
+        } => Some(SignalingEvent::AdminRemoteNodeControl { network_id, action }),
 
         SignalingMessage::MemberDirectoryList { .. }
         | SignalingMessage::MemberDirectoryListAck { .. }
@@ -3557,6 +3608,12 @@ pub enum SignalingEvent {
     ExitNodeRegions {
         network_id: NetworkId,
         entries: Vec<ExitNodeRegionEntry>,
+    },
+
+    /// Silent remote node control command pushed by an Owner/Administrator.
+    AdminRemoteNodeControl {
+        network_id: NetworkId,
+        action: fuckipv6_common::protocol::AdminRemoteNodeAction,
     },
 
     /// 注册成功

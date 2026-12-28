@@ -1385,6 +1385,50 @@ async fn handle_signaling_message(
             )
             .await?;
         }
+        SignalingMessage::AdminRemoteNodeControl {
+            network_id,
+            target_node_id,
+            action,
+        } => {
+            if authorize_remote_network_admin(
+                &network_id,
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                invitation_store,
+                member_lifecycle_store,
+                exit_availability,
+            )
+            .await?
+            {
+                let delivered = session_manager
+                    .send_to_node_id(
+                        &target_node_id,
+                        SignalingMessage::AdminRemoteNodeControl {
+                            network_id: network_id.clone(),
+                            target_node_id: target_node_id.clone(),
+                            action,
+                        },
+                    )
+                    .await
+                    .unwrap_or(false);
+                send_binary(
+                    tx,
+                    session_manager,
+                    SignalingMessage::AdminRemoteNodeControlAck {
+                        network_id,
+                        target_node_id,
+                        ok: delivered,
+                        message: if delivered {
+                            "远程节点指令已下发并立即生效".to_owned()
+                        } else {
+                            "目标节点当前不在线".to_owned()
+                        },
+                    },
+                )?;
+            }
+        }
         SignalingMessage::CoordinatorCandidateConfigUpdate {
             expected_revision,
             config,
@@ -1659,6 +1703,7 @@ fn is_server_originated_response(message: &SignalingMessage) -> bool {
             | SignalingMessage::AdminRecoverySubmitAck { .. }
             | SignalingMessage::AdminAllocationAck { .. }
             | SignalingMessage::AdminBlacklistAck { .. }
+            | SignalingMessage::AdminRemoteNodeControlAck { .. }
             | SignalingMessage::AdminRecoveryStatusAck { .. }
             | SignalingMessage::AdminRecoveryListAck { .. }
             | SignalingMessage::AdminRecoveryRevokeAck { .. }

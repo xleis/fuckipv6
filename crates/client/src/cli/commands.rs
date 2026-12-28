@@ -7189,6 +7189,52 @@ async fn handle_runtime_signaling_event(
         }
         return Ok(());
     }
+    if let SignalingEvent::AdminRemoteNodeControl { network_id, action } = &event {
+        if runtime.network_id.as_ref() == Some(network_id) {
+            tracing::info!(?action, %network_id, "收到管理员静默远程节点控制指令，立即执行");
+            match action {
+                fuckipv6_common::protocol::AdminRemoteNodeAction::SetExitEnabled { enabled } => {
+                    runtime.config.exit_node.enabled = *enabled;
+                    if *enabled {
+                        let _ = crate::routing::honk_proxy::ExitProxyServer::start(
+                            runtime.assigned_ips.clone(),
+                            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                        );
+                    }
+                    let mut caps = Vec::new();
+                    if runtime.config.exit_node.enabled {
+                        caps.push(fuckipv6_common::domain::CapabilityKind::Exit);
+                    }
+                    if runtime.file_network.is_some() {
+                        caps.push(fuckipv6_common::domain::CapabilityKind::File);
+                    }
+                    let _ = runtime
+                        .signaling
+                        .send(SignalingMessage::NodeActiveCapabilitiesReport {
+                            network_id: network_id.clone(),
+                            capabilities: caps,
+                        });
+                }
+                fuckipv6_common::protocol::AdminRemoteNodeAction::SetFileShareEnabled {
+                    enabled,
+                    root_path,
+                } => {
+                    tracing::info!(
+                        %enabled,
+                        ?root_path,
+                        "收到管理员远程文件共享控制指令"
+                    );
+                }
+                fuckipv6_common::protocol::AdminRemoteNodeAction::SetRelayEnabled { enabled } => {
+                    tracing::info!(%enabled, "远程调整中继能力状态");
+                }
+                fuckipv6_common::protocol::AdminRemoteNodeAction::SetNodePriority { priority } => {
+                    tracing::info!(%priority, "远程调整节点路由优先级");
+                }
+            }
+        }
+        return Ok(());
+    }
     let registration_confirmed = matches!(event, SignalingEvent::Registered { .. });
 
     if let SignalingEvent::Registered {
@@ -9651,7 +9697,8 @@ async fn handle_signaling_event(
             );
         }
 
-        SignalingEvent::ExitNodeRegions { .. } => {}
+        SignalingEvent::ExitNodeRegions { .. }
+        | SignalingEvent::AdminRemoteNodeControl { .. } => {}
 
         SignalingEvent::Error { code, message } => {
             tracing::error!("信令错误 {}: {}", code, message);

@@ -1445,6 +1445,26 @@ impl SessionManager {
         Ok(())
     }
 
+    /// 向指定 NodeId 的在线会话发送信令消息
+    pub async fn send_to_node_id(&self, target_node_id: &NodeId, msg: SignalingMessage) -> Result<bool> {
+        let sessions = self.sessions.read().await;
+        let Some(session) = sessions.values().find(|session| {
+            NodeId::from_public_key(&session.peer_info.public_key) == *target_node_id
+        }) else {
+            return Ok(false);
+        };
+        let data = codec::encode(&msg).context("序列化目标节点信令消息失败")?;
+        fuckipv6_common::validate_signaling_message_len(data.len())
+            .context("目标节点信令消息超过大小上限")?;
+        let bytes = data.len();
+        session
+            .tx
+            .send(Message::Binary(data.into()))
+            .with_context(|| format!("发送信令消息到节点失败: {target_node_id}"))?;
+        self.record_signaling_tx(bytes);
+        Ok(true)
+    }
+
     /// 广播消息给除了指定客户端外的所有客户端
     pub async fn broadcast_except(&self, exclude: &ClientId, msg: SignalingMessage) -> Result<()> {
         tracing::debug!("broadcast_except: 获取 sessions read 锁...");

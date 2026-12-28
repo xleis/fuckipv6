@@ -719,6 +719,12 @@ export function FilesPage({
     [locale, networkTargets],
   );
 
+  useEffect(() => {
+    if (selectedNetwork && networkNames.includes(selectedNetwork) && selectedNetwork !== activeNetwork) {
+      switchNetwork(selectedNetwork);
+    }
+  }, [selectedNetwork, networkNames]);
+
   /* Fetch the same directory from every share in the network, then merge. */
   useEffect(() => {
     if (!networkTargets.length) {
@@ -744,7 +750,19 @@ export function FilesPage({
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
-          results[targetKey(target)] = { listing: null, error: fileError(locale, error) };
+          const errObj = error as { payload?: { problem?: { params?: { file_error_code?: string } } } } | null;
+          const errCode =
+            error instanceof HttpError
+              ? errObj?.payload?.problem?.params?.file_error_code
+              : undefined;
+          if (errCode === "file_capability_disabled") {
+            results[targetKey(target)] = {
+              listing: { entries: [], next_cursor: null, truncated: false },
+              error: null,
+            };
+          } else {
+            results[targetKey(target)] = { listing: null, error: fileError(locale, error) };
+          }
         })
         .finally(() => {
           if (controller.signal.aborted) return;
@@ -1454,23 +1472,6 @@ export function FilesPage({
   return (
     <div className="fp-page" data-files-page>
       <div className="fp-toolbar">
-        <Select
-          className="fp-net-select"
-          value={effectiveNetwork}
-          onChange={(event) => switchNetwork(event.target.value)}
-          disabled={targetsLoading || networkNames.length === 0}
-          title={networkIdForDisplay ? `network ${networkIdForDisplay}` : undefined}
-          aria-label={label(locale, "file.page.network.label")}
-        >
-          {networkNames.length === 0 ? (
-            <option value="">{label(locale, "files.no_networks")}</option>
-          ) : null}
-          {networkNames.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </Select>
         <button
           className="primary-button fp-upload-btn"
           type="button"

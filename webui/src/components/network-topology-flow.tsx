@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Graph, GraphEvent, type IElementEvent } from "@antv/g6";
-import { LocateFixed, Minus, Plus } from "lucide-react";
+import { Ban, Copy, LocateFixed, Minus, Plus, Shield, UserMinus, Wifi } from "lucide-react";
+import { apiRequest } from "../api/client";
 import { label } from "../contract/invariants";
 import { tr } from "../i18n";
 import type {
@@ -423,7 +425,21 @@ function NetworkTopologyCanvas({
   const [zoom, setZoom] = useState(1);
   const [theme, setTheme] = useState(() => readNetworkTopologyTheme());
   const [hover, setHover] = useState<HoverTarget | null>(null);
+  const [nodeCtx, setNodeCtx] = useState<{
+    x: number;
+    y: number;
+    nodeId: string;
+    networkId: string;
+  } | null>(null);
+  const [ctxNotice, setCtxNotice] = useState<string | null>(null);
   const [tooltipSize, setTooltipSize] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    if (!nodeCtx) return;
+    const close = () => setNodeCtx(null);
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [nodeCtx]);
 
   useEffect(() => {
     onOpenRef.current = onOpenNetwork;
@@ -594,9 +610,21 @@ function NetworkTopologyCanvas({
     for (const [eventName, handler] of hoverListeners) {
       instance.on(eventName, handler);
     }
+    const handleNodeContextMenu = (event: IElementEvent) => {
+      event.preventDefault?.();
+      const id = event.target?.id;
+      if (typeof id !== "string" || !id.includes("::")) return;
+      const sep = id.indexOf("::");
+      const networkId = id.slice(0, sep);
+      const nodeId = id.slice(sep + 2);
+      const client = event.client ?? { x: 0, y: 0 };
+      setHover(null);
+      setNodeCtx({ x: client.x, y: client.y, nodeId, networkId });
+    };
     instance.on(GraphEvent.AFTER_TRANSFORM, syncZoom);
     instance.on(GraphEvent.AFTER_RENDER, syncZoom);
     instance.on("combo:click", handleComboClick);
+    instance.on("node:contextmenu", handleNodeContextMenu);
     instance.on("node:dragend", handleDragEnd);
     instance.on("combo:dragend", handleDragEnd);
     setGraph(instance);
@@ -607,9 +635,11 @@ function NetworkTopologyCanvas({
       readyRef.current = false;
       setGraph(null);
       setHover(null);
+      setNodeCtx(null);
       instance.off(GraphEvent.AFTER_TRANSFORM, syncZoom);
       instance.off(GraphEvent.AFTER_RENDER, syncZoom);
       instance.off("combo:click", handleComboClick);
+      instance.off("node:contextmenu", handleNodeContextMenu);
       instance.off("node:dragend", handleDragEnd);
       instance.off("combo:dragend", handleDragEnd);
       for (const [eventName, handler] of hoverListeners) {
@@ -1319,6 +1349,172 @@ function NetworkTopologyCanvas({
           {tooltip}
         </div>
       ) : null}
+      {ctxNotice ? (
+        <div className="topo-ctx-toast" role="status">
+          {ctxNotice}
+        </div>
+      ) : null}
+      {nodeCtx &&
+        typeof document !== "undefined" &&
+        (() => {
+          const targetNode = lookups.nodes.get(nodeCtx.nodeId);
+          const boundaryEntry = lookups.boundaries.get(nodeCtx.networkId);
+          const boundary = boundaryEntry?.boundary;
+          if (!targetNode || !boundary) return null;
+          const isZh = locale.startsWith("zh");
+          const viewerRole = boundary.viewer_role ?? "member";
+          const canAdmin = viewerRole === "owner" || viewerRole === "administrator";
+          const targetEntry = (targetNode.networks ?? []).find((e) => e.network_id === nodeCtx.networkId);
+          const targetRole = targetEntry?.role ?? "member";
+          const targetName = shortNodeLabel(
+            targetNode.node_id,
+            targetNode.display_name,
+            nodeNames,
+            label(locale, "topology.node.unnamed"),
+          );
+          const addrKeys = targetNode.node_id.startsWith("node_")
+            ? [targetNode.node_id, targetNode.node_id.slice(5)]
+            : [targetNode.node_id, `node_${targetNode.node_id}`];
+          const addrs: string[] = [];
+          for (const k of addrKeys) {
+            for (const a of nodeAddresses?.get(k) ?? []) {
+              if (!addrs.includes(a)) addrs.push(a);
+            }
+          }
+          const runAdminCmd = async (
+            command: string,
+            payload: Record<string, unknown>,
+            okMsg: string,
+          ) => {
+            setNodeCtx(null);
+            try {
+              await apiRequest("/api/v1/commands", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ command, payload }),
+              });
+              setCtxNotice(okMsg);
+            } catch (err) {
+              setCtxNotice(err instanceof Error ? err.message : (isZh ? "操作失败" : "Action failed"));
+            }
+            window.setTimeout(() => setCtxNotice(null), 3500);
+          };
+          return createPortal(
+            <div
+              className="topo-ctx-menu"
+              style={{
+                left: Math.min(nodeCtx.x, window.innerWidth - 220),
+                top: Math.min(nodeCtx.y, window.innerHeight - 300),
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <div className="topo-ctx-head">{targetName}</div>
+              {addrs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNodeCtx(null);
+                    void navigator.clipboard?.writeText(addrs[0]).catch(() => {});
+                    setCtxNotice(isZh ? `已复制地址 ${addrs[0]}` : `Copied ${addrs[0]}`);
+                    window.setTimeout(() => setCtxNotice(null), 2500);
+                  }}
+                >
+                  <Copy size={14} />
+                  <span>{isZh ? `复制 IP (${addrs[0]})` : `Copy IP (${addrs[0]})`}</span>
+                </button>
+              )}
+              {!targetNode.is_self && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runAdminCmd(
+                      "update_routing",
+                      {
+                        network_name: boundary.name,
+                        routing_mode: "exit_node",
+                        exit_node: targetNode.node_id,
+                      },
+                      isZh ? `已切换上网出口为 ${targetName}` : `Switched exit node to ${targetName}`,
+                    )
+                  }
+                >
+                  <Wifi size={14} />
+                  <span>{isZh ? "设为上网出口节点" : "Use as exit node"}</span>
+                </button>
+              )}
+              {canAdmin && !targetNode.is_self && (
+                <>
+                  <div className="topo-ctx-sep" />
+                  {targetRole !== "owner" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAdminCmd(
+                          "change_member_lifecycle",
+                          {
+                            network_id: boundary.network_id,
+                            target_node_id: targetNode.node_id,
+                            action: targetRole === "administrator" ? "demote_admin" : "promote_admin",
+                            expected_revision: 1,
+                            idempotency_key: `topo_${Date.now()}`,
+                          },
+                          targetRole === "administrator"
+                            ? (isZh ? `已将 ${targetName} 降为普通成员` : `Demoted ${targetName}`)
+                            : (isZh ? `已将 ${targetName} 设为管理员` : `Promoted ${targetName} to Admin`),
+                        )
+                      }
+                    >
+                      <Shield size={14} />
+                      <span>
+                        {targetRole === "administrator"
+                          ? (isZh ? "降为普通成员" : "Demote to member")
+                          : (isZh ? "设为网络管理员" : "Promote to admin")}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="is-danger"
+                    onClick={() =>
+                      void runAdminCmd(
+                        "change_member_lifecycle",
+                        {
+                          network_id: boundary.network_id,
+                          target_node_id: targetNode.node_id,
+                          action: "remove",
+                          expected_revision: 1,
+                          idempotency_key: `kick_${Date.now()}`,
+                        },
+                        isZh ? `已将 ${targetName} 踢出网络` : `Removed ${targetName}`,
+                      )
+                    }
+                  >
+                    <UserMinus size={14} />
+                    <span>{isZh ? "踢出当前网络" : "Kick from network"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="is-danger"
+                    onClick={() =>
+                      void runAdminCmd(
+                        "ban_client",
+                        {
+                          network_name: boundary.name,
+                          client_id: targetNode.node_id.replace(/^node_/, ""),
+                        },
+                        isZh ? `已封禁节点 ${targetName}` : `Banned ${targetName}`,
+                      )
+                    }
+                  >
+                    <Ban size={14} />
+                    <span>{isZh ? "封禁节点" : "Ban node"}</span>
+                  </button>
+                </>
+              )}
+            </div>,
+            document.body,
+          );
+        })()}
     </div>
   );
 }

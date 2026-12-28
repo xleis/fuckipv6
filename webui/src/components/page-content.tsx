@@ -8371,6 +8371,7 @@ export function PageContent(props: PageContentProps) {
         snapshot={snapshot}
         locale={locale}
         active={isMessagePage}
+        selectedNetwork={selectedNetwork}
         onOpenMessages={() => props.onNavigate("message")}
       />
       {isMessagePage ? props.footer : null}

@@ -1694,37 +1694,22 @@ function AppShell({
               <Menu size={18} />
             </button>
           ) : null}
-          <div className="global-search global-search-topbar">
-            <SearchIcon
-              className="global-search-icon"
-              size={15}
-              aria-hidden="true"
-            />
-            <input
-              ref={searchInputRef}
-              id="global-search-input"
-              type="text"
-              value={searchQuery}
-              aria-label={label(locale, "common.search")}
-              aria-controls={searchOpen ? "global-search-results" : undefined}
-              aria-expanded={searchOpen}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={label(locale, "common.search_placeholder")}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") clearSearch(true);
-              }}
-            />
-            {searchOpen ? (
-              <button
-                className="global-search-clear"
-                type="button"
-                aria-label={label(locale, "common.search_clear")}
-                onClick={() => clearSearch(true)}
-              >
-                <X size={14} />
-              </button>
+          <div className="global-topbar-tools">
+            {knownNetworkNames(snapshot).length > 0 ? (
+              <label className="global-network-switch" title={label(locale, "field.network_name")}>
+                <NetworkIcon size={14} aria-hidden="true" />
+                <select
+                  value={selectedNetwork}
+                  aria-label={label(locale, "field.network_name")}
+                  onChange={(event) => onUiSessionChange({ selectedNetwork: event.target.value })}
+                >
+                  {knownNetworkNames(snapshot).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
             ) : null}
           </div>
           <div className="global-context">

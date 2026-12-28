@@ -1303,12 +1303,56 @@ function NetworkTopologyCanvas({
     setLayoutEpoch((value) => value + 1);
   };
 
+  const handleContainerContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    const instance = graphRef.current;
+    const container = containerRef.current;
+    if (!instance || instance.destroyed || !container) return;
+    const rect = container.getBoundingClientRect();
+    const clickX = event.clientX - rect.left;
+    const clickY = event.clientY - rect.top;
+    const zoomNow = instance.getZoom() || 1;
+    const hitRadius = 32 * zoomNow + 10;
+
+    let hitId: string | null =
+      hoverRef.current?.kind === "node" ? hoverRef.current.id : null;
+    if (!hitId) {
+      let bestDist = Infinity;
+      for (const node of model.data.nodes ?? []) {
+        const id = typeof node.id === "string" ? node.id : "";
+        if (!id || !id.includes("::")) continue;
+        try {
+          const pos = instance.getElementPosition(id);
+          const [vx, vy] = instance.getViewportByCanvas([pos[0], pos[1]]);
+          const dist = Math.hypot(vx - clickX, vy - clickY);
+          if (dist <= hitRadius && dist < bestDist) {
+            bestDist = dist;
+            hitId = id;
+          }
+        } catch {
+          // Ignore unmounted node
+        }
+      }
+    }
+    if (!hitId || !hitId.includes("::")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const sep = hitId.indexOf("::");
+    setHover(null);
+    setNodeCtx({
+      x: event.clientX,
+      y: event.clientY,
+      networkId: hitId.slice(0, sep),
+      nodeId: hitId.slice(sep + 2),
+    });
+  };
+
   return (
     <div
       ref={containerRef}
       className="network-topology-flow"
       role="group"
       aria-label={label(locale, "page.network_topology")}
+      onContextMenu={handleContainerContextMenu}
     >
       <div ref={canvasRef} className="network-topology-canvas" />
       <canvas

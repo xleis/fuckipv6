@@ -54,7 +54,13 @@ function editActions(editor: Editor): Action[] {
 }
 
 function actionsFor(target: Element): Action[] {
-  if (target.closest('[role="menu"], [role="listbox"], select')) return [];
+  if (
+    target.closest(
+      '[role="menu"], [role="listbox"], select, .network-topology-flow, .fp-table-wrap, .mp-page',
+    )
+  ) {
+    return [];
+  }
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return editActions(target);
   const language = locale();
   const actions: Action[] = [];

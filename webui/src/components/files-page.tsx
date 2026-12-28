@@ -742,9 +742,29 @@ export function FilesPage({
       const query = targetQuery(target);
       query.set("path", directoryPath);
       query.set("limit", String(DIRECTORY_PAGE_LIMIT));
-      apiRequest<unknown>(`${FILE_DIRECTORY_PATH}?${query}`, {
-        signal: controller.signal,
-      })
+      const fetchWithRetry = async (attempt = 0): Promise<unknown> => {
+        try {
+          return await apiRequest<unknown>(`${FILE_DIRECTORY_PATH}?${query}`, {
+            signal: controller.signal,
+          });
+        } catch (error: unknown) {
+          const errObj = error as { payload?: { problem?: { params?: { file_error_code?: string } } } } | null;
+          const errCode =
+            error instanceof HttpError
+              ? errObj?.payload?.problem?.params?.file_error_code
+              : undefined;
+          // First browse after a reconnect triggers a Secure Session v2 handshake (~200-500ms);
+          // retry automatically so the user never sees a transient send failure.
+          if (errCode === "file_browse_send_failed" && attempt < 2 && !controller.signal.aborted) {
+            await new Promise((resolve) => window.setTimeout(resolve, 900));
+            if (!controller.signal.aborted) {
+              return fetchWithRetry(attempt + 1);
+            }
+          }
+          throw error;
+        }
+      };
+      fetchWithRetry()
         .then((payload) => {
           results[targetKey(target)] = { listing: parseDirectory(payload), error: null };
         })

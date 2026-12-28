@@ -5,13 +5,11 @@
     "page_ids": [
       "overview",
       "networks",
-      "mesh_network",
-      "mesh_dns",
-      "relay",
-      "traffic",
-      "activity"
+      "traffic"
     ],
     "secondary_page_ids": [
+      "mesh_network",
+      "mesh_dns",
       "network_discovery"
     ]
   },
@@ -31,7 +29,10 @@
     "page_ids": [
       "settings",
       "node_runtime",
-      "logs",
+      "logs"
+    ],
+    "secondary_page_ids": [
+      "activity",
       "configuration"
     ]
   }

@@ -8283,6 +8283,81 @@ function NetworksPage(props: PageContentProps) {
   );
 }
 
+function NetworksHubPage(props: PageContentProps) {
+  const [subTab, setSubTab] = useState<"topology" | "mesh" | "dns">("topology");
+  const isZh = props.locale.startsWith("zh");
+  return (
+    <div className="merged-page-hub">
+      <div className="merged-subtabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "topology"}
+          className={`merged-subtab${subTab === "topology" ? " is-active" : ""}`}
+          onClick={() => setSubTab("topology")}
+        >
+          {isZh ? "拓扑与治理" : "Topology & Admin"}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "mesh"}
+          className={`merged-subtab${subTab === "mesh" ? " is-active" : ""}`}
+          onClick={() => setSubTab("mesh")}
+        >
+          {isZh ? "连通性" : "Connectivity"}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "dns"}
+          className={`merged-subtab${subTab === "dns" ? " is-active" : ""}`}
+          onClick={() => setSubTab("dns")}
+        >
+          DHCP / DNS
+        </button>
+      </div>
+      {subTab === "topology" ? (
+        <NetworksPage {...props} />
+      ) : subTab === "mesh" ? (
+        <MeshNetworkPage {...props} />
+      ) : (
+        <DhcpDnsPage {...props} />
+      )}
+    </div>
+  );
+}
+
+function LogsAndActivityPage(props: PageContentProps) {
+  const [subTab, setSubTab] = useState<"logs" | "activity">("logs");
+  const isZh = props.locale.startsWith("zh");
+  return (
+    <div className="merged-page-hub">
+      <div className="merged-subtabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "logs"}
+          className={`merged-subtab${subTab === "logs" ? " is-active" : ""}`}
+          onClick={() => setSubTab("logs")}
+        >
+          {isZh ? "运行日志" : "Runtime Logs"}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "activity"}
+          className={`merged-subtab${subTab === "activity" ? " is-active" : ""}`}
+          onClick={() => setSubTab("activity")}
+        >
+          {isZh ? "活动审计" : "Audit Activity"}
+        </button>
+      </div>
+      {subTab === "logs" ? <Logs {...props} /> : <ActivityPage {...props} />}
+    </div>
+  );
+}
+
 export function PageContent(props: PageContentProps) {
   const { page, snapshot, locale, selectedNetwork } = props;
   let content: JSX.Element;
@@ -8291,7 +8366,7 @@ export function PageContent(props: PageContentProps) {
       content = <Overview {...props} />;
       break;
     case "networks":
-      content = <NetworksPage {...props} />;
+      content = <NetworksHubPage {...props} />;
       break;
     case "mesh_network":
       content = <MeshNetworkPage {...props} />;
@@ -8323,23 +8398,8 @@ export function PageContent(props: PageContentProps) {
     case "exit_node":
       content = <NetworkExitPage {...props} />;
       break;
-    case "relay":
-      content = (
-        <CapabilityPage
-          snapshot={snapshot}
-          locale={locale}
-          kind="relay"
-          recentDiagnostics={props.recentDiagnostics}
-          page={page}
-          manifestActions={props.manifestActions}
-          onSubmitAction={props.onSubmitAction}
-          onRequestAction={props.onRequestAction}
-          onExportRelayAudit={props.onExportRelayAudit}
-        />
-      );
-      break;
     case "logs":
-      content = <Logs {...props} />;
+      content = <LogsAndActivityPage {...props} />;
       break;
     case "files":
       content = (
@@ -8357,7 +8417,7 @@ export function PageContent(props: PageContentProps) {
       content = <Settings {...props} />;
       break;
     default:
-      content = empty(label(locale, "common.unknown_page"));
+      content = <Overview {...props} />;
   }
   const isMessagePage = page.id === "message";
   const persistentMessageNode = (

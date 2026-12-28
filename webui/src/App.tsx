@@ -1916,27 +1916,34 @@ function AppShell({
                   }}
                   footer={
                     <>
-                      {activePage.actions.some((action) =>
-                        CONFIGURATION_ACTION_IDS.has(action.id),
-                      ) ? (
-                        <ConfigurationWorkflow
-                          connectionForm
-                          meshDnsForm={activePage.id === "mesh_dns"}
-                          actions={activePage.actions.filter((action) =>
-                            CONFIGURATION_ACTION_IDS.has(action.id),
-                          )}
-                          snapshot={snapshot}
-                          selectedNetwork={selectedNetwork}
-                          locale={locale}
-                          pendingAction={pendingActionFor(
-                            CONFIGURATION_ACTION_IDS,
-                          )}
-                          interactionBlocked={interactionBlocked}
-                          draft={uiSession.configurationDraft}
-                          onDraftChange={handleConfigurationDraftChange}
-                          onSubmit={submitConfigurationAction}
-                        />
-                      ) : null}
+                      {(() => {
+                        const cfgActions =
+                          activePage.id === "settings"
+                            ? manifest.pages
+                                .flatMap((p) => p.actions)
+                                .filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))
+                            : activePage.actions.filter((action) =>
+                                CONFIGURATION_ACTION_IDS.has(action.id),
+                              );
+                        if (cfgActions.length === 0) return null;
+                        return (
+                          <ConfigurationWorkflow
+                            connectionForm
+                            meshDnsForm={activePage.id === "mesh_dns"}
+                            actions={cfgActions}
+                            snapshot={snapshot}
+                            selectedNetwork={selectedNetwork}
+                            locale={locale}
+                            pendingAction={pendingActionFor(
+                              CONFIGURATION_ACTION_IDS,
+                            )}
+                            interactionBlocked={interactionBlocked}
+                            draft={uiSession.configurationDraft}
+                            onDraftChange={handleConfigurationDraftChange}
+                            onSubmit={submitConfigurationAction}
+                          />
+                        );
+                      })()}
                     </>
                   }
                   onSelectNetwork={setSelectedNetworkState}

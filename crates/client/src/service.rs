@@ -651,9 +651,9 @@ impl ServiceManager {
         if self.layout.scope == ServiceScope::System {
             definition.push_str("User=root\nGroup=root\nNoNewPrivileges=false\n");
             definition
-                .push_str("AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
+                .push_str("AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH\n");
             definition
-                .push_str("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\n");
+                .push_str("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH\n");
             definition.push_str("ProtectSystem=strict\nProtectHome=false\nPrivateTmp=true\nRuntimeDirectory=fuckipv6 fuckipv6-desktop\nRuntimeDirectoryMode=0755\n");
             // DNS recovery shares a host lock and backups in /run. Restoring a
             // resolver symlink atomically requires write access to its parent.

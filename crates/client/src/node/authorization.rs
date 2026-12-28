@@ -538,6 +538,19 @@ pub(crate) fn authorize_command(
                 ),
             ));
         }
+        // Policy/ACL subsystem has been removed: an authenticated local owner
+        // holding an active Owner / Administrator / TemporaryCoordinator role
+        // on the target network is directly authorized for network governance.
+        if context.local_owner
+            && matches!(
+                scope.role,
+                NetworkRole::Owner
+                    | NetworkRole::Administrator
+                    | NetworkRole::TemporaryCoordinator
+            )
+        {
+            continue;
+        }
         let request = PermissionRequest {
             action,
             resource: ResourceRef {

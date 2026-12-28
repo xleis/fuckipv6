@@ -3199,7 +3199,13 @@ fn embedded_service_rejection(
             _ => (NodeProblemCode::Unavailable, true, Some(*reason_code)),
         },
     };
-    let mut problem = NodeProblem::new(code, error.to_string())
+    let message = match &error {
+        EmbeddedServiceError::NotFound(_) => {
+            format!("当前节点未托管网络「{network_name}」的协调服务，请在托管该网络的节点上执行此操作")
+        }
+        _ => error.to_string(),
+    };
+    let mut problem = NodeProblem::new(code, message)
         .for_network(network_name)
         .retryable(retryable);
     if let Some(reason_code) = reason_code {

@@ -4892,14 +4892,26 @@ export function validateOperationResponse(
   return operation;
 }
 
+const GENERIC_ERROR_KEYS = new Set([
+  "error.not_found",
+  "error.unavailable",
+  "error.invalid_request",
+  "error.permission_denied",
+  "error.internal",
+  "error.conflict",
+]);
+
 export function problemText(
   problem: NodeProblem | null | undefined,
   locale: Locale,
 ): string {
   if (!problem) return label(locale, "common.unknown");
   const key = problem.message_key || `error.${problem.code}`;
+  const detail = typeof problem.message === "string" ? problem.message.trim() : "";
+  if (detail && GENERIC_ERROR_KEYS.has(key)) return detail;
   const localized = i18n().tr(locale, key, problem.params ?? {});
   if (localized !== key) return localized;
+  if (detail) return detail;
   const fallbackKey = `error.${problem.code}`;
   const fallback = label(locale, fallbackKey);
   return fallback === fallbackKey ? label(locale, "common.operation_failed_generic") : fallback;

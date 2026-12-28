@@ -68,9 +68,23 @@ const MANAGER_ACTIONS = new Set([
   "get_policy", "test_policy", "preview_policy", "preview_policy_rollback", "apply_policy", "rollback_policy", "get_policy_history",
 ]);
 
+const HOST_ONLY_ACTIONS = new Set([
+  "get_network_allocation",
+  "update_network_allocation",
+  "get_blacklist",
+  "ban_client",
+  "unban_client",
+  "preview_network_profile",
+  "update_network_profile",
+  "publish_network_discovery",
+  "update_network_discovery",
+  "unpublish_network_discovery",
+]);
+
 export function networkActionVisible(action: NodeUiAction, context: NetworkContext): boolean {
   if (NETWORK_GLOBAL_ACTIONS.has(action.id)) return true;
   if (!context.exists || (action.fields.some(({ id }) => id === "network_id") && !context.id)) return false;
+  if (HOST_ONLY_ACTIONS.has(action.id) && !context.service) return false;
   const manager = context.role === "owner" || context.role === "administrator";
   return manager || !MANAGER_ACTIONS.has(action.id);
 }

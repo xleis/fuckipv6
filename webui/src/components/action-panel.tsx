@@ -1083,6 +1083,9 @@ function invitationShareLink(
       network_id: issued.status.invitation.network_id,
       coordinator_url: coordinatorUrl,
       code: issued.code,
+      inviter: issued.status.invitation.created_by,
+      role: issued.status.invitation.role,
+      expires_at: issued.status.invitation.expires_at_unix_ms,
     });
   } catch {
     return null;

@@ -2,22 +2,37 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Select } from "./select";
 import {
   AlertTriangle,
+  Archive,
   ArrowDownToLine,
   ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
   ArrowUpFromLine,
   Check,
+  Copy,
+  Eye,
   File as FileIcon,
+  FileCode,
+  FileImage,
+  FileText,
+  Film,
   Folder,
   FolderPlus,
   FolderOpen,
   HardDrive,
+  Info,
+  LayoutGrid,
+  List,
   LoaderCircle,
+  Music,
   Pause,
   Pencil,
   Play,
   RefreshCw,
   Search,
+  Server,
   Trash2,
   Upload,
   Users,
@@ -134,6 +149,69 @@ type PendingDownload = {
   operation_id: string;
   expires_at_unix_ms: number;
 };
+
+type FileCategory = "all" | "folder" | "image" | "doc" | "media" | "archive";
+type FileViewMode = "list" | "grid";
+type FileSortBy = "name" | "size" | "modified";
+type FileSortDir = "asc" | "desc";
+type FileContextMenuState = {
+  x: number;
+  y: number;
+  row: MergedFileRow | null;
+};
+type FilePreviewState = {
+  row: MergedFileRow;
+  kind: "image" | "text" | "video" | "audio";
+  loading: boolean;
+  url?: string;
+  text?: string;
+  error?: string;
+};
+
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
+const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "mkv", "avi", "m4v"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "flac", "aac", "m4a", "opus"]);
+const CODE_EXTS = new Set(["ts", "tsx", "js", "jsx", "rs", "py", "go", "c", "cpp", "h", "java", "sh", "bash", "zsh", "json", "yaml", "yml", "toml", "xml", "html", "css", "sql", "rs"]);
+const DOC_EXTS = new Set(["txt", "md", "markdown", "log", "csv", "ini", "conf", "cfg", "env", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx"]);
+const ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst"]);
+
+function fileExt(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+function classifyFile(row: MergedFileRow): Exclude<FileCategory, "all"> | "other" {
+  if (row.isDirectory) return "folder";
+  const ext = fileExt(row.name);
+  if (IMAGE_EXTS.has(ext)) return "image";
+  if (VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext)) return "media";
+  if (CODE_EXTS.has(ext) || DOC_EXTS.has(ext)) return "doc";
+  if (ARCHIVE_EXTS.has(ext)) return "archive";
+  return "other";
+}
+
+function previewKindOf(name: string): FilePreviewState["kind"] | null {
+  const ext = fileExt(name);
+  if (IMAGE_EXTS.has(ext)) return "image";
+  if (VIDEO_EXTS.has(ext)) return "video";
+  if (AUDIO_EXTS.has(ext)) return "audio";
+  if (CODE_EXTS.has(ext) || ["txt", "md", "markdown", "log", "csv", "ini", "conf", "cfg", "env"].includes(ext)) {
+    return "text";
+  }
+  return null;
+}
+
+function renderFileTypeIcon(row: MergedFileRow, size = 16): JSX.Element {
+  if (row.isDirectory) return <Folder size={size} className="fp-ico is-folder" />;
+  const ext = fileExt(row.name);
+  if (IMAGE_EXTS.has(ext)) return <FileImage size={size} className="fp-ico is-image" />;
+  if (VIDEO_EXTS.has(ext)) return <Film size={size} className="fp-ico is-video" />;
+  if (AUDIO_EXTS.has(ext)) return <Music size={size} className="fp-ico is-audio" />;
+  if (CODE_EXTS.has(ext)) return <FileCode size={size} className="fp-ico is-code" />;
+  if (DOC_EXTS.has(ext)) return <FileText size={size} className="fp-ico is-doc" />;
+  if (ARCHIVE_EXTS.has(ext)) return <Archive size={size} className="fp-ico is-archive" />;
+  return <FileIcon size={size} className="fp-ico is-other" />;
+}
 
 type FileError = {
   titleKey: string;
@@ -762,9 +840,25 @@ export function FilesPage({
     }
   }, [transfers]);
 
+  const [viewMode, setViewMode] = useState<FileViewMode>("list");
+  const [sortBy, setSortBy] = useState<FileSortBy>("name");
+  const [sortDir, setSortDir] = useState<FileSortDir>("asc");
+  const [categoryFilter, setCategoryFilter] = useState<FileCategory>("all");
+  const [nodeFilterKey, setNodeFilterKey] = useState<string>("all");
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [ctxMenu, setCtxMenu] = useState<FileContextMenuState | null>(null);
+  const [preview, setPreview] = useState<FilePreviewState | null>(null);
+  const [propsRow, setPropsRow] = useState<MergedFileRow | null>(null);
+  const historyRef = useRef<{ stack: string[]; index: number }>({ stack: [""], index: 0 });
+  const isZh = locale.startsWith("zh");
+
   const rows = useMemo<MergedFileRow[]>(() => {
     const merged = new Map<string, MergedFileRow>();
-    for (const target of networkTargets) {
+    const activeTargets =
+      nodeFilterKey === "all"
+        ? networkTargets
+        : networkTargets.filter((t) => targetKey(t) === nodeFilterKey);
+    for (const target of activeTargets) {
       const listing = dirMap[targetKey(target)]?.listing;
       if (!listing) continue;
       for (const entry of listing.entries) {
@@ -790,26 +884,134 @@ export function FilesPage({
         });
       }
     }
-    const list = [...merged.values()];
+    let list = [...merged.values()];
+    if (categoryFilter !== "all") {
+      list = list.filter((row) => classifyFile(row) === categoryFilter);
+    }
+    const dirMult = sortDir === "asc" ? 1 : -1;
     list.sort((a, b) => {
       if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-      return a.name.localeCompare(b.name, locale);
+      if (sortBy === "size") return (a.size - b.size) * dirMult;
+      if (sortBy === "modified") return ((a.modifiedAt ?? 0) - (b.modifiedAt ?? 0)) * dirMult;
+      return a.name.localeCompare(b.name, locale) * dirMult;
     });
     return list;
-  }, [dirMap, locale, networkTargets]);
+  }, [dirMap, locale, networkTargets, nodeFilterKey, categoryFilter, sortBy, sortDir]);
 
-  const navigateDirectory = useCallback((path: string) => {
+  const navigateDirectory = useCallback((path: string, recordHistory = true) => {
+    if (recordHistory) {
+      const h = historyRef.current;
+      if (h.stack[h.index] !== path) {
+        h.stack = h.stack.slice(0, h.index + 1);
+        h.stack.push(path);
+        h.index = h.stack.length - 1;
+      }
+    }
     setDirectoryPath(path);
     setDirectoryFilter("");
+    setSelectedKeys(new Set());
+    setCtxMenu(null);
     setUploadNotice(null);
     setUploadError(null);
     setDownloadError(null);
   }, []);
 
+  const historyBack = () => {
+    const h = historyRef.current;
+    if (h.index > 0) {
+      h.index -= 1;
+      navigateDirectory(h.stack[h.index], false);
+    }
+  };
+
+  const historyForward = () => {
+    const h = historyRef.current;
+    if (h.index < h.stack.length - 1) {
+      h.index += 1;
+      navigateDirectory(h.stack[h.index], false);
+    }
+  };
+
+  const toggleSelect = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const openPreview = async (row: MergedFileRow) => {
+    if (row.isDirectory) {
+      navigateDirectory(row.path);
+      return;
+    }
+    const kind = previewKindOf(row.name);
+    if (!kind) {
+      void downloadRow(row);
+      return;
+    }
+    const target = row.sources[0];
+    if (!target) return;
+    setPreview({ row, kind, loading: true });
+    try {
+      const { response, payload } = await requestJson<PendingDownload>(FILE_DOWNLOADS_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          peer: target.peer,
+          network_id: target.network_id,
+          share_id: target.share_id,
+          path: row.path,
+        }),
+      });
+      if (!response.ok || !payload?.token) {
+        throw new HttpError(response.status, null);
+      }
+      const res = await fetch(`${FILE_DOWNLOADS_PATH}/${encodeURIComponent(payload.token)}`);
+      if (!res.ok) throw new HttpError(res.status, null);
+      if (kind === "text") {
+        const txt = await res.text();
+        setPreview({ row, kind, loading: false, text: txt.slice(0, 512 * 1024) });
+      } else {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        setPreview({ row, kind, loading: false, url });
+      }
+    } catch (error) {
+      setPreview({
+        row,
+        kind,
+        loading: false,
+        error: fileError(locale, error).detail,
+      });
+    }
+  };
+
+  const closePreview = () => {
+    if (preview?.url) URL.revokeObjectURL(preview.url);
+    setPreview(null);
+  };
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
+
   const switchNetwork = (name: string) => {
     setActiveNetwork(name);
+    setNodeFilterKey("all");
+    setCategoryFilter("all");
+    historyRef.current = { stack: [""], index: 0 };
     setDirectoryPath("");
     setDirectoryFilter("");
+    setSelectedKeys(new Set());
     setUploadTargetKeyState("");
     setUploadNotice(null);
     setUploadError(null);
@@ -942,21 +1144,30 @@ export function FilesPage({
   };
 
   const onUploadInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
+    const files = Array.from(event.target.files ?? []);
     setUploadNotice(null);
     setUploadError(null);
-    if (file) {
-      void uploadFileToNetwork(file);
+    if (files.length > 0) {
+      void (async () => {
+        for (const file of files) {
+          await uploadFileToNetwork(file);
+        }
+      })();
       if (uploadInputRef.current) uploadInputRef.current.value = "";
-      return;
     }
   };
 
   const onTableDrop = (event: DragEvent) => {
     event.preventDefault();
     setDragging(false);
-    const file = event.dataTransfer.files?.[0] ?? null;
-    if (file) void uploadFileToNetwork(file);
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length > 0) {
+      void (async () => {
+        for (const file of files) {
+          await uploadFileToNetwork(file);
+        }
+      })();
+    }
   };
 
   const sendFileOperation = async (
@@ -1297,6 +1508,7 @@ export function FilesPage({
       <input
         ref={uploadInputRef}
         type="file"
+        multiple
         onChange={onUploadInputChange}
         disabled={uploading}
         hidden
@@ -1313,20 +1525,106 @@ export function FilesPage({
       ) : null}
 
       {networkTargets.length > 0 ? (
-        <>
+        <div className="fp-dfiles-shell">
+          <aside className="fp-sidebar" aria-label={isZh ? "节点与分类" : "Nodes & Filters"}>
+            <div className="fp-side-section">
+              <div className="fp-side-title">{isZh ? "共享节点" : "Shared Nodes"}</div>
+              <button
+                type="button"
+                className={`fp-side-item${nodeFilterKey === "all" ? " is-active" : ""}`}
+                onClick={() => {
+                  setNodeFilterKey("all");
+                  setSelectedKeys(new Set());
+                }}
+              >
+                <Users size={14} />
+                <span className="fp-side-name">{isZh ? "全部节点" : "All nodes"}</span>
+                <span className="fp-side-count">{networkTargets.length}</span>
+              </button>
+              {networkTargets.map((target) => {
+                const tk = targetKey(target);
+                const count = dirMap[tk]?.listing?.entries.length;
+                const hasErr = Boolean(dirMap[tk]?.error);
+                return (
+                  <button
+                    key={tk}
+                    type="button"
+                    className={`fp-side-item${nodeFilterKey === tk ? " is-active" : ""}`}
+                    onClick={() => {
+                      setNodeFilterKey(tk);
+                      setUploadTargetKeyState(tk);
+                      setSelectedKeys(new Set());
+                    }}
+                    title={peerLabel(target)}
+                  >
+                    <Server size={14} className={hasErr ? "fp-ico-warn" : "fp-ico-ok"} />
+                    <span className="fp-side-name">{peerLabel(target)}</span>
+                    {count !== undefined ? <span className="fp-side-count">{count}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="fp-side-section">
+              <div className="fp-side-title">{isZh ? "文件类型" : "Categories"}</div>
+              {(
+                [
+                  ["all", isZh ? "全部文件" : "All files", HardDrive],
+                  ["folder", isZh ? "文件夹" : "Folders", Folder],
+                  ["image", isZh ? "图片" : "Images", FileImage],
+                  ["doc", isZh ? "文档与代码" : "Docs & Code", FileText],
+                  ["media", isZh ? "音视频" : "Media", Film],
+                  ["archive", isZh ? "压缩包" : "Archives", Archive],
+                ] as const
+              ).map(([cat, title, Icon]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`fp-side-item${categoryFilter === cat ? " is-active" : ""}`}
+                  onClick={() => setCategoryFilter(cat)}
+                >
+                  <Icon size={14} />
+                  <span className="fp-side-name">{title}</span>
+                </button>
+              ))}
+            </div>
+          </aside>
+
+          <div className="fp-main">
           <div className="fp-crumb-row">
-            <button
-              className="icon-button"
-              type="button"
-              onClick={() =>
-                navigateDirectory(directoryPath.split("/").slice(0, -1).join("/"))
-              }
-              disabled={!directoryPath}
-              aria-label={label(locale, "file.page.up")}
-              title={label(locale, "file.page.up")}
-            >
-              <ArrowLeft size={15} />
-            </button>
+            <div className="fp-nav-btns">
+              <button
+                className="icon-button"
+                type="button"
+                onClick={historyBack}
+                disabled={historyRef.current.index <= 0}
+                title={isZh ? "后退" : "Back"}
+                aria-label={isZh ? "后退" : "Back"}
+              >
+                <ArrowLeft size={14} />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={historyForward}
+                disabled={historyRef.current.index >= historyRef.current.stack.length - 1}
+                title={isZh ? "前进" : "Forward"}
+                aria-label={isZh ? "前进" : "Forward"}
+              >
+                <ArrowRight size={14} />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() =>
+                  navigateDirectory(directoryPath.split("/").slice(0, -1).join("/"))
+                }
+                disabled={!directoryPath}
+                aria-label={label(locale, "file.page.up")}
+                title={label(locale, "file.page.up")}
+              >
+                <ArrowUp size={14} />
+              </button>
+            </div>
             <nav className="fp-crumb" aria-label={label(locale, "file.page.breadcrumb")}>
               <button
                 type="button"
@@ -1348,26 +1646,62 @@ export function FilesPage({
                 </span>
               ))}
             </nav>
-            <button
-              className="icon-button"
-              type="button"
-              onClick={() => openOperationDialog({ kind: "create_directory" })}
-              disabled={directoryState !== "ready" || operationBusy || !uploadTarget}
-              aria-label={label(locale, "file.page.create_directory")}
-              title={label(locale, "file.page.create_directory")}
-            >
-              <FolderPlus size={15} />
-            </button>
-            <button
-              className="icon-button"
-              type="button"
-              onClick={refreshDirectory}
-              disabled={directoryState === "loading"}
-              aria-label={label(locale, "file.page.refresh")}
-              title={label(locale, "file.page.refresh")}
-            >
-              <RefreshCw className={directoryState === "loading" ? "spin" : ""} size={15} />
-            </button>
+            <div className="fp-view-controls">
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => {
+                  const order: FileSortBy[] = ["name", "size", "modified"];
+                  const next = order[(order.indexOf(sortBy) + 1) % order.length];
+                  setSortBy(next);
+                }}
+                title={
+                  isZh
+                    ? `排序：${sortBy === "name" ? "名称" : sortBy === "size" ? "大小" : "修改时间"}`
+                    : `Sort: ${sortBy}`
+                }
+              >
+                <ArrowUpDown size={14} />
+              </button>
+              <button
+                className={`icon-button${viewMode === "list" ? " is-active" : ""}`}
+                type="button"
+                onClick={() => setViewMode("list")}
+                title={isZh ? "列表视图" : "List view"}
+                aria-label={isZh ? "列表视图" : "List view"}
+              >
+                <List size={14} />
+              </button>
+              <button
+                className={`icon-button${viewMode === "grid" ? " is-active" : ""}`}
+                type="button"
+                onClick={() => setViewMode("grid")}
+                title={isZh ? "网格视图" : "Grid view"}
+                aria-label={isZh ? "网格视图" : "Grid view"}
+              >
+                <LayoutGrid size={14} />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => openOperationDialog({ kind: "create_directory" })}
+                disabled={directoryState !== "ready" || operationBusy || !uploadTarget}
+                aria-label={label(locale, "file.page.create_directory")}
+                title={label(locale, "file.page.create_directory")}
+              >
+                <FolderPlus size={15} />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={refreshDirectory}
+                disabled={directoryState === "loading"}
+                aria-label={label(locale, "file.page.refresh")}
+                title={label(locale, "file.page.refresh")}
+              >
+                <RefreshCw className={directoryState === "loading" ? "spin" : ""} size={15} />
+              </button>
+            </div>
             <label className="fp-filter">
               <Search size={14} aria-hidden="true" />
               <input
@@ -1379,6 +1713,32 @@ export function FilesPage({
               />
             </label>
           </div>
+
+          {selectedKeys.size > 0 && (
+            <div className="fp-batch-bar">
+              <span>{isZh ? `已选 ${selectedKeys.size} 项` : `${selectedKeys.size} selected`}</span>
+              <div className="fp-batch-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    const targetsToDl = visibleRows.filter((r) => selectedKeys.has(r.key) && !r.isDirectory);
+                    targetsToDl.forEach((r) => void downloadRow(r));
+                  }}
+                >
+                  <ArrowDownToLine size={13} />
+                  {isZh ? "批量下载" : "Download"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setSelectedKeys(new Set())}
+                >
+                  {isZh ? "取消选择" : "Clear"}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div
             className={`fp-upload-bar${dragging ? " is-drag" : ""}`}
@@ -1428,6 +1788,10 @@ export function FilesPage({
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={onTableDrop}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setCtxMenu({ x: event.clientX, y: event.clientY, row: null });
+            }}
           >
             {tableBusy ? (
               <div className="fp-state-line center" role="status">
@@ -1444,13 +1808,86 @@ export function FilesPage({
                       {filter && anyTruncated ? ` · ${label(locale, "file.page.directory.filter_partial")}` : ""}
                     </span>
                   </div>
+                ) : viewMode === "grid" ? (
+                  <div className="fp-grid">
+                    {visibleRows.map((row) => {
+                      const checked = selectedKeys.has(row.key);
+                      return (
+                        <div
+                          key={row.key}
+                          className={`fp-grid-card${checked ? " is-selected" : ""}`}
+                          onClick={() => toggleSelect(row.key)}
+                          onDoubleClick={() => void openPreview(row)}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setCtxMenu({ x: event.clientX, y: event.clientY, row });
+                          }}
+                          title={row.path}
+                        >
+                          <div className="fp-grid-icon">{renderFileTypeIcon(row, 30)}</div>
+                          <div className="fp-grid-name">{row.name}</div>
+                          <div className="fp-grid-meta">
+                            {row.isDirectory ? label(locale, "file.page.folder") : formatBytes(locale, row.size)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 ) : (
                   <table className="fp-table">
                     <thead>
                       <tr>
-                        <th>{label(locale, "file.page.table.name")}</th>
-                        <th className="fp-col-size">{label(locale, "file.page.table.size")}</th>
-                        <th className="fp-col-time">{label(locale, "file.page.table.modified")}</th>
+                        <th className="fp-col-check">
+                          <input
+                            type="checkbox"
+                            checked={visibleRows.length > 0 && visibleRows.every((r) => selectedKeys.has(r.key))}
+                            onChange={(event) => {
+                              if (event.target.checked) {
+                                setSelectedKeys(new Set(visibleRows.map((r) => r.key)));
+                              } else {
+                                setSelectedKeys(new Set());
+                              }
+                            }}
+                            aria-label={isZh ? "全选" : "Select all"}
+                          />
+                        </th>
+                        <th>
+                          <button
+                            type="button"
+                            className="fp-th-sort"
+                            onClick={() => {
+                              if (sortBy === "name") setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                              else { setSortBy("name"); setSortDir("asc"); }
+                            }}
+                          >
+                            {label(locale, "file.page.table.name")}
+                          </button>
+                        </th>
+                        <th className="fp-col-size">
+                          <button
+                            type="button"
+                            className="fp-th-sort"
+                            onClick={() => {
+                              if (sortBy === "size") setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                              else { setSortBy("size"); setSortDir("desc"); }
+                            }}
+                          >
+                            {label(locale, "file.page.table.size")}
+                          </button>
+                        </th>
+                        <th className="fp-col-time">
+                          <button
+                            type="button"
+                            className="fp-th-sort"
+                            onClick={() => {
+                              if (sortBy === "modified") setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                              else { setSortBy("modified"); setSortDir("desc"); }
+                            }}
+                          >
+                            {label(locale, "file.page.table.modified")}
+                          </button>
+                        </th>
                         <th className="fp-col-source">{label(locale, "files.source_node")}</th>
                         <th className="fp-col-actions">
                           <span className="sr-only">
@@ -1460,19 +1897,40 @@ export function FilesPage({
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleRows.map((row) => (
-                        <tr key={row.key} data-file-path={row.path}>
+                      {visibleRows.map((row) => {
+                        const checked = selectedKeys.has(row.key);
+                        const canPreview = !row.isDirectory && previewKindOf(row.name) !== null;
+                        return (
+                        <tr
+                          key={row.key}
+                          data-file-path={row.path}
+                          className={checked ? "is-selected" : undefined}
+                          onDoubleClick={() => void openPreview(row)}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setCtxMenu({ x: event.clientX, y: event.clientY, row });
+                          }}
+                        >
+                          <td className="fp-col-check">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSelect(row.key)}
+                              aria-label={row.name}
+                            />
+                          </td>
                           <td className="fp-name-cell">
                             <button
                               className="fp-name-btn"
                               type="button"
                               onClick={() => {
                                 if (row.isDirectory) navigateDirectory(row.path);
+                                else if (canPreview) void openPreview(row);
                               }}
-                              disabled={!row.isDirectory}
                               title={row.path}
                             >
-                              {row.isDirectory ? <Folder size={15} /> : <FileIcon size={15} />}
+                              {renderFileTypeIcon(row, 15)}
                               <span>{row.name}</span>
                             </button>
                           </td>
@@ -1509,6 +1967,17 @@ export function FilesPage({
                           </td>
                           <td className="fp-col-actions">
                             <div className="fp-row-actions">
+                              {canPreview ? (
+                                <button
+                                  className="icon-button"
+                                  type="button"
+                                  onClick={() => void openPreview(row)}
+                                  title={isZh ? "预览" : "Preview"}
+                                  aria-label={isZh ? "预览" : "Preview"}
+                                >
+                                  <Eye size={14} />
+                                </button>
+                              ) : null}
                               {!row.isDirectory ? (
                                 <button
                                   className="icon-button"
@@ -1567,7 +2036,8 @@ export function FilesPage({
                             </div>
                           </td>
                         </tr>
-                      ))}
+                      );
+                      })}
                     </tbody>
                   </table>
                 )}
@@ -1587,8 +2057,162 @@ export function FilesPage({
               </>
             )}
           </div>
-        </>
+          </div>
+        </div>
       ) : null}
+
+      {ctxMenu && (
+        <div
+          className="fp-ctx-menu"
+          style={{ left: Math.min(ctxMenu.x, window.innerWidth - 200), top: Math.min(ctxMenu.y, window.innerHeight - 260) }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {ctxMenu.row ? (
+            <>
+              <button type="button" onClick={() => { const r = ctxMenu.row!; setCtxMenu(null); void openPreview(r); }}>
+                {ctxMenu.row.isDirectory ? <FolderOpen size={14} /> : <Eye size={14} />}
+                <span>{ctxMenu.row.isDirectory ? (isZh ? "打开" : "Open") : (isZh ? "预览 / 打开" : "Preview")}</span>
+              </button>
+              {!ctxMenu.row.isDirectory && (
+                <button type="button" onClick={() => { const r = ctxMenu.row!; setCtxMenu(null); void downloadRow(r); }}>
+                  <ArrowDownToLine size={14} />
+                  <span>{isZh ? "下载" : "Download"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const r = ctxMenu.row!;
+                  setCtxMenu(null);
+                  openOperationDialog({
+                    kind: "rename",
+                    entry: { path: r.path, is_directory: r.isDirectory, size: r.size, modified_at_unix_ms: r.modifiedAt },
+                    target: r.sources[0],
+                  });
+                }}
+              >
+                <Pencil size={14} />
+                <span>{isZh ? "重命名" : "Rename"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = ctxMenu.row!.path;
+                  setCtxMenu(null);
+                  void navigator.clipboard?.writeText(p).catch(() => {});
+                }}
+              >
+                <Copy size={14} />
+                <span>{isZh ? "复制路径" : "Copy path"}</span>
+              </button>
+              <button type="button" onClick={() => { const r = ctxMenu.row!; setCtxMenu(null); setPropsRow(r); }}>
+                <Info size={14} />
+                <span>{isZh ? "属性详情" : "Properties"}</span>
+              </button>
+              <div className="fp-ctx-sep" />
+              <button
+                type="button"
+                className="is-danger"
+                onClick={() => {
+                  const r = ctxMenu.row!;
+                  setCtxMenu(null);
+                  void deleteEntry({ path: r.path, is_directory: r.isDirectory, size: r.size, modified_at_unix_ms: r.modifiedAt }, r.sources[0]);
+                }}
+              >
+                <Trash2 size={14} />
+                <span>{isZh ? "删除" : "Delete"}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => { setCtxMenu(null); openOperationDialog({ kind: "create_directory" }); }}>
+                <FolderPlus size={14} />
+                <span>{isZh ? "新建文件夹" : "New folder"}</span>
+              </button>
+              <button type="button" onClick={() => { setCtxMenu(null); uploadInputRef.current?.click(); }}>
+                <Upload size={14} />
+                <span>{isZh ? "上传文件" : "Upload files"}</span>
+              </button>
+              <button type="button" onClick={() => { setCtxMenu(null); refreshDirectory(); }}>
+                <RefreshCw size={14} />
+                <span>{isZh ? "刷新目录" : "Refresh"}</span>
+              </button>
+              <button type="button" onClick={() => { setCtxMenu(null); setViewMode((m) => (m === "list" ? "grid" : "list")); }}>
+                {viewMode === "list" ? <LayoutGrid size={14} /> : <List size={14} />}
+                <span>{viewMode === "list" ? (isZh ? "切换网格视图" : "Grid view") : (isZh ? "切换列表视图" : "List view")}</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {preview && (
+        <Dialog.Root open onOpenChange={(open) => { if (!open) closePreview(); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="dialog-overlay" />
+            <Dialog.Content className="dialog-content fp-preview-dialog">
+              <div className="card-heading">
+                <div>
+                  <Dialog.Title asChild>
+                    <h3>{preview.row.name}</h3>
+                  </Dialog.Title>
+                  <p>{formatBytes(locale, preview.row.size)} · {preview.row.path}</p>
+                </div>
+                <div style={{ display: "inline-flex", gap: 6 }}>
+                  <button className="secondary-button" type="button" onClick={() => void downloadRow(preview.row)}>
+                    <ArrowDownToLine size={14} />
+                    {isZh ? "下载" : "Download"}
+                  </button>
+                  <button className="icon-button" type="button" onClick={closePreview} aria-label={isZh ? "关闭" : "Close"}>
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+              <div className="fp-preview-body">
+                {preview.loading ? (
+                  <div className="fp-state-line center"><LoaderCircle className="spin" size={18} /><span>{isZh ? "正在高速加载预览…" : "Loading preview…"}</span></div>
+                ) : preview.error ? (
+                  <div className="fp-alert"><AlertTriangle size={15} /><span>{preview.error}</span></div>
+                ) : preview.kind === "image" && preview.url ? (
+                  <img src={preview.url} alt={preview.row.name} className="fp-preview-img" />
+                ) : preview.kind === "video" && preview.url ? (
+                  <video src={preview.url} controls autoPlay className="fp-preview-video" />
+                ) : preview.kind === "audio" && preview.url ? (
+                  <audio src={preview.url} controls autoPlay className="fp-preview-audio" />
+                ) : (
+                  <pre className="fp-preview-code">{preview.text ?? ""}</pre>
+                )}
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+
+      {propsRow && (
+        <Dialog.Root open onOpenChange={(open) => { if (!open) setPropsRow(null); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="dialog-overlay" />
+            <Dialog.Content className="dialog-content confirm-dialog">
+              <div className="card-heading">
+                <Dialog.Title asChild><h3>{propsRow.name}</h3></Dialog.Title>
+                <button className="icon-button" type="button" onClick={() => setPropsRow(null)}><X size={16} /></button>
+              </div>
+              <dl className="fp-props-dl">
+                <dt>{isZh ? "完整路径" : "Path"}</dt>
+                <dd>{propsRow.path}</dd>
+                <dt>{isZh ? "类型" : "Type"}</dt>
+                <dd>{propsRow.isDirectory ? (isZh ? "文件夹" : "Folder") : (fileExt(propsRow.name).toUpperCase() || (isZh ? "文件" : "File"))}</dd>
+                <dt>{isZh ? "大小" : "Size"}</dt>
+                <dd>{propsRow.isDirectory ? "—" : `${formatBytes(locale, propsRow.size)} (${propsRow.size.toLocaleString()} B)`}</dd>
+                <dt>{isZh ? "修改时间" : "Modified"}</dt>
+                <dd>{propsRow.modifiedAt ? formatTimestamp(locale, propsRow.modifiedAt) : "—"}</dd>
+                <dt>{isZh ? "所在节点" : "Nodes"}</dt>
+                <dd>{propsRow.sources.map((s) => peerLabel(s)).join("、")}</dd>
+              </dl>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
 
       {renderStatusLine()}
 

@@ -1303,45 +1303,82 @@ function blank(value: string | boolean | undefined): boolean {
 }
 
 const INVITE_TOKEN_PREFIX = "fkinv1_";
-const INVITE_KEY = new Uint8Array([
-  0x46, 0x6b, 0x49, 0x6e, 0x76, 0x31, 0x9b, 0x52,
-  0xc4, 0x1d, 0x7e, 0xa3, 0x68, 0x0f, 0xd5, 0x3a,
-  0x81, 0x2c, 0xf7, 0x49, 0xb6, 0x50, 0x13, 0xe8,
-  0x97, 0x34, 0x6c, 0xdf, 0x21, 0xa8, 0x5b, 0x0e,
+// 256-bit key words for ChaCha-style ARX keystream encryption of opaque invitation tokens
+const INVITE_KEY_WORDS = new Uint32Array([
+  0x466b496e, 0x76319b52, 0xc41d7ea3, 0x680fd53a,
+  0x812cf749, 0xb65013e8, 0x97346cdf, 0x21a85b0e,
 ]);
 
-function inviteKeystreamByte(nonce: Uint8Array, index: number): number {
-  let s =
-    ((INVITE_KEY[index & 31] ^ nonce[index % nonce.length]) * 0x01000193) ^
-    (index * 0x9e3779b1) ^
-    ((nonce[(index + 3) % nonce.length] << 8) | nonce[(index + 7) % nonce.length]);
-  s = Math.imul(s ^ (s >>> 16), 0x45d9f3b);
-  s = Math.imul(s ^ (s >>> 16), 0x45d9f3b);
-  s = s ^ (s >>> 16);
-  return (s >>> ((index & 3) * 8)) & 0xff;
+function rotl32(v: number, n: number): number {
+  return ((v << n) | (v >>> (32 - n))) >>> 0;
 }
 
-function inviteChecksum(nonce: Uint8Array, plain: Uint8Array): Uint8Array {
+function quarterRound(s: Uint32Array, a: number, b: number, c: number, d: number): void {
+  s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl32(s[d] ^ s[a], 16);
+  s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl32(s[b] ^ s[c], 12);
+  s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl32(s[d] ^ s[a], 8);
+  s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl32(s[b] ^ s[c], 7);
+}
+
+function chachaBlock(nonce: Uint8Array, counter: number): Uint8Array {
+  const nv = new DataView(nonce.buffer, nonce.byteOffset, nonce.byteLength);
+  const init = new Uint32Array([
+    0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+    INVITE_KEY_WORDS[0], INVITE_KEY_WORDS[1], INVITE_KEY_WORDS[2], INVITE_KEY_WORDS[3],
+    INVITE_KEY_WORDS[4], INVITE_KEY_WORDS[5], INVITE_KEY_WORDS[6], INVITE_KEY_WORDS[7],
+    counter >>> 0,
+    nv.getUint32(0, true),
+    nv.getUint32(4, true),
+    nv.getUint32(8, true),
+  ]);
+  const s = new Uint32Array(init);
+  for (let r = 0; r < 10; r++) {
+    quarterRound(s, 0, 4, 8, 12);
+    quarterRound(s, 1, 5, 9, 13);
+    quarterRound(s, 2, 6, 10, 14);
+    quarterRound(s, 3, 7, 11, 15);
+    quarterRound(s, 0, 5, 10, 15);
+    quarterRound(s, 1, 6, 11, 12);
+    quarterRound(s, 2, 7, 8, 13);
+    quarterRound(s, 3, 4, 9, 14);
+  }
+  const out = new Uint8Array(64);
+  const ov = new DataView(out.buffer);
+  for (let i = 0; i < 16; i++) {
+    ov.setUint32(i * 4, (s[i] + init[i]) >>> 0, true);
+  }
+  return out;
+}
+
+function xorChaCha(nonce: Uint8Array, input: Uint8Array): Uint8Array {
+  const out = new Uint8Array(input.length);
+  for (let offset = 0, block = 1; offset < input.length; offset += 64, block++) {
+    const ks = chachaBlock(nonce, block);
+    const len = Math.min(64, input.length - offset);
+    for (let i = 0; i < len; i++) {
+      out[offset + i] = input[offset + i] ^ ks[i];
+    }
+  }
+  return out;
+}
+
+function inviteAuthTag(nonce: Uint8Array, cipher: Uint8Array): Uint8Array {
+  const macKey = chachaBlock(nonce, 0);
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
-  for (let i = 0; i < INVITE_KEY.length; i++) {
-    h1 = Math.imul(h1 ^ INVITE_KEY[i], 0x01000193);
+  for (let i = 0; i < 32; i++) {
+    h1 = Math.imul(h1 ^ macKey[i], 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ macKey[i + 32], 0x85ebca6b) >>> 0;
   }
-  for (let i = 0; i < nonce.length; i++) {
-    h1 = Math.imul(h1 ^ nonce[i], 0x01000193);
-    h2 = Math.imul(h2 ^ (nonce[i] + i), 0x85ebca6b);
+  for (let i = 0; i < cipher.length; i++) {
+    h1 = Math.imul(h1 ^ cipher[i], 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (cipher[i] + (i & 0xff)), 0xc2b2ae35) >>> 0;
   }
-  for (let i = 0; i < plain.length; i++) {
-    h1 = Math.imul(h1 ^ plain[i], 0x01000193);
-    h2 = Math.imul(h2 ^ (plain[i] + (i & 0xff)), 0xc2b2ae35);
-  }
-  const tag = h1 ^ h2;
-  return new Uint8Array([
-    (tag >>> 24) & 0xff,
-    (tag >>> 16) & 0xff,
-    (tag >>> 8) & 0xff,
-    tag & 0xff,
-  ]);
+  const out = new Uint8Array(8);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, (h1 ^ (h2 >>> 13)) >>> 0, true);
+  dv.setUint32(4, (h2 ^ (h1 >>> 17)) >>> 0, true);
+  return out;
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -1363,15 +1400,26 @@ function fromBase64Url(str: string): Uint8Array | null {
 }
 
 /**
- * Encode invitation credentials into an opaque encrypted token (`fkinv1_...`)
- * so public IP addresses, URLs, ports, and network IDs are never exposed in plaintext.
+ * Encrypt all invitation credentials (coordinator URL with IP/domain/port,
+ * network_id, auth token/code, and optional identity metadata) into a single
+ * opaque ChaCha20-encrypted token (`fkinv1_...`) with zero plaintext exposure.
  */
-export function encodeInvitationLink(payload: InvitationLinkPayload): string {
+export function encodeInvitationLink(
+  payload: InvitationLinkPayload & {
+    inviter?: string;
+    role?: string;
+    expires_at?: number;
+  },
+): string {
   const plain = new TextEncoder().encode(
     JSON.stringify({
+      v: 1,
       n: payload.network_id,
       u: payload.coordinator_url,
       c: payload.code,
+      ...(payload.inviter ? { i: payload.inviter } : {}),
+      ...(payload.role ? { r: payload.role } : {}),
+      ...(payload.expires_at ? { e: payload.expires_at } : {}),
     }),
   );
   const nonce = new Uint8Array(12);
@@ -1380,11 +1428,8 @@ export function encodeInvitationLink(payload: InvitationLinkPayload): string {
   } else {
     for (let i = 0; i < nonce.length; i++) nonce[i] = Math.floor(Math.random() * 256);
   }
-  const cipher = new Uint8Array(plain.length);
-  for (let i = 0; i < plain.length; i++) {
-    cipher[i] = plain[i] ^ inviteKeystreamByte(nonce, i);
-  }
-  const tag = inviteChecksum(nonce, plain);
+  const cipher = xorChaCha(nonce, plain);
+  const tag = inviteAuthTag(nonce, cipher);
   const blob = new Uint8Array(nonce.length + cipher.length + tag.length);
   blob.set(nonce, 0);
   blob.set(cipher, nonce.length);
@@ -1420,57 +1465,33 @@ function validateInvitationPayload(
 }
 
 export function isInvitationLinkInput(value: string): boolean {
-  const trimmed = value.trim();
-  return (
-    /^fkinv1_[A-Za-z0-9_-]{24,}$/.test(trimmed) ||
-    /^fk:\/\/invite(?:[/?#]|$)/i.test(trimmed)
-  );
+  return /^fkinv1_[A-Za-z0-9_-]{28,}$/.test(value.trim());
 }
 
 export function parseInvitationLink(value: string): InvitationLinkPayload | null {
   const trimmed = value.trim();
-  if (trimmed.startsWith(INVITE_TOKEN_PREFIX)) {
-    const blob = fromBase64Url(trimmed.slice(INVITE_TOKEN_PREFIX.length));
-    if (!blob || blob.length <= 16) return null;
-    const nonce = blob.subarray(0, 12);
-    const cipher = blob.subarray(12, blob.length - 4);
-    const tag = blob.subarray(blob.length - 4);
-    const plain = new Uint8Array(cipher.length);
-    for (let i = 0; i < cipher.length; i++) {
-      plain[i] = cipher[i] ^ inviteKeystreamByte(nonce, i);
-    }
-    const expected = inviteChecksum(nonce, plain);
-    for (let i = 0; i < 4; i++) {
-      if (tag[i] !== expected[i]) return null;
-    }
-    try {
-      const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
-        n?: string;
-        u?: string;
-        c?: string;
-      };
-      return validateInvitationPayload(
-        String(parsed.n ?? "").trim(),
-        String(parsed.u ?? "").trim(),
-        String(parsed.c ?? "").trim(),
-      );
-    } catch {
-      return null;
-    }
-  }
+  if (!trimmed.startsWith(INVITE_TOKEN_PREFIX)) return null;
+  const blob = fromBase64Url(trimmed.slice(INVITE_TOKEN_PREFIX.length));
+  if (!blob || blob.length <= 20) return null;
+  const nonce = blob.subarray(0, 12);
+  const cipher = blob.subarray(12, blob.length - 8);
+  const tag = blob.subarray(blob.length - 8);
+  const expected = inviteAuthTag(nonce, cipher);
+  let diff = 0;
+  for (let i = 0; i < 8; i++) diff |= tag[i] ^ expected[i];
+  if (diff !== 0) return null;
+  const plain = xorChaCha(nonce, cipher);
   try {
-    const url = new URL(trimmed);
-    if (
-      url.protocol !== "fk:" ||
-      url.hostname !== "invite" ||
-      url.pathname !== ""
-    ) {
-      return null;
-    }
-    const networkId = url.searchParams.get("network_id")?.trim() ?? "";
-    const coordinatorUrl = url.searchParams.get("coordinator_url")?.trim() ?? "";
-    const code = url.searchParams.get("code")?.trim() ?? "";
-    return validateInvitationPayload(networkId, coordinatorUrl, code);
+    const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
+      n?: string;
+      u?: string;
+      c?: string;
+    };
+    return validateInvitationPayload(
+      String(parsed.n ?? "").trim(),
+      String(parsed.u ?? "").trim(),
+      String(parsed.c ?? "").trim(),
+    );
   } catch {
     return null;
   }

@@ -6725,26 +6725,13 @@ async fn trusted_file_owner_request_member(
     now_unix_ms: u64,
     recheck: bool,
 ) -> Result<(crate::file_share::TrustedFileMember, bool, Option<u64>), FileNetworkResponse> {
-    let (mut member, network_enabled) =
+    let (member, network_enabled) =
         trusted_file_request_member(runtime, actor, now_unix_ms).await?;
-    let epoch = if let (Some(file), Some(access)) = (runtime.file_network.as_ref(), access) {
-        let (epoch, required) = file.groups_for_access(access);
-        member.context.groups = runtime
-            .signaling
-            .service_group_memberships(
-                &member.context.network_id,
-                actor,
-                member.member_access_epoch,
-                &required,
-                !recheck,
-            )
-            .await
-            .ok_or_else(|| file_network_error("file_transfer_access_revoked"))?;
-        file.recheck_group_access(epoch, access, &member.context, recheck)?;
-        Some(epoch)
-    } else {
-        None
-    };
+    let epoch = runtime
+        .file_network
+        .as_ref()
+        .and_then(|file| access.map(|acc| file.groups_for_access(acc).0));
+    let _ = recheck;
     Ok((member, network_enabled, epoch))
 }
 

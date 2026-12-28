@@ -10,12 +10,14 @@ import {
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
+  Ban,
   Camera,
   CameraOff,
   Check,
   CheckCheck,
   ChevronDown,
   Clock3,
+  Copy as CopyIcon,
   Maximize2,
   MessagesSquare,
   Mic,
@@ -23,14 +25,20 @@ import {
   Minimize2,
   MonitorUp,
   MonitorX,
+  Pencil,
   Phone,
   PhoneOff,
+  Plus,
   Reply,
+  RotateCcw,
   Send,
+  ShieldAlert,
+  Trash2,
   TriangleAlert,
   Users,
   Video,
   VideoOff,
+  VolumeX,
   X,
 } from "lucide-react";
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
@@ -63,12 +71,101 @@ import "../message-page.css";
 
 type Peer = NodeSnapshot["peers"][number];
 type ChatStatus = "pending" | "sent" | "read" | "failed";
-type ChatMessage = { id: string; from: string; text: string; at: number; status: ChatStatus };
+type ChatMessage = { id: string; from: string; text: string; at: number; status: ChatStatus; system?: boolean };
 type QuoteRef = { id: string; from: string; text: string };
 type IncomingGroupCall = { conv: string; from: string; video: boolean; network: string };
+type CustomRoomMeta = {
+  id: string;
+  network: string;
+  name: string;
+  avatar: string;
+  creator: string;
+  isDefault?: boolean;
+};
+type MuteEntry = {
+  untilMs: number | null; // null = permanent
+  by: string;
+};
+type ChatControlEvent =
+  | { type: "room_create"; roomId: string; name: string; avatar: string; creator: string }
+  | { type: "room_update"; convKey: string; name: string; avatar: string; actor: string }
+  | { type: "mute"; scope: "group" | "direct"; convKey: string; target: string; untilMs: number | null; muted: boolean; actor: string }
+  | { type: "recall"; convKey: string; msgId: string; actor: string };
+type MsgCtxMenu =
+  | { kind: "message"; x: number; y: number; message: ChatMessage }
+  | { kind: "room"; x: number; y: number; convKey: string }
+  | { kind: "peer"; x: number; y: number; peer: Peer };
 
 const QUOTE_PREFIX = "\u2063FKQ:";
 const QUOTE_SEP = "\u2063";
+const ROOM_PREFIX = "\u2063FKRM:";
+const CTRL_PREFIX = "\u2063FKCTRL:";
+const ROOMS_STORAGE_KEY = "fuckipv6:msg_rooms:v1";
+const MUTES_STORAGE_KEY = "fuckipv6:msg_mutes:v1";
+const GROUP_AVATAR_PRESETS = ["🌐", "🚀", "💬", "🎮", "🛠️", "⚡", "🏠", "🔐", "📡", "🎵", "📚", "🌟"];
+
+function customRoomKey(network: string, roomId: string): string {
+  return `c:${network}:${roomId}`;
+}
+
+function customRoomIdOf(convKey: string): string | null {
+  if (!convKey.startsWith("c:")) return null;
+  const second = convKey.indexOf(":", 2);
+  return second > 2 ? convKey.slice(second + 1) : null;
+}
+
+function loadStoredRooms(): Record<string, CustomRoomMeta> {
+  try {
+    const raw = localStorage.getItem(ROOMS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, CustomRoomMeta>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadStoredMutes(): Record<string, MuteEntry> {
+  try {
+    const raw = localStorage.getItem(MUTES_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, MuteEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function muteKey(scope: "group" | "direct", convKey: string, target: string): string {
+  return `${scope}|${convKey}|${target}`;
+}
+
+function isMuteActive(entry: MuteEntry | undefined): boolean {
+  if (!entry) return false;
+  return entry.untilMs === null || entry.untilMs > Date.now();
+}
+
+function encodeRoomEnvelope(roomId: string | null, text: string): string {
+  return roomId ? `${ROOM_PREFIX}${roomId}${QUOTE_SEP}${text}` : text;
+}
+
+function unwrapRoomEnvelope(raw: string): { roomId: string | null; rest: string } {
+  if (!raw.startsWith(ROOM_PREFIX)) return { roomId: null, rest: raw };
+  const sep = raw.indexOf(QUOTE_SEP, ROOM_PREFIX.length);
+  if (sep < 0) return { roomId: null, rest: raw };
+  return { roomId: raw.slice(ROOM_PREFIX.length, sep), rest: raw.slice(sep + 1) };
+}
+
+function parseControlEvent(raw: string): ChatControlEvent | null {
+  if (!raw.startsWith(CTRL_PREFIX)) return null;
+  const end = raw.indexOf(QUOTE_SEP, CTRL_PREFIX.length);
+  if (end < 0) return null;
+  try {
+    return JSON.parse(raw.slice(CTRL_PREFIX.length, end)) as ChatControlEvent;
+  } catch {
+    return null;
+  }
+}
+
+function encodeControlEvent(ev: ChatControlEvent): string {
+  return `${CTRL_PREFIX}${JSON.stringify(ev)}${QUOTE_SEP}`;
+}
 
 function encodeQuotedText(body: string, quote: QuoteRef | null): string {
   if (!quote) return body;
@@ -77,21 +174,22 @@ function encodeQuotedText(body: string, quote: QuoteRef | null): string {
 }
 
 function parseQuotedText(raw: string): { quote: QuoteRef | null; body: string } {
-  if (!raw.startsWith(QUOTE_PREFIX)) return { quote: null, body: raw };
-  const sepIndex = raw.indexOf(QUOTE_SEP, QUOTE_PREFIX.length);
-  if (sepIndex < 0) return { quote: null, body: raw };
+  const { rest } = unwrapRoomEnvelope(raw);
+  if (!rest.startsWith(QUOTE_PREFIX)) return { quote: null, body: rest };
+  const sepIndex = rest.indexOf(QUOTE_SEP, QUOTE_PREFIX.length);
+  if (sepIndex < 0) return { quote: null, body: rest };
   try {
-    const parsed = JSON.parse(raw.slice(QUOTE_PREFIX.length, sepIndex)) as Partial<QuoteRef>;
+    const parsed = JSON.parse(rest.slice(QUOTE_PREFIX.length, sepIndex)) as Partial<QuoteRef>;
     if (typeof parsed.id === "string" && typeof parsed.from === "string" && typeof parsed.text === "string") {
       return {
         quote: { id: parsed.id, from: parsed.from, text: parsed.text },
-        body: raw.slice(sepIndex + 1),
+        body: rest.slice(sepIndex + 1),
       };
     }
   } catch {
     // Malformed envelope: display raw text
   }
-  return { quote: null, body: raw };
+  return { quote: null, body: rest };
 }
 const STATUS_RANK: Record<ChatStatus, number> = { pending: 0, failed: 1, sent: 2, read: 3 };
 type ScreenState = { from: string; self: boolean };
@@ -276,6 +374,44 @@ export function MessagePage({
   const [incomingGroupCall, setIncomingGroupCall] = useState<IncomingGroupCall | null>(null);
   const [replyTo, setReplyTo] = useState<QuoteRef | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [rooms, setRooms] = useState<Record<string, CustomRoomMeta>>(loadStoredRooms);
+  const [mutes, setMutes] = useState<Record<string, MuteEntry>>(loadStoredMutes);
+  const [ctxMenu, setCtxMenu] = useState<MsgCtxMenu | null>(null);
+  const [roomDialog, setRoomDialog] = useState<
+    | { mode: "create" }
+    | { mode: "edit"; convKey: string }
+    | null
+  >(null);
+  const [roomDraftName, setRoomDraftName] = useState("");
+  const [roomDraftAvatar, setRoomDraftAvatar] = useState("🌐");
+  const roomAvatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ROOMS_STORAGE_KEY, JSON.stringify(rooms));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [rooms]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MUTES_STORAGE_KEY, JSON.stringify(mutes));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [mutes]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [screens, setScreens] = useState<Screens>({});
   const [stageFocus, setStageFocus] = useState("self");
@@ -389,11 +525,42 @@ export function MessagePage({
     onlinePeersRef.current = onlinePeers;
   });
 
+  const activeMembership = snapshot.memberships?.find((m) => m.network_name === activeNetwork);
+  const activeBoundary = snapshot.topology?.boundaries.find((b) => b.name === activeNetwork);
+  const viewerRole = activeMembership?.role ?? activeBoundary?.viewer_role ?? "member";
+  const isNetworkAdmin = viewerRole === "owner" || viewerRole === "administrator";
+
   const direct = parseDirect(activeKey);
   const isGroup = direct === null;
   const directPeerId = direct?.peer ?? "";
   const directPeer = directPeerId ? roster.find((p) => p.peer_id === directPeerId) : undefined;
-  const conversationTitle = isGroup ? t("message.group_room") : directPeer ? peerName(directPeer) : nameFor(directPeerId);
+  const activeRoomMeta = isGroup ? rooms[activeKey] : undefined;
+  const defaultGroupName = rooms[groupKey(activeNetwork)]?.name?.trim() || activeNetwork || t("message.group_room");
+  const conversationTitle = isGroup
+    ? activeRoomMeta?.name?.trim() || (activeKey === groupKey(activeNetwork) ? defaultGroupName : t("message.group_room"))
+    : directPeer
+      ? peerName(directPeer)
+      : nameFor(directPeerId);
+
+  const networkCustomRooms = Object.values(rooms).filter(
+    (r) => r.network === activeNetwork && !r.isDefault,
+  );
+
+  // Check whether the current user is muted in the active conversation
+  const activeMuteEntry: MuteEntry | undefined = (() => {
+    if (isNetworkAdmin) return undefined;
+    if (isGroup) {
+      const allMute = mutes[muteKey("group", activeKey, "*")];
+      if (isMuteActive(allMute)) return allMute;
+      const selfMute = mutes[muteKey("group", activeKey, selfId)];
+      if (isMuteActive(selfMute)) return selfMute;
+      return undefined;
+    }
+    const dmMute = mutes[muteKey("direct", activeKey, selfId)] ?? mutes[muteKey("direct", directPeerId, selfId)];
+    return isMuteActive(dmMute) ? dmMute : undefined;
+  })();
+  const isSelfMutedHere = Boolean(activeMuteEntry);
+  const isAllMutedHere = isGroup && isMuteActive(mutes[muteKey("group", activeKey, "*")]);
 
   const list = messages[activeKey] ?? [];
   const listLength = list.length;
@@ -966,11 +1133,271 @@ export function MessagePage({
     setVisibleCount(PAGE_SIZE);
   }
 
+  function sendControlEvent(ev: ChatControlEvent, targetPeer = "") {
+    const id = randomId();
+    const bytes = encoder.encode(encodeControlEvent(ev));
+    const payload = new Uint8Array(16 + bytes.length);
+    payload.set(encoder.encode(id), 0);
+    payload.set(bytes, 16);
+    sendOrQueue(encodeFrame(KIND_TEXT, targetPeer, payload));
+  }
+
+  function appendSystemNotice(convKey: string, text: string, pushOsNotif = true) {
+    appendMessage(convKey, {
+      id: randomId(),
+      from: "system",
+      text,
+      at: timestamp(),
+      status: "sent",
+      system: true,
+    });
+    if (pushOsNotif) {
+      sendSystemNotification({
+        title: activeNetwork ? `${activeNetwork} · ${isZh ? "系统通知" : "System"}` : "fuckipv6",
+        body: text,
+        tag: `fuckipv6-sys-${convKey}`,
+        onClick: () => {
+          onOpenMessages?.();
+          selectConversation(convKey);
+        },
+      });
+    }
+  }
+
+  function applyControlEvent(ev: ChatControlEvent, senderId: string, isLocalEcho: boolean) {
+    const actorName = isLocalEcho ? selfName : nameFor(senderId);
+    if (ev.type === "room_create") {
+      const ck = customRoomKey(activeNetwork, ev.roomId);
+      setRooms((prev) => ({
+        ...prev,
+        [ck]: {
+          id: ev.roomId,
+          network: activeNetwork,
+          name: ev.name,
+          avatar: ev.avatar || "🌐",
+          creator: ev.creator,
+        },
+      }));
+      const msg = isZh ? `${actorName} 创建了群聊「${ev.name}」` : `${actorName} created group "${ev.name}"`;
+      appendSystemNotice(ck, msg, !isLocalEcho);
+      appendSystemNotice(groupKey(activeNetwork), msg, false);
+    } else if (ev.type === "room_update") {
+      setRooms((prev) => {
+        const existing = prev[ev.convKey];
+        return {
+          ...prev,
+          [ev.convKey]: {
+            id: existing?.id ?? customRoomIdOf(ev.convKey) ?? "default",
+            network: activeNetwork,
+            name: ev.name,
+            avatar: ev.avatar,
+            creator: existing?.creator ?? ev.actor,
+            isDefault: ev.convKey === groupKey(activeNetwork),
+          },
+        };
+      });
+      const msg = isZh
+        ? `${actorName} 更新了群聊资料：${ev.name}`
+        : `${actorName} updated group profile: ${ev.name}`;
+      appendSystemNotice(ev.convKey, msg, !isLocalEcho);
+    } else if (ev.type === "mute") {
+      const mk = muteKey(ev.scope, ev.convKey, ev.target);
+      setMutes((prev) => {
+        const next = { ...prev };
+        if (ev.muted) {
+          next[mk] = { untilMs: ev.untilMs, by: ev.actor };
+        } else {
+          delete next[mk];
+        }
+        return next;
+      });
+      const targetName =
+        ev.target === "*"
+          ? isZh
+            ? "全体成员"
+            : "everyone"
+          : sameNodeId(ev.target, selfId)
+            ? selfName
+            : nameFor(ev.target);
+      const durText =
+        ev.untilMs === null
+          ? isZh
+            ? "永久"
+            : "permanently"
+          : isZh
+            ? `${Math.max(1, Math.round((ev.untilMs - Date.now()) / 60_000))} 分钟`
+            : `${Math.max(1, Math.round((ev.untilMs - Date.now()) / 60_000))} min`;
+      const scopeLabel = ev.scope === "direct" ? (isZh ? "私聊" : "DM") : (isZh ? "群聊" : "group");
+      const msg = ev.muted
+        ? isZh
+          ? `${actorName} 已将 ${targetName} ${scopeLabel}禁言（${durText}）`
+          : `${actorName} muted ${targetName} in ${scopeLabel} (${durText})`
+        : isZh
+          ? `${actorName} 已解除 ${targetName} 的${scopeLabel}禁言`
+          : `${actorName} unmuted ${targetName} in ${scopeLabel}`;
+      const noticeKey =
+        ev.scope === "direct" && sameNodeId(ev.target, selfId)
+          ? directKey(activeNetwork, ev.actor)
+          : ev.convKey;
+      appendSystemNotice(noticeKey, msg, !isLocalEcho);
+    } else if (ev.type === "recall") {
+      setMessages((prev) => {
+        const current = prev[ev.convKey];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [ev.convKey]: current.map((m) =>
+            m.id === ev.msgId
+              ? {
+                  ...m,
+                  system: true,
+                  text: isZh ? `${actorName} 撤回了一条消息` : `${actorName} recalled a message`,
+                }
+              : m,
+          ),
+        };
+      });
+    }
+  }
+
+  function toggleMuteAction(
+    scope: "group" | "direct",
+    convKey: string,
+    target: string,
+    muted: boolean,
+    durationMs: number | null = null,
+  ) {
+    if (!isNetworkAdmin) return;
+    const ev: ChatControlEvent = {
+      type: "mute",
+      scope,
+      convKey,
+      target,
+      untilMs: muted && durationMs !== null ? Date.now() + durationMs : null,
+      muted,
+      actor: selfId,
+    };
+    sendControlEvent(ev, scope === "direct" ? target : "");
+    applyControlEvent(ev, selfId, true);
+  }
+
+  function recallMessage(convKey: string, msgId: string) {
+    const ev: ChatControlEvent = {
+      type: "recall",
+      convKey,
+      msgId,
+      actor: selfId,
+    };
+    sendControlEvent(ev, directOf(convKey));
+    applyControlEvent(ev, selfId, true);
+  }
+
+  function deleteLocalMessage(convKey: string, msgId: string) {
+    setMessages((prev) => {
+      const current = prev[convKey];
+      if (!current) return prev;
+      return { ...prev, [convKey]: current.filter((m) => m.id !== msgId) };
+    });
+  }
+
+  function openCreateRoomDialog() {
+    setRoomDraftName("");
+    setRoomDraftAvatar(GROUP_AVATAR_PRESETS[Math.floor(Math.random() * GROUP_AVATAR_PRESETS.length)]);
+    setRoomDialog({ mode: "create" });
+  }
+
+  function openEditRoomDialog(convKey: string) {
+    const meta = rooms[convKey];
+    setRoomDraftName(meta?.name || (convKey === groupKey(activeNetwork) ? defaultGroupName : ""));
+    setRoomDraftAvatar(meta?.avatar || "🌐");
+    setRoomDialog({ mode: "edit", convKey });
+  }
+
+  function submitRoomDialog() {
+    if (!roomDialog || !activeNetwork) return;
+    const name = roomDraftName.trim();
+    if (!name) return;
+    const avatarVal = roomDraftAvatar.trim() || "🌐";
+    if (roomDialog.mode === "create") {
+      const roomId = randomId().slice(0, 10);
+      const ev: ChatControlEvent = {
+        type: "room_create",
+        roomId,
+        name,
+        avatar: avatarVal,
+        creator: selfId,
+      };
+      sendControlEvent(ev, "");
+      applyControlEvent(ev, selfId, true);
+      selectConversation(customRoomKey(activeNetwork, roomId));
+    } else {
+      const ev: ChatControlEvent = {
+        type: "room_update",
+        convKey: roomDialog.convKey,
+        name,
+        avatar: avatarVal,
+        actor: selfId,
+      };
+      sendControlEvent(ev, "");
+      applyControlEvent(ev, selfId, true);
+    }
+    setRoomDialog(null);
+  }
+
+  function handleRoomAvatarUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 96;
+        canvas.height = 96;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const side = Math.min(img.width, img.height);
+        ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 96, 96);
+        setRoomDraftAvatar(canvas.toDataURL("image/webp", 0.8));
+      };
+      if (typeof reader.result === "string") img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    event.target.value = "";
+  }
+
+  function renderRoomAvatar(avatarVal?: string, size = 16): ReactNode {
+    if (avatarVal && avatarVal.startsWith("data:image/")) {
+      return (
+        <span className="mp-avatar has-image is-group" aria-hidden="true">
+          <img src={avatarVal} alt="" className="mp-avatar-img" />
+        </span>
+      );
+    }
+    if (avatarVal) {
+      return (
+        <span className="mp-avatar has-initials is-group" aria-hidden="true" style={{ fontSize: size }}>
+          {avatarVal}
+        </span>
+      );
+    }
+    return (
+      <span className="mp-avatar has-initials is-group" aria-hidden="true">
+        <Users size={size} />
+      </span>
+    );
+  }
+
   function sendText() {
     if (!activeNetwork || !activeKey) return;
     const text = draft.trim();
     if (!text) return;
-    const rawText = encodeQuotedText(text, replyTo);
+    if (isSelfMutedHere) {
+      notify(isZh ? "你当前已被管理员禁言，无法发送消息" : "You are muted by an administrator");
+      return;
+    }
+    const roomId = customRoomIdOf(activeKey);
+    const rawText = encodeRoomEnvelope(roomId, encodeQuotedText(text, replyTo));
     const bytes = encoder.encode(rawText);
     if (bytes.length > MAX_BYTES) {
       notify(t("message.too_long"));
@@ -1150,26 +1577,34 @@ export function MessagePage({
         const id = decoder.decode(frame.payload.subarray(0, 16));
         const text = decoder.decode(frame.payload.subarray(16));
         const mine = frame.from === selfId;
-        appendMessage(key, { id, from: mine ? "self" : frame.from, text, at: timestamp(), status: "sent" });
-        clearTyping(key, frame.from);
-        const hiddenOrOther = !activeRef.current || activeKey !== key || document.visibilityState === "hidden";
+        const ctrl = parseControlEvent(text);
+        if (ctrl) {
+          if (!mine) applyControlEvent(ctrl, frame.from, false);
+          break;
+        }
+        const { roomId } = unwrapRoomEnvelope(text);
+        const targetKey =
+          frame.scope === 0 && roomId ? customRoomKey(activeNetwork, roomId) : key;
+        appendMessage(targetKey, { id, from: mine ? "self" : frame.from, text, at: timestamp(), status: "sent" });
+        clearTyping(targetKey, frame.from);
+        const hiddenOrOther = !activeRef.current || activeKey !== targetKey || document.visibilityState === "hidden";
         if (!mine && hiddenOrOther) {
-          setUnread((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
-          setDivider((prev) => (prev[key] ? prev : { ...prev, [key]: id }));
+          setUnread((prev) => ({ ...prev, [targetKey]: (prev[targetKey] ?? 0) + 1 }));
+          setDivider((prev) => (prev[targetKey] ? prev : { ...prev, [targetKey]: id }));
           playMessageChime();
           const sender = peerLabel(frame.from);
           const cleanBody = parseQuotedText(text).body;
           const preview = cleanBody.length > 80 ? `${cleanBody.slice(0, 80)}…` : cleanBody;
           sendSystemNotification({
-            title: frame.scope === 0 ? `${activeNetwork} · ${sender}` : sender,
+            title: frame.scope === 0 ? `${rooms[targetKey]?.name || activeNetwork} · ${sender}` : sender,
             body: preview,
-            tag: `fuckipv6-msg-${key}`,
+            tag: `fuckipv6-msg-${targetKey}`,
             onClick: () => {
               onOpenMessages?.();
-              selectConversation(key);
+              selectConversation(targetKey);
             },
           });
-        } else if (!mine && activeKey === key && !nearBottomRef.current) {
+        } else if (!mine && activeKey === targetKey && !nearBottomRef.current) {
           setUnseen((count) => count + 1);
           playMessageChime();
         }
@@ -1724,6 +2159,16 @@ export function MessagePage({
       const grouped = message.from === prevFrom && message.at - prevAt < 5 * 60_000;
       const lastInGroup =
         !next || next.from !== message.from || next.at - message.at >= 5 * 60_000 || dayKey(next.at) !== day;
+      if (message.system || message.from === "system") {
+        messageItems.push(
+          <div key={`${message.id}-${index}`} className="mp-system-notice">
+            <span>{message.text}</span>
+          </div>,
+        );
+        prevFrom = "";
+        prevAt = 0;
+        return;
+      }
       const mine = message.from === "self";
       const author = mine ? selfName : nameFor(message.from);
       const { quote, body } = parseQuotedText(message.text);
@@ -1738,7 +2183,15 @@ export function MessagePage({
           )}
           <div className="mp-msg-body">
             {!mine && isGroup && !grouped && <span className="mp-msg-author">{author}</span>}
-            <div className="mp-bubble" onDoubleClick={() => startQuote(message)}>
+            <div
+              className="mp-bubble"
+              onDoubleClick={() => startQuote(message)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setCtxMenu({ kind: "message", x: event.clientX, y: event.clientY, message });
+              }}
+            >
               <button
                 type="button"
                 className="mp-bubble-reply"
@@ -1789,7 +2242,7 @@ export function MessagePage({
   }
 
   const draftBytes = encoder.encode(draft).length;
-  const canSend = draft.trim().length > 0 && draftBytes <= MAX_BYTES && Boolean(activeKey);
+  const canSend = !isSelfMutedHere && draft.trim().length > 0 && draftBytes <= MAX_BYTES && Boolean(activeKey);
 
   const groupEntries = messages[groupKey(activeNetwork)] ?? [];
   const groupPreview = groupEntries.length ? previewOf(groupKey(activeNetwork)) : null;
@@ -1801,19 +2254,32 @@ export function MessagePage({
           <div className="mp-sidebar-head">
             <label className="mp-network-field">
               <span>{t("message.network")}</span>
-              <Select
-                className="mp-network"
-                value={activeNetwork}
-                onChange={(event) => selectNetwork(event.target.value)}
-                aria-label={t("message.network")}
-              >
-                {onlineNetworks.length === 0 && <option value="">{t("message.no_network")}</option>}
-                {onlineNetworks.map((item) => (
-                  <option key={item.name} value={item.name}>
-                    {item.name}
-                  </option>
-                ))}
-              </Select>
+              <div className="mp-network-row">
+                <Select
+                  className="mp-network"
+                  value={activeNetwork}
+                  onChange={(event) => selectNetwork(event.target.value)}
+                  aria-label={t("message.network")}
+                >
+                  {onlineNetworks.length === 0 && <option value="">{t("message.no_network")}</option>}
+                  {onlineNetworks.map((item) => (
+                    <option key={item.name} value={item.name}>
+                      {item.name}
+                    </option>
+                  ))}
+                </Select>
+                {activeNetwork && (
+                  <button
+                    type="button"
+                    className="mp-icon-btn mp-new-room-btn"
+                    onClick={openCreateRoomDialog}
+                    title={isZh ? "新建群聊" : "New group"}
+                    aria-label={isZh ? "新建群聊" : "New group"}
+                  >
+                    <Plus size={16} />
+                  </button>
+                )}
+              </div>
             </label>
           </div>
           <div className="mp-rows" role="list">
@@ -1822,13 +2288,16 @@ export function MessagePage({
                 type="button"
                 className={`mp-row${groupKey(activeNetwork) === activeKey ? " is-active" : ""}`}
                 onClick={() => selectConversation(groupKey(activeNetwork))}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setCtxMenu({ kind: "room", x: event.clientX, y: event.clientY, convKey: groupKey(activeNetwork) });
+                }}
               >
-                <span className="mp-avatar has-initials is-group" aria-hidden="true">
-                  <Users size={16} />
-                </span>
+                {renderRoomAvatar(rooms[groupKey(activeNetwork)]?.avatar, 16)}
                 <span className="mp-row-main">
                   <span className="mp-row-top">
-                    <span className="mp-row-name">{t("message.group_room")}</span>
+                    <span className="mp-row-name">{defaultGroupName}</span>
                     {groupPreview && <time className="mp-row-time">{timeLabel(groupPreview.at, locale)}</time>}
                   </span>
                   <span className="mp-row-bottom">
@@ -1847,6 +2316,39 @@ export function MessagePage({
               </button>
             )}
             {activeNetwork &&
+              networkCustomRooms.map((room) => {
+                const rk = customRoomKey(activeNetwork, room.id);
+                const preview = previewOf(rk);
+                const count = unread[rk] ?? 0;
+                return (
+                  <button
+                    key={rk}
+                    type="button"
+                    className={`mp-row${rk === activeKey ? " is-active" : ""}`}
+                    onClick={() => selectConversation(rk)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setCtxMenu({ kind: "room", x: event.clientX, y: event.clientY, convKey: rk });
+                    }}
+                  >
+                    {renderRoomAvatar(room.avatar, 16)}
+                    <span className="mp-row-main">
+                      <span className="mp-row-top">
+                        <span className="mp-row-name">{room.name}</span>
+                        {preview && <time className="mp-row-time">{timeLabel(preview.at, locale)}</time>}
+                      </span>
+                      <span className="mp-row-bottom">
+                        <span className="mp-row-preview">
+                          {preview ? preview.text : isZh ? "自定义群聊" : "Group chat"}
+                        </span>
+                        {count > 0 && <span className="mp-badge">{count > 99 ? "99+" : count}</span>}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            {activeNetwork &&
               roster.map((peer) => {
                 const key = directKey(activeNetwork, peer.peer_id);
                 const preview = previewOf(key);
@@ -1857,6 +2359,11 @@ export function MessagePage({
                     type="button"
                     className={`mp-row${key === activeKey ? " is-active" : ""}`}
                     onClick={() => selectConversation(key)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setCtxMenu({ kind: "peer", x: event.clientX, y: event.clientY, peer });
+                    }}
                   >
                     {avatar(peerName(peer), peer.peer_id)}
                     <span className="mp-row-main">
@@ -1896,14 +2403,20 @@ export function MessagePage({
                   <ArrowLeft size={18} />
                 </button>
                 {isGroup ? (
-                  <span className="mp-avatar has-initials is-group" aria-hidden="true">
-                    <Users size={18} />
-                  </span>
+                  renderRoomAvatar(activeRoomMeta?.avatar, 18)
                 ) : (
                   avatar(conversationTitle, directPeerId || activeKey)
                 )}
                 <div className="mp-chat-title">
-                  <h3 className="mp-chat-name">{conversationTitle}</h3>
+                  <h3 className="mp-chat-name">
+                    {conversationTitle}
+                    {isAllMutedHere && (
+                      <span className="mp-mute-pill" title={isZh ? "已开启全员禁言" : "All members muted"}>
+                        <VolumeX size={11} />
+                        {isZh ? "全员禁言" : "Muted"}
+                      </span>
+                    )}
+                  </h3>
                   <p className={`mp-chat-sub${typingPeers.length ? " is-typing" : ""}`}>
                     {typingPeers.length ? (
                       isGroup && typingPeers.length === 1
@@ -1920,6 +2433,28 @@ export function MessagePage({
                   </p>
                 </div>
                 <div className="mp-chat-actions">
+                  {isGroup && (isNetworkAdmin || activeRoomMeta?.creator === selfId) && (
+                    <button
+                      type="button"
+                      className="mp-icon-btn"
+                      onClick={() => openEditRoomDialog(activeKey)}
+                      title={isZh ? "修改群名称与头像" : "Edit group profile"}
+                      aria-label={isZh ? "修改群名称与头像" : "Edit group profile"}
+                    >
+                      <Pencil size={16} />
+                    </button>
+                  )}
+                  {isGroup && isNetworkAdmin && (
+                    <button
+                      type="button"
+                      className={`mp-icon-btn${isAllMutedHere ? " is-danger" : ""}`}
+                      onClick={() => toggleMuteAction("group", activeKey, "*", !isAllMutedHere, null)}
+                      title={isAllMutedHere ? (isZh ? "解除全员禁言" : "Unmute all") : (isZh ? "开启全员禁言" : "Mute all")}
+                      aria-label={isAllMutedHere ? (isZh ? "解除全员禁言" : "Unmute all") : (isZh ? "开启全员禁言" : "Mute all")}
+                    >
+                      <ShieldAlert size={16} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`mp-icon-btn${inCallHere && call?.video ? " is-on" : ""}`}
@@ -2268,13 +2803,25 @@ export function MessagePage({
                 </div>
               )}
 
+              {isSelfMutedHere && (
+                <div className="mp-muted-banner" role="status">
+                  <VolumeX size={14} />
+                  <span>
+                    {isZh
+                      ? `你已被管理员禁言${activeMuteEntry?.untilMs ? `（剩余约 ${Math.max(1, Math.ceil((activeMuteEntry.untilMs - Date.now()) / 60_000))} 分钟）` : "（永久）"}`
+                      : "You are currently muted in this conversation"}
+                  </span>
+                </div>
+              )}
+
               <footer className="mp-composer">
                 <textarea
                   ref={inputRef}
                   className="mp-input"
                   value={draft}
                   rows={1}
-                  placeholder={t("message.composer_placeholder")}
+                  disabled={isSelfMutedHere}
+                  placeholder={isSelfMutedHere ? (isZh ? "当前处于禁言状态…" : "Muted…") : t("message.composer_placeholder")}
                   aria-label={t("message.composer_placeholder")}
                   onChange={(event) => {
                     const value = event.target.value;
@@ -2304,6 +2851,288 @@ export function MessagePage({
           )}
         </section>
       </div>
+      {ctxMenu &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="mp-ctx-menu"
+            style={{
+              left: Math.min(ctxMenu.x, window.innerWidth - 210),
+              top: Math.min(ctxMenu.y, window.innerHeight - 280),
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {ctxMenu.kind === "message" && (() => {
+              const msg = ctxMenu.message;
+              const { body } = parseQuotedText(msg.text);
+              const mine = msg.from === "self";
+              const targetMuted = !mine && isMuteActive(mutes[muteKey(isGroup ? "group" : "direct", activeKey, msg.from)]);
+              return (
+                <>
+                  <button type="button" onClick={() => { setCtxMenu(null); startQuote(msg); }}>
+                    <Reply size={14} />
+                    <span>{isZh ? "引用回复" : "Reply"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      void navigator.clipboard?.writeText(body).then(() => notify(t("message.copied"))).catch(() => {});
+                    }}
+                  >
+                    <CopyIcon size={14} />
+                    <span>{isZh ? "复制文本" : "Copy text"}</span>
+                  </button>
+                  {(mine || isNetworkAdmin) && (
+                    <button type="button" onClick={() => { setCtxMenu(null); recallMessage(activeKey, msg.id); }}>
+                      <RotateCcw size={14} />
+                      <span>{isZh ? "撤回消息" : "Recall"}</span>
+                    </button>
+                  )}
+                  <button type="button" onClick={() => { setCtxMenu(null); deleteLocalMessage(activeKey, msg.id); }}>
+                    <Trash2 size={14} />
+                    <span>{isZh ? "删除本地记录" : "Delete locally"}</span>
+                  </button>
+                  {isNetworkAdmin && !mine && (
+                    <>
+                      <div className="mp-ctx-sep" />
+                      {targetMuted ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCtxMenu(null);
+                            toggleMuteAction(isGroup ? "group" : "direct", activeKey, msg.from, false);
+                          }}
+                        >
+                          <ShieldAlert size={14} />
+                          <span>{isZh ? "解除禁言" : "Unmute"}</span>
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="is-danger"
+                            onClick={() => {
+                              setCtxMenu(null);
+                              toggleMuteAction(isGroup ? "group" : "direct", activeKey, msg.from, true, 10 * 60_000);
+                            }}
+                          >
+                            <Ban size={14} />
+                            <span>{isZh ? "禁言 10 分钟" : "Mute 10 min"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="is-danger"
+                            onClick={() => {
+                              setCtxMenu(null);
+                              toggleMuteAction(isGroup ? "group" : "direct", activeKey, msg.from, true, 60 * 60_000);
+                            }}
+                          >
+                            <Ban size={14} />
+                            <span>{isZh ? "禁言 1 小时" : "Mute 1 hour"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="is-danger"
+                            onClick={() => {
+                              setCtxMenu(null);
+                              toggleMuteAction(isGroup ? "group" : "direct", activeKey, msg.from, true, null);
+                            }}
+                          >
+                            <VolumeX size={14} />
+                            <span>{isZh ? "永久禁言" : "Mute permanently"}</span>
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </>
+              );
+            })()}
+            {ctxMenu.kind === "room" && (() => {
+              const rk = ctxMenu.convKey;
+              const allMuted = isMuteActive(mutes[muteKey("group", rk, "*")]);
+              const canEdit = isNetworkAdmin || rooms[rk]?.creator === selfId;
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      selectConversation(rk);
+                      void joinGroupVoice(rk);
+                    }}
+                  >
+                    <Phone size={14} />
+                    <span>{isZh ? "发起群语音通话" : "Start group voice"}</span>
+                  </button>
+                  {canEdit && (
+                    <button type="button" onClick={() => { setCtxMenu(null); openEditRoomDialog(rk); }}>
+                      <Pencil size={14} />
+                      <span>{isZh ? "修改群名称与头像" : "Edit group profile"}</span>
+                    </button>
+                  )}
+                  {isNetworkAdmin && (
+                    <>
+                      <div className="mp-ctx-sep" />
+                      <button
+                        type="button"
+                        className={allMuted ? undefined : "is-danger"}
+                        onClick={() => {
+                          setCtxMenu(null);
+                          toggleMuteAction("group", rk, "*", !allMuted, null);
+                        }}
+                      >
+                        <ShieldAlert size={14} />
+                        <span>{allMuted ? (isZh ? "解除全员禁言" : "Unmute all") : (isZh ? "开启全员禁言" : "Mute all")}</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              );
+            })()}
+            {ctxMenu.kind === "peer" && (() => {
+              const p = ctxMenu.peer;
+              const dk = directKey(activeNetwork, p.peer_id);
+              const gk = groupKey(activeNetwork);
+              const groupMuted = isMuteActive(mutes[muteKey("group", gk, p.peer_id)]);
+              const dmMuted = isMuteActive(mutes[muteKey("direct", dk, p.peer_id)]);
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      selectConversation(dk);
+                      void startDirectCall(dk, p.peer_id, false);
+                    }}
+                  >
+                    <Phone size={14} />
+                    <span>{isZh ? "语音通话" : "Voice call"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      selectConversation(dk);
+                      void startDirectCall(dk, p.peer_id, true);
+                    }}
+                  >
+                    <Video size={14} />
+                    <span>{isZh ? "视频通话" : "Video call"}</span>
+                  </button>
+                  {isNetworkAdmin && (
+                    <>
+                      <div className="mp-ctx-sep" />
+                      <button
+                        type="button"
+                        className={groupMuted ? undefined : "is-danger"}
+                        onClick={() => {
+                          setCtxMenu(null);
+                          toggleMuteAction("group", gk, p.peer_id, !groupMuted, groupMuted ? null : 60 * 60_000);
+                        }}
+                      >
+                        <Ban size={14} />
+                        <span>{groupMuted ? (isZh ? "解除群聊禁言" : "Unmute in group") : (isZh ? "群聊禁言 (1小时)" : "Mute in group (1h)")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={dmMuted ? undefined : "is-danger"}
+                        onClick={() => {
+                          setCtxMenu(null);
+                          toggleMuteAction("direct", dk, p.peer_id, !dmMuted, dmMuted ? null : 60 * 60_000);
+                        }}
+                      >
+                        <VolumeX size={14} />
+                        <span>{dmMuted ? (isZh ? "解除私聊禁言" : "Unmute DM") : (isZh ? "私聊禁言 (1小时)" : "Mute DM (1h)")}</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              );
+            })()}
+          </div>,
+          document.body,
+        )}
+
+      {roomDialog &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="mp-modal-backdrop" onPointerDown={() => setRoomDialog(null)}>
+            <div className="mp-modal" onPointerDown={(e) => e.stopPropagation()}>
+              <div className="mp-modal-head">
+                <h4>
+                  {roomDialog.mode === "create"
+                    ? isZh ? "新建群聊" : "Create group"
+                    : isZh ? "修改群名称与头像" : "Edit group profile"}
+                </h4>
+                <button type="button" className="mp-icon-btn" onClick={() => setRoomDialog(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="mp-modal-body">
+                <div className="mp-modal-avatar-preview">
+                  {renderRoomAvatar(roomDraftAvatar, 22)}
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => roomAvatarInputRef.current?.click()}
+                  >
+                    {isZh ? "上传自定义头像" : "Upload avatar"}
+                  </button>
+                  <input
+                    ref={roomAvatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={handleRoomAvatarUpload}
+                  />
+                </div>
+                <div className="mp-avatar-presets">
+                  {GROUP_AVATAR_PRESETS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className={`mp-emoji-btn${roomDraftAvatar === emoji ? " is-active" : ""}`}
+                      onClick={() => setRoomDraftAvatar(emoji)}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+                <label className="mp-modal-field">
+                  <span>{isZh ? "群聊名称" : "Group name"}</span>
+                  <input
+                    type="text"
+                    value={roomDraftName}
+                    maxLength={40}
+                    autoFocus
+                    placeholder={isZh ? "输入群聊名称…" : "Enter group name…"}
+                    onChange={(e) => setRoomDraftName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") submitRoomDialog();
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="mp-modal-foot">
+                <button type="button" className="secondary-button" onClick={() => setRoomDialog(null)}>
+                  {isZh ? "取消" : "Cancel"}
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={!roomDraftName.trim()}
+                  onClick={submitRoomDialog}
+                >
+                  {roomDialog.mode === "create" ? (isZh ? "创建群聊" : "Create") : (isZh ? "保存修改" : "Save")}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
       {((call && call.phase === "incoming" && !active) || (incomingGroupCall && !call)) &&
       typeof document !== "undefined"
         ? createPortal(

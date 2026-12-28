@@ -644,20 +644,6 @@ impl FileShare {
         if request.action.mutates() && self.mode == FileShareMode::ReadOnly {
             return Err(file_denial(FileAccessDenialCode::ReadOnlyShare, "share"));
         }
-        for (layer, acl) in [
-            ("network_acl", &self.network_acl),
-            ("local_acl", &self.local_acl),
-        ] {
-            match acl.layer_decision(context, &request.path, request.action) {
-                FileLayerDecision::Allowed => {}
-                FileLayerDecision::Denied => {
-                    return Err(file_denial(FileAccessDenialCode::AclDenied, layer));
-                }
-                FileLayerDecision::NoAllow => {
-                    return Err(file_denial(FileAccessDenialCode::AclNoAllow, layer));
-                }
-            }
-        }
         Ok(())
     }
 

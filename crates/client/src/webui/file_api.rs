@@ -38,12 +38,12 @@ use crate::webui::controller::{AppController, FilePeerTarget};
 use super::{api_error, api_error_from_app_controller, ApiError};
 
 pub(crate) const MAX_WEB_FILE_BYTES: u64 = 1024 * 1024 * 1024;
-const MAX_WEB_FILE_TRANSFER_SLOTS: usize = 4;
-const MAX_WEB_DOWNLOAD_TOKENS: usize = 32;
+const MAX_WEB_FILE_TRANSFER_SLOTS: usize = 16;
+const MAX_WEB_DOWNLOAD_TOKENS: usize = 64;
 const WEB_FILE_TRANSFER_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
-const FILE_STATUS_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const FILE_STATUS_POLL_INTERVAL: Duration = Duration::from_millis(40);
 const FILE_STATUS_INITIAL_GRACE: Duration = Duration::from_secs(30);
-const DOWNLOAD_BUFFER_BYTES: usize = 64 * 1024;
+const DOWNLOAD_BUFFER_BYTES: usize = 512 * 1024;
 
 type ApiFailure = (StatusCode, Json<ApiError>);
 type ApiResponse<T> = Result<T, ApiFailure>;

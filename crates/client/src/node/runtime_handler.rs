@@ -48,6 +48,7 @@ use crate::node::command::{
 use crate::policy_transaction::{
     PolicyCurrent, PolicySnapshot, PolicyTransactionError, PolicyTransactionStore,
 };
+use crate::symmetric::EmbeddedServiceError;
 use crate::symmetric::EmbeddedServiceManager;
 use crate::traffic_policy_runtime::{
     build_traffic_routing_page_model, fallback_traffic_policy, validate_supported_runtime_matchers,
@@ -1146,32 +1147,76 @@ impl NodeRuntimeHandler {
                             request_id,
                             NodeCommandOutcome::Blacklist(snapshot),
                         ),
+                        Err(EmbeddedServiceError::NotFound(_)) if runtime.is_some() => {
+                            match runtime
+                                .as_ref()
+                                .unwrap()
+                                .admin_get_blacklist(network_name)
+                                .await
+                            {
+                                Ok(snapshot) => NodeCommandResult::completed(
+                                    request_id,
+                                    NodeCommandOutcome::Blacklist(snapshot),
+                                ),
+                                Err(error) => runtime_rejection(request_id, error),
+                            }
+                        }
                         Err(error) => embedded_service_rejection(request_id, &network_name, error),
                     }
                 }
                 super::NodeCommand::BanClient(command) => {
+                    let client_id = command.normalized_client_id();
                     match services
-                        .ban_client(command.network_name.clone(), command.normalized_client_id())
+                        .ban_client(command.network_name.clone(), client_id.clone())
                         .await
                     {
                         Ok(snapshot) => NodeCommandResult::completed(
                             request_id,
                             NodeCommandOutcome::Blacklist(snapshot),
                         ),
+                        Err(EmbeddedServiceError::NotFound(_)) if runtime.is_some() => {
+                            match runtime
+                                .as_ref()
+                                .unwrap()
+                                .admin_ban_client(command.network_name, client_id)
+                                .await
+                            {
+                                Ok(snapshot) => NodeCommandResult::completed(
+                                    request_id,
+                                    NodeCommandOutcome::Blacklist(snapshot),
+                                ),
+                                Err(error) => runtime_rejection(request_id, error),
+                            }
+                        }
                         Err(error) => {
                             embedded_service_rejection(request_id, &command.network_name, error)
                         }
                     }
                 }
                 super::NodeCommand::UnbanClient(command) => {
+                    let client_id = command.normalized_client_id();
                     match services
-                        .unban_client(command.network_name.clone(), command.normalized_client_id())
+                        .unban_client(command.network_name.clone(), client_id.clone())
                         .await
                     {
                         Ok(snapshot) => NodeCommandResult::completed(
                             request_id,
                             NodeCommandOutcome::Blacklist(snapshot),
                         ),
+                        Err(EmbeddedServiceError::NotFound(_)) if runtime.is_some() => {
+                            match runtime
+                                .as_ref()
+                                .unwrap()
+                                .admin_unban_client(command.network_name, client_id)
+                                .await
+                            {
+                                Ok(snapshot) => NodeCommandResult::completed(
+                                    request_id,
+                                    NodeCommandOutcome::Blacklist(snapshot),
+                                ),
+                                Err(error) => runtime_rejection(request_id, error),
+                            }
+                        }
                         Err(error) => {
                             embedded_service_rejection(request_id, &command.network_name, error)
                         }
@@ -1183,19 +1228,47 @@ impl NodeRuntimeHandler {
                             request_id,
                             NodeCommandOutcome::NetworkAllocation(snapshot),
                         ),
+                        Err(EmbeddedServiceError::NotFound(_)) if runtime.is_some() => {
+                            match runtime
+                                .as_ref()
+                                .unwrap()
+                                .admin_get_network_allocation(network_name)
+                                .await
+                            {
+                                Ok(snapshot) => NodeCommandResult::completed(
+                                    request_id,
+                                    NodeCommandOutcome::NetworkAllocation(snapshot),
+                                ),
+                                Err(error) => runtime_rejection(request_id, error),
+                            }
+                        }
                         Err(error) => embedded_service_rejection(request_id, &network_name, error),
                     }
                 }
                 super::NodeCommand::UpdateNetworkAllocation(command) => {
                     let network_name = command.network_name.clone();
                     match services
-                        .update_network_allocation(network_name.clone(), command.allocation)
+                        .update_network_allocation(network_name.clone(), command.allocation.clone())
                         .await
                     {
                         Ok(snapshot) => NodeCommandResult::completed(
                             request_id,
                             NodeCommandOutcome::NetworkAllocation(snapshot),
                         ),
+                        Err(EmbeddedServiceError::NotFound(_)) if runtime.is_some() => {
+                            match runtime
+                                .as_ref()
+                                .unwrap()
+                                .admin_update_network_allocation(network_name, command.allocation)
+                                .await
+                            {
+                                Ok(snapshot) => NodeCommandResult::completed(
+                                    request_id,
+                                    NodeCommandOutcome::NetworkAllocation(snapshot),
+                                ),
+                                Err(error) => runtime_rejection(request_id, error),
+                            }
+                        }
                         Err(error) => embedded_service_rejection(request_id, &network_name, error),
                     }
                 }

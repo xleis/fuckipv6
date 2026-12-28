@@ -45,13 +45,14 @@ use super::coordinator_takeover::{
 };
 use super::state::effective_membership_state;
 use super::{
-    LocalExitCapabilitySnapshot, LocalExitCapabilityStage, NodeCleanupFailureReason,
-    NodeCleanupFailureSnapshot, NodeCleanupStepSnapshot, NodeCleanupStepStatus,
-    NodeCreateNetworkCommand, NodeDiagnosticCheck, NodeDiagnosticLayer,
+    LocalExitCapabilitySnapshot, LocalExitCapabilityStage, NodeBlacklistSnapshot,
+    NodeCleanupFailureReason, NodeCleanupFailureSnapshot, NodeCleanupStepSnapshot,
+    NodeCleanupStepStatus, NodeCreateNetworkCommand, NodeDiagnosticCheck, NodeDiagnosticLayer,
     NodeDiagnosticRecoveryAction, NodeDiagnosticState, NodeDiagnosticsSnapshot,
     NodeEmbeddedServiceSnapshot, NodeEmbeddedServiceStatus, NodeEventBus, NodeEventKind,
     NodeIdentitySnapshot, NodeInterfaceKind, NodeInterfaceOwnership, NodeInterfaceStatus,
-    NodeJoinNetworkCommand, NodeLifecycle, NodeNetworkConfigSnapshot, NodeNetworkCreationNextStep,
+    NodeJoinNetworkCommand, NodeLifecycle, NodeNetworkAllocation, NodeNetworkAllocationSnapshot,
+    NodeNetworkConfigSnapshot, NodeNetworkCreationNextStep,
     NodeNatSnapshot, NodeNetworkMembershipSnapshot, NodeNetworkRole, NodeNetworkSelection,
     NodeNetworkSnapshot, NodeNetworkStatus, NodePhase, NodeProblem, NodeProblemCode, NodeResidualCleanupResult,
     NodeRoutingDefaultAction, NodeRoutingMode, NodeRoutingSummarySnapshot,
@@ -2353,6 +2354,24 @@ enum JoinRequestRuntimeCommand {
         coordinator_url: Option<String>,
         operation: NetworkGroupOperation,
     },
+    AdminGetAllocation {
+        network_name: String,
+    },
+    AdminUpdateAllocation {
+        network_name: String,
+        allocation: NodeNetworkAllocation,
+    },
+    AdminGetBlacklist {
+        network_name: String,
+    },
+    AdminBanClient {
+        network_name: String,
+        client_id: String,
+    },
+    AdminUnbanClient {
+        network_name: String,
+        client_id: String,
+    },
     PreviewRemoval {
         request: MemberRemovalPreviewRequest,
         coordinator_url: Option<String>,
@@ -2393,6 +2412,8 @@ enum JoinRequestExecutionResult {
     LifecycleChanged(MemberLifecycleChange),
     LifecycleBatch(NodeMemberLifecycleBatchResult),
     Review(Vec<JoinRequestReviewResult>),
+    AdminAllocation(NodeNetworkAllocationSnapshot),
+    AdminBlacklist(NodeBlacklistSnapshot),
 }
 
 enum InvitationRuntimeCommand {
@@ -2984,6 +3005,83 @@ impl NetworkRuntimeManager {
             _ => Err(join_request_unavailable(
                 "unexpected group operation response",
             )),
+        }
+    }
+
+    pub(crate) async fn admin_get_network_allocation(
+        &self,
+        network_name: String,
+    ) -> Result<NodeNetworkAllocationSnapshot, RuntimeControlError> {
+        match self
+            .execute_join_request(JoinRequestRuntimeCommand::AdminGetAllocation { network_name })
+            .await?
+        {
+            JoinRequestExecutionResult::AdminAllocation(snapshot) => Ok(snapshot),
+            _ => Err(join_request_unavailable("地址池远程查询返回了不匹配的响应")),
+        }
+    }
+
+    pub(crate) async fn admin_update_network_allocation(
+        &self,
+        network_name: String,
+        allocation: NodeNetworkAllocation,
+    ) -> Result<NodeNetworkAllocationSnapshot, RuntimeControlError> {
+        match self
+            .execute_join_request(JoinRequestRuntimeCommand::AdminUpdateAllocation {
+                network_name,
+                allocation,
+            })
+            .await?
+        {
+            JoinRequestExecutionResult::AdminAllocation(snapshot) => Ok(snapshot),
+            _ => Err(join_request_unavailable("地址池远程更新返回了不匹配的响应")),
+        }
+    }
+
+    pub(crate) async fn admin_get_blacklist(
+        &self,
+        network_name: String,
+    ) -> Result<NodeBlacklistSnapshot, RuntimeControlError> {
+        match self
+            .execute_join_request(JoinRequestRuntimeCommand::AdminGetBlacklist { network_name })
+            .await?
+        {
+            JoinRequestExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
+            _ => Err(join_request_unavailable("黑名单远程查询返回了不匹配的响应")),
+        }
+    }
+
+    pub(crate) async fn admin_ban_client(
+        &self,
+        network_name: String,
+        client_id: String,
+    ) -> Result<NodeBlacklistSnapshot, RuntimeControlError> {
+        match self
+            .execute_join_request(JoinRequestRuntimeCommand::AdminBanClient {
+                network_name,
+                client_id,
+            })
+            .await?
+        {
+            JoinRequestExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
+            _ => Err(join_request_unavailable("黑名单远程封禁返回了不匹配的响应")),
+        }
+    }
+
+    pub(crate) async fn admin_unban_client(
+        &self,
+        network_name: String,
+        client_id: String,
+    ) -> Result<NodeBlacklistSnapshot, RuntimeControlError> {
+        match self
+            .execute_join_request(JoinRequestRuntimeCommand::AdminUnbanClient {
+                network_name,
+                client_id,
+            })
+            .await?
+        {
+            JoinRequestExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
+            _ => Err(join_request_unavailable("黑名单远程解封返回了不匹配的响应")),
         }
     }
 
@@ -4590,6 +4688,105 @@ impl NetworkRuntimeActor {
                     .await;
                 result
                     .map(JoinRequestExecutionResult::Groups)
+                    .map_err(map_join_request_error)
+            }
+            JoinRequestRuntimeCommand::AdminGetAllocation { network_name } => {
+                let (network_id, signaling, ephemeral) =
+                    self.coordinator_candidate_signaling(&network_name).await?;
+                let result = signaling.admin_get_allocation(network_id).await;
+                self.close_ephemeral_coordinator_candidate_signaling(&signaling, ephemeral)
+                    .await;
+                result
+                    .map(|allocation| {
+                        JoinRequestExecutionResult::AdminAllocation(
+                            NodeNetworkAllocationSnapshot {
+                                network_name,
+                                allocation: NodeNetworkAllocation::from_network_allocation(
+                                    allocation,
+                                ),
+                                config_saved: false,
+                            },
+                        )
+                    })
+                    .map_err(map_join_request_error)
+            }
+            JoinRequestRuntimeCommand::AdminUpdateAllocation {
+                network_name,
+                allocation,
+            } => {
+                let (network_id, signaling, ephemeral) =
+                    self.coordinator_candidate_signaling(&network_name).await?;
+                let result = signaling
+                    .admin_update_allocation(network_id, allocation.to_network_allocation())
+                    .await;
+                self.close_ephemeral_coordinator_candidate_signaling(&signaling, ephemeral)
+                    .await;
+                result
+                    .map(|allocation| {
+                        JoinRequestExecutionResult::AdminAllocation(
+                            NodeNetworkAllocationSnapshot {
+                                network_name,
+                                allocation: NodeNetworkAllocation::from_network_allocation(
+                                    allocation,
+                                ),
+                                config_saved: true,
+                            },
+                        )
+                    })
+                    .map_err(map_join_request_error)
+            }
+            JoinRequestRuntimeCommand::AdminGetBlacklist { network_name } => {
+                let (network_id, signaling, ephemeral) =
+                    self.coordinator_candidate_signaling(&network_name).await?;
+                let result = signaling.admin_get_blacklist(network_id).await;
+                self.close_ephemeral_coordinator_candidate_signaling(&signaling, ephemeral)
+                    .await;
+                result
+                    .map(|(clients, changed)| {
+                        JoinRequestExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
+                            network_name,
+                            clients,
+                            changed,
+                        })
+                    })
+                    .map_err(map_join_request_error)
+            }
+            JoinRequestRuntimeCommand::AdminBanClient {
+                network_name,
+                client_id,
+            } => {
+                let (network_id, signaling, ephemeral) =
+                    self.coordinator_candidate_signaling(&network_name).await?;
+                let result = signaling.admin_ban_client(network_id, client_id).await;
+                self.close_ephemeral_coordinator_candidate_signaling(&signaling, ephemeral)
+                    .await;
+                result
+                    .map(|(clients, changed)| {
+                        JoinRequestExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
+                            network_name,
+                            clients,
+                            changed,
+                        })
+                    })
+                    .map_err(map_join_request_error)
+            }
+            JoinRequestRuntimeCommand::AdminUnbanClient {
+                network_name,
+                client_id,
+            } => {
+                let (network_id, signaling, ephemeral) =
+                    self.coordinator_candidate_signaling(&network_name).await?;
+                let result = signaling.admin_unban_client(network_id, client_id).await;
+                self.close_ephemeral_coordinator_candidate_signaling(&signaling, ephemeral)
+                    .await;
+                result
+                    .map(|(clients, changed)| {
+                        JoinRequestExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
+                            network_name,
+                            clients,
+                            changed,
+                        })
+                    })
                     .map_err(map_join_request_error)
             }
             JoinRequestRuntimeCommand::PreviewRemoval {

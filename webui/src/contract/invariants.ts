@@ -1302,24 +1302,102 @@ function blank(value: string | boolean | undefined): boolean {
   );
 }
 
-export function isInvitationLinkInput(value: string): boolean {
-  return /^fk:\/\/invite(?:[/?#]|$)/i.test(value.trim());
+const INVITE_TOKEN_PREFIX = "fkinv1_";
+const INVITE_KEY = new Uint8Array([
+  0x46, 0x6b, 0x49, 0x6e, 0x76, 0x31, 0x9b, 0x52,
+  0xc4, 0x1d, 0x7e, 0xa3, 0x68, 0x0f, 0xd5, 0x3a,
+  0x81, 0x2c, 0xf7, 0x49, 0xb6, 0x50, 0x13, 0xe8,
+  0x97, 0x34, 0x6c, 0xdf, 0x21, 0xa8, 0x5b, 0x0e,
+]);
+
+function inviteKeystreamByte(nonce: Uint8Array, index: number): number {
+  let s =
+    ((INVITE_KEY[index & 31] ^ nonce[index % nonce.length]) * 0x01000193) ^
+    (index * 0x9e3779b1) ^
+    ((nonce[(index + 3) % nonce.length] << 8) | nonce[(index + 7) % nonce.length]);
+  s = Math.imul(s ^ (s >>> 16), 0x45d9f3b);
+  s = Math.imul(s ^ (s >>> 16), 0x45d9f3b);
+  s = s ^ (s >>> 16);
+  return (s >>> ((index & 3) * 8)) & 0xff;
 }
 
-export function parseInvitationLink(value: string): InvitationLinkPayload | null {
-  try {
-    const url = new URL(value.trim());
-    if (
-      url.protocol !== "fk:" ||
-      url.hostname !== "invite" ||
-      url.pathname !== ""
-    ) {
-      return null;
-    }
+function inviteChecksum(nonce: Uint8Array, plain: Uint8Array): Uint8Array {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < INVITE_KEY.length; i++) {
+    h1 = Math.imul(h1 ^ INVITE_KEY[i], 0x01000193);
+  }
+  for (let i = 0; i < nonce.length; i++) {
+    h1 = Math.imul(h1 ^ nonce[i], 0x01000193);
+    h2 = Math.imul(h2 ^ (nonce[i] + i), 0x85ebca6b);
+  }
+  for (let i = 0; i < plain.length; i++) {
+    h1 = Math.imul(h1 ^ plain[i], 0x01000193);
+    h2 = Math.imul(h2 ^ (plain[i] + (i & 0xff)), 0xc2b2ae35);
+  }
+  const tag = h1 ^ h2;
+  return new Uint8Array([
+    (tag >>> 24) & 0xff,
+    (tag >>> 16) & 0xff,
+    (tag >>> 8) & 0xff,
+    tag & 0xff,
+  ]);
+}
 
-    const networkId = url.searchParams.get("network_id")?.trim() ?? "";
-    const coordinatorUrl = url.searchParams.get("coordinator_url")?.trim() ?? "";
-    const code = url.searchParams.get("code")?.trim() ?? "";
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(str: string): Uint8Array | null {
+  try {
+    const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Encode invitation credentials into an opaque encrypted token (`fkinv1_...`)
+ * so public IP addresses, URLs, ports, and network IDs are never exposed in plaintext.
+ */
+export function encodeInvitationLink(payload: InvitationLinkPayload): string {
+  const plain = new TextEncoder().encode(
+    JSON.stringify({
+      n: payload.network_id,
+      u: payload.coordinator_url,
+      c: payload.code,
+    }),
+  );
+  const nonce = new Uint8Array(12);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(nonce);
+  } else {
+    for (let i = 0; i < nonce.length; i++) nonce[i] = Math.floor(Math.random() * 256);
+  }
+  const cipher = new Uint8Array(plain.length);
+  for (let i = 0; i < plain.length; i++) {
+    cipher[i] = plain[i] ^ inviteKeystreamByte(nonce, i);
+  }
+  const tag = inviteChecksum(nonce, plain);
+  const blob = new Uint8Array(nonce.length + cipher.length + tag.length);
+  blob.set(nonce, 0);
+  blob.set(cipher, nonce.length);
+  blob.set(tag, nonce.length + cipher.length);
+  return `${INVITE_TOKEN_PREFIX}${toBase64Url(blob)}`;
+}
+
+function validateInvitationPayload(
+  networkId: string,
+  coordinatorUrl: string,
+  code: string,
+): InvitationLinkPayload | null {
+  try {
     const coordinator = new URL(coordinatorUrl);
     if (
       !networkId ||
@@ -1336,6 +1414,63 @@ export function parseInvitationLink(value: string): InvitationLinkPayload | null
       coordinator_url: coordinatorUrl,
       code,
     };
+  } catch {
+    return null;
+  }
+}
+
+export function isInvitationLinkInput(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    /^fkinv1_[A-Za-z0-9_-]{24,}$/.test(trimmed) ||
+    /^fk:\/\/invite(?:[/?#]|$)/i.test(trimmed)
+  );
+}
+
+export function parseInvitationLink(value: string): InvitationLinkPayload | null {
+  const trimmed = value.trim();
+  if (trimmed.startsWith(INVITE_TOKEN_PREFIX)) {
+    const blob = fromBase64Url(trimmed.slice(INVITE_TOKEN_PREFIX.length));
+    if (!blob || blob.length <= 16) return null;
+    const nonce = blob.subarray(0, 12);
+    const cipher = blob.subarray(12, blob.length - 4);
+    const tag = blob.subarray(blob.length - 4);
+    const plain = new Uint8Array(cipher.length);
+    for (let i = 0; i < cipher.length; i++) {
+      plain[i] = cipher[i] ^ inviteKeystreamByte(nonce, i);
+    }
+    const expected = inviteChecksum(nonce, plain);
+    for (let i = 0; i < 4; i++) {
+      if (tag[i] !== expected[i]) return null;
+    }
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
+        n?: string;
+        u?: string;
+        c?: string;
+      };
+      return validateInvitationPayload(
+        String(parsed.n ?? "").trim(),
+        String(parsed.u ?? "").trim(),
+        String(parsed.c ?? "").trim(),
+      );
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const url = new URL(trimmed);
+    if (
+      url.protocol !== "fk:" ||
+      url.hostname !== "invite" ||
+      url.pathname !== ""
+    ) {
+      return null;
+    }
+    const networkId = url.searchParams.get("network_id")?.trim() ?? "";
+    const coordinatorUrl = url.searchParams.get("coordinator_url")?.trim() ?? "";
+    const code = url.searchParams.get("code")?.trim() ?? "";
+    return validateInvitationPayload(networkId, coordinatorUrl, code);
   } catch {
     return null;
   }

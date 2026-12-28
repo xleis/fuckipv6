@@ -8411,7 +8411,15 @@ export function PageContent(props: PageContentProps) {
     );
   }
   if (page.id === "message") {
-    return persistentMessageNode;
+    // Always return the same Fragment shape as every other page so React never
+    // unmounts/remounts <MessagePage> (keeping its WebSocket & incoming call
+    // alerts alive across tab switches).
+    return (
+      <>
+        {null}
+        {persistentMessageNode}
+      </>
+    );
   }
   if (page.id === "overview") {
     return (

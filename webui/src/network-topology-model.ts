@@ -536,11 +536,16 @@ export function buildNetworkTopologyGraph(
               connection.relay_node_id,
             )
           : undefined;
+      const remotePeerId = nodeById.get(connection.from)?.is_self
+        ? connection.to
+        : nodeById.get(connection.to)?.is_self
+          ? connection.from
+          : connection.to;
       const metric =
+        peerMetrics?.get(remotePeerId) ??
+        peerMetrics?.get(remotePeerId.replace(/^node_/, "")) ??
         peerMetrics?.get(connection.to) ??
-        peerMetrics?.get(connection.from) ??
-        peerMetrics?.get(connection.to.replace(/^node_/, "")) ??
-        peerMetrics?.get(connection.from.replace(/^node_/, ""));
+        peerMetrics?.get(connection.from);
       const rttLabel =
         metric?.rttMs !== undefined ? `${Math.round(metric.rttMs)} ms` : undefined;
       const isExitLink = Boolean(metric?.isExit);
@@ -564,7 +569,7 @@ export function buildNetworkTopologyGraph(
       const curveOffset =
         list.length > 1
           ? (index - (list.length - 1) / 2) * 34
-          : 18;
+          : 0;
       const strokeColor = isExitLink && active
         ? palette.accent
         : relayed
@@ -594,17 +599,16 @@ export function buildNetworkTopologyGraph(
           networkId,
           path: connection.path,
           relayNodeId: connection.relay_node_id,
+          bidirectional: true,
         },
         style: {
           zIndex: 1,
           stroke: strokeColor,
-          lineWidth: active ? (isExitLink ? 2.2 : 1.8) : 1.2,
-          lineDash: relayed ? [5, 5] : stale ? [4, 4] : undefined,
-          strokeOpacity: active ? 0.45 : 0.35,
+          lineWidth: active ? (isExitLink ? 2.4 : 1.9) : 1.2,
+          lineDash: relayed ? [6, 5] : stale ? [4, 4] : undefined,
+          strokeOpacity: active ? 0.65 : 0.35,
           curveOffset,
-          endArrow: true,
-          endArrowSize: 6,
-          endArrowType: "vee",
+          endArrow: false,
           increasedLineWidthForHitTesting: 16,
           flowActive: active,
           flowColor: strokeColor,
@@ -629,6 +633,64 @@ export function buildNetworkTopologyGraph(
         } as unknown as EdgeData["style"],
       });
     });
+  }
+
+  // Render full-mesh peer links between other online members of the same
+  // network that aren't directly observed from the local node's socket table.
+  for (const layout of layouts) {
+    const networkId = layout.boundary.network_id;
+    const onlineMembers = layout.members.filter((memberId) => {
+      const node = nodeById.get(memberId);
+      const entry = (node?.networks ?? []).find((e) => e.network_id === networkId);
+      return entry?.presence?.state === "online" || node?.health === "healthy";
+    });
+    if (onlineMembers.length < 2 || onlineMembers.length > 8) continue;
+    for (let i = 0; i < onlineMembers.length; i++) {
+      for (let j = i + 1; j < onlineMembers.length; j++) {
+        const a = onlineMembers[i];
+        const b = onlineMembers[j];
+        const key = `${networkId}|${pairKey(a, b)}`;
+        if (groupMap.has(key)) continue;
+        edges.push({
+          id: `${networkId}::mesh:${pairKey(a, b)}`,
+          source: nodeInstanceId(networkId, a),
+          target: nodeInstanceId(networkId, b),
+          type: "network-link",
+          data: {
+            connectionId: `mesh:${pairKey(a, b)}`,
+            networkId,
+            path: "mesh",
+            inferred: true,
+            bidirectional: true,
+          },
+          style: {
+            zIndex: 0,
+            stroke: palette.borderStrong,
+            lineWidth: 1.3,
+            lineDash: [3, 5],
+            strokeOpacity: 0.48,
+            curveOffset: 0,
+            endArrow: false,
+            increasedLineWidthForHitTesting: 12,
+            flowActive: true,
+            flowColor: palette.textMuted,
+            flowDuration: 1900,
+            labelText: locale.startsWith("zh") ? "网内互通" : "Mesh",
+            labelFill: palette.textMuted,
+            labelFontSize: 9.5,
+            labelFontFamily: fontFamily,
+            labelBackground: true,
+            labelBackgroundFill: palette.surface,
+            labelBackgroundStroke: palette.borderSoft,
+            labelBackgroundLineWidth: 1,
+            labelBackgroundOpacity: 0.85,
+            labelBackgroundRadius: 5,
+            labelPadding: [1, 5],
+            labelAutoRotate: false,
+          } as unknown as EdgeData["style"],
+        });
+      }
+    }
   }
 
   for (const connection of connections) {

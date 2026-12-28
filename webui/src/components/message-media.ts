@@ -396,6 +396,7 @@ export class CameraEngine {
     const generation = ++this.generation;
     this.stream = stream;
     const video = document.createElement("video");
+    video.autoplay = true;
     video.muted = true;
     video.playsInline = true;
     video.srcObject = stream;
@@ -532,6 +533,7 @@ export class ScreenShare {
     const generation = ++this.generation;
     this.stream = stream;
     const video = document.createElement("video");
+    video.autoplay = true;
     video.muted = true;
     video.playsInline = true;
     video.srcObject = stream;

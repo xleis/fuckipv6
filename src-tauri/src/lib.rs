@@ -30,7 +30,9 @@ fn run_inner() -> Result<(), String> {
                 .user_agent("fuckipv6-desktop-shell/1")
                 .on_navigation(move |target| target.origin() == origin)
                 .on_permission_request(|_, kind| match kind {
-                    PermissionKind::Microphone | PermissionKind::DisplayCapture => PermissionResponse::Allow,
+                    PermissionKind::Microphone
+                    | PermissionKind::Camera
+                    | PermissionKind::DisplayCapture => PermissionResponse::Allow,
                     _ => PermissionResponse::Default,
                 })
                 .title("fuckipv6")

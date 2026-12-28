@@ -16,7 +16,6 @@ import {
   CheckCheck,
   ChevronDown,
   Clock3,
-  Copy,
   Maximize2,
   MessagesSquare,
   Mic,
@@ -26,11 +25,13 @@ import {
   MonitorX,
   Phone,
   PhoneOff,
+  Reply,
   Send,
   TriangleAlert,
   Users,
   Video,
   VideoOff,
+  X,
 } from "lucide-react";
 import type { NodeSnapshot } from "../../../contracts/typescript/node-contract-v1";
 import { t as translate, tr as translateParams } from "../i18n";
@@ -63,6 +64,35 @@ import "../message-page.css";
 type Peer = NodeSnapshot["peers"][number];
 type ChatStatus = "pending" | "sent" | "read" | "failed";
 type ChatMessage = { id: string; from: string; text: string; at: number; status: ChatStatus };
+type QuoteRef = { id: string; from: string; text: string };
+type IncomingGroupCall = { conv: string; from: string; video: boolean; network: string };
+
+const QUOTE_PREFIX = "\u2063FKQ:";
+const QUOTE_SEP = "\u2063";
+
+function encodeQuotedText(body: string, quote: QuoteRef | null): string {
+  if (!quote) return body;
+  const snippet = quote.text.replace(/\s+/g, " ").trim().slice(0, 120);
+  return `${QUOTE_PREFIX}${JSON.stringify({ id: quote.id, from: quote.from, text: snippet })}${QUOTE_SEP}${body}`;
+}
+
+function parseQuotedText(raw: string): { quote: QuoteRef | null; body: string } {
+  if (!raw.startsWith(QUOTE_PREFIX)) return { quote: null, body: raw };
+  const sepIndex = raw.indexOf(QUOTE_SEP, QUOTE_PREFIX.length);
+  if (sepIndex < 0) return { quote: null, body: raw };
+  try {
+    const parsed = JSON.parse(raw.slice(QUOTE_PREFIX.length, sepIndex)) as Partial<QuoteRef>;
+    if (typeof parsed.id === "string" && typeof parsed.from === "string" && typeof parsed.text === "string") {
+      return {
+        quote: { id: parsed.id, from: parsed.from, text: parsed.text },
+        body: raw.slice(sepIndex + 1),
+      };
+    }
+  } catch {
+    // Malformed envelope: display raw text
+  }
+  return { quote: null, body: raw };
+}
 const STATUS_RANK: Record<ChatStatus, number> = { pending: 0, failed: 1, sent: 2, read: 3 };
 type ScreenState = { from: string; self: boolean };
 type Screens = Record<string, Record<string, ScreenState>>;
@@ -243,6 +273,9 @@ export function MessagePage({
   const [videoPeers, setVideoPeers] = useState<Record<string, Record<string, true>>>({});
   const [typing, setTyping] = useState<Record<string, Record<string, true>>>({});
   const [call, setCall] = useState<CallState | null>(null);
+  const [incomingGroupCall, setIncomingGroupCall] = useState<IncomingGroupCall | null>(null);
+  const [replyTo, setReplyTo] = useState<QuoteRef | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [screens, setScreens] = useState<Screens>({});
   const [stageFocus, setStageFocus] = useState("self");
@@ -252,9 +285,13 @@ export function MessagePage({
   useEffect(() => {
     const total = Object.values(unread).reduce((sum, n) => sum + n, 0);
     const incomingCaller =
-      call && call.phase === "incoming" ? peerLabel(call.peer) : undefined;
+      call && call.phase === "incoming"
+        ? peerLabel(call.peer)
+        : incomingGroupCall
+          ? `${incomingGroupCall.network} · ${peerLabel(incomingGroupCall.from)}`
+          : undefined;
     updateDocumentTitle(total, incomingCaller);
-  }, [unread, call, snapshot.peers, snapshot.topology]);
+  }, [unread, call, incomingGroupCall, snapshot.peers, snapshot.topology]);
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>(loadHistory);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
@@ -933,7 +970,8 @@ export function MessagePage({
     if (!activeNetwork || !activeKey) return;
     const text = draft.trim();
     if (!text) return;
-    const bytes = encoder.encode(text);
+    const rawText = encodeQuotedText(text, replyTo);
+    const bytes = encoder.encode(rawText);
     if (bytes.length > MAX_BYTES) {
       notify(t("message.too_long"));
       return;
@@ -943,7 +981,7 @@ export function MessagePage({
     payload.set(encoder.encode(id), 0);
     payload.set(bytes, 16);
     nearBottomRef.current = true;
-    appendMessage(activeKey, { id, from: "self", text, at: timestamp(), status: "pending" });
+    appendMessage(activeKey, { id, from: "self", text: rawText, at: timestamp(), status: "pending" });
     pendingRef.current.set(id, { key: activeKey, to: directOf(activeKey) });
     // The node keeps retransmitting for a while, so give it more time than a
     // single link handshake before showing a failure.
@@ -956,6 +994,7 @@ export function MessagePage({
     );
     sendOrQueue(encodeFrame(KIND_TEXT, directOf(activeKey), payload));
     setDraft("");
+    setReplyTo(null);
   }
 
   function resend(id: string) {
@@ -1119,7 +1158,8 @@ export function MessagePage({
           setDivider((prev) => (prev[key] ? prev : { ...prev, [key]: id }));
           playMessageChime();
           const sender = peerLabel(frame.from);
-          const preview = text.length > 80 ? `${text.slice(0, 80)}…` : text;
+          const cleanBody = parseQuotedText(text).body;
+          const preview = cleanBody.length > 80 ? `${cleanBody.slice(0, 80)}…` : cleanBody;
           sendSystemNotification({
             title: frame.scope === 0 ? `${activeNetwork} · ${sender}` : sender,
             body: preview,
@@ -1149,12 +1189,54 @@ export function MessagePage({
         if (frame.payload.length === 0 && current && current.group && current.conv === key) {
           sendNow(encodeFrame(KIND_VOICE_JOIN, "", new Uint8Array([1])));
         }
+        // Ring and notify when another member initiates a group voice/video call
+        if (frame.from !== selfId && !current && frame.payload.length === 0) {
+          const caller = frame.from;
+          const callerName = peerLabel(caller);
+          const isVideo = false;
+          setIncomingGroupCall({
+            conv: key,
+            from: caller,
+            video: isVideo,
+            network: activeNetwork,
+          });
+          clearRingTimer();
+          startIncomingRing();
+          sendSystemNotification({
+            title: isZh
+              ? `${activeNetwork} · ${callerName} 发起了群组通话`
+              : `${activeNetwork} · ${callerName} started a group call`,
+            body: isZh ? "点击返回 fuckipv6 加入通话" : "Click to join in fuckipv6",
+            tag: `fuckipv6-group-call-${key}`,
+            urgent: true,
+            onClick: () => {
+              onOpenMessages?.();
+              selectConversation(key);
+            },
+          });
+          ringTimerRef.current = window.setTimeout(() => {
+            setIncomingGroupCall((prev) => {
+              if (prev && prev.conv === key) {
+                stopRing();
+                return null;
+              }
+              return prev;
+            });
+          }, 30_000);
+        }
         break;
       }
       case KIND_VOICE_LEAVE: {
         if (frame.scope === 0) {
           removeVoicePeer(key, frame.from);
           removeVideoPeer(key, frame.from);
+          setIncomingGroupCall((prev) => {
+            if (prev && prev.conv === key && prev.from === frame.from) {
+              stopRing();
+              return null;
+            }
+            return prev;
+          });
         }
         const current = callRef.current;
         if (current && !current.group && current.peer === frame.from) {
@@ -1555,11 +1637,25 @@ export function MessagePage({
     return <Check size={13} className="mp-status is-sent" aria-label={t("message.sent")} />;
   }
 
-  function copyText(text: string) {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => notify(t("message.copied")))
-      .catch(() => {});
+  function startQuote(message: ChatMessage) {
+    const { body } = parseQuotedText(message.text);
+    setReplyTo({
+      id: message.id,
+      from: message.from === "self" ? selfName : nameFor(message.from),
+      text: body,
+    });
+    inputRef.current?.focus();
+  }
+
+  function jumpToMessage(id: string) {
+    const el = pageRef.current?.querySelector(`[data-msg-id="${CSS.escape(id)}"]`);
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightId(id);
+      window.setTimeout(() => {
+        setHighlightId((prev) => (prev === id ? null : prev));
+      }, 1500);
+    }
   }
 
   function renderText(text: string): ReactNode {
@@ -1588,7 +1684,8 @@ export function MessagePage({
     const last = entries?.[entries.length - 1];
     if (!last) return null;
     const prefix = last.from !== "self" && key.startsWith("g:") ? `${nameFor(last.from)}: ` : "";
-    return { text: `${prefix}${last.text}`, at: last.at };
+    const { body } = parseQuotedText(last.text);
+    return { text: `${prefix}${body}`, at: last.at };
   }
 
   const startIndex = Math.max(0, list.length - visibleCount);
@@ -1629,27 +1726,40 @@ export function MessagePage({
         !next || next.from !== message.from || next.at - message.at >= 5 * 60_000 || dayKey(next.at) !== day;
       const mine = message.from === "self";
       const author = mine ? selfName : nameFor(message.from);
+      const { quote, body } = parseQuotedText(message.text);
       messageItems.push(
         <div
           key={`${message.id}-${index}`}
-          className={`mp-msg${mine ? " is-self" : " is-peer"}${grouped ? " is-grouped" : ""}`}
+          data-msg-id={message.id}
+          className={`mp-msg${mine ? " is-self" : " is-peer"}${grouped ? " is-grouped" : ""}${highlightId === message.id ? " is-highlight" : ""}`}
         >
           {!mine && (
             <span className="mp-msg-avatar">{lastInGroup ? avatar(author, message.from) : null}</span>
           )}
           <div className="mp-msg-body">
             {!mine && isGroup && !grouped && <span className="mp-msg-author">{author}</span>}
-            <div className="mp-bubble">
+            <div className="mp-bubble" onDoubleClick={() => startQuote(message)}>
               <button
                 type="button"
-                className="mp-bubble-copy"
-                onClick={() => copyText(message.text)}
-                title={t("message.copied")}
-                aria-label={t("message.copied")}
+                className="mp-bubble-reply"
+                onClick={() => startQuote(message)}
+                title={isZh ? "引用回复" : "Reply"}
+                aria-label={isZh ? "引用回复" : "Reply"}
               >
-                <Copy size={12} />
+                <Reply size={12} />
               </button>
-              <span className="mp-bubble-text">{renderText(message.text)}</span>
+              {quote && (
+                <button
+                  type="button"
+                  className="mp-quote-block"
+                  onClick={() => jumpToMessage(quote.id)}
+                  title={isZh ? "跳转到原消息" : "Jump to quoted message"}
+                >
+                  <span className="mp-quote-author">{quote.from}</span>
+                  <span className="mp-quote-text">{quote.text}</span>
+                </button>
+              )}
+              <span className="mp-bubble-text">{renderText(body)}</span>
               <span className="mp-bubble-meta">
                 {lastInGroup && <time className="mp-bubble-time">{timeLabel(message.at, locale)}</time>}
                 {mine && lastInGroup && (
@@ -2138,6 +2248,26 @@ export function MessagePage({
                 </div>
               )}
 
+              {replyTo && (
+                <div className="mp-reply-bar">
+                  <Reply size={13} className="mp-reply-bar-icon" />
+                  <div className="mp-reply-bar-copy">
+                    <span className="mp-reply-bar-author">
+                      {isZh ? `引用 ${replyTo.from}` : `Replying to ${replyTo.from}`}
+                    </span>
+                    <span className="mp-reply-bar-text">{replyTo.text}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="mp-reply-bar-close"
+                    onClick={() => setReplyTo(null)}
+                    aria-label={isZh ? "取消引用" : "Cancel reply"}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
               <footer className="mp-composer">
                 <textarea
                   ref={inputRef}
@@ -2174,22 +2304,31 @@ export function MessagePage({
           )}
         </section>
       </div>
-      {call && call.phase === "incoming" && !active && typeof document !== "undefined"
+      {((call && call.phase === "incoming" && !active) || (incomingGroupCall && !call)) &&
+      typeof document !== "undefined"
         ? createPortal(
             <div className="mp-incoming-toast" role="alertdialog" aria-live="assertive">
               <div className="mp-incoming-toast-pulse">
                 <Phone size={20} />
               </div>
               <div className="mp-incoming-toast-copy">
-                <strong>{peerLabel(call.peer)}</strong>
+                <strong>
+                  {call && call.phase === "incoming"
+                    ? peerLabel(call.peer)
+                    : `${incomingGroupCall!.network} · ${peerLabel(incomingGroupCall!.from)}`}
+                </strong>
                 <span>
-                  {isZh
-                    ? call.video
-                      ? "视频通话来电中…"
-                      : "语音通话来电中…"
-                    : call.video
-                      ? "Incoming video call…"
-                      : "Incoming voice call…"}
+                  {call && call.phase === "incoming"
+                    ? isZh
+                      ? call.video
+                        ? "视频通话来电中…"
+                        : "语音通话来电中…"
+                      : call.video
+                        ? "Incoming video call…"
+                        : "Incoming voice call…"
+                    : isZh
+                      ? "发起了群组语音通话…"
+                      : "Started a group voice call…"}
                 </span>
               </div>
               <div className="mp-incoming-toast-actions">
@@ -2197,9 +2336,18 @@ export function MessagePage({
                   type="button"
                   className="mp-incoming-toast-accept"
                   onClick={() => {
-                    onOpenMessages?.();
-                    selectConversation(call.conv);
-                    void acceptCall();
+                    if (call && call.phase === "incoming") {
+                      onOpenMessages?.();
+                      selectConversation(call.conv);
+                      void acceptCall();
+                    } else if (incomingGroupCall) {
+                      const targetConv = incomingGroupCall.conv;
+                      stopRing();
+                      setIncomingGroupCall(null);
+                      onOpenMessages?.();
+                      selectConversation(targetConv);
+                      void joinGroupVoice(targetConv);
+                    }
                   }}
                 >
                   <Phone size={16} />
@@ -2208,7 +2356,14 @@ export function MessagePage({
                 <button
                   type="button"
                   className="mp-incoming-toast-decline"
-                  onClick={() => endCall(KIND_CALL_DECLINE)}
+                  onClick={() => {
+                    if (call && call.phase === "incoming") {
+                      endCall(KIND_CALL_DECLINE);
+                    } else {
+                      stopRing();
+                      setIncomingGroupCall(null);
+                    }
+                  }}
                 >
                   <PhoneOff size={16} />
                   <span>{isZh ? "挂断" : "Decline"}</span>

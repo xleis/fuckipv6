@@ -1306,6 +1306,85 @@ async fn handle_signaling_message(
                 );
             }
         }
+        SignalingMessage::AdminGetAllocation { network_id } => {
+            handle_admin_allocation_request(
+                network_id,
+                None,
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                invitation_store,
+                member_lifecycle_store,
+                exit_availability,
+            )
+            .await?;
+        }
+        SignalingMessage::AdminUpdateAllocation {
+            network_id,
+            allocation,
+        } => {
+            handle_admin_allocation_request(
+                network_id,
+                Some(allocation),
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                invitation_store,
+                member_lifecycle_store,
+                exit_availability,
+            )
+            .await?;
+        }
+        SignalingMessage::AdminGetBlacklist { network_id } => {
+            handle_admin_blacklist_request(
+                network_id,
+                AdminBlacklistAction::Get,
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                invitation_store,
+                member_lifecycle_store,
+                exit_availability,
+            )
+            .await?;
+        }
+        SignalingMessage::AdminBanClient {
+            network_id,
+            client_id: target_client_id,
+        } => {
+            handle_admin_blacklist_request(
+                network_id,
+                AdminBlacklistAction::Ban(target_client_id),
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                invitation_store,
+                member_lifecycle_store,
+                exit_availability,
+            )
+            .await?;
+        }
+        SignalingMessage::AdminUnbanClient {
+            network_id,
+            client_id: target_client_id,
+        } => {
+            handle_admin_blacklist_request(
+                network_id,
+                AdminBlacklistAction::Unban(target_client_id),
+                session_manager,
+                tx,
+                client_id,
+                join_request_store,
+                invitation_store,
+                member_lifecycle_store,
+                exit_availability,
+            )
+            .await?;
+        }
         SignalingMessage::CoordinatorCandidateConfigUpdate {
             expected_revision,
             config,
@@ -1578,6 +1657,8 @@ fn is_server_originated_response(message: &SignalingMessage) -> bool {
             | SignalingMessage::CoordinatorEmergencyLeaderIssueAck { .. }
             | SignalingMessage::CoordinatorEmergencyLeaderRenewAck { .. }
             | SignalingMessage::AdminRecoverySubmitAck { .. }
+            | SignalingMessage::AdminAllocationAck { .. }
+            | SignalingMessage::AdminBlacklistAck { .. }
             | SignalingMessage::AdminRecoveryStatusAck { .. }
             | SignalingMessage::AdminRecoveryListAck { .. }
             | SignalingMessage::AdminRecoveryRevokeAck { .. }
@@ -4675,5 +4756,192 @@ async fn handle_relay_packet(
         }
     }
 
+    Ok(())
+}
+
+enum AdminBlacklistAction {
+    Get,
+    Ban(String),
+    Unban(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn authorize_remote_network_admin(
+    network_id: &NetworkId,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+    client_id: &Option<String>,
+    join_request_store: Option<&JoinRequestStore>,
+    invitation_store: Option<&InvitationStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    exit_availability: &ExitAvailabilityObservationRegistry,
+) -> Result<bool> {
+    let Some((actor, _)) = authenticated_join_actor(session_manager, tx, client_id).await? else {
+        return Ok(false);
+    };
+    let Some(store) = require_join_request_store(join_request_store, session_manager, tx)? else {
+        return Ok(false);
+    };
+    let directory = match build_member_directory(
+        network_id,
+        &actor,
+        unix_time_ms(),
+        store,
+        invitation_store,
+        member_lifecycle_store,
+        session_manager,
+        exit_availability,
+    )
+    .await
+    {
+        Ok(directory) => directory,
+        Err(error) => {
+            send_binary(
+                tx,
+                session_manager,
+                member_directory_error_message(&error.to_string()),
+            )?;
+            return Ok(false);
+        }
+    };
+    let is_manager = directory.can_manage_members
+        || matches!(
+            directory.viewer_role,
+            MembershipRole::Owner | MembershipRole::Administrator
+        );
+    if !is_manager {
+        send_binary(
+            tx,
+            session_manager,
+            SignalingMessage::protocol_error(
+                ErrorCode::Forbidden,
+                "只有网络创建者或管理员可以远程管理地址池与黑名单",
+            ),
+        )?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_admin_allocation_request(
+    network_id: NetworkId,
+    update: Option<fuckipv6_common::NetworkAllocation>,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+    client_id: &Option<String>,
+    join_request_store: Option<&JoinRequestStore>,
+    invitation_store: Option<&InvitationStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    exit_availability: &ExitAvailabilityObservationRegistry,
+) -> Result<()> {
+    if !authorize_remote_network_admin(
+        &network_id,
+        session_manager,
+        tx,
+        client_id,
+        join_request_store,
+        invitation_store,
+        member_lifecycle_store,
+        exit_availability,
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    if let Some(allocation) = update {
+        if let Err(error) = session_manager.update_network_allocation(allocation).await {
+            send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::protocol_error(
+                    ErrorCode::BadRequest,
+                    format!("更新地址池失败: {error:#}"),
+                ),
+            )?;
+            return Ok(());
+        }
+    }
+    let current = session_manager.current_network_allocation().await;
+    send_binary(
+        tx,
+        session_manager,
+        SignalingMessage::AdminAllocationAck {
+            network_id,
+            allocation: current,
+        },
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_admin_blacklist_request(
+    network_id: NetworkId,
+    action: AdminBlacklistAction,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+    client_id: &Option<String>,
+    join_request_store: Option<&JoinRequestStore>,
+    invitation_store: Option<&InvitationStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    exit_availability: &ExitAvailabilityObservationRegistry,
+) -> Result<()> {
+    if !authorize_remote_network_admin(
+        &network_id,
+        session_manager,
+        tx,
+        client_id,
+        join_request_store,
+        invitation_store,
+        member_lifecycle_store,
+        exit_availability,
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let changed = match action {
+        AdminBlacklistAction::Get => false,
+        AdminBlacklistAction::Ban(target) => match session_manager.try_ban_client(target).await {
+            Ok(changed) => changed,
+            Err(error) => {
+                send_binary(
+                    tx,
+                    session_manager,
+                    SignalingMessage::protocol_error(
+                        ErrorCode::BadRequest,
+                        format!("封禁节点失败: {error:#}"),
+                    ),
+                )?;
+                return Ok(());
+            }
+        },
+        AdminBlacklistAction::Unban(target) => {
+            match session_manager.try_unban_client(&target).await {
+                Ok(changed) => changed,
+                Err(error) => {
+                    send_binary(
+                        tx,
+                        session_manager,
+                        SignalingMessage::protocol_error(
+                            ErrorCode::BadRequest,
+                            format!("解封节点失败: {error:#}"),
+                        ),
+                    )?;
+                    return Ok(());
+                }
+            }
+        }
+    };
+    let banned_clients = session_manager.get_blacklist().await;
+    send_binary(
+        tx,
+        session_manager,
+        SignalingMessage::AdminBlacklistAck {
+            network_id,
+            banned_clients,
+            changed,
+        },
+    )?;
     Ok(())
 }

@@ -556,7 +556,7 @@
   text-underline-offset: 2px;
 }
 
-.mp-bubble-copy {
+.mp-bubble-reply {
   position: absolute;
   top: -10px;
   right: 4px;
@@ -575,14 +575,107 @@
   transition: opacity 0.12s ease;
 }
 
-.mp-msg:hover .mp-bubble-copy,
-.mp-bubble-copy:focus-visible {
+.mp-msg:hover .mp-bubble-reply,
+.mp-bubble-reply:focus-visible {
   opacity: 1;
 }
 
-.mp-bubble-copy:hover {
+.mp-bubble-reply:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.mp-quote-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border: none;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mp-quote-block:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.mp-quote-author {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.2;
+}
+
+.mp-quote-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.mp-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.mp-reply-bar-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.mp-reply-bar-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.mp-reply-bar-author {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.mp-reply-bar-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-reply-bar-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.mp-reply-bar-close:hover {
+  background: var(--surface-hover);
   color: var(--text);
-  border-color: var(--border);
+}
+
+.mp-msg.is-highlight .mp-bubble {
+  box-shadow: 0 0 0 2px var(--accent);
+  transition: box-shadow 0.25s ease;
 }
 
 .mp-unread-divider {

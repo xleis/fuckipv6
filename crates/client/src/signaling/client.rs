@@ -146,6 +146,11 @@ pub(crate) enum JoinRequestResponse {
     },
     RemovalPreview(MemberRemovalPreview),
     LifecycleChanged(MemberLifecycleChange),
+    AdminAllocation(fuckipv6_common::NetworkAllocation),
+    AdminBlacklist {
+        clients: Vec<String>,
+        changed: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -193,6 +198,8 @@ enum PendingJoinRequest {
     },
     RemovalPreview(MemberRemovalPreviewRequest),
     LifecycleChange(MemberLifecycleChangeRequest),
+    AdminAllocation(NetworkId),
+    AdminBlacklist(NetworkId),
 }
 
 struct PendingJoinRequestResponse {
@@ -306,6 +313,12 @@ impl JoinRequestResponseHub {
                             && request.action == change.action
                 )
             }),
+            SignalingMessage::AdminAllocationAck { network_id, .. } => self.matches(|expected| {
+                matches!(expected, PendingJoinRequest::AdminAllocation(id) if id == network_id)
+            }),
+            SignalingMessage::AdminBlacklistAck { network_id, .. } => self.matches(|expected| {
+                matches!(expected, PendingJoinRequest::AdminBlacklist(id) if id == network_id)
+            }),
             _ => return false,
         };
 
@@ -319,6 +332,8 @@ impl JoinRequestResponseHub {
                 | SignalingMessage::JoinRequestReviewAck { .. }
                 | SignalingMessage::MemberRemovalPreviewAck { .. }
                 | SignalingMessage::MemberLifecycleChangeAck { .. }
+                | SignalingMessage::AdminAllocationAck { .. }
+                | SignalingMessage::AdminBlacklistAck { .. }
         );
         if !matches {
             return is_approval_response;
@@ -358,6 +373,17 @@ impl JoinRequestResponseHub {
             SignalingMessage::MemberRemovalPreviewAck { preview } => {
                 JoinRequestResponse::RemovalPreview(preview.clone())
             }
+            SignalingMessage::AdminAllocationAck { allocation, .. } => {
+                JoinRequestResponse::AdminAllocation(allocation.clone())
+            }
+            SignalingMessage::AdminBlacklistAck {
+                banned_clients,
+                changed,
+                ..
+            } => JoinRequestResponse::AdminBlacklist {
+                clients: banned_clients.clone(),
+                changed: *changed,
+            },
             SignalingMessage::MemberLifecycleChangeAck { change } => {
                 JoinRequestResponse::LifecycleChanged(change.clone())
             }
@@ -1791,6 +1817,107 @@ impl SignalingClient {
             cache.entries.retain(|entry| entry.network_id != network_id);
         }
         Ok(reply)
+    }
+
+    pub(crate) async fn admin_get_allocation(
+        &self,
+        network_id: NetworkId,
+    ) -> std::result::Result<fuckipv6_common::NetworkAllocation, JoinRequestControlError> {
+        let response = self
+            .send_join_request_operation_until(
+                SignalingMessage::AdminGetAllocation {
+                    network_id: network_id.clone(),
+                },
+                PendingJoinRequest::AdminAllocation(network_id),
+                None,
+            )
+            .await?;
+        match response {
+            JoinRequestResponse::AdminAllocation(allocation) => Ok(allocation),
+            _ => Err(JoinRequestControlError::InvalidResponse),
+        }
+    }
+
+    pub(crate) async fn admin_update_allocation(
+        &self,
+        network_id: NetworkId,
+        allocation: fuckipv6_common::NetworkAllocation,
+    ) -> std::result::Result<fuckipv6_common::NetworkAllocation, JoinRequestControlError> {
+        let response = self
+            .send_join_request_operation_until(
+                SignalingMessage::AdminUpdateAllocation {
+                    network_id: network_id.clone(),
+                    allocation,
+                },
+                PendingJoinRequest::AdminAllocation(network_id),
+                None,
+            )
+            .await?;
+        match response {
+            JoinRequestResponse::AdminAllocation(allocation) => Ok(allocation),
+            _ => Err(JoinRequestControlError::InvalidResponse),
+        }
+    }
+
+    pub(crate) async fn admin_get_blacklist(
+        &self,
+        network_id: NetworkId,
+    ) -> std::result::Result<(Vec<String>, bool), JoinRequestControlError> {
+        let response = self
+            .send_join_request_operation_until(
+                SignalingMessage::AdminGetBlacklist {
+                    network_id: network_id.clone(),
+                },
+                PendingJoinRequest::AdminBlacklist(network_id),
+                None,
+            )
+            .await?;
+        match response {
+            JoinRequestResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
+            _ => Err(JoinRequestControlError::InvalidResponse),
+        }
+    }
+
+    pub(crate) async fn admin_ban_client(
+        &self,
+        network_id: NetworkId,
+        client_id: String,
+    ) -> std::result::Result<(Vec<String>, bool), JoinRequestControlError> {
+        let response = self
+            .send_join_request_operation_until(
+                SignalingMessage::AdminBanClient {
+                    network_id: network_id.clone(),
+                    client_id,
+                },
+                PendingJoinRequest::AdminBlacklist(network_id),
+                None,
+            )
+            .await?;
+        match response {
+            JoinRequestResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
+            _ => Err(JoinRequestControlError::InvalidResponse),
+        }
+    }
+
+    pub(crate) async fn admin_unban_client(
+        &self,
+        network_id: NetworkId,
+        client_id: String,
+    ) -> std::result::Result<(Vec<String>, bool), JoinRequestControlError> {
+        let response = self
+            .send_join_request_operation_until(
+                SignalingMessage::AdminUnbanClient {
+                    network_id: network_id.clone(),
+                    client_id,
+                },
+                PendingJoinRequest::AdminBlacklist(network_id),
+                None,
+            )
+            .await?;
+        match response {
+            JoinRequestResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
+            _ => Err(JoinRequestControlError::InvalidResponse),
+        }
     }
 
     pub(crate) async fn resolve_network_groups(

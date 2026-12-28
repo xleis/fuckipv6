@@ -331,6 +331,7 @@ function TopologyLegend({
   locale: Locale;
   palette: NetworkTopologyPalette;
 }) {
+  const zh = locale.startsWith("zh");
   return (
     <div className="topo-legend" aria-hidden="true">
       {CAPABILITY_ORDER.map((kind) => (
@@ -342,6 +343,39 @@ function TopologyLegend({
           {label(locale, `capability.${kind}`)}
         </span>
       ))}
+      <span className="topo-legend-item">
+        <i
+          style={{
+            display: "inline-block",
+            width: 14,
+            height: 0,
+            borderTop: `2px solid ${palette.success}`,
+          }}
+        />
+        {zh ? "实线 · P2P 直连" : "Solid · Direct P2P"}
+      </span>
+      <span className="topo-legend-item">
+        <i
+          style={{
+            display: "inline-block",
+            width: 14,
+            height: 0,
+            borderTop: `2px dashed ${palette.warning}`,
+          }}
+        />
+        {zh ? "虚线 · 中继转发" : "Dashed · Relayed"}
+      </span>
+      <span className="topo-legend-item">
+        <i
+          style={{
+            display: "inline-block",
+            width: 14,
+            height: 0,
+            borderTop: `2px dotted ${palette.borderStrong}`,
+          }}
+        />
+        {zh ? "点线 · 网内互通" : "Dotted · Mesh"}
+      </span>
       <span className="topo-legend-item">
         <i className="topo-legend-network" />
         {label(locale, "topology.legend.networks")}
@@ -1166,8 +1200,12 @@ function NetworkTopologyCanvas({
 
         const color = edge.style.flowColor || "#72c492";
         const period = Math.max(900, (edge.style.flowDuration ?? 1100) * 1.6);
+        const isMesh = edge.data?.path === "mesh";
         const relayed = edge.data?.path === "relay";
-        const particleCount = relayed ? 2 : 3;
+        // Bidirectional particles: half move source -> target, half move target -> source
+        const pairs = isMesh ? 1 : relayed ? 1 : 2;
+        const headRadius = isMesh ? 2.1 : 3.0;
+        const baseAlpha = isMesh ? 0.55 : 0.92;
 
         const evalQuad = (t: number): [number, number] => {
           const u = 1 - t;
@@ -1177,29 +1215,32 @@ function NetworkTopologyCanvas({
           ];
         };
 
-        for (let k = 0; k < particleCount; k++) {
-          const t = ((now / period) + k / particleCount + ei * 0.17) % 1;
-          // Draw comet tail
-          for (let step = 4; step >= 1; step--) {
-            const tt = Math.max(0, t - step * 0.022);
+        for (let k = 0; k < pairs * 2; k++) {
+          const forward = k % 2 === 0;
+          const phase = ((now / period) + Math.floor(k / 2) / pairs + (forward ? 0 : 0.5) + ei * 0.17) % 1;
+          const t = forward ? phase : 1 - phase;
+          const dir = forward ? -1 : 1;
+          // Draw comet tail trailing behind travel direction
+          for (let step = 3; step >= 1; step--) {
+            const tt = Math.max(0, Math.min(1, t + dir * step * 0.02));
             const [tx, ty] = evalQuad(tt);
             ctx.save();
             ctx.beginPath();
-            ctx.arc(tx, ty, Math.max(1.2, (3.2 - step * 0.5) * zoomNow), 0, Math.PI * 2);
+            ctx.arc(tx, ty, Math.max(1.0, (headRadius - step * 0.45) * zoomNow), 0, Math.PI * 2);
             ctx.fillStyle = color;
-            ctx.globalAlpha = 0.55 - step * 0.11;
+            ctx.globalAlpha = (baseAlpha * 0.55) - step * 0.11;
             ctx.fill();
             ctx.restore();
           }
           // Draw glowing head orb
           const [px, py] = evalQuad(t);
           ctx.save();
-          ctx.shadowBlur = 10 * zoomNow;
+          ctx.shadowBlur = (isMesh ? 5 : 9) * zoomNow;
           ctx.shadowColor = color;
           ctx.beginPath();
-          ctx.arc(px, py, Math.max(2, 3.4 * zoomNow), 0, Math.PI * 2);
+          ctx.arc(px, py, Math.max(1.6, headRadius * zoomNow), 0, Math.PI * 2);
           ctx.fillStyle = color;
-          ctx.globalAlpha = 0.96;
+          ctx.globalAlpha = baseAlpha;
           ctx.fill();
           ctx.restore();
         }

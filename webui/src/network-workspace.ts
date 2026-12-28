@@ -69,11 +69,6 @@ const MANAGER_ACTIONS = new Set([
 ]);
 
 const HOST_ONLY_ACTIONS = new Set([
-  "get_network_allocation",
-  "update_network_allocation",
-  "get_blacklist",
-  "ban_client",
-  "unban_client",
   "preview_network_profile",
   "update_network_profile",
   "publish_network_discovery",

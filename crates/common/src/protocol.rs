@@ -599,6 +599,36 @@ pub enum SignalingMessage {
         #[serde(default)]
         capabilities: Vec<crate::domain::CapabilityKind>,
     },
+
+    // Remote administrator governance RPCs for network address pool and
+    // coordinator blacklist. Appended last so postcard tags remain stable.
+    AdminGetAllocation {
+        network_id: NetworkId,
+    },
+    AdminUpdateAllocation {
+        network_id: NetworkId,
+        allocation: crate::NetworkAllocation,
+    },
+    AdminAllocationAck {
+        network_id: NetworkId,
+        allocation: crate::NetworkAllocation,
+    },
+    AdminGetBlacklist {
+        network_id: NetworkId,
+    },
+    AdminBanClient {
+        network_id: NetworkId,
+        client_id: String,
+    },
+    AdminUnbanClient {
+        network_id: NetworkId,
+        client_id: String,
+    },
+    AdminBlacklistAck {
+        network_id: NetworkId,
+        banned_clients: Vec<String>,
+        changed: bool,
+    },
 }
 
 /// One member's self-reported Exit node region (ISO 3166-1 alpha-2 code).

@@ -8,8 +8,64 @@ import { isDesktopShell } from "./message-media";
 let audioCtx: AudioContext | null = null;
 let ringTimer: number | null = null;
 let ringMode: "idle" | "incoming" | "outgoing" = "idle";
+let ringAudioEl: HTMLAudioElement | null = null;
+let ringWavUrl: string | null = null;
 let audioUnlocked = false;
 let permissionRequested = false;
+
+/** Synthesize a 3.2s classic dual-tone phone double-ring WAV data URL for reliable HTMLAudio playback. */
+function getRingWavUrl(): string | null {
+  if (ringWavUrl) return ringWavUrl;
+  if (typeof btoa !== "function") return null;
+  try {
+    const sampleRate = 8000;
+    const totalSec = 3.2;
+    const numSamples = Math.floor(sampleRate * totalSec);
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+    const writeStr = (off: number, s: string) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, numSamples * 2, true);
+    for (let i = 0; i < numSamples; i++) {
+      const t = i / sampleRate;
+      // Double ring: [0.0, 0.45] and [0.65, 1.10], silence until 3.2s
+      const inFirst = t >= 0 && t <= 0.45;
+      const inSecond = t >= 0.65 && t <= 1.1;
+      let sample = 0;
+      if (inFirst || inSecond) {
+        const localT = inFirst ? t : t - 0.65;
+        const env = Math.min(1, localT / 0.02, (0.45 - localT) / 0.02);
+        const tremolo = 0.6 + 0.4 * Math.sin(2 * Math.PI * 20 * t);
+        const carrier = 0.5 * (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t));
+        sample = carrier * tremolo * env * 0.45;
+      }
+      view.setInt16(44 + i * 2, Math.max(-32767, Math.min(32767, Math.round(sample * 32767))), true);
+    }
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunk = 8192;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    ringWavUrl = `data:audio/wav;base64,${btoa(binary)}`;
+    return ringWavUrl;
+  } catch {
+    return null;
+  }
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -164,14 +220,57 @@ export function startIncomingRing(): void {
   if (ringMode === "incoming") return;
   stopRing();
   ringMode = "incoming";
+  // Prefer HTMLAudioElement with synthesized WAV for reliable looping in WebKitGTK/browsers,
+  // and fall back to Web Audio API bursts if HTMLAudio is blocked.
+  const wavUrl = getRingWavUrl();
+  let htmlAudioPlaying = false;
+  if (wavUrl && typeof Audio !== "undefined") {
+    try {
+      if (!ringAudioEl) {
+        ringAudioEl = new Audio(wavUrl);
+        ringAudioEl.loop = true;
+        ringAudioEl.volume = 0.85;
+      }
+      ringAudioEl.currentTime = 0;
+      const playPromise = ringAudioEl.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        htmlAudioPlaying = true;
+        playPromise.catch(() => {
+          // If HTMLAudio autoplay fails, kick off Web Audio cycle
+          if (ringMode === "incoming" && ringTimer === null) {
+            startWebAudioRingCycle();
+          }
+        });
+      }
+    } catch {
+      htmlAudioPlaying = false;
+    }
+  }
+  if (!htmlAudioPlaying) {
+    startWebAudioRingCycle();
+  } else {
+    // Also trigger mobile vibration on each cadence tick
+    ringTimer = window.setInterval(() => {
+      if (ringMode !== "incoming") return;
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate([450, 200, 450]);
+        } catch {
+          // Ignore
+        }
+      }
+    }, 3200);
+  }
+}
+
+function startWebAudioRingCycle(): void {
   const cycle = () => {
     if (ringMode !== "incoming") return;
     // Double ring: 0.45s ring, 0.2s gap, 0.45s ring, then pause until 3.2s
-    playPhoneRingBurst(0.45, 0.22);
+    playPhoneRingBurst(0.45, 0.26);
     window.setTimeout(() => {
-      if (ringMode === "incoming") playPhoneRingBurst(0.45, 0.22);
+      if (ringMode === "incoming") playPhoneRingBurst(0.45, 0.26);
     }, 650);
-    // Vibrate on Android / mobile devices if supported
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
       try {
         navigator.vibrate([450, 200, 450]);
@@ -199,6 +298,14 @@ export function startOutgoingRingback(): void {
 
 export function stopRing(): void {
   ringMode = "idle";
+  if (ringAudioEl) {
+    try {
+      ringAudioEl.pause();
+      ringAudioEl.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+  }
   if (ringTimer !== null) {
     window.clearInterval(ringTimer);
     ringTimer = null;

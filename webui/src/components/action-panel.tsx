@@ -79,6 +79,7 @@ import {
   label,
   operationStateIsTerminal,
   outcomeSummary,
+  encodeInvitationLink,
   parseInvitationLink,
   validateActionValues,
   type ActionValues,
@@ -1078,11 +1079,11 @@ function invitationShareLink(
     ) {
       return null;
     }
-    const link = new URL("fk://invite");
-    link.searchParams.set("network_id", issued.status.invitation.network_id);
-    link.searchParams.set("coordinator_url", coordinatorUrl);
-    link.searchParams.set("code", issued.code);
-    return link.toString();
+    return encodeInvitationLink({
+      network_id: issued.status.invitation.network_id,
+      coordinator_url: coordinatorUrl,
+      code: issued.code,
+    });
   } catch {
     return null;
   }
@@ -1106,11 +1107,11 @@ function invitationLinkFromValues(values: ActionValues): string | null {
     ) {
       return null;
     }
-    const link = new URL("fk://invite");
-    link.searchParams.set("network_id", networkId);
-    link.searchParams.set("coordinator_url", coordinatorUrl);
-    link.searchParams.set("code", code);
-    return link.toString();
+    return encodeInvitationLink({
+      network_id: networkId,
+      coordinator_url: coordinatorUrl,
+      code,
+    });
   } catch {
     return null;
   }

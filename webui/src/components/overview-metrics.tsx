@@ -29,8 +29,9 @@ export type OverviewTone = "good" | "warn" | "bad" | "neutral";
 
 // Thresholds for the overview's health colours. They only drive presentation:
 // latency is the median RTT to online peers, loss is the share of lost probes.
-const LATENCY_GOOD_MS = 100;
-const LATENCY_FAIR_MS = 200;
+// Cross-border mesh thresholds: <= 200ms good (green), 200-999ms warn (yellow), >= 1000ms bad (red).
+const LATENCY_GOOD_MS = 200;
+const LATENCY_BAD_MS = 1000;
 const LOSS_FAIR_PERCENT = 5;
 const TONE_RANK: Record<OverviewTone, number> = { neutral: 0, good: 1, warn: 2, bad: 3 };
 const QUALITY_RING_RADIUS = 8.5;
@@ -46,7 +47,7 @@ const QUALITY_VERDICT_KEYS: Record<OverviewTone, string> = {
 export function latencyTone(latency: number | null): OverviewTone {
   if (latency === null) return "neutral";
   if (latency <= LATENCY_GOOD_MS) return "good";
-  if (latency <= LATENCY_FAIR_MS) return "warn";
+  if (latency < LATENCY_BAD_MS) return "warn";
   return "bad";
 }
 

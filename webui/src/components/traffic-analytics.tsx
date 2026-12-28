@@ -671,7 +671,7 @@ export function TrafficAnalyticsPanel({
   windowMs = TREND_WINDOW_MS,
 }: TrafficAnalyticsPanelProps): JSX.Element {
   const t = TEXT[locale];
-  const external = Array.isArray(rateHistory) && rateHistory.length > 0;
+  const external = Array.isArray(rateHistory);
   const cumulativeRef = useRef<{ at: number; upload: number; download: number } | null>(null);
   const [samples, setSamples] = useState<TrafficRatePoint[]>([]);
   const [now, setNow] = useState(() => Date.now());

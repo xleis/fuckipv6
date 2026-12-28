@@ -5,10 +5,80 @@
 
 mod desktop_backend;
 
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{PermissionKind, PermissionResponse};
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const DEFAULT_WEBUI_URL: &str = "http://127.0.0.1:41868/";
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn hide_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+}
+
+fn toggle_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let visible = window.is_visible().unwrap_or(false);
+        let minimized = window.is_minimized().unwrap_or(false);
+        if visible && !minimized {
+            let _ = window.hide();
+        } else {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+}
+
+fn setup_system_tray(app: &tauri::App) -> Result<bool, Box<dyn std::error::Error>> {
+    let show_item = MenuItem::with_id(app, "tray_show", "显示主窗口", true, None::<&str>)?;
+    let hide_item = MenuItem::with_id(app, "tray_hide", "隐藏到托盘", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "tray_quit", "退出 fuckipv6", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &hide_item, &sep, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .tooltip("fuckipv6")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray_show" => show_main_window(app),
+            "tray_hide" => hide_main_window(app),
+            "tray_quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_main_window(tray.app_handle());
+            }
+        });
+
+    if let Ok(icon) = Image::from_bytes(TRAY_ICON_PNG) {
+        builder = builder.icon(icon);
+    } else if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder.build(app)?;
+    Ok(true)
+}
 
 fn run_inner() -> Result<(), String> {
     let url = std::env::var("FUCKIPV6_WEBUI_URL").unwrap_or_else(|_| DEFAULT_WEBUI_URL.to_string());
@@ -25,8 +95,15 @@ fn run_inner() -> Result<(), String> {
     let parsed = tauri::async_runtime::block_on(desktop_backend::start(port))?;
     tauri::Builder::default()
         .setup(move |app| {
+            let tray_ready = match setup_system_tray(app) {
+                Ok(ready) => ready,
+                Err(error) => {
+                    eprintln!("fuckipv6 系统托盘初始化失败，将回退为普通窗口模式：{error}");
+                    false
+                }
+            };
             let origin = parsed.origin();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
                 .user_agent("fuckipv6-desktop-shell/1")
                 .on_navigation(move |target| target.origin() == origin)
                 .on_permission_request(|_, kind| match kind {
@@ -39,6 +116,15 @@ fn run_inner() -> Result<(), String> {
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 640.0)
                 .build()?;
+            if tray_ready {
+                let win_handle = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win_handle.hide();
+                    }
+                });
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

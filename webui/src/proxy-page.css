@@ -265,6 +265,28 @@
   border: 1px solid var(--border-soft);
 }
 
+.proxy-avatar-flag-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-subtle, rgba(255, 255, 255, 0.04));
+}
+
+.proxy-avatar-flag-circle .country-flag,
+.proxy-avatar-flag-circle img,
+.proxy-avatar-flag-circle svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0;
+  display: block;
+}
+
 .proxy-flag-badge {
   position: absolute;
   right: -3px;

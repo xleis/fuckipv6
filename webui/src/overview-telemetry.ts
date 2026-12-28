@@ -11,11 +11,17 @@ type Sample = { at: number; networks: Map<string, NetworkCounters> };
 type NetworkQuality = { latency: number | null; loss: number | null; variation: number | null };
 
 export type TelemetryPoint = { at: number; upload: number | null; download: number | null } & NetworkQuality;
-export type OverviewTelemetry = { sample: Sample | null; points: TelemetryPoint[] };
-export const EMPTY_TELEMETRY: OverviewTelemetry = { sample: null, points: [] };
-export const OVERVIEW_IDLE_REFRESH_MS = 4_000;
+export type TrafficRateSample = { at: number; upload: number; download: number };
+export type OverviewTelemetry = {
+  sample: Sample | null;
+  points: TelemetryPoint[];
+  rateHistory: TrafficRateSample[];
+};
+export const EMPTY_TELEMETRY: OverviewTelemetry = { sample: null, points: [], rateHistory: [] };
+export const OVERVIEW_IDLE_REFRESH_MS = 2_000;
 export const OVERVIEW_GRAPH_MS = 60_000;
-export const OVERVIEW_MAX_SAMPLE_GAP_MS = OVERVIEW_IDLE_REFRESH_MS * 3;
+export const TRAFFIC_RATE_HISTORY_MS = 5 * 60_000;
+export const OVERVIEW_MAX_SAMPLE_GAP_MS = 15_000;
 
 function nonnegative(value: number | undefined | null): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -153,8 +159,14 @@ export function measureOverview(
   // A gap in a continuing connection stays visible as a missing point;
   // never derive a rate across it or connect the strokes on either side.
   const history = continuous && elapsed >= 0 ? previous.points : [];
+  const prevRates = continuous && elapsed >= 0 ? previous.rateHistory : [];
+  const nextRates = prevRates.filter((point) => point.at >= at - TRAFFIC_RATE_HISTORY_MS);
+  if (upload !== null && download !== null) {
+    nextRates.push({ at, upload: upload / 8, download: download / 8 });
+  }
   return {
     sample: { at, networks },
     points: [...history.filter((point) => point.at >= at - OVERVIEW_GRAPH_MS), { at, upload, download, ...meshQuality(snapshot.peers, networks) }],
+    rateHistory: nextRates,
   };
 }

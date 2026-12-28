@@ -3017,7 +3017,8 @@ function Traffic({
   PageContentProps,
   "page" | "selectedNetwork" | "onSelectNetwork" | "onNavigate"
 >) {
-  const points = useOverviewTelemetry(snapshot, sampledAt).points;
+  const telemetry = useOverviewTelemetry(snapshot, sampledAt);
+  const points = telemetry.points;
   const latest = points.at(-1);
   const peak = Math.max(
     0,
@@ -3054,7 +3055,11 @@ function Traffic({
   );
   return (
     <div className="page-stack">
-      <TrafficAnalyticsPanel snapshot={snapshot} locale={locale} />
+      <TrafficAnalyticsPanel
+        snapshot={snapshot}
+        locale={locale}
+        rateHistory={telemetry.rateHistory}
+      />
       <div className="metric-grid">
         <div className="metric-card">
           <ArrowDownToLine size={20} />
@@ -3474,14 +3479,7 @@ function InternetExit({
 
   const peerRttMs =
     activePeer?.rtt_us != null ? Math.round(activePeer.rtt_us / 1000) : null;
-  const rttTone =
-    peerRttMs === null
-      ? "muted"
-      : peerRttMs < 80
-        ? "good"
-        : peerRttMs < 180
-          ? "warn"
-          : "bad";
+  const rttTone = peerRttMs === null ? "muted" : latencyTone(peerRttMs);
   const latestRate = rateSeries[rateSeries.length - 1] ?? { rx: 0, tx: 0 };
   const maxSparkRate = Math.max(
     1024,
@@ -3675,14 +3673,7 @@ function InternetExit({
                 option.peer.rtt_us != null
                   ? Math.round(option.peer.rtt_us / 1000)
                   : null;
-              const optTone =
-                optRtt === null
-                  ? "muted"
-                  : optRtt < 80
-                    ? "good"
-                    : optRtt < 180
-                      ? "warn"
-                      : "bad";
+              const optTone = optRtt === null ? "muted" : latencyTone(optRtt);
               return (
                 <button
                   key={`${option.networkName}:${option.peer.peer_id}`}
@@ -3712,7 +3703,9 @@ function InternetExit({
                         </span>
                       </>
                     ) : (
-                      <CountryFlag region={option.region} size="lg" />
+                      <span className="proxy-avatar-flag-circle">
+                        <CountryFlag region={option.region} size="lg" />
+                      </span>
                     )}
                   </span>
                   <span className="proxy-node-meta">

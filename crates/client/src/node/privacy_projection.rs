@@ -37,7 +37,7 @@ use super::state::{
     LocalExitCapabilitySnapshot, NodeAccessControlSnapshot, NodeCapabilityRegistrySnapshot,
     NodeConfigurationSnapshot, NodeControlHealth, NodeEmbeddedServiceSnapshot,
     NodeEmbeddedServiceStatus, NodeExitRegionSnapshot, NodeExitSelectionSnapshot,
-    NodeInterfaceAddress, NodeInterfaceKind,
+    NodeFileCapabilitySnapshot, NodeInterfaceAddress, NodeInterfaceKind,
     NodeInterfaceOwnership, NodeInterfaceStatus, NodeLogEntry, NodeNetworkMembershipSnapshot,
     NodeNetworkRole, NodeNetworkSnapshot, NodeNetworkStatus, NodePeerSnapshot,
     NodePermissionSnapshot, NodeProblem, NodeRelayTrafficConnection, NodeRoutingSummarySnapshot,
@@ -82,6 +82,8 @@ pub struct ProjectedNodeSnapshot {
     pub exit_node_capabilities: ExitNodeCapabilities,
     #[serde(default)]
     pub local_exit: LocalExitCapabilitySnapshot,
+    #[serde(default)]
+    pub file_capability: NodeFileCapabilitySnapshot,
     #[serde(default)]
     pub capabilities: NodeCapabilityRegistrySnapshot,
     #[serde(default)]
@@ -1369,6 +1371,7 @@ pub fn project_node_snapshot(
         configuration: owner.then(|| snapshot.configuration.clone()),
         exit_node_capabilities: snapshot.exit_node_capabilities.clone(),
         local_exit: snapshot.local_exit.clone(),
+        file_capability: snapshot.file_capability.clone(),
         capabilities: snapshot.capabilities.clone(),
         permissions: snapshot.permissions.clone(),
         access_control: if owner {

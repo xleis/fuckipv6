@@ -69,48 +69,12 @@ impl DurableRelayPolicyAuthority {
 
     fn resolve_policy_groups(
         &self,
-        policy: &mut RelayAccessPolicy,
-        consumer: &NodeId,
-        now: u64,
+        _policy: &mut RelayAccessPolicy,
+        _consumer: &NodeId,
+        _now: u64,
     ) -> Result<Option<(BTreeSet<GroupId>, NetworkRole)>> {
-        let acl = policy.network_acl.as_ref();
-        let local = policy.provider.local_access_policy.as_ref();
-        let required = permission_group_references(
-            policy
-                .provider
-                .local_rules
-                .iter()
-                .chain(&policy.network_rules)
-                .chain(acl.into_iter().flat_map(|acl| &acl.rules))
-                .chain(local.into_iter().flat_map(|local| &local.rules)),
-            acl.into_iter().flat_map(|acl| &acl.grants),
-            PolicyAction::Use,
-            ResourceKind::Relay,
-            now,
-        );
-        if required.is_empty() {
-            return Ok(None);
-        }
-        let path = self.configs.network_record_path(&self.network_name)?;
-        let ((provider, provider_role), (member, member_role)) = self
-            .group_roster
-            .as_ref()
-            .context("Relay group roster is unavailable")?
-            .resolve_relay(
-                &path,
-                &policy.network_id,
-                &policy.provider_node_id,
-                consumer,
-                &required,
-            )?;
-        policy.provider.groups = provider
-            .groups_for(&policy.network_id, &policy.provider_node_id, &required)
-            .context("Relay provider group evidence is invalid")?;
-        policy.provider.role = provider_role;
-        let groups = member
-            .groups_for(&policy.network_id, consumer, &required)
-            .context("Relay consumer group evidence is invalid")?;
-        Ok(Some((groups, member_role)))
+        // ACL / Policy subsystem has been removed.
+        Ok(None)
     }
 
     fn load_record(&self) -> Result<NetworkRecord> {

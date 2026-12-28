@@ -371,6 +371,7 @@ function NetworkTopologyCanvas({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const graphRef = useRef<Graph | null>(null);
   const onOpenRef = useRef(onOpenNetwork);
   const activeRef = useRef(activeNetworkId);
@@ -1071,6 +1072,144 @@ function NetworkTopologyCanvas({
     setZoom(graph.getZoom());
   }, [graph, size.width, size.height]);
 
+  // 60fps real-time dynamic traffic particle & online pulse overlay synced to G6 viewport
+  useEffect(() => {
+    const fxCanvas = fxCanvasRef.current;
+    if (!fxCanvas || !graph || graph.destroyed) return;
+    let rafId = 0;
+    const edges = (model.data.edges ?? []) as Array<{
+      id?: string;
+      source?: string;
+      target?: string;
+      style?: {
+        flowActive?: boolean;
+        flowColor?: string;
+        flowDuration?: number;
+        curveOffset?: number;
+      };
+      data?: { path?: string };
+    }>;
+    const nodes = (model.data.nodes ?? []) as Array<{
+      id?: string;
+      style?: { online?: boolean; pulseColor?: string; ringRadius?: number };
+    }>;
+
+    const draw = (now: number) => {
+      rafId = window.requestAnimationFrame(draw);
+      if (graph.destroyed || !readyRef.current) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = size.width;
+      const h = size.height;
+      if (w <= 0 || h <= 0) return;
+      if (fxCanvas.width !== Math.round(w * dpr) || fxCanvas.height !== Math.round(h * dpr)) {
+        fxCanvas.width = Math.round(w * dpr);
+        fxCanvas.height = Math.round(h * dpr);
+      }
+      const ctx = fxCanvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const zoomNow = graph.getZoom() || 1;
+
+      // 1. Subtle breathing radar ripple on online nodes
+      for (const node of nodes) {
+        if (!node.id || !node.style?.online) continue;
+        let pos: ArrayLike<number>;
+        try {
+          pos = graph.getElementPosition(node.id);
+        } catch {
+          continue;
+        }
+        const [vx, vy] = graph.getViewportByCanvas([pos[0], pos[1]]);
+        if (vx < -60 || vy < -60 || vx > w + 60 || vy > h + 60) continue;
+        const phase = ((now % 2600) / 2600);
+        const baseR = (node.style.ringRadius ?? 18) * zoomNow;
+        const r = baseR + 2 + phase * 16 * zoomNow;
+        const alpha = (1 - phase) * 0.42;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(vx, vy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = node.style.pulseColor || "#72c492";
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = Math.max(1, 1.8 * zoomNow);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 2. Glowing traveling comet particles along every active connection curve
+      for (let ei = 0; ei < edges.length; ei++) {
+        const edge = edges[ei];
+        if (!edge.source || !edge.target || !edge.style?.flowActive) continue;
+        let p1: ArrayLike<number>;
+        let p2: ArrayLike<number>;
+        try {
+          p1 = graph.getElementPosition(edge.source);
+          p2 = graph.getElementPosition(edge.target);
+        } catch {
+          continue;
+        }
+        const [x1, y1] = graph.getViewportByCanvas([p1[0], p1[1]]);
+        const [x2, y2] = graph.getViewportByCanvas([p2[0], p2[1]]);
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 10) continue;
+
+        const offset = (edge.style.curveOffset ?? 18) * zoomNow;
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2;
+        const nx = -dy / dist;
+        const ny = dx / dist;
+        const cx = mx + nx * offset;
+        const cy = my + ny * offset;
+
+        const color = edge.style.flowColor || "#72c492";
+        const period = Math.max(900, (edge.style.flowDuration ?? 1100) * 1.6);
+        const relayed = edge.data?.path === "relay";
+        const particleCount = relayed ? 2 : 3;
+
+        const evalQuad = (t: number): [number, number] => {
+          const u = 1 - t;
+          return [
+            u * u * x1 + 2 * u * t * cx + t * t * x2,
+            u * u * y1 + 2 * u * t * cy + t * t * y2,
+          ];
+        };
+
+        for (let k = 0; k < particleCount; k++) {
+          const t = ((now / period) + k / particleCount + ei * 0.17) % 1;
+          // Draw comet tail
+          for (let step = 4; step >= 1; step--) {
+            const tt = Math.max(0, t - step * 0.022);
+            const [tx, ty] = evalQuad(tt);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(tx, ty, Math.max(1.2, (3.2 - step * 0.5) * zoomNow), 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.globalAlpha = 0.55 - step * 0.11;
+            ctx.fill();
+            ctx.restore();
+          }
+          // Draw glowing head orb
+          const [px, py] = evalQuad(t);
+          ctx.save();
+          ctx.shadowBlur = 10 * zoomNow;
+          ctx.shadowColor = color;
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(2, 3.4 * zoomNow), 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.96;
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [graph, model, size.width, size.height]);
+
   const zoomOut = () => {
     const instance = graphRef.current;
     if (!instance || !readyRef.current) return;
@@ -1101,6 +1240,18 @@ function NetworkTopologyCanvas({
       aria-label={label(locale, "page.network_topology")}
     >
       <div ref={canvasRef} className="network-topology-canvas" />
+      <canvas
+        ref={fxCanvasRef}
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          pointerEvents: "none",
+          zIndex: 2,
+        }}
+      />
       <TopologyToolbar
         locale={locale}
         zoom={zoom}

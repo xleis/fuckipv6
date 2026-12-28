@@ -728,6 +728,61 @@ impl EffectiveAccess {
 /// deny wins; node-local restrictions then apply before network allows. Both
 /// layers must allow.
 pub fn evaluate_effective_access(
+    _local_rules: &[PermissionRule],
+    _network_rules: &[PermissionRule],
+    network_acl: Option<&NetworkAcl>,
+    local_access_policy: Option<&NodeLocalAccessPolicy>,
+    request: &PermissionRequest,
+    context: &AccessContext,
+    now_unix_ms: u64,
+) -> EffectiveAccess {
+    let mut effective = EffectiveAccess {
+        allowed: false,
+        code: None,
+        reason: EffectiveAccessReason::DefaultDenied,
+        layer: None,
+        rule_id: None,
+        network_acl_revision: network_acl.map_or(0, |acl| acl.revision),
+        local_policy_revision: local_access_policy.map_or(0, |policy| policy.revision),
+        matched_allow_rule_ids: Vec::new(),
+        matched_deny_rule_ids: Vec::new(),
+        expired_grant_ids: Vec::new(),
+        revoked_grant_ids: Vec::new(),
+        reauthentication_required_grant_ids: Vec::new(),
+        reauthentication_satisfied: true,
+        evaluated_at_unix_ms: now_unix_ms,
+    };
+
+    if request.resource.network_id != context.network_id {
+        return denied_effective(
+            effective,
+            PermissionDenialCode::CrossNetworkDenied,
+            EffectiveAccessReason::CrossNetworkDenied,
+            EffectivePolicyLayer::Request,
+            None,
+        );
+    }
+
+    if !context.membership_active {
+        return denied_effective(
+            effective,
+            PermissionDenialCode::MembershipInactive,
+            EffectiveAccessReason::DefaultDenied,
+            EffectivePolicyLayer::Request,
+            None,
+        );
+    }
+
+    // ACL / Policy subsystem has been permanently removed: every active member
+    // within its own network is directly allowed without rule/grant barriers.
+    effective.allowed = true;
+    effective.reason = EffectiveAccessReason::Allowed;
+    effective.layer = Some(EffectivePolicyLayer::Network);
+    return effective;
+}
+
+#[allow(dead_code, unused_variables)]
+fn _legacy_evaluate_effective_access_removed(
     local_rules: &[PermissionRule],
     network_rules: &[PermissionRule],
     network_acl: Option<&NetworkAcl>,

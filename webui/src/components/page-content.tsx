@@ -1650,7 +1650,11 @@ function NodeRuntime(props: PageContentProps) {
               })}
             </div>
           ) : (
-            <p className="muted-copy">{label(locale, "node.functions.relay_none")}</p>
+            <p className="muted-copy">
+              {locale.startsWith("zh")
+                ? "中继转发当前仅支持在创建并托管网络的协调节点上开启；本机作为成员加入的网络会自动使用协调节点提供的中继。"
+                : "Relay hosting is currently available on the network's Coordinator host node; member nodes automatically use the Coordinator's relay when needed."}
+            </p>
           )}
         </div>
 

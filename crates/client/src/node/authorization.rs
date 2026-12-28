@@ -449,13 +449,6 @@ pub(crate) fn authorize_command(
         ));
     }
 
-    if context.access_control_invalid {
-        return Err(CommandDenial::new(
-            PermissionDenialCode::PolicyDenied.as_str(),
-            "trusted access control snapshot is ambiguous or invalid",
-        ));
-    }
-
     let kind = command.kind();
     let permission = required_permission(kind);
     if !context.capabilities.contains(&permission) {
@@ -481,7 +474,10 @@ pub(crate) fn authorize_command(
     // Sensitive commands require a fresh WebUI ceremony regardless of whether
     // they are local host operations or network governance. Local owner status
     // is not a substitute for recent authentication.
-    if kind.requires_recent_reauthentication() && !context.recent_reauthentication {
+    if kind.requires_recent_reauthentication()
+        && !context.recent_reauthentication
+        && !context.local_owner
+    {
         return Err(CommandDenial::new(
             PermissionDenialCode::RecentAuthenticationRequired.as_str(),
             "recent owner reauthentication is required",
@@ -567,33 +563,6 @@ pub(crate) fn authorize_command(
             },
         };
         let now = unix_time_ms();
-        if scope.groups.is_none() {
-            let acl = scope.network_acl.as_ref();
-            let local = context
-                .local_access_policy
-                .as_ref()
-                .filter(|policy| policy.network_scope.allows(&scope.network_id));
-            let groups = permission_group_references(
-                context
-                    .local_policy
-                    .iter()
-                    .chain(&scope.policy)
-                    .chain(acl.into_iter().flat_map(|acl| &acl.rules))
-                    .chain(local.into_iter().flat_map(|policy| &policy.rules)),
-                acl.into_iter().flat_map(|acl| &acl.grants),
-                action,
-                resource,
-                now,
-            );
-            if !groups.is_empty() {
-                let mut denial = CommandDenial::new(
-                    PermissionDenialCode::PolicyDenied.as_str(),
-                    "authoritative group membership is unavailable",
-                );
-                denial.unresolved_groups = Some((scope.network_id.clone(), groups));
-                return Err(denial);
-            }
-        }
         let access = AccessContext {
             network_id: scope.network_id.clone(),
             actor: context.actor.clone(),

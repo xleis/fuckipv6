@@ -860,6 +860,7 @@ impl P2pEngine {
             let mut client_id = expected_client_id;
             let mut route = None;
             let mut link = initial_link;
+            let mut auth_failures = 0u32;
 
             loop {
                 let first_frame = client_id.is_none() && link.is_none();
@@ -888,6 +889,13 @@ impl P2pEngine {
                     let Some(authenticated) =
                         engine.authenticate_tcp_data(remote_addr, frame).await
                     else {
+                        auth_failures += 1;
+                        if auth_failures <= 3 || auth_failures % 50 == 0 {
+                            tracing::warn!(
+                                count = auth_failures,
+                                "P2P TCP {remote_addr} 数据帧认证失败，已丢弃"
+                            );
+                        }
                         tracing::debug!("P2P TCP {remote_addr} 数据帧认证失败");
                         continue;
                     };
@@ -2976,6 +2984,7 @@ fn spawn_udp_receiver(
             .map(|_| receive_buffer_pool.acquire())
             .collect();
         let mut batches_since_yield = 0usize;
+        let mut transient_recv_errors = 0u64;
         loop {
             let receive_result = tokio::select! {
                 biased;
@@ -3082,6 +3091,29 @@ fn spawn_udp_receiver(
                     // A zero-message result is not expected from the Linux
                     // helper, but must not turn into a busy loop on fallback.
                     tokio::task::yield_now().await;
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    // Windows unconnected UDP sockets surface an ICMP port
+                    // unreachable for an earlier send as WSAECONNRESET (10054).
+                    // The socket stays usable afterwards; a peer restarting or
+                    // moving to a new endpoint must never tear down the whole
+                    // UDP receive loop.
+                    transient_recv_errors += 1;
+                    if transient_recv_errors <= 3 || transient_recv_errors % 100 == 0 {
+                        tracing::warn!(
+                            count = transient_recv_errors,
+                            "UDP 接收遇到可恢复的对端错误，继续接收: {:?}",
+                            e
+                        );
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                 }
                 Err(e) => {
                     tracing::error!("UDP 接收数据异常: {:?}", e);
@@ -3853,6 +3885,31 @@ fn bind_dual_stack_udp(port: u16) -> Result<UdpSocket> {
     )
     .context("无法创建双栈 UDP socket")?;
     socket.set_only_v6(false).context("无法启用 UDP 双栈模式")?;
+    #[cfg(windows)]
+    {
+        // Ask winsock not to report ICMP port-unreachable as WSAECONNRESET
+        // (10054) on this unconnected UDP socket. A peer that restarts or
+        // changes its endpoint would otherwise poison the next receive call.
+        use std::os::windows::io::AsRawSocket;
+        const SIO_UDP_CONNRESET: u32 = 0x9800_000C;
+        let disabled: windows_sys::Win32::Foundation::BOOL = 0;
+        let mut bytes_returned = 0u32;
+        // SAFETY: `socket` owns a live winsock handle and `disabled` remains
+        // valid for the duration of the synchronous ioctl call.
+        unsafe {
+            windows_sys::Win32::Networking::WinSock::WSAIoctl(
+                socket.as_raw_socket() as usize,
+                SIO_UDP_CONNRESET,
+                std::ptr::addr_of!(disabled).cast(),
+                std::mem::size_of_val(&disabled) as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut bytes_returned,
+                std::ptr::null_mut(),
+                None,
+            );
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         // UDP GRO can enqueue several large skbs before the receiver runs.

@@ -549,6 +549,26 @@ summary:focus-visible {
   font-size: var(--font-size-xs);
 }
 
+/* 对端连接：名称列吃掉剩余宽度，路径、地址、延迟各自成列，跨行纵向对齐。 */
+.network-peer-list--peers .network-peer-main {
+  flex: 1 1 auto;
+}
+
+.network-peer-list--peers .network-peer-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.network-peer-list--peers .network-peer-meta code {
+  min-width: 10ch;
+}
+
+.network-peer-list--peers .network-peer-meta > span {
+  display: inline-block;
+  min-width: 7ch;
+  text-align: right;
+}
+
 .network-muted-note {
   margin: 0;
   color: var(--text-muted);
@@ -609,6 +629,31 @@ summary:focus-visible {
 }
 
 .tone-muted {
+  color: var(--text-muted);
+}
+
+.status-dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
+
+.status-dot.good {
+  color: var(--accent);
+}
+
+.status-dot.warn {
+  color: var(--warning);
+}
+
+.status-dot.bad {
+  color: var(--danger);
+}
+
+.status-dot.muted {
   color: var(--text-muted);
 }
 

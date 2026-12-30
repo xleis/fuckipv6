@@ -8295,7 +8295,7 @@ function NetworksPage(props: PageContentProps) {
                     </span>
                   </div>
                   {networkPeers.length > 0 ? (
-                    <ul className="network-peer-list">
+                    <ul className="network-peer-list network-peer-list--peers">
                       {networkPeers.map((peer) => {
                         const peerLabel =
                           peer.display_name?.trim() ||

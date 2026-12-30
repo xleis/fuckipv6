@@ -17,9 +17,7 @@ use fuckipv6_common::{
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use std::collections::HashMap;
 use std::future::Future;
-#[cfg(target_os = "linux")]
-use std::net::SocketAddr;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;

@@ -12,7 +12,7 @@ path = "src/lib.rs"
 tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
-tauri = { version = "=2.12.5", features = ["tray-icon", "image-png"] }
+tauri = { version = "=2.12.5", features = ["tray-icon", "image-png", "webview-data-url"] }
 
 getrandom = "0.3"
 http-body-util = "0.1"

@@ -237,15 +237,29 @@ mod ip_helper {
         let luid = name_to_luid(name)?;
         for family in [AF_INET, AF_INET6] {
             let mut row: MIB_IPINTERFACE_ROW = unsafe { std::mem::zeroed() };
-            unsafe { InitializeIpInterfaceEntry(&mut row) };
-            row.Family = family;
-            row.InterfaceLuid = luid;
-            let ret = unsafe { GetIpInterfaceEntry(&mut row) };
+            let mut ret = ERROR_NOT_FOUND;
+            // 适配器刚创建时 IP 接口可能尚未就绪，GetIpInterfaceEntry 会短暂
+            // 返回 ERROR_NOT_FOUND，稍候重试即可。
+            for _ in 0..10 {
+                row = unsafe { std::mem::zeroed() };
+                unsafe { InitializeIpInterfaceEntry(&mut row) };
+                row.Family = family;
+                row.InterfaceLuid = luid;
+                ret = unsafe { GetIpInterfaceEntry(&mut row) };
+                if ret != ERROR_NOT_FOUND {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
             if ret != NO_ERROR {
                 bail!("读取 Wintun IP 接口失败 (family {family}, 错误码: {ret})");
             }
+            // IPv4 的合法范围只有 0..=32，而 Windows 对部分 Wintun 接口返回
+            // IPv6 大小的 64 位站点前缀长度；不归零会令 SetIpInterfaceEntry
+            // 直接返回 ERROR_INVALID_PARAMETER (87)。
+            row.SitePrefixLength = 0;
             row.NlMtu = u32::from(mtu);
-            let ret = unsafe { SetIpInterfaceEntry(&mut row) };
+            ret = unsafe { SetIpInterfaceEntry(&mut row) };
             if ret != NO_ERROR {
                 bail!("设置 Wintun MTU {mtu} 失败 (family {family}, 错误码: {ret})");
             }

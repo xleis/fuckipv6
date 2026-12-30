@@ -686,10 +686,19 @@ async fn dispatch_os_notification(title: &str, body: &str, urgent: bool) {
             esc(title),
             esc(body)
         );
-        let _ = tokio::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
-            .status()
-            .await;
+        let mut command = tokio::process::Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ]);
+        #[cfg(target_os = "windows")]
+        command.creation_flags(0x0800_0000);
+        command.stdin(std::process::Stdio::null());
+        let _ = command.status().await;
         let _ = urgent;
     }
 }

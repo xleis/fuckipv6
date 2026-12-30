@@ -1923,17 +1923,10 @@ fn map_io(fallback: FileShareErrorCode, message: &'static str, error: io::Error)
 }
 
 fn is_sensitive_root(root: &Path) -> bool {
-    if root.parent().is_none() {
-        return true;
-    }
-
     #[cfg(unix)]
     {
-        const SYSTEM_ROOTS: &[&str] = &[
-            "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/sbin", "/sys",
-            "/usr", "/var",
-        ];
-        if SYSTEM_ROOTS
+        const KERNEL_PSEUDO_FS: &[&str] = &["/dev", "/proc", "/sys"];
+        if KERNEL_PSEUDO_FS
             .iter()
             .any(|candidate| root == Path::new(candidate))
         {
@@ -1941,27 +1934,7 @@ fn is_sensitive_root(root: &Path) -> bool {
         }
     }
 
-    if let Some(home) = home_directory() {
-        if let Ok(home) = fs::canonicalize(home) {
-            if root == home {
-                return true;
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    {
-        for variable in ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
-            if let Some(system_root) = std::env::var_os(variable) {
-                if let Ok(system_root) = fs::canonicalize(system_root) {
-                    if root == system_root {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-
+    let _ = root;
     false
 }
 

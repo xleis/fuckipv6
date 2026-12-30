@@ -58,7 +58,12 @@ export class HttpError extends Error {
     readonly status: number,
     readonly payload: NodeApiErrorResponse | null,
   ) {
-    super(payload?.message || `HTTP ${status}`);
+    const raw = payload as { error?: unknown; message?: unknown } | null;
+    const detail =
+      (typeof raw?.error === "string" && raw.error.trim()) ||
+      (typeof raw?.message === "string" && raw.message.trim()) ||
+      `HTTP ${status}`;
+    super(detail);
     this.name = "HttpError";
   }
 }

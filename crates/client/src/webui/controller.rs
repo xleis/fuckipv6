@@ -830,8 +830,8 @@ impl AppController {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "共享文件".to_owned());
-        let configuration = FileShareConfiguration::readonly(network_id, display_name)
-            .allow_active_members_readonly();
+        let configuration = FileShareConfiguration::readwrite(network_id, display_name)
+            .allow_active_members_readwrite();
         owner
             .configure(&root, configuration)
             .await

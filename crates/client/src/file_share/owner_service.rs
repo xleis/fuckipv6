@@ -136,6 +136,55 @@ impl FileShareConfiguration {
         }
     }
 
+    pub fn readwrite(network_id: NetworkId, display_name: impl Into<String>) -> Self {
+        Self {
+            network_id,
+            display_name: display_name.into(),
+            mode: FileShareMode::ReadWrite,
+            network_acl: FileAcl::default(),
+            local_acl: FileAcl::default(),
+            quota: FileQuota {
+                total_bytes: 100 * 1024 * 1024 * 1024,
+                per_member_bytes: 50 * 1024 * 1024 * 1024,
+                max_file_bytes: 4 * 1024 * 1024 * 1024,
+                max_entries: 500_000,
+                reserve_bytes: 256 * 1024 * 1024,
+                max_concurrent_transfers: 16,
+                max_concurrent_transfers_per_member: 8,
+                max_concurrent_transfers_per_directory: 8,
+                max_bandwidth_kbps: 0,
+            },
+            symlink_policy: SymlinkPolicy::Reject,
+            concurrent_name_policy: ConcurrentNamePolicy::Reject,
+            delete_policy: FileDeletePolicy {
+                require_version_match: false,
+                allow_recursive_directory: true,
+            },
+        }
+    }
+
+    /// Grant all active members full read/write file actions on the shared root.
+    pub fn allow_active_members_readwrite(mut self) -> Self {
+        let rule = FileAclRule {
+            id: "active-members-readwrite".into(),
+            subjects: std::collections::BTreeSet::from([SubjectSelector::AnyMember]),
+            path_prefix: SharedPath::root(),
+            actions: std::collections::BTreeSet::from([
+                FileAction::List,
+                FileAction::ReadMetadata,
+                FileAction::Download,
+                FileAction::Upload,
+                FileAction::CreateDirectory,
+                FileAction::Rename,
+                FileAction::Delete,
+            ]),
+            effect: FileAclEffect::Allow,
+        };
+        self.network_acl.rules.push(rule.clone());
+        self.local_acl.rules.push(rule);
+        self
+    }
+
     /// Grant all active members the minimum read-only actions on the shared
     /// root. Both ACL layers receive the same narrow rule because File access
     /// is their intersection and either layer may veto.

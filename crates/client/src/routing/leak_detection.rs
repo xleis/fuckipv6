@@ -354,7 +354,11 @@ pub(crate) async fn collect_leak_detection_with_probes(
     {
         collect_linux_leak_detection(context, observed_at_unix_ms, probes).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        collect_windows_leak_detection(context, observed_at_unix_ms, probes).await
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         collect_unsupported_leak_detection(context, observed_at_unix_ms, probes).await
     }
@@ -402,7 +406,7 @@ async fn collect_linux_leak_detection(
     .await
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 async fn collect_unsupported_leak_detection(
     context: LeakDetectionContext,
     observed_at_unix_ms: u64,
@@ -438,6 +442,297 @@ async fn collect_unsupported_leak_detection(
         v6,
         &probe_outcomes,
     )
+}
+
+#[cfg(target_os = "windows")]
+async fn collect_windows_leak_detection(
+    context: LeakDetectionContext,
+    observed_at_unix_ms: u64,
+    probes: &(dyn LeakDetectionProbeRunner + '_),
+) -> LeakDetectionSnapshot {
+    let dns = local_dns_observation();
+    let (v4, v6) = observe_windows_host(&context.protected_interfaces);
+    build_snapshot(
+        LeakDetectionPlatform::Windows,
+        context,
+        observed_at_unix_ms,
+        dns,
+        v4,
+        v6,
+        probes,
+    )
+    .await
+}
+
+#[cfg(target_os = "windows")]
+fn observe_windows_host(protected_interfaces: &[String]) -> (FamilyObservation, FamilyObservation) {
+    use super::windows_route::{interface_luid_and_index, Family as RouteFamily};
+
+    let protected_luids = protected_interfaces
+        .iter()
+        .filter_map(|name| interface_luid_and_index(name).ok().map(|(luid, _)| luid))
+        .collect::<BTreeSet<_>>();
+    let v4 = observe_windows_family(IpFamily::Ipv4, RouteFamily::V4, &protected_luids);
+    let v6 = observe_windows_family(IpFamily::Ipv6, RouteFamily::V6, &protected_luids);
+    (v4, v6)
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsRouteObservation {
+    any_default_route: bool,
+    protected_default_route: bool,
+    protected_default_selected: bool,
+}
+
+#[cfg(target_os = "windows")]
+fn observe_windows_family(
+    family: IpFamily,
+    route_family: super::windows_route::Family,
+    protected_luids: &BTreeSet<u64>,
+) -> FamilyObservation {
+    use super::windows_route::route_table_entries;
+
+    let address_result = windows_protected_address_present(family, protected_luids);
+    let route_result = route_table_entries(route_family)
+        .map(|entries| observe_windows_routes(family, &entries, protected_luids))
+        .map_err(|_| "leak_detection.ip_route_unavailable".to_string());
+    let address_error = address_result.as_ref().err().cloned();
+    let route_error = route_result.as_ref().err().cloned();
+    let has_protected_source = address_result.as_ref().copied().unwrap_or(false);
+    let route_observation = route_result.as_ref().ok();
+    let any_default_route =
+        route_observation.is_some_and(|observation| observation.any_default_route);
+    let protected_default_route =
+        route_observation.is_some_and(|observation| observation.protected_default_route);
+    let protected_default_selected =
+        route_observation.is_some_and(|observation| observation.protected_default_selected);
+
+    let (carrier_state, carrier_error, carrier_isolation) = if has_protected_source {
+        (LeakDetectionEvidenceState::Passed, None, None)
+    } else if route_observation.is_some() && any_default_route {
+        (
+            LeakDetectionEvidenceState::Failed,
+            Some(format!(
+                "leak_detection.{}_carrier_outside_protected_path",
+                family.label()
+            )),
+            None,
+        )
+    } else {
+        let isolation = (family == IpFamily::Ipv6
+            && address_result.is_ok()
+            && route_observation.is_some()
+            && !any_default_route)
+            .then_some(LeakDetectionIsolationAction::BlockedUnavailableIpv6);
+        (
+            LeakDetectionEvidenceState::Unsupported,
+            address_error.clone().or_else(|| {
+                Some(format!(
+                    "leak_detection.{}_carrier_unavailable",
+                    family.label()
+                ))
+            }),
+            isolation,
+        )
+    };
+
+    let (source_state, source_error) = if has_protected_source {
+        (LeakDetectionEvidenceState::Passed, None)
+    } else {
+        (
+            LeakDetectionEvidenceState::NotTested,
+            address_error.clone().or_else(|| {
+                Some(format!(
+                    "leak_detection.{}_source_not_observed",
+                    family.label()
+                ))
+            }),
+        )
+    };
+
+    let (route_state, route_error) = if !has_protected_source {
+        (
+            LeakDetectionEvidenceState::NotTested,
+            route_error
+                .clone()
+                .or_else(|| Some("leak_detection.carrier_not_available".into())),
+        )
+    } else if protected_default_selected {
+        (LeakDetectionEvidenceState::Passed, None)
+    } else if route_error.is_some() {
+        (LeakDetectionEvidenceState::Unsupported, route_error.clone())
+    } else if any_default_route || protected_default_route {
+        (
+            LeakDetectionEvidenceState::Failed,
+            Some(if protected_default_route {
+                format!(
+                    "leak_detection.{}_protected_route_not_selected",
+                    family.label()
+                )
+            } else {
+                format!(
+                    "leak_detection.{}_default_route_outside_protected_path",
+                    family.label()
+                )
+            }),
+        )
+    } else {
+        (
+            LeakDetectionEvidenceState::Unsupported,
+            Some(format!(
+                "leak_detection.{}_default_route_unavailable",
+                family.label()
+            )),
+        )
+    };
+
+    FamilyObservation {
+        family,
+        carrier_available: has_protected_source,
+        carrier_state,
+        carrier_error,
+        carrier_isolation,
+        source_state,
+        source_error,
+        route_state,
+        route_error,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn observe_windows_routes(
+    family: IpFamily,
+    entries: &[super::windows_route::RouteTableEntry],
+    protected_luids: &BTreeSet<u64>,
+) -> WindowsRouteObservation {
+    let mut any_default_route = false;
+    let mut protected_default_present = false;
+    let mut best_default_metric: Option<u32> = None;
+    let mut best_default_protected = false;
+    let mut split_default_mask = 0u8;
+    for entry in entries {
+        let protected = protected_luids.contains(&entry.interface_luid);
+        let prefix_len = entry.destination.prefix_len();
+        if prefix_len == 0 {
+            any_default_route = true;
+            protected_default_present |= protected;
+            match best_default_metric {
+                Some(metric) if metric < entry.metric => {}
+                Some(metric) if metric == entry.metric => {
+                    best_default_protected |= protected;
+                }
+                _ => {
+                    best_default_metric = Some(entry.metric);
+                    best_default_protected = protected;
+                }
+            }
+            continue;
+        }
+        if prefix_len == 1 && protected {
+            match (family, entry.destination.network()) {
+                (IpFamily::Ipv4, IpAddr::V4(address)) => {
+                    if address.octets() == [0, 0, 0, 0] {
+                        split_default_mask |= 0b01;
+                    } else if address.octets() == [128, 0, 0, 0] {
+                        split_default_mask |= 0b10;
+                    }
+                }
+                (IpFamily::Ipv6, IpAddr::V6(address)) => {
+                    let segments = address.segments();
+                    if segments == [0; 8] {
+                        split_default_mask |= 0b01;
+                    } else if segments == [0x8000, 0, 0, 0, 0, 0, 0, 0] {
+                        split_default_mask |= 0b10;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let split_default_selected = split_default_mask == 0b11;
+    WindowsRouteObservation {
+        any_default_route,
+        protected_default_route: protected_default_present || split_default_selected,
+        protected_default_selected: split_default_selected
+            || (any_default_route && best_default_protected),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_protected_address_present(
+    family: IpFamily,
+    protected_luids: &BTreeSet<u64>,
+) -> Result<bool, String> {
+    use windows_sys::Win32::Foundation::NO_ERROR;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        FreeMibTable, GetUnicastIpAddressTable, MIB_UNICASTIPADDRESS_TABLE,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+
+    let af = match family {
+        IpFamily::Ipv4 => AF_INET,
+        IpFamily::Ipv6 => AF_INET6,
+    };
+    let mut table: *mut MIB_UNICASTIPADDRESS_TABLE = std::ptr::null_mut();
+    let result = unsafe { GetUnicastIpAddressTable(af, &mut table) };
+    if result != NO_ERROR {
+        return Err("leak_detection.ip_address_unavailable".into());
+    }
+    if table.is_null() {
+        return Ok(false);
+    }
+    let mut found = false;
+    // SAFETY: `table` was allocated by GetUnicastIpAddressTable and is freed below.
+    unsafe {
+        let count = (*table).NumEntries as usize;
+        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), count);
+        for row in rows {
+            if !protected_luids.contains(&row.InterfaceLuid.Value) {
+                continue;
+            }
+            let Some(address) = windows_sockaddr_ip(&row.Address) else {
+                continue;
+            };
+            if address.is_loopback() || address.is_unspecified() {
+                continue;
+            }
+            let link_local = match address {
+                IpAddr::V4(v4) => v4.octets()[0] == 169 && v4.octets()[1] == 254,
+                IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+            };
+            if link_local {
+                continue;
+            }
+            found = true;
+            break;
+        }
+        FreeMibTable(table as *const core::ffi::c_void);
+    }
+    Ok(found)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_sockaddr_ip(
+    address: &windows_sys::Win32::Networking::WinSock::SOCKADDR_INET,
+) -> Option<IpAddr> {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+
+    // SAFETY: `si_family` selects the active union variant.
+    unsafe {
+        match address.si_family {
+            AF_INET => {
+                let bytes = address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes();
+                Some(IpAddr::V4(Ipv4Addr::new(
+                    bytes[0], bytes[1], bytes[2], bytes[3],
+                )))
+            }
+            AF_INET6 => Some(IpAddr::V6(Ipv6Addr::from(
+                address.Ipv6.sin6_addr.u.Byte,
+            ))),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -498,7 +793,7 @@ struct DnsObservation {
     error_code: Option<String>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn local_dns_observation() -> DnsObservation {
     use super::doh_dns;
     use super::recovery::{DnsRecoveryMode, RecoveryResourceState};
@@ -577,7 +872,7 @@ struct FamilyObservation {
 }
 
 impl FamilyObservation {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     fn unsupported(family: IpFamily) -> Self {
         Self {
             family,

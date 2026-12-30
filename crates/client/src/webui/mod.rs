@@ -1,7 +1,7 @@
 mod automatic_tls;
 pub mod controller;
 mod file_api;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod message;
 mod node_surface;
 mod public_claim;
@@ -193,9 +193,9 @@ fn create_app_web_router_with_mutation_limiter(
         .route("/api/coordinator/unban", post(handle_coordinator_unban))
         .route(
             "/api/v1/message/support",
-            get(|| async { Json(cfg!(target_os = "linux")) }),
+            get(|| async { Json(cfg!(any(target_os = "linux", target_os = "windows"))) }),
         );
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let protected = protected.route("/api/v1/message/stream", get(message::stream));
     let protected = protected
         .with_state(controller)
@@ -393,7 +393,7 @@ pub(crate) async fn start_service_webui(
         Some(owner_config),
     );
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     message::spawn_supervisor(controller.clone());
 
     if let Some(operator) = desktop_operator {

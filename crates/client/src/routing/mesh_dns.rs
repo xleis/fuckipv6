@@ -1,4 +1,10 @@
-//! DNS listeners owned by a single Linux TUN and optional per-link split DNS.
+//! DNS listeners owned by a single tunnel adapter and optional split DNS.
+//!
+//! Linux steers per-link split DNS through `resolvectl`; Windows installs
+//! tagged NRPT rules through the built-in `DnsClient` PowerShell cmdlets so
+//! the rules can be removed again without touching the registry. The listener
+//! code itself is shared. Logging keeps the module compiling everywhere.
+
 use anyhow::{ensure, Context, Result};
 use fuckipv6_common::{routing::MeshDns, VirtualIps};
 use simple_dns::{
@@ -10,10 +16,11 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+#[cfg(target_os = "linux")]
+use tokio::process::Command;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
-    process::Command,
     task::JoinSet,
     time::timeout,
 };
@@ -99,7 +106,10 @@ async fn serve(tcp: TcpListener, udp: UdpSocket, config: Arc<MeshDns>) {
 
 fn bound(addr: SocketAddr, interface: &str, kind: Type, proto: Protocol) -> Result<Socket> {
     let socket = Socket::new(Domain::for_address(addr), kind, Some(proto))?;
+    #[cfg(target_os = "linux")]
     socket.bind_device(Some(interface.as_bytes()))?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = interface;
     if addr.is_ipv6() {
         socket.set_only_v6(true)?;
     }
@@ -174,6 +184,7 @@ async fn serve_tls(listener: TcpListener, config: Arc<MeshDns>) {
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn resolved(args: &[&str]) -> Result<()> {
     let out = timeout(
         Duration::from_secs(5),
@@ -192,18 +203,97 @@ async fn resolved(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Dropping the JoinSet closes listeners. resolved removes the associated
-/// per-link settings when the network runtime tears down its TUN device.
+/// The Linux `MeshDns::validate` rejects every non-Linux platform even though
+/// the listener code itself is portable. Keep the same invariants locally on
+/// Windows; the shared validator can drop its platform gate independently.
+#[cfg(not(target_os = "linux"))]
+fn validate_local(config: &MeshDns) -> Result<()> {
+    use std::collections::HashSet;
+    ensure!(
+        config.records.len() <= 128 && config.domains.len() <= 32,
+        "too many mesh DNS entries"
+    );
+    ensure!(
+        config.resolver.is_some() != config.domains.is_empty(),
+        "configure both a resolver and split DNS domains"
+    );
+    ensure!(
+        config.tls_routes.len() <= 32 && config.tls_port.is_some() != config.tls_routes.is_empty(),
+        "set a TLS listen port and at least one TLS route together"
+    );
+    if let Some(port) = config.tls_port {
+        ensure!(port != 0 && port != 53, "invalid TLS listen port");
+    }
+    let mut hosts = HashSet::new();
+    for route in &config.tls_routes {
+        ensure!(
+            route.local_port != 0 && hosts.insert(route.name.to_ascii_lowercase()),
+            "invalid or duplicate TLS route"
+        );
+    }
+    for name in config
+        .domains
+        .iter()
+        .chain(config.records.iter().map(|r| &r.name))
+        .chain(config.tls_routes.iter().map(|r| &r.name))
+    {
+        ensure!(
+            name.contains('.')
+                && name.len() <= 253
+                && name.parse::<IpAddr>().is_err()
+                && name.split('.').all(|part| !part.is_empty()
+                    && part.len() <= 63
+                    && !part.starts_with('-')
+                    && !part.ends_with('-')
+                    && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')),
+            "invalid mesh DNS hostname: {name}"
+        );
+    }
+    for address in config.records.iter().map(|r| r.address).chain(config.resolver) {
+        ensure!(
+            !address.is_unspecified() && !address.is_multicast() && !address.is_loopback(),
+            "expected a unicast network address"
+        );
+    }
+    let mut seen = HashSet::new();
+    for record in &config.records {
+        ensure!(
+            seen.insert((record.name.to_ascii_lowercase(), record.address.is_ipv4())),
+            "only one address per family and name is supported"
+        );
+    }
+    Ok(())
+}
+
+/// Dropping the handle aborts the listener tasks (closing the sockets) and, on
+/// Windows, removes the NRPT rules created for this runtime.
+pub(crate) struct MeshDnsHandle {
+    tasks: JoinSet<()>,
+    #[cfg(target_os = "windows")]
+    rules: Option<windows_rules::MeshDnsNrpt>,
+}
+
+/// Linux: clean listeners, `resolvectl` reverts the per-link settings when the
+/// network runtime tears down its TUN device. Windows: rules are removed on
+/// drop and the listeners close with the task set.
 pub(crate) async fn start(
     config: &MeshDns,
     interface: &str,
     ips: &VirtualIps,
-) -> Result<JoinSet<()>> {
-    let mut tasks = JoinSet::new();
+) -> Result<MeshDnsHandle> {
+    let mut handle = MeshDnsHandle {
+        tasks: JoinSet::new(),
+        #[cfg(target_os = "windows")]
+        rules: None,
+    };
     if config.disabled() {
-        return Ok(tasks);
+        return Ok(handle);
     }
+    #[cfg(target_os = "linux")]
     config.validate()?;
+    #[cfg(not(target_os = "linux"))]
+    validate_local(config)?;
+
     if !config.records.is_empty() || config.tls_port.is_some() {
         ensure!(
             ips.ipv4.is_some() || ips.ipv6.is_some(),
@@ -224,7 +314,7 @@ pub(crate) async fn start(
                     Protocol::TCP,
                 )?;
                 listener.listen(128)?;
-                tasks.spawn(serve_tls(
+                handle.tasks.spawn(serve_tls(
                     TcpListener::from_std(listener.into())?,
                     config.clone(),
                 ));
@@ -236,27 +326,384 @@ pub(crate) async fn start(
             let tcp = bound(addr, interface, Type::STREAM, Protocol::TCP)?;
             tcp.listen(32)?;
             let udp = bound(addr, interface, Type::DGRAM, Protocol::UDP)?;
-            tasks.spawn(serve(
+            handle.tasks.spawn(serve(
                 TcpListener::from_std(tcp.into())?,
                 UdpSocket::from_std(udp.into())?,
                 config.clone(),
             ));
         }
     }
+
     if let Some(ip) = config.resolver {
-        let domains: Vec<_> = config.domains.iter().map(|d| format!("~{d}")).collect();
-        let mut args = vec!["domain", interface];
-        args.extend(domains.iter().map(String::as_str));
-        let result = async {
-            resolved(&["default-route", interface, "no"]).await?;
-            resolved(&["dns", interface, &ip.to_string()]).await?;
-            resolved(&args).await
+        #[cfg(target_os = "linux")]
+        {
+            let domains: Vec<_> = config.domains.iter().map(|d| format!("~{d}")).collect();
+            let mut args = vec!["domain", interface];
+            args.extend(domains.iter().map(String::as_str));
+            let result = async {
+                resolved(&["default-route", interface, "no"]).await?;
+                resolved(&["dns", interface, &ip.to_string()]).await?;
+                resolved(&args).await
+            }
+            .await;
+            if result.is_err() {
+                let _ = resolved(&["revert", interface]).await;
+            }
+            result?;
         }
-        .await;
-        if result.is_err() {
-            let _ = resolved(&["revert", interface]).await;
+        #[cfg(target_os = "windows")]
+        {
+            let _ = interface;
+            handle.rules = windows_rules::install(ip, &config.domains).await?;
         }
-        result?;
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        {
+            let _ = (interface, ip);
+            anyhow::bail!("mesh DNS split resolver is not implemented on this platform");
+        }
     }
-    Ok(tasks)
+    Ok(handle)
+}
+
+#[cfg(target_os = "windows")]
+mod windows_rules {
+    use anyhow::{bail, Context, Result};
+    use fs2::FileExt;
+    use serde_json::Value;
+    use std::fs::{File, OpenOptions};
+    use std::net::IpAddr;
+    use std::path::PathBuf;
+    use std::process::Stdio;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    const POWERSHELL: &str = "powershell.exe";
+    const COMMENT_PREFIX: &str = "fuckipv6-mesh-dns:";
+    const LOCK_NAME: &str = "mesh-dns.lock";
+    const POWERSHELL_TIMEOUT: Duration = Duration::from_secs(20);
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+    #[derive(Debug, Clone)]
+    struct Rule {
+        name: String,
+        comment: String,
+    }
+
+    fn script_prefix() -> &'static str {
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
+         $OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
+         $ProgressPreference = 'SilentlyContinue'; \
+         $ErrorActionPreference = 'Stop'; "
+    }
+
+    fn quote(value: &str) -> String {
+        format!("'{}'", value.replace('\'', "''"))
+    }
+
+    fn list_script() -> String {
+        format!(
+            "{prefix} $items = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }} | ForEach-Object {{ \
+             [pscustomobject]@{{ Name = [string]$_.Name; Comment = [string]$_.Comment }} }}); \
+             if ($items.Count -eq 0) {{ [Console]::Out.Write('[]') }} else {{ [Console]::Out.Write((ConvertTo-Json -InputObject $items -Depth 3 -Compress)) }}",
+            prefix = script_prefix(),
+            pattern = quote("fuckipv6-mesh-dns:*"),
+        )
+    }
+
+    fn remove_script(names: &[String]) -> String {
+        let names = names
+            .iter()
+            .map(|name| quote(name))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{} foreach ($name in @({})) {{ Remove-DnsClientNrptRule -Name $name -Force -Confirm:$false }}",
+            script_prefix(),
+            names
+        )
+    }
+
+    fn add_script(resolver: IpAddr, domains: &[String], comment: &str) -> String {
+        let domains = domains
+            .iter()
+            .map(|domain| quote(domain))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{prefix} foreach ($domain in @({domains})) {{ Add-DnsClientNrptRule -Namespace $domain -NameServers {server} -Comment {comment} | Out-Null }}",
+            prefix = script_prefix(),
+            domains = domains,
+            server = quote(&resolver.to_string()),
+            comment = quote(comment),
+        )
+    }
+
+    fn clear_cache_script() -> String {
+        format!("{} Clear-DnsClientCache", script_prefix())
+    }
+
+    fn decode_output(output: std::process::Output) -> Result<String> {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let detail = if stderr.trim().is_empty() {
+                stdout.trim().to_string()
+            } else {
+                stderr.trim().to_string()
+            };
+            bail!("PowerShell 退出码 {:?}: {}", output.status.code(), detail);
+        }
+        Ok(stdout
+            .trim_start_matches('\u{feff}')
+            .trim_end()
+            .to_string())
+    }
+
+    async fn run_script(script: &str) -> Result<String> {
+        let mut command = tokio::process::Command::new(POWERSHELL);
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ]);
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child = command.spawn().context("启动 PowerShell 失败")?;
+        let output = tokio::time::timeout(POWERSHELL_TIMEOUT, child.wait_with_output())
+            .await
+            .context("执行 PowerShell 超时")??;
+        decode_output(output)
+    }
+
+    fn run_script_blocking(script: &str) -> Result<String> {
+        use std::os::windows::process::CommandExt;
+        let mut command = std::process::Command::new(POWERSHELL);
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ]);
+        command.creation_flags(CREATE_NO_WINDOW);
+        let output = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .context("启动 PowerShell 失败")?;
+        decode_output(output)
+    }
+
+    fn parse_rules(json: &str) -> Result<Vec<Rule>> {
+        let text = json.trim().trim_start_matches('\u{feff}');
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let value: Value =
+            serde_json::from_str(text).with_context(|| format!("解析 NRPT 规则 JSON 失败: {text}"))?;
+        let items = match &value {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            Value::Object(_) => vec![&value],
+            _ => bail!("NRPT 规则 JSON 不是对象或数组: {text}"),
+        };
+        Ok(items
+            .into_iter()
+            .map(|item| Rule {
+                name: item
+                    .get("Name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                comment: item
+                    .get("Comment")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+            .collect())
+    }
+
+    async fn list_rules() -> Result<Vec<Rule>> {
+        parse_rules(&run_script(&list_script()).await?)
+    }
+
+    fn list_rules_blocking() -> Result<Vec<Rule>> {
+        parse_rules(&run_script_blocking(&list_script())?)
+    }
+
+    async fn remove_rules(names: &[String]) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        run_script(&remove_script(names)).await.map(|_| ())
+    }
+
+    fn remove_rules_blocking(names: &[String]) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        run_script_blocking(&remove_script(names)).map(|_| ())
+    }
+
+    async fn clear_cache() -> Result<()> {
+        run_script(&clear_cache_script()).await.map(|_| ())
+    }
+
+    fn clear_cache_blocking() -> Result<()> {
+        run_script_blocking(&clear_cache_script()).map(|_| ())
+    }
+
+    fn lock_path() -> Result<PathBuf> {
+        use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
+        let directory = crate::service::windows_service_storage::known_folder(
+            &FOLDERID_ProgramData,
+        )?
+        .join("fuckipv6-dns");
+        crate::service::windows_service_storage::prepare_private_directory(&directory)?;
+        Ok(directory.join(LOCK_NAME))
+    }
+
+    fn acquire_lock() -> Result<Option<File>> {
+        let path = lock_path()?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| format!("打开 mesh DNS 进程锁 {} 失败", path.display()))?;
+        match file.try_lock_exclusive() {
+            Ok(()) => Ok(Some(file)),
+            Err(error) if crate::fs_lock::is_contended(&error) => Ok(None),
+            Err(error) => {
+                Err(error).with_context(|| format!("无法锁定 mesh DNS 进程锁 {}", path.display()))
+            }
+        }
+    }
+
+    pub(super) struct MeshDnsNrpt {
+        comment: String,
+        restored: bool,
+        _lock: Option<File>,
+    }
+
+    pub(super) async fn install(resolver: IpAddr, domains: &[String]) -> Result<Option<MeshDnsNrpt>> {
+        let Some(lock) = acquire_lock()? else {
+            tracing::warn!(
+                "Windows mesh DNS 分流规则已由同一主机的另一个运行时管理，本次跳过写入"
+            );
+            return Ok(None);
+        };
+
+        let stale = list_rules()
+            .await
+            .context("读取旧 mesh DNS NRPT 规则失败")?
+            .into_iter()
+            .filter(|rule| rule.comment.starts_with(COMMENT_PREFIX))
+            .map(|rule| rule.name)
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>();
+        remove_rules(&stale)
+            .await
+            .context("清理旧 mesh DNS NRPT 规则失败")?;
+
+        let comment = format!(
+            "{COMMENT_PREFIX}{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        );
+        if let Err(error) = run_script(&add_script(resolver, domains, &comment)).await {
+            if let Ok(rules) = list_rules().await {
+                let names = rules
+                    .into_iter()
+                    .filter(|rule| rule.comment == comment)
+                    .map(|rule| rule.name)
+                    .collect::<Vec<_>>();
+                let _ = remove_rules(&names).await;
+            }
+            return Err(error).context("添加 Windows mesh DNS NRPT 分流规则失败");
+        }
+        if let Err(error) = clear_cache().await {
+            tracing::warn!(error = %format!("{error:#}"), "清空 Windows DNS 客户端缓存失败");
+        }
+        tracing::info!(
+            "Windows mesh DNS 分流规则已接管: resolver={}, domains={:?}",
+            resolver,
+            domains
+        );
+        Ok(Some(MeshDnsNrpt {
+            comment,
+            restored: false,
+            _lock: Some(lock),
+        }))
+    }
+
+    impl MeshDnsNrpt {
+        async fn cleanup_async(&mut self) -> Result<()> {
+            if self.restored {
+                return Ok(());
+            }
+            let rules = list_rules()
+                .await
+                .context("读取 mesh DNS NRPT 规则失败")?;
+            let names = rules
+                .into_iter()
+                .filter(|rule| rule.comment == self.comment)
+                .map(|rule| rule.name)
+                .filter(|name| !name.is_empty())
+                .collect::<Vec<_>>();
+            remove_rules(&names)
+                .await
+                .context("删除 mesh DNS NRPT 规则失败")?;
+            if let Err(error) = clear_cache().await {
+                tracing::warn!(error = %format!("{error:#}"), "清空 Windows DNS 客户端缓存失败");
+            }
+            self.restored = true;
+            Ok(())
+        }
+
+        fn cleanup_blocking(&mut self) {
+            if self.restored {
+                return;
+            }
+            let result = (|| -> Result<()> {
+                let rules = list_rules_blocking().context("读取 mesh DNS NRPT 规则失败")?;
+                let names = rules
+                    .into_iter()
+                    .filter(|rule| rule.comment == self.comment)
+                    .map(|rule| rule.name)
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>();
+                remove_rules_blocking(&names).context("删除 mesh DNS NRPT 规则失败")?;
+                let _ = clear_cache_blocking();
+                Ok(())
+            })();
+            match result {
+                Ok(()) => self.restored = true,
+                Err(error) => tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "恢复 Windows mesh DNS NRPT 规则失败"
+                ),
+            }
+        }
+    }
+
+    impl Drop for MeshDnsNrpt {
+        fn drop(&mut self) {
+            self.cleanup_blocking();
+        }
+    }
 }

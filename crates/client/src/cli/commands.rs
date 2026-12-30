@@ -18,7 +18,7 @@ use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -55,7 +55,7 @@ use crate::p2p::quic;
 use crate::p2p::relay::QuicRelayClient;
 use crate::packet_io::PacketDevice;
 use crate::remote_node::RemoteNodeSession;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 use crate::routing::exit_readiness::encode_exit_readiness_frame;
 use crate::routing::exit_readiness::{
     decode_exit_readiness_frame, is_exit_readiness_frame, ExitReadinessFrame,
@@ -74,10 +74,26 @@ use crate::routing::linux_recovery_events::{LinuxRecoveryEvent, LinuxRecoveryEve
 use crate::routing::linux_route::LinuxRouteManager;
 #[cfg(target_os = "linux")]
 use crate::routing::linux_route_probe::ExitPathProbeReport;
+#[cfg(target_os = "windows")]
+use crate::routing::windows_peer_route::WindowsPeerRouteManager as LinuxPeerRouteManager;
+#[cfg(target_os = "windows")]
+use crate::routing::windows_recovery::{
+    probe_exit_readiness_target, RecoveryAuditContext, WindowsRecoveryAdapter as LinuxRecoveryAdapter,
+    WindowsRecoveryTun as LinuxRecoveryTun,
+};
+#[cfg(target_os = "windows")]
+use crate::routing::windows_recovery_events::{
+    WindowsRecoveryEvent as LinuxRecoveryEvent,
+    WindowsRecoveryEventWatcher as LinuxRecoveryEventWatcher,
+};
+#[cfg(target_os = "windows")]
+use crate::routing::windows_route::WindowsRouteManager as LinuxRouteManager;
+#[cfg(target_os = "windows")]
+use crate::routing::windows_route_probe::ExitPathProbeReport;
 use crate::routing::recovery::RecoveryTrigger;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 use crate::routing::recovery::{default_recovery_probes, PathRecoveryState, RecoveryProbeTarget};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::routing::recovery::{
     RecoveryCoordinator, RecoveryExpectations, RecoveryReport, RecoveryRequest, RecoveryStatus,
 };
@@ -89,7 +105,7 @@ use crate::routing::{
 use crate::signaling::client::{SignalingClient, SignalingEvent};
 use crate::stats::StatsCollector;
 use crate::tun::TunDevice;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use fuckipv6_common::domain::TrafficFailurePolicy;
 use fuckipv6_secure_session::{AEAD_TAG_LEN, DATA_HEADER_LEN};
 
@@ -119,7 +135,7 @@ const RELAY_SELECTION_HEALTH_MAX_AGE_MS: u64 = 30_000;
 const RELAY_SELECTION_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 const RELAY_SELECTION_SWITCH_COOLDOWN_MS: u64 = 5_000;
 const EXIT_CONNECTION_WATCHDOG_INTERVAL: Duration = Duration::from_millis(250);
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 const EXIT_READINESS_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(target_os = "linux")]
 const LOCAL_EXIT_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -411,7 +427,7 @@ impl Drop for RuntimeTunIo {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 impl LinuxRecoveryTun for RuntimeTunIo {
     fn name(&self) -> &str {
         RuntimeTunIo::name(self)
@@ -572,7 +588,7 @@ impl RuntimeRecoveryTriggerSender {
 }
 
 pub(crate) struct RuntimeRecoveryEvents {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     watcher: Option<LinuxRecoveryEventWatcher>,
     trigger_rx: mpsc::Receiver<RecoveryTrigger>,
 }
@@ -582,7 +598,7 @@ impl RuntimeRecoveryEvents {
         let (trigger_tx, trigger_rx) = mpsc::channel(RECOVERY_TRIGGER_QUEUE_CAPACITY);
         (
             Self {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 watcher: Some(LinuxRecoveryEventWatcher::spawn()),
                 trigger_rx,
             },
@@ -594,7 +610,7 @@ impl RuntimeRecoveryEvents {
         let (trigger_tx, trigger_rx) = mpsc::channel(RECOVERY_TRIGGER_QUEUE_CAPACITY);
         (
             Self {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 watcher: None,
                 trigger_rx,
             },
@@ -603,14 +619,14 @@ impl RuntimeRecoveryEvents {
     }
 
     fn shutdown(&self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(watcher) = self.watcher.as_ref() {
             watcher.shutdown();
         }
     }
 
     async fn next_trigger(&mut self) -> Option<RecoveryTrigger> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         loop {
             let Some(watcher) = self.watcher.as_mut() else {
                 return self.trigger_rx.recv().await;
@@ -634,7 +650,7 @@ impl RuntimeRecoveryEvents {
             }
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
             self.trigger_rx.recv().await
         }
@@ -658,30 +674,30 @@ pub(crate) struct ClientRuntime {
     pub(crate) network_id: Option<NetworkId>,
     pub(crate) outbound: OutboundDispatcher,
     relay_selection: Arc<RwLock<RelaySelectionTracker>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) route_manager: LinuxRouteManager,
     #[cfg(target_os = "linux")]
     pub(crate) exit_forwarder: Option<LinuxExitForwarder>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     peer_route_manager: LinuxPeerRouteManager,
     #[cfg(target_os = "linux")]
     pub(crate) exit_drain_deadline: Option<Instant>,
     pub(crate) local_exit_runtime_problem: Option<NodeProblem>,
     pub(crate) recovery_events: RuntimeRecoveryEvents,
     recovery_trigger_tx: RuntimeRecoveryTriggerSender,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
     exit_recovery_path: PathRecoveryState,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
     relay_recovery_path: PathRecoveryState,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
     exit_connection_watchdog: Option<ExitConnectionWatchdog>,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
     pending_exit_readiness: Option<PendingExitReadiness>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     exit_data_path_validation_in_progress: bool,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     exit_data_path_probe_tx: mpsc::UnboundedSender<Result<ExitPathProbeReport>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     exit_data_path_probe_rx: Option<mpsc::UnboundedReceiver<Result<ExitPathProbeReport>>>,
     pub(crate) tun_io: RuntimeTunIo,
     pub(crate) assigned_ip: Ipv6Addr,
@@ -719,7 +735,7 @@ pub(crate) struct ClientRuntime {
     coordinator_takeover_wakeup: Option<mpsc::UnboundedSender<()>>,
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ExitConnectionWatchdog {
     target: NodeId,
@@ -728,7 +744,7 @@ struct ExitConnectionWatchdog {
     validation_queued: bool,
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 #[derive(Debug, Clone)]
 struct PendingExitReadiness {
     target: NodeId,
@@ -737,7 +753,7 @@ struct PendingExitReadiness {
     deadline: Instant,
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExitConnectionWatchdogAction {
     Wait,
@@ -745,7 +761,7 @@ enum ExitConnectionWatchdogAction {
     TimedOut,
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 impl ExitConnectionWatchdog {
     fn new(
         target: NodeId,
@@ -1028,12 +1044,12 @@ impl ClientRuntime {
         reason_code: &'static str,
     ) {
         self.exit_selection_blocked = true;
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         {
             self.exit_connection_watchdog = None;
             self.pending_exit_readiness = None;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
             self.exit_data_path_validation_in_progress = false;
         }
@@ -1063,7 +1079,7 @@ impl ClientRuntime {
     }
 
     async fn restore_host_network(&mut self, reason_code: &'static str) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Err(error) = self.route_manager.deactivate_global_proxy().await {
             tracing::error!(
                 reason_code,
@@ -1071,7 +1087,7 @@ impl ClientRuntime {
                 "失败关闭状态已写入，但恢复宿主网络失败；兜底路由与 DNS 所有权已保留以便重试"
             );
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let _ = reason_code;
     }
 
@@ -1141,7 +1157,7 @@ impl ClientRuntime {
         now_unix_ms: u64,
         validation_trigger: RecoveryTrigger,
     ) {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         {
             if self
                 .exit_connection_watchdog
@@ -1158,7 +1174,7 @@ impl ClientRuntime {
             ));
             self.exit_recovery_path = PathRecoveryState::Disconnected;
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
         {
             let _ = target;
             if !self.recovery_trigger_tx.try_trigger(validation_trigger) {
@@ -1181,7 +1197,7 @@ impl ClientRuntime {
         now_unix_ms: u64,
         reason_code: &'static str,
     ) {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         {
             self.pending_exit_readiness = None;
         }
@@ -1248,11 +1264,11 @@ impl ClientRuntime {
     }
 
     async fn begin_exit_recovery(&mut self, trigger: RecoveryTrigger, now_unix_ms: u64) {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         {
             self.pending_exit_readiness = None;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
             self.exit_data_path_validation_in_progress = false;
         }
@@ -1385,7 +1401,7 @@ impl ClientRuntime {
         if self.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly {
             return None;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if self.exit_data_path_validation_in_progress {
             let current_exit = self.exit_selection_gate.current_exit().cloned();
             let pending_target = self
@@ -1494,7 +1510,7 @@ fn exit_packet_admission_allowed(
 /// The marked data-path probe is the only traffic admitted while connecting.
 /// It remains isolated by a dedicated fwmark rule; ordinary host traffic is
 /// still not intercepted until `activate_global_proxy` succeeds.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn exit_probe_packet_admission_allowed(
     state: TrafficProtectionState,
     validation_in_progress: bool,
@@ -1676,10 +1692,10 @@ pub(crate) async fn prepare_client_runtime_ext(
         packet_device,
         embedded,
     } = extensions;
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     anyhow::ensure!(
         config.routing.mode == fuckipv6_common::RoutingMode::MeshOnly,
-        "Windows/macOS 目前只支持 MeshOnly；全局路由与 DNS 适配尚未接入"
+        "macOS 目前只支持 MeshOnly；全局路由与 DNS 适配尚未接入"
     );
     // Linux's full runtime also owns host routes/firewall state. P1 exposes
     // packet I/O there but does not treat an external device name as a host link.
@@ -1706,7 +1722,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         None => ConfigManager::new()?.config_dir().to_path_buf(),
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     crate::routing::doh_dns::DohDnsGuard::restore_stale_host_configuration()
         .context("恢复上次异常退出遗留的 DNS 配置失败")?;
 
@@ -1749,7 +1765,7 @@ pub(crate) async fn prepare_client_runtime_ext(
     )
     .await;
     let native_packet_device = packet_device.is_none() && embedded.is_none();
-    let (tun, embedded_network) = match &embedded {
+    let (mut tun, embedded_network) = match &embedded {
         Some(context) => {
             let network = context
                 .platform
@@ -1901,6 +1917,94 @@ pub(crate) async fn prepare_client_runtime_ext(
         (manager, exit_forwarder, peer_route_manager)
     };
 
+    #[cfg(target_os = "windows")]
+    let (route_manager, peer_route_manager) = {
+        let mut virtual_cidrs = Vec::new();
+        if let Some(network) = parse_optional_ipv6_cidr(
+            config.network.virtual_network.as_deref(),
+            "network.virtual_network",
+        )? {
+            virtual_cidrs.push(IpNet::V6(network));
+        }
+        virtual_cidrs.push(IpNet::V4(parse_default_virtual_ipv4_network()?));
+
+        let direct_cidrs = parse_cidr_list(&config.routing.direct_cidrs, "routing.direct_cidrs")?;
+        let proxy_cidrs = parse_cidr_list(&config.routing.proxy_cidrs, "routing.proxy_cidrs")?;
+        let mut control_endpoints = Vec::new();
+        if config.routing.mode != fuckipv6_common::RoutingMode::MeshOnly {
+            control_endpoints.extend(resolve_websocket_endpoints(&config.coordinator_url).await?);
+        }
+        control_endpoints.extend(
+            signaling
+                .relay_endpoints()
+                .await
+                .into_iter()
+                .map(|endpoint| endpoint.addr),
+        );
+        for peer in signaling.known_peers().await {
+            control_endpoints.extend(peer.endpoints);
+        }
+
+        let mut manager = match LinuxRouteManager::install(
+            config.routing.mode,
+            tun.name(),
+            &assigned_ips,
+            &virtual_cidrs,
+            &direct_cidrs,
+            &proxy_cidrs,
+            &control_endpoints,
+        )
+        .await
+        {
+            Ok(manager) => manager,
+            Err(error) => {
+                signaling.shutdown();
+                if let Some(relay) = relay.as_ref() {
+                    relay.client.close().await;
+                }
+                let _ = tun.close().await;
+                return Err(error).context("安装 Windows 代理路由失败");
+            }
+        };
+
+        for peer in signaling.known_peers().await {
+            if let Err(error) = manager
+                .add_peer_bypasses(&peer.client_id, &peer.endpoints)
+                .await
+            {
+                let _ = manager.rollback().await;
+                signaling.shutdown();
+                if let Some(relay) = relay.as_ref() {
+                    relay.client.close().await;
+                }
+                let _ = tun.close().await;
+                return Err(error).context("安装节点物理网络旁路失败");
+            }
+        }
+
+        let mut peer_route_manager = LinuxPeerRouteManager::new(tun.name());
+        for peer in signaling.known_peers().await {
+            if let Err(error) = peer_route_manager
+                .sync_peer(&peer.client_id, &peer.virtual_ips)
+                .await
+            {
+                let _ = peer_route_manager
+                    .rollback_within(Duration::from_secs(2))
+                    .await;
+                let _ = manager.rollback().await;
+                signaling.shutdown();
+                if let Some(relay) = relay.as_ref() {
+                    relay.client.close().await;
+                }
+                let _ = tun.close().await;
+                return Err(error).with_context(|| {
+                    format!("安装节点 {} 的虚拟地址精确定向路由失败", peer.client_id)
+                });
+            }
+        }
+        (manager, peer_route_manager)
+    };
+
     // 创建性能统计收集器
     let stats = StatsCollector::new();
     let (recovery_events, recovery_trigger_tx) = if embedded.is_some() {
@@ -1943,7 +2047,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         }
     }
     let (control_tx, control_rx) = mpsc::unbounded_channel();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let (exit_data_path_probe_tx, exit_data_path_probe_rx) = mpsc::unbounded_channel();
 
     tracing::info!("性能监控已启用");
@@ -1987,7 +2091,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         config.tun.mtu,
         honk_tun_tx,
     );
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
     let relay_recovery_path = if outbound.relay_handle().await.is_some() {
         PathRecoveryState::Connected
     } else {
@@ -2021,30 +2125,30 @@ pub(crate) async fn prepare_client_runtime_ext(
         network_id,
         outbound,
         relay_selection,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         route_manager,
         #[cfg(target_os = "linux")]
         exit_forwarder,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         peer_route_manager,
         #[cfg(target_os = "linux")]
         exit_drain_deadline: None,
         local_exit_runtime_problem: None,
         recovery_events,
         recovery_trigger_tx,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         exit_recovery_path: PathRecoveryState::Unknown,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         relay_recovery_path,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         exit_connection_watchdog: None,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         pending_exit_readiness: None,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         exit_data_path_validation_in_progress: false,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         exit_data_path_probe_tx,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         exit_data_path_probe_rx: Some(exit_data_path_probe_rx),
         tun_io,
         assigned_ip,
@@ -2090,7 +2194,7 @@ pub(crate) async fn prepare_client_runtime_ext(
     Ok(runtime)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn resolve_websocket_endpoints(url: &str) -> Result<Vec<SocketAddr>> {
     let (host, port) = websocket_host_port(url)?;
     let mut endpoints: Vec<_> = tokio::net::lookup_host((host.as_str(), port))
@@ -2105,7 +2209,7 @@ async fn resolve_websocket_endpoints(url: &str) -> Result<Vec<SocketAddr>> {
     Ok(endpoints)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn websocket_host_port(url: &str) -> Result<(String, u16)> {
     let url = url.trim();
     let (scheme, rest) = url
@@ -2821,7 +2925,7 @@ fn renewed_relay_grant<'a>(
 
 pub(crate) type DisconnectReply = tokio::sync::oneshot::Sender<std::result::Result<(), String>>;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn refresh_linux_recovery_paths(runtime: &mut ClientRuntime) {
     runtime.exit_recovery_path = match runtime.route_engine.routing_mode() {
         fuckipv6_common::RoutingMode::MeshOnly => PathRecoveryState::Unknown,
@@ -2854,7 +2958,7 @@ async fn refresh_linux_recovery_paths(runtime: &mut ClientRuntime) {
     };
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn exit_path_from_session_evidence(
     exit_ip: Option<Ipv6Addr>,
     session_established: bool,
@@ -2866,7 +2970,7 @@ fn exit_path_from_session_evidence(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 async fn drive_exit_connection_watchdog(runtime: &mut ClientRuntime) {
     let Some(watchdog_target) = runtime
         .exit_connection_watchdog
@@ -2957,7 +3061,7 @@ async fn drive_exit_connection_watchdog(runtime: &mut ClientRuntime) {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
 async fn drive_exit_connection_watchdog(runtime: &mut ClientRuntime) {
     let _ = runtime;
 }
@@ -3111,7 +3215,7 @@ async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: R
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn current_linux_recovery_route_context(
     runtime: &ClientRuntime,
 ) -> TrafficFailureRouteContext {
@@ -3130,7 +3234,7 @@ async fn current_linux_recovery_route_context(
     linux_recovery_route_context(mode, Some(&selected_exit_id), fixed_exit.as_ref())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn invalidate_linux_recovery_path(
     trigger: RecoveryTrigger,
     exit_path: &mut PathRecoveryState,
@@ -3150,7 +3254,7 @@ fn invalidate_linux_recovery_path(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn linux_recovery_route_context(
     mode: fuckipv6_common::RoutingMode,
     selected_exit: Option<&NodeId>,
@@ -3169,7 +3273,7 @@ fn linux_recovery_route_context(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn linux_recovery_expectations(
     mode: fuckipv6_common::RoutingMode,
     global_proxy_active: bool,
@@ -3184,7 +3288,7 @@ fn linux_recovery_expectations(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn linux_recovery_request(
     mode: fuckipv6_common::RoutingMode,
     global_proxy_active: bool,
@@ -3195,7 +3299,7 @@ fn linux_recovery_request(
         .with_expectations(linux_recovery_expectations(mode, global_proxy_active))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn linux_recovery_audit_root(config_path: &str) -> std::path::PathBuf {
     Path::new(config_path)
         .parent()
@@ -3204,7 +3308,7 @@ fn linux_recovery_audit_root(config_path: &str) -> std::path::PathBuf {
         .to_path_buf()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn log_linux_recovery_report(report: &RecoveryReport) {
     let failed_probe = report
         .probes
@@ -3265,7 +3369,7 @@ fn recovery_started_reason_code(trigger: RecoveryTrigger) -> &'static str {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn recovery_failure_reason_code(trigger: RecoveryTrigger) -> &'static str {
     match trigger {
         RecoveryTrigger::SleepWake => "recovery.sleep_wake.failed_closed",
@@ -3280,7 +3384,7 @@ fn recovery_failure_reason_code(trigger: RecoveryTrigger) -> &'static str {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn recovery_failure_kind(trigger: RecoveryTrigger, report: &RecoveryReport) -> TrafficFailureKind {
     report
         .failure_decisions
@@ -3302,7 +3406,7 @@ fn recovery_failure_kind(trigger: RecoveryTrigger, report: &RecoveryReport) -> T
         .unwrap_or(TrafficFailureKind::ConnectionTimeout)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn run_linux_local_resource_recovery(
     runtime: &mut ClientRuntime,
     trigger: RecoveryTrigger,
@@ -3339,7 +3443,7 @@ async fn run_linux_local_resource_recovery(
     (report, expectations)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn handle_linux_recovery_trigger(runtime: &mut ClientRuntime, trigger: RecoveryTrigger) {
     invalidate_linux_recovery_path(
         trigger,
@@ -3520,7 +3624,7 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
     runtime: &mut ClientRuntime,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Option<DisconnectReply>> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let _mesh_dns = crate::routing::mesh_dns::start(
         &runtime.config.routing.mesh_dns,
         runtime.tun_name(),
@@ -3530,9 +3634,9 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
     let mut node_state_updates = runtime.node_state_updates.clone();
     let mut exit_contribution_directory_updates =
         runtime.exit_contribution_directory_updates.take();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let mut exit_data_path_probe_rx = runtime.exit_data_path_probe_rx.take();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let mut exit_data_path_probe_rx: Option<mpsc::UnboundedReceiver<Result<()>>> = None;
     let file_download_notify = runtime
         .file_network
@@ -3724,11 +3828,11 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
             trigger = runtime.recovery_events.next_trigger() => {
                 match trigger {
                     Some(trigger) => {
-                        #[cfg(target_os = "linux")]
+                        #[cfg(any(target_os = "linux", target_os = "windows"))]
                         handle_linux_recovery_trigger(runtime, trigger).await;
                         #[cfg(target_os = "android")]
                         handle_android_recovery_trigger(runtime, trigger).await;
-                        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+                        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
                         tracing::warn!(
                             trigger = ?trigger,
                             diagnostic_id = "recovery.platform_unavailable",
@@ -3881,7 +3985,7 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                             )
                             .await
                         {
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(target_os = "linux", target_os = "windows"))]
                             {
                                 runtime.relay_recovery_path = PathRecoveryState::Disconnected;
                             }
@@ -3945,7 +4049,7 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 {
                     runtime.relay_reconnect_task = Some(spawn_relay_reconnect(runtime));
                 } else if runtime.outbound.relay_handle().await.is_some() {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "windows"))]
                     {
                         runtime.relay_recovery_path = PathRecoveryState::Connected;
                     }
@@ -4477,7 +4581,7 @@ async fn wait_for_local_exit_drain(deadline: Option<Instant>) {
 }
 
 fn pending_exit_readiness_deadline(runtime: &ClientRuntime) -> Option<Instant> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         if runtime.exit_data_path_validation_in_progress {
             return None;
@@ -4494,7 +4598,7 @@ fn pending_exit_readiness_deadline(runtime: &ClientRuntime) -> Option<Instant> {
             .as_ref()
             .map(|pending| pending.deadline)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
     {
         let _ = runtime;
         None
@@ -4519,7 +4623,7 @@ async fn wait_for_file_retry(deadline_unix_ms: Option<u64>) {
 }
 
 async fn complete_pending_exit_readiness_timeout(runtime: &mut ClientRuntime) {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
     {
         if runtime.pending_exit_readiness.is_some() {
             runtime.pending_exit_readiness = None;
@@ -4532,7 +4636,7 @@ async fn complete_pending_exit_readiness_timeout(runtime: &mut ClientRuntime) {
                 .await;
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
     {
         let _ = runtime;
     }
@@ -5510,13 +5614,13 @@ async fn apply_runtime_routing(
     proxy_cidrs: Option<Vec<String>>,
 ) -> std::result::Result<ipc::RoutingUpdateResult, String> {
     let parsed_mode = parse_runtime_routing_mode(mode).map_err(|error| format!("{error:#}"))?;
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     if parsed_mode != fuckipv6_common::RoutingMode::MeshOnly {
         return Err(
-            "Windows/macOS 目前只支持 MeshOnly；全局路由与 DNS 适配尚未接入".to_owned(),
+            "macOS 目前只支持 MeshOnly；全局路由与 DNS 适配尚未接入".to_owned(),
         );
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let previous_mode = runtime.route_engine.routing_mode();
 
     let mut updated_config = runtime.config.clone();
@@ -5570,7 +5674,7 @@ async fn apply_runtime_routing(
         None
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     if let Err(error) = apply_linux_routing_mode(
         runtime,
         parsed_mode,
@@ -5579,14 +5683,15 @@ async fn apply_runtime_routing(
     )
     .await
     {
+        #[cfg(target_os = "linux")]
         if let Some(mut forwarder) = staged_exit_forwarder.take() {
             let _ = forwarder.rollback();
         }
-        return Err(format!("Linux 策略路由热更新失败: {error:#}"));
+        return Err(format!("策略路由热更新失败: {error:#}"));
     }
 
     if let Err(error) = updated_config.save_to_file(&runtime.config_path) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         let rollback_error = {
             let prev_direct =
                 parse_cidr_list(&runtime.config.routing.direct_cidrs, "routing.direct_cidrs")
@@ -5598,7 +5703,7 @@ async fn apply_runtime_routing(
                 .await
                 .err()
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let rollback_error: Option<anyhow::Error> = None;
 
         #[cfg(target_os = "linux")]
@@ -5620,7 +5725,7 @@ async fn apply_runtime_routing(
         .set_custom_cidrs(parsed_direct_cidrs, parsed_proxy_cidrs);
     runtime.configured_exit_node = exit_node.clone();
     runtime.config = updated_config;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     refresh_linux_recovery_paths(runtime).await;
 
     #[cfg(target_os = "linux")]
@@ -5730,7 +5835,7 @@ async fn apply_runtime_routing(
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn apply_linux_routing_mode(
     runtime: &mut ClientRuntime,
     mode: fuckipv6_common::RoutingMode,
@@ -5910,7 +6015,7 @@ async fn record_p2p_rx_for_peer(stats: &StatsCollector, peer: &PeerRouteInfo, by
         .await;
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn handle_exit_readiness_frame(
     runtime: &mut ClientRuntime,
     src_ip: IpAddr,
@@ -5980,7 +6085,7 @@ async fn handle_exit_readiness_frame(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn handle_exit_readiness_response(
     runtime: &mut ClientRuntime,
     peer: PeerRouteInfo,
@@ -6086,7 +6191,7 @@ async fn handle_exit_readiness_response(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn handle_exit_data_path_probe_result(
     runtime: &mut ClientRuntime,
     result: Result<ExitPathProbeReport>,
@@ -6215,12 +6320,12 @@ async fn handle_exit_data_path_probe_result(
     );
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 async fn handle_exit_data_path_probe_result(runtime: &mut ClientRuntime, result: Result<()>) {
     let _ = (runtime, result);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn exit_readiness_request_authorized(
     runtime: &ClientRuntime,
     peer: &PeerRouteInfo,
@@ -6233,13 +6338,23 @@ async fn exit_readiness_request_authorized(
         tracing::debug!("本机未处于可服务的 Exit 状态，拒绝 readiness 探测");
         return false;
     }
-    let Some(forwarder) = runtime.exit_forwarder.as_ref() else {
-        tracing::debug!("Exit 转发器尚未安装，拒绝 readiness 探测");
-        return false;
-    };
-    if forwarder.is_draining() {
-        tracing::debug!("Exit 转发器正在排空，拒绝新会话 readiness 探测");
-        return false;
+    #[cfg(target_os = "linux")]
+    {
+        let Some(forwarder) = runtime.exit_forwarder.as_ref() else {
+            tracing::debug!("Exit 转发器尚未安装，拒绝 readiness 探测");
+            return false;
+        };
+        if forwarder.is_draining() {
+            tracing::debug!("Exit 转发器正在排空，拒绝新会话 readiness 探测");
+            return false;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !runtime.exit_proxy_server.is_listening() {
+            tracing::debug!("Windows L4 Exit 代理未监听，拒绝 readiness 探测");
+            return false;
+        }
     }
     if !runtime
         .exit_node_manager
@@ -6365,7 +6480,7 @@ async fn handle_exit_readiness_frame(
     );
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
 async fn handle_exit_readiness_frame(
     _runtime: &mut ClientRuntime,
     _src_ip: IpAddr,
@@ -7278,7 +7393,7 @@ async fn handle_runtime_signaling_event(
 
     let action = handle_signaling_event(event, &runtime.p2p, &runtime.stats).await;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     match &action {
         SignalingAction::PeersUpsert(peers) => {
             for peer in peers {
@@ -7327,6 +7442,7 @@ async fn handle_runtime_signaling_event(
             if let Err(error) = route_update {
                 tracing::warn!("无法更新节点 {client_id} 的虚拟地址精确定向路由: {error:#}");
             }
+            #[cfg(target_os = "linux")]
             if let Some(forwarder) = runtime.exit_forwarder.as_mut() {
                 if let Err(error) = forwarder.remove_client(client_id).await {
                     tracing::warn!("无法删除节点 {client_id} 的 Exit Node 转发规则: {error:#}");
@@ -7405,7 +7521,7 @@ fn validate_registered_assignment(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn sync_linux_relay_bypasses(runtime: &mut ClientRuntime) {
     let endpoints: Vec<SocketAddr> = runtime
         .signaling
@@ -7591,7 +7707,7 @@ async fn shutdown_runtime(runtime: &mut ClientRuntime) -> RuntimeCleanupOutcome 
     };
     outcome.record("P2P UDP 监听与子任务", p2p);
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         let peer_routes = match phase_timeout(deadline, TASK_STOP_TIMEOUT) {
             Some(timeout) => cleanup_status_from_result(
@@ -7601,22 +7717,25 @@ async fn shutdown_runtime(runtime: &mut ClientRuntime) -> RuntimeCleanupOutcome 
         };
         outcome.record("节点虚拟地址路由", peer_routes);
 
-        let exit = match phase_timeout(deadline, TASK_STOP_TIMEOUT) {
-            Some(timeout) => match runtime.exit_forwarder.as_mut() {
-                Some(forwarder) => {
-                    let status =
-                        cleanup_status_from_result(forwarder.rollback_within(timeout).await);
-                    if status.is_clean() {
-                        runtime.exit_forwarder = None;
+        #[cfg(target_os = "linux")]
+        {
+            let exit = match phase_timeout(deadline, TASK_STOP_TIMEOUT) {
+                Some(timeout) => match runtime.exit_forwarder.as_mut() {
+                    Some(forwarder) => {
+                        let status =
+                            cleanup_status_from_result(forwarder.rollback_within(timeout).await);
+                        if status.is_clean() {
+                            runtime.exit_forwarder = None;
+                        }
+                        status
                     }
-                    status
-                }
+                    None => CleanupStatus::NotOwned,
+                },
+                None if runtime.exit_forwarder.is_some() => cleanup_deadline_exhausted(),
                 None => CleanupStatus::NotOwned,
-            },
-            None if runtime.exit_forwarder.is_some() => cleanup_deadline_exhausted(),
-            None => CleanupStatus::NotOwned,
-        };
-        outcome.record("Exit 转发规则", exit);
+            };
+            outcome.record("Exit 转发规则", exit);
+        }
 
         let routes = match phase_timeout(deadline, TASK_STOP_TIMEOUT) {
             Some(timeout) => {

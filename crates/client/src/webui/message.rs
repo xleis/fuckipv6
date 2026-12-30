@@ -1110,18 +1110,28 @@ fn bound(identity: &Identity, port: u16) -> Result<TcpSocket> {
     } else {
         TcpSocket::new_v6()?
     };
-    ensure!(
-        !identity.device.is_empty() && !identity.device.contains('/'),
-        "missing TUN"
-    );
-    ensure!(
-        std::path::Path::new("/sys/class/net")
-            .join(&identity.device)
-            .join("tun_flags")
-            .is_file(),
-        "interface is not a TUN"
-    );
-    socket2::SockRef::from(&socket).bind_device(Some(identity.device.as_bytes()))?;
+    #[cfg(target_os = "linux")]
+    {
+        ensure!(
+            !identity.device.is_empty() && !identity.device.contains('/'),
+            "missing TUN"
+        );
+        ensure!(
+            std::path::Path::new("/sys/class/net")
+                .join(&identity.device)
+                .join("tun_flags")
+                .is_file(),
+            "interface is not a TUN"
+        );
+        socket2::SockRef::from(&socket).bind_device(Some(identity.device.as_bytes()))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        ensure!(!identity.device.is_empty(), "missing TUN");
+        // The peer route manager pins every peer virtual address to the TUN
+        // with an exact host route, so no SO_BINDTODEVICE equivalent is needed.
+        crate::routing::windows_route::interface_luid_and_index(&identity.device)?;
+    }
     socket.set_reuseaddr(true)?;
     socket.bind(SocketAddr::new(identity.local, port))?;
     Ok(socket)

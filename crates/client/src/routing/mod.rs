@@ -1,4 +1,4 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod doh_dns;
 #[cfg(target_os = "linux")]
 pub mod linux_exit;
@@ -12,9 +12,19 @@ pub mod linux_recovery_events;
 pub mod linux_route;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_route_probe;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) mod mesh_dns;
 
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_recovery;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_recovery_events;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_route;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_peer_route;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_route_probe;
 mod exit_contribution;
 pub mod exit_node;
 pub(crate) mod exit_readiness;

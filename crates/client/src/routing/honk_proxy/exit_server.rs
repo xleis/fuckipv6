@@ -30,6 +30,9 @@ pub struct ExitProxyServer {
     enabled: Arc<AtomicBool>,
     shutdown: Arc<Notify>,
     tasks: Vec<JoinHandle<()>>,
+    listener_count: usize,
+    #[cfg(target_os = "windows")]
+    firewall: super::windows_firewall::ExitFirewallAllowance,
 }
 
 impl ExitProxyServer {
@@ -38,6 +41,7 @@ impl ExitProxyServer {
         let shutdown = Arc::new(Notify::new());
         let mut tasks = Vec::new();
         let mut bind_ips = Vec::new();
+        let mut bound_ips = Vec::new();
         if let Some(v4) = assigned_ips.ipv4 {
             bind_ips.push(IpAddr::V4(v4));
         }
@@ -73,6 +77,7 @@ impl ExitProxyServer {
                 }
             }
             if let Some(listener) = bound {
+                bound_ips.push(ip);
                 tracing::info!(
                     listen = %addr,
                     "L4 Exit 代理服务已监听虚拟局域网地址"
@@ -85,11 +90,28 @@ impl ExitProxyServer {
             }
         }
 
+        #[cfg(target_os = "windows")]
+        let firewall = super::windows_firewall::ExitFirewallAllowance::install(
+            &bound_ips,
+            EXIT_L4_PROXY_PORT,
+        )
+        .await;
+        #[cfg(not(target_os = "windows"))]
+        let _ = bound_ips;
+
         Self {
             enabled,
             shutdown,
+            listener_count: tasks.len(),
             tasks,
+            #[cfg(target_os = "windows")]
+            firewall,
         }
+    }
+
+    /// Whether at least one virtual-LAN listener is accepting L4 proxy sessions.
+    pub fn is_listening(&self) -> bool {
+        self.listener_count > 0
     }
 
     pub fn set_enabled(&self, value: bool) {
@@ -97,6 +119,8 @@ impl ExitProxyServer {
     }
 
     pub fn shutdown(&mut self) {
+        #[cfg(target_os = "windows")]
+        self.firewall.remove_best_effort();
         self.shutdown.notify_waiters();
         for task in self.tasks.drain(..) {
             task.abort();

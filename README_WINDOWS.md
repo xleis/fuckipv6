@@ -57,8 +57,9 @@ Set-ExecutionPolicy -Scope Process Bypass
 - **桌面提示系统服务不可用：** 在管理员 PowerShell 执行 `fuckipv6.exe service status`；确认安装服务时指定的是当前桌面账号 SID，且服务正在运行。
 - **Wintun 或地址创建失败：** 确认服务以 LocalSystem 正常运行，再从事件查看器检查 `fuckipv6` 服务错误。不要以管理员身份运行 GUI 来绕过服务故障。
 - **协调服务不可达：** 检查网络配置及防火墙策略；只按实际部署需要放行协调服务端口和 P2P 流量，不要无条件开放整机入站规则。
+- **共享上网：** 启用共享上网时，客户端仅为当前可执行文件、TCP `41879` 和本机虚拟局域网地址添加 Windows 防火墙入站规则，并在 L4 代理退出时删除。若需手工排查，先确认这份窄范围规则存在，不要用整机放行替代。
 - **服务更新后启动失败：** 重新运行 `service status`，检查 Windows 服务事件日志。服务升级失败时安装程序会尽力恢复旧程序；在验证服务恢复前不要删除 ProgramData 数据。
 
 ## 当前平台范围
 
-Windows 的系统服务、桌面 IPC、Wintun 双栈地址和接口 MTU 适配已接入。完整 Windows 实机上的 UAC 安装/升级、重启恢复、断开回收及普通用户桌面验收仍需在 Windows 10/11 上完成。Linux 的策略路由/DoH DNS 实现目前不等于 Windows 的全局代理实现；节点会拒绝 Windows 上非 MeshOnly 和 Exit Node 配置，直到该平台路由与 DNS 适配完成。
+Windows 的系统服务、桌面 IPC、Wintun 双栈地址、接口 MTU 适配和 L4 共享上网数据面已接入。共享上网由节点在虚拟局域网地址上监听并直接出站拨号，不依赖内核转发或 NAT；完整 Windows 实机上的 UAC 安装/升级、重启恢复、断开回收、共享上网与普通用户桌面验收仍需在 Windows 10/11 上完成。Linux 的策略路由/DoH DNS 实现目前不等于 Windows 的全局代理实现；节点仍会拒绝 Windows 上非 MeshOnly 的路由模式与 DNS 接管配置。

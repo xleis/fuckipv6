@@ -1678,10 +1678,8 @@ pub(crate) async fn prepare_client_runtime_ext(
     } = extensions;
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     anyhow::ensure!(
-        config.routing.mode == fuckipv6_common::RoutingMode::MeshOnly
-            && !config.exit_node.enabled
-            && !local_exit_enabled,
-        "Windows/macOS 目前只支持 MeshOnly；全局路由、DNS 和 Exit Node 适配尚未接入"
+        config.routing.mode == fuckipv6_common::RoutingMode::MeshOnly,
+        "Windows/macOS 目前只支持 MeshOnly；全局路由与 DNS 适配尚未接入"
     );
     // Linux's full runtime also owns host routes/firewall state. P1 exposes
     // packet I/O there but does not treat an external device name as a host link.
@@ -5118,7 +5116,14 @@ fn local_exit_runtime_status(runtime: &ClientRuntime) -> ipc::LocalExitRuntimeSt
                 forwarder.total_clients(),
             )
         });
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let (has_forwarder, draining, active_clients, total_clients) = (
+        effective && runtime.exit_proxy_server.is_listening(),
+        false,
+        0,
+        0,
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     let (has_forwarder, draining, active_clients, total_clients) = (false, false, 0, 0);
 
     let mut problem = runtime.local_exit_runtime_problem.clone();
@@ -5264,7 +5269,12 @@ async fn apply_runtime_local_exit_capability(
         .exit_forwarder
         .as_ref()
         .map_or((false, false), |forwarder| (true, forwarder.is_draining()));
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let (has_forwarder, draining) = (
+        runtime.local_exit_enabled && runtime.exit_proxy_server.is_listening(),
+        false,
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     let (has_forwarder, draining) = (false, false);
 
     if repeated_local_exit_disable_is_noop(
@@ -5388,7 +5398,23 @@ async fn apply_runtime_local_exit_capability(
         runtime.exit_node_manager.set_enabled(false);
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    if effective {
+        if !runtime.exit_proxy_server.is_listening() {
+            let message = "共享上网所需的 L4 代理未监听虚拟局域网地址".to_string();
+            runtime.local_exit_runtime_problem = Some(
+                NodeProblem::new(NodeProblemCode::Unavailable, message.clone()).retryable(false),
+            );
+            return Err(RuntimeControlError::Unavailable(message));
+        }
+        clear_local_exit_runtime_problem(runtime);
+        runtime.exit_node_manager.set_enabled(true);
+    } else {
+        clear_local_exit_runtime_problem(runtime);
+        runtime.exit_node_manager.set_enabled(false);
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         if effective {
             let message = "当前平台不支持本机 Exit 数据面".to_string();
@@ -5485,9 +5511,9 @@ async fn apply_runtime_routing(
 ) -> std::result::Result<ipc::RoutingUpdateResult, String> {
     let parsed_mode = parse_runtime_routing_mode(mode).map_err(|error| format!("{error:#}"))?;
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    if parsed_mode != fuckipv6_common::RoutingMode::MeshOnly || is_exit_node {
+    if parsed_mode != fuckipv6_common::RoutingMode::MeshOnly {
         return Err(
-            "Windows/macOS 目前只支持 MeshOnly；全局路由、DNS 和 Exit Node 适配尚未接入".to_owned(),
+            "Windows/macOS 目前只支持 MeshOnly；全局路由与 DNS 适配尚未接入".to_owned(),
         );
     }
     #[cfg(target_os = "linux")]
@@ -5681,7 +5707,11 @@ async fn apply_runtime_routing(
             .exit_node_manager
             .set_enabled(runtime_exit_manager_enabled(runtime));
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    runtime.exit_node_manager.set_enabled(
+        effective_exit_enabled && runtime.exit_proxy_server.is_listening(),
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     runtime
         .exit_node_manager
         .set_enabled(effective_exit_enabled);
@@ -7193,10 +7223,12 @@ async fn handle_runtime_signaling_event(
             match action {
                 fuckipv6_common::protocol::AdminRemoteNodeAction::SetExitEnabled { enabled } => {
                     runtime.config.exit_node.enabled = *enabled;
-                    if *enabled {
-                        let _ = crate::routing::honk_proxy::ExitProxyServer::start(
-                            runtime.assigned_ips.clone(),
-                            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                    if let Err(error) =
+                        apply_runtime_local_exit_capability(runtime, *enabled).await
+                    {
+                        tracing::warn!(
+                            %error,
+                            "管理员远程切换 Exit 数据面失败"
                         );
                     }
                     let mut caps = Vec::new();

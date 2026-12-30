@@ -201,7 +201,7 @@ impl ExitNodePlatform {
     }
 
     pub const fn supports_exit_node(self) -> bool {
-        matches!(self, Self::Linux)
+        matches!(self, Self::Linux | Self::Windows | Self::Macos)
     }
 }
 
@@ -228,7 +228,7 @@ pub enum ExitNodeUnsupportedReason {
 impl ExitNodeUnsupportedReason {
     pub const fn message(self) -> &'static str {
         match self {
-            Self::PlatformNotLinux => "Exit Node is only supported on Linux",
+            Self::PlatformNotLinux => "Exit Node is not supported on this platform",
             Self::PrivilegesRequired => "root privileges are required",
             Self::RoutingToolUnavailable => "the ip routing tool is unavailable",
             Self::IptablesUnavailable => "the iptables tool is unavailable",
@@ -245,9 +245,12 @@ impl fmt::Display for ExitNodeUnsupportedReason {
 
 /// Current, non-secret Exit Node capability truth for one node process.
 ///
-/// `supported` describes whether a basic IPv4 Exit Node can be installed now.
-/// `ipv6_forwarding` is independent because an IPv6-only limitation does not
-/// make the IPv4 Exit Node implementation unusable.
+/// `supported` is authoritative: it reports whether the L4 Exit proxy data
+/// plane can run on this platform. The forwarding/NAT/cleanup fields describe
+/// the legacy kernel data plane retained for wire compatibility. The L4 proxy
+/// installs no kernel forwarding or NAT rules; on Windows it adds only narrow
+/// inbound firewall rules for its listener. The forwarding, NAT and cleanup
+/// fields therefore remain false on Windows, macOS and unsupported platforms.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct ExitNodeCapabilities {
     pub schema_version: u16,
@@ -261,17 +264,30 @@ pub struct ExitNodeCapabilities {
 }
 
 impl ExitNodeCapabilities {
-    /// Probe the current host. Non-Linux hosts return immediately and never
-    /// inspect Linux-only tools or kernel settings.
+    /// Probe the current host. Linux inspects its host prerequisites;
+    /// Windows and macOS use the L4 proxy without host forwarding rules.
     pub fn detect() -> Self {
         Self::for_platform(ExitNodePlatform::current())
     }
 
-    /// Probe capabilities for a platform. This is public so adapters and tests
-    /// can make fail-closed decisions from the same contract; only Linux probes
-    /// host prerequisites, while every non-Linux platform is deterministically
-    /// unsupported.
+    /// Probe capabilities for a platform. This is public so adapters can make
+    /// fail-closed decisions from the same contract.
     pub fn for_platform(platform: ExitNodePlatform) -> Self {
+        if matches!(
+            platform,
+            ExitNodePlatform::Windows | ExitNodePlatform::Macos
+        ) {
+            return Self {
+                schema_version: EXIT_NODE_CAPABILITY_SCHEMA_VERSION,
+                platform,
+                supported: true,
+                ipv4_forwarding: false,
+                ipv6_forwarding: false,
+                nat: false,
+                cleanup: false,
+                unsupported_reasons: Vec::new(),
+            };
+        }
         if !platform.supports_exit_node() {
             return Self {
                 schema_version: EXIT_NODE_CAPABILITY_SCHEMA_VERSION,
@@ -316,7 +332,7 @@ pub struct ExitNodeUnsupportedError {
 }
 
 impl ExitNodeUnsupportedError {
-    const fn platform_not_linux(platform: ExitNodePlatform) -> Self {
+    const fn unsupported_platform(platform: ExitNodePlatform) -> Self {
         Self {
             platform,
             reason: ExitNodeUnsupportedReason::PlatformNotLinux,
@@ -343,7 +359,7 @@ pub fn ensure_exit_node_platform_supported(
     if platform.supports_exit_node() {
         Ok(())
     } else {
-        Err(ExitNodeUnsupportedError::platform_not_linux(platform))
+        Err(ExitNodeUnsupportedError::unsupported_platform(platform))
     }
 }
 

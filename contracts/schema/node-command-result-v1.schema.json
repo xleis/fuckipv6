@@ -2413,7 +2413,7 @@
       ]
     },
     "ExitNodeCapabilities": {
-      "description": "Current, non-secret Exit Node capability truth for one node process.\n\n`supported` describes whether a basic IPv4 Exit Node can be installed now.\n`ipv6_forwarding` is independent because an IPv6-only limitation does not\nmake the IPv4 Exit Node implementation unusable.",
+      "description": "Current, non-secret Exit Node capability truth for one node process.\n\n`supported` is authoritative: it reports whether the L4 Exit proxy data\nplane can run on this platform. The forwarding/NAT/cleanup fields describe\nthe legacy kernel data plane retained for wire compatibility. The L4 proxy\ninstalls no kernel forwarding or NAT rules; on Windows it adds only narrow\ninbound firewall rules for its listener. The forwarding, NAT and cleanup\nfields therefore remain false on Windows, macOS and unsupported platforms.",
       "properties": {
         "cleanup": {
           "type": "boolean"

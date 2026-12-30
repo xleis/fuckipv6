@@ -884,6 +884,9 @@ fn acquire_instance_lock(role: &str) -> Result<Option<File>> {
                 .with_context(|| format!("无法写入进程锁 {}", path.display()))?;
             file.flush()
                 .with_context(|| format!("无法刷新进程锁 {}", path.display()))?;
+            let pid_path = instance_pid_path(&directory, role);
+            std::fs::write(&pid_path, format!("{}\n", std::process::id()))
+                .with_context(|| format!("无法写入进程 PID {}", pid_path.display()))?;
             Ok(Some(file))
         }
         Err(error) if crate::fs_lock::is_contended(&error) => Ok(None),
@@ -895,23 +898,39 @@ fn instance_lock_path(directory: &std::path::Path, role: &str) -> PathBuf {
     directory.join(format!("{role}.lock"))
 }
 
+fn instance_pid_path(directory: &std::path::Path, role: &str) -> PathBuf {
+    directory.join(format!("{role}.pid"))
+}
+
 fn instance_lock_pid(role: &str) -> Result<Option<u32>> {
     let directory = local_ipc::runtime_directory()?;
+    let pid_path = instance_pid_path(&directory, role);
+    match std::fs::read_to_string(&pid_path) {
+        Ok(value) => return parse_instance_pid(&pid_path, &value),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| format!("无法读取进程 PID {}", pid_path.display()));
+        }
+    }
     let path = instance_lock_path(&directory, role);
     match std::fs::read_to_string(&path) {
-        Ok(value) => {
-            let value = value.trim();
-            if value.is_empty() {
-                return Ok(None);
-            }
-            value
-                .parse()
-                .map(Some)
-                .with_context(|| format!("进程锁 {} 不含有效 PID", path.display()))
-        }
+        Ok(value) => parse_instance_pid(&path, &value),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // Windows 的字节范围锁不允许其它进程读取锁文件内容；没有 PID 文件的旧进程按未知处理。
+        Err(error) if crate::fs_lock::is_contended(&error) => Ok(None),
         Err(error) => Err(error).with_context(|| format!("无法读取进程锁 {}", path.display())),
     }
+}
+
+fn parse_instance_pid(path: &std::path::Path, value: &str) -> Result<Option<u32>> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value
+        .parse()
+        .map(Some)
+        .with_context(|| format!("进程锁 {} 不含有效 PID", path.display()))
 }
 
 fn instance_is_running(role: &str) -> Result<bool> {

@@ -61,7 +61,7 @@ fn acquire_in(directory: &Path, kind: UiSurfaceKind) -> Result<SurfaceLease> {
 
     match file.try_lock_exclusive() {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+        Err(error) if crate::fs_lock::is_contended(&error) => {
             let owner = read_owner(&mut file).unwrap_or_else(|| "另一个".into());
             bail!("已有 {owner} 界面正在使用当前节点，请先关闭另一个界面");
         }

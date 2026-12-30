@@ -478,7 +478,7 @@ fn acquire_lock(path: PathBuf) -> Result<File, NodeProblem> {
     let file = options.open(path).map_err(storage_problem)?;
     FileExt::try_lock_exclusive(&file).map_err(|error| {
         NodeProblem::new(
-            if error.kind() == std::io::ErrorKind::WouldBlock {
+            if crate::fs_lock::is_contended(&error) {
                 NodeProblemCode::Conflict
             } else {
                 NodeProblemCode::Unavailable

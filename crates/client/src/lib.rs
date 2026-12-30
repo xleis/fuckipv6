@@ -5,6 +5,7 @@ pub mod config_transaction;
 pub mod discovery_index;
 pub mod embedded;
 pub mod file_share;
+mod fs_lock;
 pub mod ipc;
 pub mod local_ipc;
 pub mod local_service;

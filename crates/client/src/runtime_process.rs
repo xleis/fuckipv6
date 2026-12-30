@@ -886,7 +886,7 @@ fn acquire_instance_lock(role: &str) -> Result<Option<File>> {
                 .with_context(|| format!("无法刷新进程锁 {}", path.display()))?;
             Ok(Some(file))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) if crate::fs_lock::is_contended(&error) => Ok(None),
         Err(error) => Err(error).with_context(|| format!("无法锁定进程锁 {}", path.display())),
     }
 }
@@ -930,7 +930,7 @@ fn instance_is_running(role: &str) -> Result<bool> {
                 .with_context(|| format!("无法释放进程锁探测 {}", path.display()))?;
             Ok(false)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) if crate::fs_lock::is_contended(&error) => Ok(true),
         Err(error) => Err(error).with_context(|| format!("无法探测进程锁 {}", path.display())),
     }
 }

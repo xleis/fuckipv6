@@ -733,6 +733,13 @@ function NetworkTopologyCanvas({
         (kind): kind is CapabilityKind =>
           kind in theme.palette.capability,
       );
+      const visibleMembers = (topology.nodes ?? []).filter((node) =>
+        (node.networks ?? []).some(
+          (entry) =>
+            entry.network_id === networkId &&
+            (node.is_self || entry.presence?.state === "online"),
+        ),
+      ).length;
       return (
         <>
           <div className="topo-tooltip-head">
@@ -746,7 +753,7 @@ function NetworkTopologyCanvas({
           <dl className="topo-tooltip-rows">
             <dt>{label(locale, "topology.metric.nodes")}</dt>
             <dd>
-              {boundary.visible_member_count} / {boundary.member_count}
+              {visibleMembers} / {boundary.member_count}
             </dd>
             <dt>{label(locale, "topology.detail.role")}</dt>
             <dd>

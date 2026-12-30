@@ -231,8 +231,12 @@ export function buildNetworkTopologyGraph(
     const ids = Array.from(
       new Set(
         (node.networks ?? [])
-          .map((entry) => entry.network_id)
-          .filter((id) => boundaryIds.has(id)),
+          .filter(
+            (entry) =>
+              boundaryIds.has(entry.network_id) &&
+              (node.is_self || entry.presence?.state === "online"),
+          )
+          .map((entry) => entry.network_id),
       ),
     );
     if (ids.length > 0) membership.set(node.node_id, ids);
@@ -464,7 +468,7 @@ export function buildNetworkTopologyGraph(
     const color =
       networkColors[layout.index % networkColors.length] ?? palette.accent;
     const title = `${layout.boundary.name} · ${
-      layout.boundary.visible_member_count ?? layout.members.length
+      layout.members.length
     } ${label(locale, "topology.metric.nodes")}`;
     combos.push({
       id: `net:${layout.boundary.network_id}`,

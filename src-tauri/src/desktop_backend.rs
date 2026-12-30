@@ -252,7 +252,68 @@ async fn probe_local_http(port: u16) -> bool {
 }
 
 #[cfg(windows)]
+#[cfg(windows)]
+fn terminate_other_instances() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+    };
+
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let Some(name) = executable.file_name() else {
+        return;
+    };
+    let target: Vec<u16> = name.encode_wide().collect();
+    let current = std::process::id();
+
+    // 独立模式下 control/node/webui 会常驻。替换 exe 后它们仍是旧代码，
+    // 先结束同名的其它实例，确保本次启动使用当前程序的版本。
+    for _ in 0..20 {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut remaining = false;
+        let mut terminated = false;
+        let mut next = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+        while next {
+            let length = entry
+                .szExeFile
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(entry.szExeFile.len());
+            if entry.th32ProcessID != current
+                && entry.szExeFile[..length].eq_ignore_ascii_case(&target)
+            {
+                remaining = true;
+                let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, entry.th32ProcessID) };
+                if !process.is_null() {
+                    terminated = true;
+                    unsafe { TerminateProcess(process, 1) };
+                    unsafe { CloseHandle(process) };
+                }
+            }
+            next = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+        }
+        unsafe { CloseHandle(snapshot) };
+        if !remaining || !terminated {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, String> {
+    terminate_other_instances();
     if !probe_local_http(port).await {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;

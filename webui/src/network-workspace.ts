@@ -47,7 +47,12 @@ export function networkContext(snapshot: NodeSnapshot, name: string) {
   const config = snapshot.configuration?.networks.find((entry) => entry.network_name === name);
   const service = snapshot.embedded_services?.find((entry) => entry.network_name === name);
   const id = membership?.network_id ?? boundary?.network_id ?? profile?.network_id;
-  const role = membership?.role ?? boundary?.viewer_role;
+  const selfTopoRole = id
+    ? snapshot.topology?.nodes
+        .find((node) => node.is_self)
+        ?.networks?.find((net) => net.network_id === id)?.role
+    : undefined;
+  const role = boundary?.viewer_role ?? selfTopoRole ?? membership?.role;
   const capabilities = new Set<CapabilityKind>([...(profile?.capability_declarations ?? []), ...(boundary?.capabilities ?? [])]);
   if (network?.roles.includes("exit_node") || config?.exit_node_enabled || config?.exit_node ||
       (id && snapshot.exit_selections?.some((entry) => entry.network_id === id && Boolean(entry.policy || entry.resolution?.candidates.length)))) capabilities.add("exit");

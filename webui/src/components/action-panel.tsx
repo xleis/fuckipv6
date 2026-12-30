@@ -1064,13 +1064,14 @@ function invitationPreviewValues(
   };
 }
 
-function invitationShareLink(
-  issued: IssuedInvitation,
-  coordinatorUrl: string | null | undefined,
-): string | null {
-  if (!coordinatorUrl) return null;
+function normalizeCoordinatorUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `ws://${trimmed}`;
   try {
-    const coordinator = new URL(coordinatorUrl);
+    const coordinator = new URL(candidate);
     if (
       !["ws:", "wss:"].includes(coordinator.protocol) ||
       !coordinator.hostname ||
@@ -1079,17 +1080,26 @@ function invitationShareLink(
     ) {
       return null;
     }
-    return encodeInvitationLink({
-      network_id: issued.status.invitation.network_id,
-      coordinator_url: coordinatorUrl,
-      code: issued.code,
-      inviter: issued.status.invitation.created_by,
-      role: issued.status.invitation.role,
-      expires_at: issued.status.invitation.expires_at_unix_ms,
-    });
+    return candidate;
   } catch {
     return null;
   }
+}
+
+function invitationShareLink(
+  issued: IssuedInvitation,
+  coordinatorUrl: string | null | undefined,
+): string | null {
+  const normalized = normalizeCoordinatorUrl(coordinatorUrl);
+  if (!normalized) return null;
+  return encodeInvitationLink({
+    network_id: issued.status.invitation.network_id,
+    coordinator_url: normalized,
+    code: issued.code,
+    inviter: issued.status.invitation.created_by,
+    role: issued.status.invitation.role,
+    expires_at: issued.status.invitation.expires_at_unix_ms,
+  });
 }
 
 function invitationLinkFromValues(values: ActionValues): string | null {
@@ -1183,8 +1193,30 @@ function InvitationCodeCard({
   async function copyLink(): Promise<void> {
     if (!invitationLink) return;
     try {
-      await navigator.clipboard.writeText(invitationLink);
-      setCopyNotice(label(locale, "invitations.link_copied"));
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(invitationLink);
+        setCopyNotice(label(locale, "invitations.link_copied"));
+        return;
+      }
+    } catch {
+      // Fallback to execCommand below for non-HTTPS desktop webviews.
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = invitationLink;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      setCopyNotice(
+        label(
+          locale,
+          copied ? "invitations.link_copied" : "invitations.link_copy_failed",
+        ),
+      );
     } catch {
       setCopyNotice(label(locale, "invitations.link_copy_failed"));
     }
@@ -4032,9 +4064,13 @@ function ActionCard({
               (profile) => profile.network_id === networkId,
             )?.name ??
             selectedNetwork;
-          const coordinatorUrl = snapshot.embedded_services?.find(
-            (service) => service.network_name === networkName,
-          )?.public_coordinator_url;
+          const coordinatorUrl =
+            snapshot.embedded_services?.find(
+              (service) => service.network_name === networkName,
+            )?.public_coordinator_url ??
+            snapshot.configuration?.networks.find(
+              (item) => item.network_name === networkName,
+            )?.coordinator_url;
           return (
             <InvitationCodeCard
               issued={issuedInvitation}

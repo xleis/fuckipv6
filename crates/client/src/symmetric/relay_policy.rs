@@ -1,19 +1,18 @@
 //! Production Relay policy assembly for an embedded Coordinator.
 //!
 //! The Relay server deliberately knows only a trusted policy authority. This
-//! adapter re-reads the durable network roster and policy transaction snapshot
-//! for every decision so revocation and expiry take effect without restarting
-//! the listener.
+//! adapter re-reads the durable network roster for every decision so membership
+//! revocation takes effect without restarting the listener. The ACL / Policy
+//! subsystem has been removed: referencing a network's members is enough to
+//! authorize Relay use, bounded by the provider's default limits.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use fuckipv6_common::domain::{permission_group_references, GroupId, PolicyAction, ResourceKind};
 use fuckipv6_common::domain::{
-    NetworkAcl, NetworkRecord, NetworkRole, NodeId, NodeLocalAccessPolicy, RelayAccessPolicy,
-    RelayAuthorizationDecision, RelayLimitPolicy, RelayLimitSource, RelayMemberGrant,
-    RelayMemberPolicyContext,
+    GroupId, NetworkRecord, NetworkRole, NodeId, RelayAccessPolicy, RelayAuthorizationDecision,
+    RelayLimitPolicy, RelayLimitSource, RelayMemberGrant, RelayMemberPolicyContext,
 };
 use fuckipv6_coordinator::{
     relay::server::{RelayAuthorizationUnavailable, RelayPolicyAuthority},
@@ -21,11 +20,11 @@ use fuckipv6_coordinator::{
 };
 
 use crate::config_manager::ConfigManager;
-use crate::policy_transaction::{PolicySnapshot, PolicyTransactionStore};
+use crate::policy_transaction::PolicySnapshot;
 
 /// Conservative limits used until an owner or network policy authors a
-/// stricter/looser explicit value. They are always combined with the limits in
-/// the network snapshot; the runtime additionally enforces hard task caps.
+/// stricter/looser explicit value. The runtime additionally enforces hard
+/// task caps.
 fn default_provider_limits() -> RelayLimitPolicy {
     RelayLimitPolicy {
         max_connections: Some(128),
@@ -44,7 +43,6 @@ fn default_provider_limits() -> RelayLimitPolicy {
 pub(crate) struct DurableRelayPolicyAuthority {
     configs: ConfigManager,
     network_name: String,
-    fallback_snapshot: PolicySnapshot,
     group_roster: Option<GroupRosterSource>,
 }
 
@@ -52,12 +50,11 @@ impl DurableRelayPolicyAuthority {
     pub(crate) fn new(
         configs: ConfigManager,
         network_name: impl Into<String>,
-        fallback_snapshot: PolicySnapshot,
+        _fallback_snapshot: PolicySnapshot,
     ) -> Self {
         Self {
             configs,
             network_name: network_name.into(),
-            fallback_snapshot,
             group_roster: None,
         }
     }
@@ -84,18 +81,9 @@ impl DurableRelayPolicyAuthority {
             .context("无法加载 Relay 网络名册")
     }
 
-    fn load_snapshot(&self) -> Result<PolicySnapshot> {
-        let store = PolicyTransactionStore::new(self.configs.config_dir().to_path_buf());
-        store
-            .current_snapshot(&self.fallback_snapshot)
-            .map_err(anyhow::Error::new)
-            .context("无法加载 Relay 策略事务快照")
-    }
-
     fn load_policy_at(&self, now: u64) -> Result<(NetworkRecord, RelayAccessPolicy)> {
         let record = self.load_record()?;
-        let snapshot = self.load_snapshot()?;
-        policy_from_snapshot(&self.configs, &record, &snapshot, now)
+        policy_from_record(&self.configs, &record, now)
     }
 }
 
@@ -136,16 +124,11 @@ impl RelayPolicyAuthority for DurableRelayPolicyAuthority {
     }
 }
 
-fn policy_from_snapshot(
+fn policy_from_record(
     configs: &ConfigManager,
     record: &NetworkRecord,
-    snapshot: &PolicySnapshot,
     now: u64,
 ) -> Result<(NetworkRecord, RelayAccessPolicy)> {
-    snapshot
-        .validate_at(now)
-        .context("Relay 策略事务快照无效")?;
-
     let identity = configs
         .load_node_identity()
         .context("无法加载 Relay 提供者身份")?;
@@ -155,48 +138,19 @@ fn policy_from_snapshot(
     }
 
     let provider_role = network_role(record, &provider_node_id);
-    let provider_local =
-        snapshot
-            .local_policy
-            .clone()
-            .ok_or(RelayAuthorizationUnavailable::NotConfigured(
-                "本机尚未设置中继授权",
-            ))?;
-    if provider_local.node_id != provider_node_id {
-        return Err(RelayAuthorizationUnavailable::Denied("本机的中继授权属于其他节点").into());
-    }
-    if !provider_local.network_scope.allows(&record.network_id) {
-        return Err(RelayAuthorizationUnavailable::Denied("本机的中继授权未包含此网络").into());
-    }
-    provider_local
-        .validate_at(now)
-        .context("Relay 本地授权策略无效或已过期")?;
-
-    let network_acl = snapshot
-        .network_acls
-        .iter()
-        .find(|acl| acl.network_id == record.network_id)
-        .cloned()
-        .ok_or(RelayAuthorizationUnavailable::NotConfigured(
-            "此网络尚未设置中继授权",
-        ))?;
-    network_acl
-        .validate_at(now)
-        .context("Relay 网络 ACL 无效或已过期")?;
-
-    let (local_limits, limit_sources) = provider_limits(&provider_local, &network_acl)?;
+    let limits = default_provider_limits();
     let provider = RelayMemberPolicyContext {
         role: provider_role,
         groups: Default::default(),
         membership_active: true,
         recent_reauthentication: false,
         local_rules: Vec::new(),
-        local_access_policy: Some(provider_local.clone()),
-        limits: local_limits.clone(),
+        local_access_policy: None,
+        limits: limits.clone(),
     };
 
     // Member entries are intentionally empty until a consumer presents a
-    // verifiable local grant. Membership or visibility alone is never an
+    // verifiable signed grant. Membership or visibility alone is never an
     // authorization to consume Relay.
     let members = BTreeMap::new();
 
@@ -205,77 +159,16 @@ fn policy_from_snapshot(
         provider_node_id,
         provider,
         existing_session_policy: Default::default(),
-        revision: policy_revision(record, snapshot, &network_acl, &provider_local),
-        updated_at_unix_ms: record
-            .updated_at_unix_ms
-            .max(provider_local.issued_at_unix_ms)
-            .max(network_acl.issued_at_unix_ms),
+        revision: record.revision.max(record.policy_revision).max(1),
+        updated_at_unix_ms: record.updated_at_unix_ms,
         network_rules: Vec::new(),
-        network_acl: Some(network_acl),
+        network_acl: None,
         members,
-        limits: local_limits,
-        limit_sources,
+        limits: limits.clone(),
+        limit_sources: vec![RelayLimitSource::ProviderDefault],
     };
     policy.validate_at(now).context("组装后的 Relay 策略无效")?;
     Ok((record.clone(), policy))
-}
-
-fn provider_limits(
-    local: &NodeLocalAccessPolicy,
-    acl: &NetworkAcl,
-) -> Result<(RelayLimitPolicy, Vec<RelayLimitSource>)> {
-    local.validate_definition_for_relay(acl.network_id())?;
-    let limits = local
-        .relay_limits
-        .intersection(&acl.relay_limits)
-        .map_err(anyhow::Error::new)?
-        .intersection(&default_provider_limits())
-        .map_err(anyhow::Error::new)?;
-
-    let mut sources = Vec::new();
-    if acl.relay_limits.has_configured_values() {
-        sources.push(RelayLimitSource::NetworkAcl);
-    }
-    if local.relay_limits.has_configured_values() {
-        sources.push(RelayLimitSource::NodeLocal);
-    }
-    // The provider defaults always contribute configured safety bounds.
-    sources.push(RelayLimitSource::ProviderDefault);
-    Ok((limits, sources))
-}
-
-fn policy_revision(
-    record: &NetworkRecord,
-    snapshot: &PolicySnapshot,
-    acl: &NetworkAcl,
-    local: &NodeLocalAccessPolicy,
-) -> u64 {
-    record
-        .revision
-        .max(record.policy_revision)
-        .max(snapshot_revision(snapshot))
-        .max(acl.revision)
-        .max(local.revision)
-        .max(1)
-}
-
-fn snapshot_revision(snapshot: &PolicySnapshot) -> u64 {
-    // PolicyCurrent's transaction revision is not part of PolicySnapshot. The
-    // document revisions still advance on mutation and are enough to prevent a
-    // stale assembled policy from appearing newer. Monotonic rollback rejection
-    // remains the Relay server's responsibility.
-    snapshot
-        .local_policy
-        .as_ref()
-        .map_or(0, |policy| policy.revision)
-        .max(
-            snapshot
-                .network_acls
-                .iter()
-                .map(|acl| acl.revision)
-                .max()
-                .unwrap_or(0),
-        )
 }
 
 fn network_role(record: &NetworkRecord, node_id: &NodeId) -> NetworkRole {
@@ -294,33 +187,4 @@ fn now_unix_ms() -> Result<u64> {
         .context("系统时间早于 Unix epoch")?
         .as_millis();
     u64::try_from(millis).context("系统时间超出 Relay 策略范围")
-}
-
-trait RelayNetworkId {
-    fn network_id(&self) -> &fuckipv6_common::domain::NetworkId;
-}
-
-impl RelayNetworkId for NetworkAcl {
-    fn network_id(&self) -> &fuckipv6_common::domain::NetworkId {
-        &self.network_id
-    }
-}
-
-trait RelayLocalPolicyValidation {
-    fn validate_definition_for_relay(
-        &self,
-        network_id: &fuckipv6_common::domain::NetworkId,
-    ) -> Result<()>;
-}
-
-impl RelayLocalPolicyValidation for NodeLocalAccessPolicy {
-    fn validate_definition_for_relay(
-        &self,
-        network_id: &fuckipv6_common::domain::NetworkId,
-    ) -> Result<()> {
-        if !self.network_scope.allows(network_id) {
-            anyhow::bail!("Relay 本地授权策略未覆盖当前网络");
-        }
-        Ok(())
-    }
 }

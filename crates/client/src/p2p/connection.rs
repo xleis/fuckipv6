@@ -1862,10 +1862,17 @@ impl P2pEngine {
         }
 
         if udp_probe.requires_tcp_fallback() {
+            // Only a peer-confirmed TCP channel is a direct path. A freshly
+            // dialed stream stays unauthenticated until the peer's first
+            // authenticated frame arrives; writing into it would look like a
+            // successful send while the bytes are silently dropped.
             let link = if interactive {
-                tcp_probe_link.or(tcp_link)
+                match tcp_probe_link {
+                    Some(link) if link.authenticated.load(Ordering::Acquire) => Some(link),
+                    _ => tcp_link.filter(|link| link.authenticated.load(Ordering::Acquire)),
+                }
             } else {
-                tcp_link
+                tcp_link.filter(|link| link.authenticated.load(Ordering::Acquire))
             };
             if let Some(link) = link {
                 match write_tcp_frame(&link, &packet[..encoded_len]).await {
@@ -1880,6 +1887,15 @@ impl P2pEngine {
                     }
                 }
             }
+            // UDP probing已判定直连不可用，且没有已认证的 TCP 通道可用：
+            // 不再把数据塞进无回应的 UDP 黑洞，直接交给 Relay/信令回退。
+            drop(session);
+            return Ok(InPlaceSendOutcome::SealedForFallback {
+                encoded_len,
+                error: anyhow::anyhow!(
+                    "P2P 直连不可用: 对 {dst_ip} 的 UDP 探测无响应且 TCP 通道未认证"
+                ),
+            });
         }
 
         let socket = self.socket()?;
@@ -1917,7 +1933,7 @@ impl P2pEngine {
             .get(&dst_ip)
             .cloned()
             .with_context(|| format!("No connection to peer {dst_ip}"))?;
-        let (secure, health, tcp_required, data_link, probe_link, stats_peer_ip) = {
+        let (secure, health, tcp_required, stats_peer_ip) = {
             let connections = self.connections.read().await;
             let connection = connections
                 .get(client_id.as_ref())
@@ -1935,21 +1951,13 @@ impl P2pEngine {
                 connection.secure.clone(),
                 connection.health.clone(),
                 connection.udp_probe.requires_tcp_fallback(),
-                connection.tcp_link.is_some(),
-                connection.tcp_probe_link.is_some(),
                 IpAddr::V6(connection.peer_info.virtual_ip),
             )
         };
         if tcp_required {
-            let probe_batch = probe_link
-                && packets.iter().all(|(buffer, len)| {
-                    buffer
-                        .get(DATA_HEADER_LEN..DATA_HEADER_LEN.saturating_add(*len))
-                        .is_some_and(is_latency_sensitive_packet)
-                });
-            if data_link || probe_batch || self.ensure_tcp_link(client_id.as_ref()).await.is_ok() {
-                return Ok(None);
-            }
+            // UDP probing 判定直连不可用：统一走逐包路径，由它在已认证的 TCP
+            // 通道可用时承载，否则产出 SealedForFallback 交给 Relay/信令。
+            return Ok(None);
         }
         if let IpAddr::V6(dst_v6) = dst_ip {
             if let Some(mesh) = self.quic_mesh.read().await.as_ref() {

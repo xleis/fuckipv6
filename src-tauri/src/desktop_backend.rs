@@ -254,7 +254,6 @@ async fn probe_local_http(port: u16) -> bool {
 #[cfg(windows)]
 #[cfg(windows)]
 fn terminate_other_instances() {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -270,7 +269,9 @@ fn terminate_other_instances() {
     let Some(name) = executable.file_name() else {
         return;
     };
-    let target: Vec<u16> = name.encode_wide().collect();
+    let Some(target) = name.to_str().map(str::to_ascii_lowercase) else {
+        return;
+    };
     let current = std::process::id();
 
     // 独立模式下 control/node/webui 会常驻。替换 exe 后它们仍是旧代码，
@@ -291,9 +292,10 @@ fn terminate_other_instances() {
                 .iter()
                 .position(|&unit| unit == 0)
                 .unwrap_or(entry.szExeFile.len());
-            if entry.th32ProcessID != current
-                && entry.szExeFile[..length].eq_ignore_ascii_case(&target)
-            {
+            let matches = String::from_utf16(&entry.szExeFile[..length])
+                .map(|name| name.to_ascii_lowercase() == target)
+                .unwrap_or(false);
+            if entry.th32ProcessID != current && matches {
                 remaining = true;
                 let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, entry.th32ProcessID) };
                 if !process.is_null() {

@@ -146,11 +146,117 @@ fn parse_expected_port(body: &[u8]) -> Result<u16, BackendError> {
         .ok_or_else(|| BackendError::Protocol("expected_origin 没有端口".into()))
 }
 
+#[cfg(windows)]
+use std::sync::Mutex;
+
+#[cfg(windows)]
+static STANDALONE_BACKEND: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+#[cfg(windows)]
+pub fn shutdown_embedded_service() {
+    if let Ok(mut guard) = STANDALONE_BACKEND.lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn shutdown_embedded_service() {}
+
+#[cfg(windows)]
+async fn probe_local_http(port: u16) -> bool {
+    let authority = format!("127.0.0.1:{port}");
+    let connect = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
+    matches!(
+        tokio::time::timeout(Duration::from_millis(800), async {
+            let stream = connect.await.ok()?;
+            let (mut sender, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                    .await
+                    .ok()?;
+            let task = tokio::spawn(connection);
+            let request = Request::builder()
+                .uri("/api/v1/auth/session")
+                .header(header::HOST, &authority)
+                .header(header::CONNECTION, "close")
+                .body(Empty::<Bytes>::new())
+                .ok()?;
+            let ok = matches!(
+                sender.send_request(request).await,
+                Ok(resp) if resp.status() == StatusCode::OK
+            );
+            task.abort();
+            Some(ok)
+        })
+        .await,
+        Ok(Some(true))
+    )
+}
+
+#[cfg(windows)]
+async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, String> {
+    if !probe_local_http(port).await {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = std::env::current_exe()
+            .map_err(|error| format!("无法定位当前程序路径（{error}）。"))?;
+        let mut cmd = Command::new(&exe);
+        cmd.args(["start", "--webui", "--webui-port", &port.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        let child = cmd
+            .spawn()
+            .map_err(|error| format!("无法启动内置后台服务（{error}）。"))?;
+        if let Ok(mut guard) = STANDALONE_BACKEND.lock() {
+            if let Some(mut old) = guard.replace(child) {
+                let _ = old.kill();
+                let _ = old.wait();
+            }
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+        while tokio::time::Instant::now() < deadline {
+            if probe_local_http(port).await {
+                break;
+            }
+            if let Ok(mut guard) = STANDALONE_BACKEND.lock() {
+                if let Some(child) = guard.as_mut() {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        return Err(format!("内置后台服务提前退出（状态：{status}）。"));
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        if !probe_local_http(port).await {
+            shutdown_embedded_service();
+            return Err("等待内置后台服务启动超时。".into());
+        }
+    }
+    format!("http://127.0.0.1:{port}/")
+        .parse()
+        .map_err(|_| "桌面客户端地址无效。".into())
+}
+
 pub async fn start(port: u16) -> Result<tauri::Url, String> {
     let authority = format!("127.0.0.1:{port}");
-    let service_port = probe_service(&authority, connect_service(), Duration::from_secs(3))
-        .await
-        .map_err(|error| error.message())?;
+    let service_port = match probe_service(&authority, connect_service(), Duration::from_secs(3)).await {
+        Ok(service_port) => service_port,
+        Err(error) => {
+            #[cfg(windows)]
+            {
+                let _ = error;
+                return start_standalone_windows_backend(port).await;
+            }
+            #[cfg(not(windows))]
+            {
+                return Err(error.message());
+            }
+        }
+    };
     let service_authority = format!("127.0.0.1:{service_port}");
     let service_origin = format!("http://{service_authority}");
 

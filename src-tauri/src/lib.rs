@@ -56,7 +56,10 @@ fn setup_system_tray(app: &tauri::App) -> Result<bool, Box<dyn std::error::Error
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray_show" => show_main_window(app),
             "tray_hide" => hide_main_window(app),
-            "tray_quit" => app.exit(0),
+            "tray_quit" => {
+                desktop_backend::shutdown_embedded_service();
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

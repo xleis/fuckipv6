@@ -1,18 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Graph, GraphEvent, type IElementEvent } from "@antv/g6";
 import { Ban, Copy, LocateFixed, Minus, Plus, Shield, UserMinus, Wifi } from "lucide-react";
-import { apiRequest } from "../api/client";
-import { label } from "../contract/invariants";
+import { sendCommand } from "../api/client";
+import { label, problemTextWithRecovery } from "../contract/invariants";
 import { tr } from "../i18n";
-import type {
-  CapabilityKind,
-  TopologyBoundary,
-  TopologyConnection,
-  TopologyNode,
-  TopologyNodeHealth,
-  TopologySnapshot,
+import {
+  NODE_CONTRACT_SCHEMA_VERSION,
+  type CapabilityKind,
+  type NodeCommand,
+  type TopologyBoundary,
+  type TopologyConnection,
+  type TopologyNode,
+  type TopologyNodeHealth,
+  type TopologySnapshot,
 } from "../../../contracts/typescript/node-contract-v1";
 import {
   buildNetworkTopologyGraph,
@@ -423,6 +426,7 @@ function NetworkTopologyCanvas({
   const [graph, setGraph] = useState<Graph | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(1);
+  const queryClient = useQueryClient();
   const [theme, setTheme] = useState(() => readNetworkTopologyTheme());
   const [hover, setHover] = useState<HoverTarget | null>(null);
   const [nodeCtx, setNodeCtx] = useState<{
@@ -1426,18 +1430,26 @@ function NetworkTopologyCanvas({
             }
           }
           const runAdminCmd = async (
-            command: string,
-            payload: Record<string, unknown>,
+            command: NodeCommand,
             okMsg: string,
           ) => {
             setNodeCtx(null);
             try {
-              await apiRequest("/api/v1/commands", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ command, payload }),
+              const response = await sendCommand({
+                schema_version: NODE_CONTRACT_SCHEMA_VERSION,
+                idempotency_key: `topo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                request: {
+                  request_id: Date.now(),
+                  command,
+                },
               });
-              setCtxNotice(okMsg);
+              const outcome = response.result?.outcome;
+              if (outcome?.status === "rejected") {
+                setCtxNotice(problemTextWithRecovery(outcome.data, locale));
+              } else {
+                setCtxNotice(okMsg);
+                await queryClient.invalidateQueries({ queryKey: ["node-snapshot"] });
+              }
             } catch (err) {
               setCtxNotice(err instanceof Error ? err.message : (isZh ? "操作失败" : "Action failed"));
             }
@@ -1472,11 +1484,14 @@ function NetworkTopologyCanvas({
                   type="button"
                   onClick={() =>
                     void runAdminCmd(
-                      "update_routing",
                       {
-                        network_name: boundary.name,
-                        routing_mode: "exit_node",
-                        exit_node: targetNode.node_id,
+                        command: "update_routing",
+                        payload: {
+                          network_name: boundary.name,
+                          mode: "bypass_mainland",
+                          exit_node: targetNode.node_id,
+                          is_exit_node: false,
+                        },
                       },
                       isZh ? `已切换上网出口为 ${targetName}` : `Switched exit node to ${targetName}`,
                     )
@@ -1494,16 +1509,18 @@ function NetworkTopologyCanvas({
                       type="button"
                       onClick={() =>
                         void runAdminCmd(
-                          "change_member_lifecycle",
                           {
-                            network_id: boundary.network_id,
-                            target_node_id: targetNode.node_id,
-                            action: targetRole === "administrator" ? "demote_admin" : "promote_admin",
-                            expected_revision: 1,
-                            idempotency_key: `topo_${Date.now()}`,
+                            command: "change_member_lifecycle",
+                            payload: {
+                              network_id: boundary.network_id,
+                              target_node_id: targetNode.node_id,
+                              action: targetRole === "administrator" ? "demote_admin" : "promote_admin",
+                              role: targetRole === "administrator" ? "member" : "administrator",
+                              expected_revision: 0,
+                            },
                           },
                           targetRole === "administrator"
-                            ? (isZh ? `已将 ${targetName} 降为普通成员` : `Demoted ${targetName}`)
+                            ? (isZh ? `已取消 ${targetName} 的管理员身份` : `Revoked admin role from ${targetName}`)
                             : (isZh ? `已将 ${targetName} 设为管理员` : `Promoted ${targetName} to Admin`),
                         )
                       }
@@ -1511,8 +1528,8 @@ function NetworkTopologyCanvas({
                       <Shield size={14} />
                       <span>
                         {targetRole === "administrator"
-                          ? (isZh ? "降为普通成员" : "Demote to member")
-                          : (isZh ? "设为网络管理员" : "Promote to admin")}
+                          ? (isZh ? "取消管理员身份" : "Revoke admin role")
+                          : (isZh ? "设为管理员" : "Set as admin")}
                       </span>
                     </button>
                   )}
@@ -1521,13 +1538,15 @@ function NetworkTopologyCanvas({
                     className="is-danger"
                     onClick={() =>
                       void runAdminCmd(
-                        "change_member_lifecycle",
                         {
-                          network_id: boundary.network_id,
-                          target_node_id: targetNode.node_id,
-                          action: "remove",
-                          expected_revision: 1,
-                          idempotency_key: `kick_${Date.now()}`,
+                          command: "change_member_lifecycle",
+                          payload: {
+                            network_id: boundary.network_id,
+                            target_node_id: targetNode.node_id,
+                            action: "remove",
+                            role: "member",
+                            expected_revision: 0,
+                          },
                         },
                         isZh ? `已将 ${targetName} 踢出网络` : `Removed ${targetName}`,
                       )
@@ -1541,10 +1560,12 @@ function NetworkTopologyCanvas({
                     className="is-danger"
                     onClick={() =>
                       void runAdminCmd(
-                        "ban_client",
                         {
-                          network_name: boundary.name,
-                          client_id: targetNode.node_id.replace(/^node_/, ""),
+                          command: "ban_client",
+                          payload: {
+                            network_name: boundary.name,
+                            client_id: targetNode.node_id.replace(/^node_/, ""),
+                          },
                         },
                         isZh ? `已封禁节点 ${targetName}` : `Banned ${targetName}`,
                       )

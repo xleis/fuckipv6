@@ -24,6 +24,8 @@ pub enum MemberLifecycleAction {
     Exit,
     Remove,
     UndoRemove,
+    PromoteAdmin,
+    DemoteAdmin,
 }
 
 impl MemberLifecycleAction {
@@ -37,6 +39,8 @@ impl MemberLifecycleAction {
             Self::Exit => "membership.exit",
             Self::Remove => "membership.remove",
             Self::UndoRemove => "membership.undo_remove",
+            Self::PromoteAdmin => "membership.promote_admin",
+            Self::DemoteAdmin => "membership.demote_admin",
         }
     }
 
@@ -167,6 +171,14 @@ pub fn member_lifecycle_target(
         },
         MemberLifecycleAction::UndoRemove => match current {
             Some(MemberLifecycleStatus::Removed) => MemberLifecycleStatus::PendingApproval,
+            _ => return Err(invalid_transition(action, current)),
+        },
+        MemberLifecycleAction::PromoteAdmin | MemberLifecycleAction::DemoteAdmin => match current {
+            Some(
+                status @ (MemberLifecycleStatus::Approved
+                | MemberLifecycleStatus::Active
+                | MemberLifecycleStatus::Degraded),
+            ) => status,
             _ => return Err(invalid_transition(action, current)),
         },
     };
@@ -366,9 +378,19 @@ pub struct MemberLifecycleChangeRequest {
 
 impl MemberLifecycleChangeRequest {
     pub fn validate(&self) -> DomainResult<()> {
-        // Revision zero means the caller has observed no previous lifecycle
-        // record and is attempting the one allowed create action (Invite).
-        if self.expected_revision == 0 && self.action != MemberLifecycleAction::Invite {
+        // Revision zero is allowed for lifecycle creation (Invite) and quick
+        // manager actions that operate on the latest authoritative revision.
+        if self.expected_revision == 0
+            && !matches!(
+                self.action,
+                MemberLifecycleAction::Invite
+                    | MemberLifecycleAction::PromoteAdmin
+                    | MemberLifecycleAction::DemoteAdmin
+                    | MemberLifecycleAction::Remove
+                    | MemberLifecycleAction::Suspend
+                    | MemberLifecycleAction::Resume
+            )
+        {
             return Err(DomainError::invalid_value(
                 "only lifecycle creation may use expected revision zero",
             ));

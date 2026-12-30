@@ -327,8 +327,15 @@ fn available_lifecycle_actions(
         MemberLifecycleAction::Exit,
         MemberLifecycleAction::Remove,
         MemberLifecycleAction::UndoRemove,
+        MemberLifecycleAction::PromoteAdmin,
+        MemberLifecycleAction::DemoteAdmin,
     ]
     .into_iter()
+    .filter(|action| match action {
+        MemberLifecycleAction::PromoteAdmin => target_role == MembershipRole::Member,
+        MemberLifecycleAction::DemoteAdmin => target_role == MembershipRole::Administrator,
+        _ => true,
+    })
     .filter(|action| member_lifecycle_target(Some(current), *action).is_ok())
     .filter(|action| {
         authorize_member_lifecycle_action(

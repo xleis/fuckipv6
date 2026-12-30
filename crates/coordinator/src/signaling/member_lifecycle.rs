@@ -886,7 +886,7 @@ fn evaluate_change(
 ) -> Result<(MemberLifecycleChange, MemberLifecycleRecord, NetworkRecord)> {
     let current = lifecycle_for_target(file, network, &request.target_node_id);
     let current_revision = current.as_ref().map(|record| record.revision);
-    if current_revision.unwrap_or(0) != request.expected_revision {
+    if request.expected_revision != 0 && current_revision.unwrap_or(0) != request.expected_revision {
         bail!("member_lifecycle.error.stale_revision");
     }
     if current.is_none() && request.action != MemberLifecycleAction::Invite {
@@ -898,7 +898,7 @@ fn evaluate_change(
     {
         bail!("member_lifecycle.error.permission_denied");
     }
-    let target_role = if request.action == MemberLifecycleAction::Invite {
+    let current_role = if request.action == MemberLifecycleAction::Invite {
         request.role
     } else {
         role_for_target(network, current.as_ref(), &request.target_node_id)
@@ -909,11 +909,17 @@ fn evaluate_change(
         actor,
         actor_role,
         &request.target_node_id,
-        target_role,
+        current_role,
         request.action,
         retained,
     )
     .map_err(map_lifecycle_domain_error)?;
+
+    let target_role = match request.action {
+        MemberLifecycleAction::PromoteAdmin => MembershipRole::Administrator,
+        MemberLifecycleAction::DemoteAdmin => MembershipRole::Member,
+        _ => current_role,
+    };
 
     let target_status =
         member_lifecycle_target(current.as_ref().map(|record| record.status), request.action)

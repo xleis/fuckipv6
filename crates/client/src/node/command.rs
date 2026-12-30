@@ -1806,10 +1806,20 @@ impl NodeChangeMemberLifecycleCommand {
     fn validate(&self) -> Result<(), NodeProblem> {
         validate_network_id_field(&self.network_id)?;
         validate_node_id_field(&self.target_node_id)?;
-        if self.expected_revision == 0 && self.action != MemberLifecycleAction::Invite {
+        if self.expected_revision == 0
+            && !matches!(
+                self.action,
+                MemberLifecycleAction::Invite
+                    | MemberLifecycleAction::PromoteAdmin
+                    | MemberLifecycleAction::DemoteAdmin
+                    | MemberLifecycleAction::Remove
+                    | MemberLifecycleAction::Suspend
+                    | MemberLifecycleAction::Resume
+            )
+        {
             return Err(join_request_invalid(
                 "member_lifecycle.error.invalid_transition",
-                "只有首次邀请可以使用 revision 0",
+                "该成员治理动作不支持 revision 0",
             ));
         }
         validate_lifecycle_reason(self.reason.as_deref())

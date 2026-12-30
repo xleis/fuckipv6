@@ -3823,7 +3823,9 @@ export function buildCommand(
             | "resume"
             | "exit"
             | "remove"
-            | "undo_remove",
+            | "undo_remove"
+            | "promote_admin"
+            | "demote_admin",
           role: role as "owner" | "administrator" | "member",
           expected_revision: revisionValue(
             requireValue("expected_revision"),

@@ -924,7 +924,7 @@ export type MemberAccessChange = {
   "node_id": NodeId;
 };
 
-export type MemberLifecycleAction = "invite" | "approve" | "reject" | "suspend" | "resume" | "exit" | "remove" | "undo_remove";
+export type MemberLifecycleAction = "invite" | "approve" | "reject" | "suspend" | "resume" | "exit" | "remove" | "undo_remove" | "promote_admin" | "demote_admin";
 
 export type MemberLifecycleChange = {
   "access_epoch": number;
@@ -4360,7 +4360,7 @@ export const LEAK_DETECTION_SOURCE_VALUES = ["system_resolver", "managed_doh", "
 export const LEAK_DETECTION_STATE_VALUES = ["leak_free", "isolated", "leak_detected", "insufficient_evidence"] as const;
 export const LEAK_DETECTION_TARGET_VALUES = ["dns_resolver", "browser_application_dns", "ipv4_carrier", "ipv4_source_address", "ipv4_default_route", "ipv4_controlled_leak_service", "ipv4_external_target", "ipv6_carrier", "ipv6_source_address", "ipv6_default_route", "ipv6_controlled_leak_service", "ipv6_external_target"] as const;
 export const LOCAL_EXIT_CAPABILITY_STAGE_VALUES = ["disabled", "waiting_for_network_authorization", "listening", "health_checking", "enabled", "draining", "cleaning", "failed"] as const;
-export const MEMBER_LIFECYCLE_ACTION_VALUES = ["invite", "approve", "reject", "suspend", "resume", "exit", "remove", "undo_remove"] as const;
+export const MEMBER_LIFECYCLE_ACTION_VALUES = ["invite", "approve", "reject", "suspend", "resume", "exit", "remove", "undo_remove", "promote_admin", "demote_admin"] as const;
 export const MEMBER_LIFECYCLE_STATUS_VALUES = ["invited", "pending_approval", "approved", "active", "degraded", "suspended", "exited", "removed", "expired", "rejected"] as const;
 export const MEMBERSHIP_ROLE_VALUES = ["owner", "administrator", "member"] as const;
 export const MEMBERSHIP_STATE_VALUES = ["discovered", "applying", "pending_approval", "accepted", "key_ready", "connecting", "active", "degraded", "leaving", "left", "rejected", "suspended", "cancelled"] as const;

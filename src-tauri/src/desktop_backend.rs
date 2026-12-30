@@ -312,6 +312,7 @@ fn terminate_other_instances() {
     }
 }
 
+#[cfg(windows)]
 async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, String> {
     terminate_other_instances();
     if !probe_local_http(port).await {

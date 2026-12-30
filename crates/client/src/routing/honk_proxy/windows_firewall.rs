@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::path::Path;
 
 const RULE_PREFIX: &str = "fuckipv6 L4 Exit TCP";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Default)]
 pub(super) struct ExitFirewallAllowance {
@@ -93,8 +94,10 @@ fn add_rule_args<'a>(
 
 async fn add_rule(name: &str, executable: &Path, ip: IpAddr, port: u16) -> Result<()> {
     let args = add_rule_args("add", name, Some(executable), Some(ip), Some(port));
-    let output = tokio::process::Command::new("netsh")
-        .args(&args)
+    let mut command = tokio::process::Command::new("netsh");
+    command.args(&args);
+    command.creation_flags(CREATE_NO_WINDOW);
+    let output = command
         .output()
         .await
         .context("无法执行 netsh 添加 Windows 防火墙规则")?;
@@ -110,8 +113,10 @@ async fn add_rule(name: &str, executable: &Path, ip: IpAddr, port: u16) -> Resul
 
 async fn delete_rule(name: &str) -> Result<()> {
     let args = add_rule_args("delete", name, None, None, None);
-    let output = tokio::process::Command::new("netsh")
-        .args(&args)
+    let mut command = tokio::process::Command::new("netsh");
+    command.args(&args);
+    command.creation_flags(CREATE_NO_WINDOW);
+    let output = command
         .output()
         .await
         .context("无法执行 netsh 删除 Windows 防火墙规则")?;
@@ -125,9 +130,12 @@ async fn delete_rule(name: &str) -> Result<()> {
 }
 
 fn delete_rule_blocking(name: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
     let args = add_rule_args("delete", name, None, None, None);
-    let output = std::process::Command::new("netsh")
-        .args(&args)
+    let mut command = std::process::Command::new("netsh");
+    command.args(&args);
+    command.creation_flags(CREATE_NO_WINDOW);
+    let output = command
         .output()
         .context("无法执行 netsh 删除 Windows 防火墙规则")?;
     if !output.status.success() {

@@ -200,11 +200,26 @@ impl ConfigManager {
 
     /// 获取配置目录
     fn get_config_dir() -> Result<PathBuf> {
-        Self::resolve_config_dir(
-            std::env::var_os("FUCKIPV6_CONFIG_DIR"),
-            std::env::var_os("XDG_CONFIG_HOME"),
-            std::env::var_os("HOME"),
-        )
+        #[cfg(windows)]
+        {
+            let configured = std::env::var_os("FUCKIPV6_CONFIG_DIR");
+            let xdg_config = std::env::var_os("XDG_CONFIG_HOME");
+            let home = std::env::var_os("HOME");
+            if configured.is_none() && xdg_config.is_none() && home.is_none() {
+                if let Some(dir) = windows_default_config_dir() {
+                    return Ok(dir);
+                }
+            }
+            return Self::resolve_config_dir(configured, xdg_config, home);
+        }
+        #[cfg(not(windows))]
+        {
+            Self::resolve_config_dir(
+                std::env::var_os("FUCKIPV6_CONFIG_DIR"),
+                std::env::var_os("XDG_CONFIG_HOME"),
+                std::env::var_os("HOME"),
+            )
+        }
     }
 
     fn resolve_config_dir(
@@ -1668,6 +1683,18 @@ impl ConfigManager {
             "default".to_string()
         }
     }
+}
+
+#[cfg(windows)]
+fn windows_default_config_dir() -> Option<PathBuf> {
+    for key in ["LOCALAPPDATA", "APPDATA"] {
+        if let Some(base) = std::env::var_os(key).filter(|value| !value.is_empty()) {
+            return Some(PathBuf::from(base).join("fuckipv6"));
+        }
+    }
+    std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .map(|base| PathBuf::from(base).join(".config").join("fuckipv6"))
 }
 
 fn write_network_profile_record_and_audit(

@@ -150,7 +150,16 @@ fn parse_expected_port(body: &[u8]) -> Result<u16, BackendError> {
 use std::sync::Mutex;
 
 #[cfg(windows)]
+use std::collections::VecDeque;
+#[cfg(windows)]
+use std::io::{BufRead, BufReader};
+
+#[cfg(windows)]
 static STANDALONE_BACKEND: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+#[cfg(windows)]
+static STANDALONE_BACKEND_STDERR: Mutex<Option<Arc<Mutex<VecDeque<String>>>>> =
+    Mutex::new(None);
 
 #[cfg(windows)]
 pub fn shutdown_embedded_service() {
@@ -160,10 +169,57 @@ pub fn shutdown_embedded_service() {
             let _ = child.wait();
         }
     }
+    if let Ok(mut guard) = STANDALONE_BACKEND_STDERR.lock() {
+        guard.take();
+    }
 }
 
 #[cfg(not(windows))]
 pub fn shutdown_embedded_service() {}
+
+#[cfg(windows)]
+fn strip_terminal_codes(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        output.push(ch);
+    }
+    output
+}
+
+#[cfg(windows)]
+fn standalone_error_details() -> String {
+    std::thread::sleep(Duration::from_millis(120));
+    let buffer = match STANDALONE_BACKEND_STDERR.lock() {
+        Ok(guard) => guard.clone(),
+        Err(_) => None,
+    };
+    let Some(buffer) = buffer else {
+        return String::new();
+    };
+    let lines: Vec<String> = match buffer.lock() {
+        Ok(recent) => recent.iter().rev().take(10).rev().cloned().collect(),
+        Err(_) => return String::new(),
+    };
+    let text = strip_terminal_codes(&lines.join("\n"));
+    let text = text.trim();
+    let count = text.chars().count();
+    if count <= 1500 {
+        return text.to_string();
+    }
+    text.chars().skip(count - 1500).collect()
+}
 
 #[cfg(windows)]
 async fn probe_local_http(port: u16) -> bool {
@@ -203,14 +259,34 @@ async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, Strin
         let exe = std::env::current_exe()
             .map_err(|error| format!("无法定位当前程序路径（{error}）。"))?;
         let mut cmd = Command::new(&exe);
-        cmd.args(["start", "--webui", "--webui-port", &port.to_string()])
+        cmd.args(["--webui", "--webui-port", &port.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW);
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|error| format!("无法启动内置后台服务（{error}）。"))?;
+        let stderr_buffer = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let buffer = Arc::clone(&stderr_buffer);
+            std::thread::spawn(move || {
+                for line in BufReader::new(stderr)
+                    .lines()
+                    .map_while(std::result::Result::ok)
+                {
+                    if let Ok(mut recent) = buffer.lock() {
+                        if recent.len() >= 60 {
+                            recent.pop_front();
+                        }
+                        recent.push_back(line);
+                    }
+                }
+            });
+        }
+        if let Ok(mut guard) = STANDALONE_BACKEND_STDERR.lock() {
+            *guard = Some(stderr_buffer);
+        }
         if let Ok(mut guard) = STANDALONE_BACKEND.lock() {
             if let Some(mut old) = guard.replace(child) {
                 let _ = old.kill();
@@ -225,15 +301,25 @@ async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, Strin
             if let Ok(mut guard) = STANDALONE_BACKEND.lock() {
                 if let Some(child) = guard.as_mut() {
                     if let Ok(Some(status)) = child.try_wait() {
-                        return Err(format!("内置后台服务提前退出（状态：{status}）。"));
+                        let details = standalone_error_details();
+                        return Err(if details.is_empty() {
+                            format!("内置后台服务提前退出（状态：{status}）。")
+                        } else {
+                            format!("内置后台服务提前退出（状态：{status}）。\n{details}")
+                        });
                     }
                 }
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         if !probe_local_http(port).await {
+            let details = standalone_error_details();
             shutdown_embedded_service();
-            return Err("等待内置后台服务启动超时。".into());
+            return Err(if details.is_empty() {
+                "等待内置后台服务启动超时。".into()
+            } else {
+                format!("等待内置后台服务启动超时。\n{details}")
+            });
         }
     }
     format!("http://127.0.0.1:{port}/")

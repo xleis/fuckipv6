@@ -1130,7 +1130,36 @@ fn terminate_process(pid: u32) -> Result<()> {
     Err(error).with_context(|| format!("无法向进程 {pid} 发送 SIGTERM"))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn terminate_process(pid: u32) -> Result<()> {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+    };
+
+    // SAFETY: OpenProcess only creates a handle for the requested PID; null means
+    // the process does not exist or cannot be opened.
+    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if handle.is_null() {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            return Ok(());
+        }
+        return Err(error).with_context(|| format!("无法打开进程 {pid} 以执行回滚"));
+    }
+    // SAFETY: handle is a valid process handle owned by this function.
+    let result = unsafe { TerminateProcess(handle, 1) };
+    let error = std::io::Error::last_os_error();
+    // SAFETY: the handle came from OpenProcess and is not used afterwards.
+    unsafe { CloseHandle(handle) };
+    if result == 0 && process_is_alive(pid) {
+        Err(error).with_context(|| format!("无法终止进程 {pid}"))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn terminate_process(pid: u32) -> Result<()> {
     bail!("当前平台不支持回滚已启动的 control 进程: pid={pid}")
 }
@@ -1141,7 +1170,27 @@ fn process_is_alive(pid: u32) -> bool {
     result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn process_is_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: OpenProcess only queries access; a null handle means the PID is gone.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let mut code = 0u32;
+    // SAFETY: handle is valid and the out-parameter is writable.
+    let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+    // SAFETY: the handle came from OpenProcess and is not used afterwards.
+    unsafe { CloseHandle(handle) };
+    ok != 0 && code as i32 == STILL_ACTIVE
+}
+
+#[cfg(not(any(unix, windows)))]
 fn process_is_alive(_pid: u32) -> bool {
     false
 }

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Graph, GraphEvent, type IElementEvent } from "@antv/g6";
 import { Ban, Copy, LocateFixed, Minus, Plus, Shield, UserMinus, Wifi } from "lucide-react";
-import { sendCommand } from "../api/client";
+import { newIdempotencyKey, nextRequestId, sendCommand } from "../api/client";
 import { label, problemTextWithRecovery } from "../contract/invariants";
 import { tr } from "../i18n";
 import {
@@ -1437,9 +1437,9 @@ function NetworkTopologyCanvas({
             try {
               const response = await sendCommand({
                 schema_version: NODE_CONTRACT_SCHEMA_VERSION,
-                idempotency_key: `topo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                idempotency_key: newIdempotencyKey(),
                 request: {
-                  request_id: Date.now(),
+                  request_id: nextRequestId(),
                   command,
                 },
               });

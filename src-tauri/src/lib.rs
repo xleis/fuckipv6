@@ -96,7 +96,7 @@ fn run_inner() -> Result<(), String> {
         .port_or_known_default()
         .ok_or("桌面客户端地址缺少端口。")?;
     let parsed = tauri::async_runtime::block_on(desktop_backend::start(port))?;
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(move |app| {
             let tray_ready = match setup_system_tray(app) {
                 Ok(ready) => ready,
@@ -130,8 +130,14 @@ fn run_inner() -> Result<(), String> {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .map_err(|error| format!("无法打开桌面窗口（{error}）。"))
+        .build(tauri::generate_context!())
+        .map_err(|error| format!("无法打开桌面窗口（{error}）。"))?;
+    app.run(|_, event| {
+        if let tauri::RunEvent::Exit = event {
+            desktop_backend::shutdown_embedded_service();
+        }
+    });
+    Ok(())
 }
 
 /// Open the native Tauri presentation in the current desktop session.

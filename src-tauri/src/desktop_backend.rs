@@ -158,6 +158,9 @@ use std::io::{BufRead, BufReader};
 static STANDALONE_BACKEND: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
 #[cfg(windows)]
+static STANDALONE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
 static STANDALONE_BACKEND_STDERR: Mutex<Option<Arc<Mutex<VecDeque<String>>>>> =
     Mutex::new(None);
 
@@ -168,6 +171,9 @@ pub fn shutdown_embedded_service() {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+    if STANDALONE_ACTIVE.swap(false, Ordering::AcqRel) {
+        terminate_other_instances();
     }
     if let Ok(mut guard) = STANDALONE_BACKEND_STDERR.lock() {
         guard.take();
@@ -252,7 +258,6 @@ async fn probe_local_http(port: u16) -> bool {
 }
 
 #[cfg(windows)]
-#[cfg(windows)]
 fn terminate_other_instances() {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -316,6 +321,7 @@ fn terminate_other_instances() {
 
 #[cfg(windows)]
 async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, String> {
+    STANDALONE_ACTIVE.store(true, Ordering::Release);
     terminate_other_instances();
     if !probe_local_http(port).await {
         use std::os::windows::process::CommandExt;

@@ -15,7 +15,7 @@ use crate::cli::commands::RuntimeOptions;
 use crate::file_share::{
     FileDirectoryListing, FileOperationRequest, FileOperationResult, FileShareConfiguration,
     FileSharePreview, FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest,
-    StartFileTransferRequest,
+    OwnerDirectoryListing, StartFileTransferRequest,
 };
 use crate::local_ipc::{
     self, EndpointRole, FrameKind, IpcErrorCode, IpcRole, LocalCommand, LocalError, LocalEvent,
@@ -369,6 +369,22 @@ impl RemoteFileOwnerClient {
                 .spawn(future)
                 .await
                 .context("File owner disable task failed")?,
+            None => future.await,
+        }
+    }
+
+    pub async fn list_directories(&self, path: Option<&str>) -> Result<OwnerDirectoryListing> {
+        let endpoint = self.endpoint.clone();
+        let role = self.role.clone();
+        let path = path.map(str::to_owned);
+        let future = async move {
+            local_ipc::list_owner_directories(&endpoint, role, path.as_deref()).await
+        };
+        match &self.runtime {
+            Some(runtime) => runtime
+                .spawn(future)
+                .await
+                .context("File owner directory listing task failed")?,
             None => future.await,
         }
     }

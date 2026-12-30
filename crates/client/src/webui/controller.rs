@@ -15,17 +15,18 @@ use tokio::sync::RwLock;
 
 use crate::file_share::{
     FileDirectoryListing, FileOperationRequest, FileOperationResult, FileShareConfiguration,
-    FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
+    FileTransferHandle, FileTransferStatus, ListFileDirectoryRequest, OwnerDirectoryListing,
+    StartFileTransferRequest,
 };
 use crate::local_ipc::{IpcErrorCode, LocalError};
 use crate::node::{
     NodeBlacklistSnapshot, NodeClientBlacklistCommand, NodeCommand, NodeCommandBus,
     NodeCommandBusError, NodeCommandContext, NodeCommandOutcome, NodeCommandRequest,
-    NodeCreateNetworkCommand, NodeEmbeddedServiceStatus, NodeJoinNetworkCommand,
-    NodeFileCapabilitySnapshot, NodeNetworkAllocation, NodeNetworkAllocationSnapshot,
-    NodeNetworkRole, NodeNetworkStatus, NodePeerProbeSnapshot, NodeProbePeerCommand, NodeProblem,
-    NodeProblemCode, NodeRoutingMode,
-    NodeSnapshot, NodeStateStore, NodeUpdateNetworkAllocationCommand, NodeUpdateRoutingCommand,
+    NodeCreateNetworkCommand, NodeEmbeddedServiceStatus, NodeFileCapabilitySnapshot,
+    NodeJoinNetworkCommand, NodeNetworkAllocation, NodeNetworkAllocationSnapshot, NodeNetworkRole,
+    NodeNetworkStatus, NodePeerProbeSnapshot, NodeProbePeerCommand, NodeProblem, NodeProblemCode,
+    NodeRoutingMode, NodeSnapshot, NodeStateStore, NodeUpdateNetworkAllocationCommand,
+    NodeUpdateRoutingCommand,
 };
 use crate::p2p::connection::PeerProbeOutcome;
 use crate::remote_node::{RemoteFileOwnerClient, RemoteFileTransferClient, RemoteNodeSession};
@@ -782,10 +783,23 @@ impl AppController {
     }
 
     fn file_owner_client(&self) -> Result<&RemoteFileOwnerClient, AppControllerError> {
-        self.node
-            .file_owner
-            .as_ref()
-            .ok_or_else(|| AppControllerError::unsupported("当前节点会话未提供本机文件共享管理能力"))
+        self.node.file_owner.as_ref().ok_or_else(|| {
+            AppControllerError::unsupported("当前节点会话未提供本机文件共享管理能力")
+        })
+    }
+
+    /// List host directories for the owner's shared-root picker. The node
+    /// process owns the filesystem view, so the WebUI works the same on every
+    /// operating system the node supports.
+    pub async fn list_owner_directories(
+        &self,
+        path: Option<String>,
+    ) -> Result<OwnerDirectoryListing, AppControllerError> {
+        let owner = self.file_owner_client()?;
+        owner
+            .list_directories(path.as_deref())
+            .await
+            .map_err(file_transfer_controller_error)
     }
 
     pub async fn set_file_sharing(

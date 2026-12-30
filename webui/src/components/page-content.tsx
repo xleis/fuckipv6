@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowLeft,
+  ArrowUp,
   ArrowUpFromLine,
   Check,
   CheckCircle2,
@@ -34,7 +35,11 @@ import {
   ChevronRight,
   DoorOpen,
   FileText,
+  Folder,
+  FolderOpen,
   Globe2,
+  HardDrive,
+  Home,
   Image as ImageIcon,
   KeyRound,
   Network,
@@ -56,6 +61,7 @@ import {
   Waypoints,
   type LucideIcon,
 } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   useCallback,
   useEffect,
@@ -1056,6 +1062,172 @@ function Overview({
   );
 }
 
+type OwnerDirectoryRoot = {
+  kind: string;
+  label: string;
+  path: string;
+};
+
+type OwnerDirectoryListing = {
+  path: string;
+  parent: string | null;
+  separator: string;
+  roots: OwnerDirectoryRoot[];
+  entries: { name: string; path: string }[];
+  truncated: boolean;
+};
+
+function OwnerDirectoryPickerDialog(props: {
+  locale: Locale;
+  open: boolean;
+  listing: OwnerDirectoryListing | null;
+  loading: boolean;
+  error: string | null;
+  onOpenChange: (open: boolean) => void;
+  onNavigate: (path?: string) => void;
+  onRetry: () => void;
+  onSelect: (path: string) => void;
+}) {
+  const { locale, open, listing, loading, error, onOpenChange, onNavigate, onRetry, onSelect } =
+    props;
+  const roots = listing?.roots ?? [];
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      {open ? (
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay" />
+          <Dialog.Content className="dialog-content owner-directory-dialog">
+            <div className="dialog-heading">
+              <div className="dialog-icon">
+                <FolderOpen size={20} aria-hidden="true" />
+              </div>
+              <div>
+                <Dialog.Title>
+                  {label(locale, "node.functions.file_picker_title")}
+                </Dialog.Title>
+                <Dialog.Description>
+                  {label(locale, "node.functions.file_picker_description")}
+                </Dialog.Description>
+              </div>
+            </div>
+            <div className="owner-directory-roots">
+              {roots.map((root) => (
+                <button
+                  key={`${root.kind}:${root.path}`}
+                  type="button"
+                  className="owner-directory-root"
+                  disabled={loading}
+                  onClick={() => onNavigate(root.path)}
+                >
+                  {root.kind === "home" ? (
+                    <Home size={15} aria-hidden="true" />
+                  ) : root.kind === "drive" ? (
+                    <HardDrive size={15} aria-hidden="true" />
+                  ) : (
+                    <Folder size={15} aria-hidden="true" />
+                  )}
+                  <span>{root.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="owner-directory-location">
+              <button
+                type="button"
+                className="owner-directory-up"
+                disabled={loading || !listing?.parent}
+                onClick={() => {
+                  if (listing?.parent) onNavigate(listing.parent);
+                }}
+              >
+                <ArrowUp size={15} aria-hidden="true" />
+                <span>{label(locale, "node.functions.file_picker_up")}</span>
+              </button>
+              <span className="owner-directory-current-path" title={listing?.path}>
+                <span>{label(locale, "node.functions.file_picker_current")}</span>
+                <code>{listing?.path ?? "…"}</code>
+              </span>
+            </div>
+            <div className="owner-directory-list" aria-busy={loading}>
+              {loading ? (
+                <div className="owner-directory-state">
+                  <RefreshCw size={16} className="spin" aria-hidden="true" />
+                  <span>{label(locale, "node.functions.file_picker_loading")}</span>
+                </div>
+              ) : error ? (
+                <div className="owner-directory-error" role="alert">
+                  <strong>{label(locale, "node.functions.file_picker_error")}</strong>
+                  <span>{error}</span>
+                  <div className="owner-directory-error-actions">
+                    <button type="button" className="secondary-button" onClick={onRetry}>
+                      {label(locale, "node.functions.file_picker_retry")}
+                    </button>
+                    <button type="button" className="text-button" onClick={() => onNavigate()}>
+                      {label(locale, "node.functions.file_picker_default")}
+                    </button>
+                  </div>
+                </div>
+              ) : listing && listing.entries.length === 0 ? (
+                <div className="owner-directory-state">
+                  <Folder size={16} aria-hidden="true" />
+                  <span>{label(locale, "node.functions.file_picker_empty")}</span>
+                </div>
+              ) : (
+                listing?.entries.map((entry) => (
+                  <div className="owner-directory-row" key={entry.path}>
+                    <button
+                      type="button"
+                      className="owner-directory-entry"
+                      title={entry.path}
+                      onClick={() => onNavigate(entry.path)}
+                    >
+                      <Folder size={16} aria-hidden="true" />
+                      <span>{entry.name}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="owner-directory-select"
+                      title={`${label(locale, "node.functions.file_picker_select")}: ${entry.name}`}
+                      aria-label={`${label(locale, "node.functions.file_picker_select")}: ${entry.name}`}
+                      onClick={() => onSelect(entry.path)}
+                    >
+                      <Check size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+            {listing?.truncated && !loading && !error ? (
+              <p className="owner-directory-truncated">
+                {tr(locale, "node.functions.file_picker_truncated", {
+                  count: listing.entries.length,
+                })}
+              </p>
+            ) : null}
+            <div className="dialog-actions">
+              <Dialog.Close asChild>
+                <button type="button" className="secondary-button">
+                  {label(locale, "node.functions.file_picker_close")}
+                </button>
+              </Dialog.Close>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={loading || !listing}
+                onClick={() => {
+                  if (listing) onSelect(listing.path);
+                }}
+              >
+                <Check size={15} aria-hidden="true" />
+                {label(locale, "node.functions.file_picker_select")}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      ) : null}
+    </Dialog.Root>
+  );
+}
+
 function NodeRuntime(props: PageContentProps) {
   const {
     snapshot,
@@ -1085,6 +1257,13 @@ function NodeRuntime(props: PageContentProps) {
     text: string;
     error: boolean;
   } | null>(null);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [filePickerListing, setFilePickerListing] =
+    useState<OwnerDirectoryListing | null>(null);
+  const [filePickerLoading, setFilePickerLoading] = useState(false);
+  const [filePickerError, setFilePickerError] = useState<string | null>(null);
+  const [filePickerTarget, setFilePickerTarget] = useState<string | undefined>(undefined);
+  const filePickerRequest = useRef(0);
   const status = primaryStatus(snapshot, locale);
   const identity = snapshot.identity;
   const localExit = snapshot.local_exit;
@@ -1273,6 +1452,55 @@ function NodeRuntime(props: PageContentProps) {
     } finally {
       setFilePending(false);
     }
+  }
+
+  async function loadFilePickerDirectory(path?: string): Promise<void> {
+    const request = filePickerRequest.current + 1;
+    filePickerRequest.current = request;
+    setFilePickerTarget(path);
+    setFilePickerLoading(true);
+    setFilePickerError(null);
+    try {
+      const query = path ? `?path=${encodeURIComponent(path)}` : "";
+      const listing = await apiRequest<OwnerDirectoryListing>(
+        `/api/v1/file/owner/directories${query}`,
+      );
+      if (request !== filePickerRequest.current) return;
+      setFilePickerListing(listing);
+    } catch (error) {
+      if (request !== filePickerRequest.current) return;
+      setFilePickerListing(null);
+      setFilePickerError(
+        error instanceof Error && error.message
+          ? error.message
+          : label(locale, "node.functions.file_picker_error"),
+      );
+    } finally {
+      if (request === filePickerRequest.current) setFilePickerLoading(false);
+    }
+  }
+
+  function openFilePicker(): void {
+    setFilePickerOpen(true);
+    setFilePickerListing(null);
+    setFilePickerError(null);
+    void loadFilePickerDirectory(fileRoot.trim() || undefined);
+  }
+
+  function closeFilePicker(open: boolean): void {
+    setFilePickerOpen(open);
+    if (!open) {
+      filePickerRequest.current += 1;
+      setFilePickerLoading(false);
+    }
+  }
+
+  function selectFilePickerFolder(path: string): void {
+    setFileRoot(path);
+    setFileFeedback(null);
+    setFilePickerOpen(false);
+    filePickerRequest.current += 1;
+    setFilePickerLoading(false);
   }
 
   const exitStatus =
@@ -1514,16 +1742,33 @@ function NodeRuntime(props: PageContentProps) {
                 void setFileSharing(true);
               }}
             >
-              <label className="form-field">
+              <div className="form-field">
                 <span>{label(locale, "node.functions.file_root")}</span>
-                <input
-                  type="text"
-                  value={fileRoot}
-                  placeholder="/home/user/shared"
-                  autoComplete="off"
-                  onChange={(event) => setFileRoot(event.target.value)}
-                />
-              </label>
+                <button
+                  type="button"
+                  className={`node-file-root-picker${fileRoot ? "" : " is-empty"}`}
+                  title={fileRoot || undefined}
+                  aria-haspopup="dialog"
+                  disabled={filePending}
+                  onClick={openFilePicker}
+                >
+                  <Folder size={16} aria-hidden="true" />
+                  <span className="node-file-root-value">
+                    {fileRoot || label(locale, "node.functions.file_root_empty")}
+                  </span>
+                  <span className="node-file-root-action">
+                    {label(
+                      locale,
+                      fileRoot
+                        ? "node.functions.file_root_change"
+                        : "node.functions.file_root_choose",
+                    )}
+                  </span>
+                </button>
+                <small className="field-help">
+                  {label(locale, "node.functions.file_root_placeholder")}
+                </small>
+              </div>
               <div className="node-file-form-row">
                 <label className="form-field">
                   <span>{label(locale, "common.choose_network")}</span>
@@ -1700,6 +1945,17 @@ function NodeRuntime(props: PageContentProps) {
           </div>
         ) : null}
       </section>
+      <OwnerDirectoryPickerDialog
+        locale={locale}
+        open={filePickerOpen}
+        listing={filePickerListing}
+        loading={filePickerLoading}
+        error={filePickerError}
+        onOpenChange={closeFilePicker}
+        onNavigate={(path) => void loadFilePickerDirectory(path)}
+        onRetry={() => void loadFilePickerDirectory(filePickerTarget)}
+        onSelect={selectFilePickerFolder}
+      />
     </div>
   );
 }

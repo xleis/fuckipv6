@@ -17,6 +17,7 @@ mod owner_service;
 mod quota;
 mod rate_limit;
 mod root;
+mod root_browser;
 mod runtime;
 mod temp;
 mod transfer;
@@ -49,6 +50,10 @@ pub use quota::{DirectoryUsage, QuotaScanLimits, UploadQuotaRequest};
 pub use root::{
     LocalDirectoryEntry, LocalDirectoryListing, LocalFileMetadata, LocalShareRoot,
     FILE_TEMP_DIRECTORY, MAX_DIRECTORY_LIST_LIMIT,
+};
+pub use root_browser::{
+    browse_owner_directories, OwnerDirectoryEntry, OwnerDirectoryListing, OwnerDirectoryRoot,
+    MAX_OWNER_DIRECTORY_ENTRIES,
 };
 pub use runtime::{
     FileRuntime, FileRuntimeError, FileRuntimeSnapshot, RuntimeDownloadTransfer,

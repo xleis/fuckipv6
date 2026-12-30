@@ -25,7 +25,7 @@ use tokio::time::timeout;
 use crate::file_share::{
     FileDirectoryListing, FileOperationRequest, FileOperationResult, FileOwnerServiceError,
     FileShareConfiguration, FileSharePreview, FileTransferCommand, FileTransferHandle,
-    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
+    FileTransferStatus, ListFileDirectoryRequest, OwnerDirectoryListing, StartFileTransferRequest,
 };
 use crate::node::{
     NodeCommandRequest, NodeCommandResult, NodeEvent, NodeFileCapabilitySnapshot,
@@ -53,6 +53,9 @@ pub const FILE_TRANSFER_RESPONSE_TIMEOUT: Duration = Duration::from_secs(45);
 /// Directory browsing is a one-shot RPC with a 15-second runtime deadline.
 /// Leave enough transport time for the structured timeout to win.
 pub const FILE_DIRECTORY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Owner-side root picker listings are a local metadata read. Network mounts
+/// can be slow, so keep the deadline above the directory browse timeout.
+pub const OWNER_DIRECTORY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const FRAME_MAGIC: [u8; 4] = *b"FKIP";
 const FRAME_HEADER_LEN: usize = 12;
 
@@ -172,6 +175,12 @@ pub enum LocalCommand {
     },
     /// Owner-only. Never exposed as a node command or network API.
     DisableFileShare,
+    /// Owner-only host directory listing for choosing the shared root. The
+    /// path is optional: an empty request starts at the owner's home directory.
+    ListOwnerDirectories {
+        #[serde(default)]
+        path: Option<OwnerRootReference>,
+    },
     /// Requester-side File controls. Local paths remain on this boundary.
     FileTransfer(FileTransferCommand),
     /// Requester-side logical directory browsing. No local owner root is
@@ -204,6 +213,7 @@ pub enum LocalResponse {
     FileSharePreview(Box<FileSharePreview>),
     FileShareConfigured(Box<NodeFileCapabilitySnapshot>),
     FileShareDisabled(Box<NodeFileCapabilitySnapshot>),
+    OwnerDirectoryListing(Box<OwnerDirectoryListing>),
     FileTransferStarted(FileTransferHandle),
     FileTransferAccepted,
     FileDirectoryListing(Box<FileDirectoryListing>),
@@ -432,6 +442,25 @@ impl LocalError {
             file_share_error: None,
             file_transfer_error: Some(FileTransferErrorDetail { code, retryable }),
         }
+    }
+
+    /// Owner-side directory picker failures: keep the host path out of the
+    /// browser-visible message and only classify the failure.
+    pub fn owner_directory(error: &crate::file_share::FileShareError) -> Self {
+        use crate::file_share::FileShareErrorCode;
+        let (ipc_code, message, retryable) = match error.code() {
+            FileShareErrorCode::RootInvalid => {
+                (IpcErrorCode::MalformedRequest, "目录路径无效", false)
+            }
+            FileShareErrorCode::RootNotDirectory => {
+                (IpcErrorCode::MalformedRequest, "该路径不是文件夹", false)
+            }
+            FileShareErrorCode::RootUnavailable => {
+                (IpcErrorCode::NotFound, "目录不存在或无法读取", false)
+            }
+            _ => (IpcErrorCode::Internal, "无法读取该目录", false),
+        };
+        Self::new(ipc_code, message).retryable(retryable)
     }
 
     pub fn retryable(mut self, retryable: bool) -> Self {
@@ -916,6 +945,32 @@ pub async fn disable_file_share(
     match response {
         LocalResponse::FileShareDisabled(snapshot) => Ok(*snapshot),
         other => bail!("本地 IPC 返回了意外 File 停用响应: {other:?}"),
+    }
+}
+
+pub async fn list_owner_directories(
+    endpoint: &LocalEndpoint,
+    role: IpcRole,
+    path: Option<&str>,
+) -> Result<OwnerDirectoryListing> {
+    let response = request_with_timeout(
+        endpoint,
+        role,
+        &LocalRequest {
+            request_id: 1,
+            command: LocalCommand::ListOwnerDirectories {
+                path: path
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(OwnerRootReference::new),
+            },
+        },
+        OWNER_DIRECTORY_RESPONSE_TIMEOUT,
+    )
+    .await?;
+    match response {
+        LocalResponse::OwnerDirectoryListing(listing) => Ok(*listing),
+        other => bail!("本地 IPC 返回了意外目录选择响应: {other:?}"),
     }
 }
 

@@ -29,7 +29,7 @@ use tokio::time::{sleep, Instant};
 
 use crate::file_share::{
     FileDirectoryListing, FileOperation, FileOperationRequest, FileTransferDirection,
-    FileTransferStatus, ListFileDirectoryRequest, StartFileTransferRequest,
+    FileTransferStatus, ListFileDirectoryRequest, OwnerDirectoryListing, StartFileTransferRequest,
     DEFAULT_FILE_DIRECTORY_LIST_LIMIT, DEFAULT_FILE_TRANSFER_CHUNK_SIZE, MAX_DIRECTORY_LIST_LIMIT,
 };
 use crate::node::NodeFileCapabilitySnapshot;
@@ -206,6 +206,26 @@ pub(crate) async fn handle_owner(
         .await
         .map(Json)
         .map_err(|error| api_error_from_app_controller("本机文件共享设置失败", &error))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct OwnerDirectoryQuery {
+    #[serde(default)]
+    path: Option<String>,
+}
+
+/// Authenticated owner-only host directory listing used by the shared-root
+/// picker. Paths are resolved by the node process on the host that owns the
+/// files, never in the browser.
+pub(crate) async fn handle_owner_directories(
+    State(controller): State<Arc<AppController>>,
+    Query(query): Query<OwnerDirectoryQuery>,
+) -> ApiResponse<Json<OwnerDirectoryListing>> {
+    controller
+        .list_owner_directories(query.path)
+        .await
+        .map(Json)
+        .map_err(|error| api_error_from_app_controller("本机共享目录读取失败", &error))
 }
 
 pub(crate) async fn handle_targets(

@@ -40,6 +40,8 @@ pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 pub const LIFECYCLE_COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
 /// Owner-selected directory scans can outlive a normal control command.
 pub const FILE_OWNER_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+/// Owner-side directory picker reads local directory metadata only.
+pub const OWNER_DIRECTORY_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 64;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
@@ -619,6 +621,36 @@ async fn serve_connection(
                             connection,
                             LocalError::new(IpcErrorCode::Timeout, "File 共享停用超时")
                                 .retryable(true),
+                        )
+                        .await?;
+                    }
+                }
+            }
+            crate::local_ipc::LocalCommand::ListOwnerDirectories { path } => {
+                let requested = path.map(|path| path.as_str().to_owned());
+                let task = tokio::task::spawn_blocking(move || {
+                    crate::file_share::browse_owner_directories(requested.as_deref())
+                });
+                match timeout(OWNER_DIRECTORY_COMMAND_TIMEOUT, task).await {
+                    Ok(Ok(Ok(listing))) => {
+                        connection
+                            .send_response(&LocalResponse::OwnerDirectoryListing(Box::new(listing)))
+                            .await?;
+                    }
+                    Ok(Ok(Err(error))) => {
+                        send_local_error(connection, LocalError::owner_directory(&error)).await?;
+                    }
+                    Ok(Err(_)) => {
+                        send_local_error(
+                            connection,
+                            LocalError::new(IpcErrorCode::Internal, "无法读取该目录"),
+                        )
+                        .await?;
+                    }
+                    Err(_) => {
+                        send_local_error(
+                            connection,
+                            LocalError::new(IpcErrorCode::Timeout, "目录读取超时").retryable(true),
                         )
                         .await?;
                     }

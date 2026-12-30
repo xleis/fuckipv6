@@ -4844,12 +4844,21 @@ pub(super) fn member_lifecycle_request(
     reason: Option<&str>,
 ) -> MemberLifecycleChangeRequest {
     let reason = reason.map(|reason| reason.trim().to_owned());
+    let nonce = if expected_revision == 0 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let idempotency_seed = serde_json::to_vec(&(
         network_id.as_str(),
         target_node_id.as_str(),
         action,
         role,
         expected_revision,
+        nonce,
         reason.as_deref(),
     ))
     .unwrap_or_else(|_| {

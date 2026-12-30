@@ -425,23 +425,34 @@ mod windows_rules {
         )
     }
 
-    fn add_script(resolver: IpAddr, domains: &[String], comment: &str) -> String {
+    /// 在同一个 PowerShell 进程内清理旧规则、写入新规则并刷新缓存。
+    fn replace_script(resolver: IpAddr, domains: &[String], comment: &str) -> String {
         let domains = domains
             .iter()
             .map(|domain| quote(domain))
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{prefix} foreach ($domain in @({domains})) {{ Add-DnsClientNrptRule -Namespace $domain -NameServers {server} -Comment {comment} | Out-Null }}",
+            "{prefix} $stale = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }}); \
+             foreach ($rule in $stale) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
+             foreach ($domain in @({domains})) {{ Add-DnsClientNrptRule -Namespace $domain -NameServers {server} -Comment {comment} | Out-Null }}; \
+             Clear-DnsClientCache",
             prefix = script_prefix(),
+            pattern = quote("fuckipv6-mesh-dns:*"),
             domains = domains,
             server = quote(&resolver.to_string()),
             comment = quote(comment),
         )
     }
 
-    fn clear_cache_script() -> String {
-        format!("{} Clear-DnsClientCache", script_prefix())
+    fn remove_comment_script(comment: &str) -> String {
+        format!(
+            "{prefix} $rules = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -eq {comment} }}); \
+             foreach ($rule in $rules) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
+             Clear-DnsClientCache",
+            prefix = script_prefix(),
+            comment = quote(comment),
+        )
     }
 
     fn decode_output(output: std::process::Output) -> Result<String> {
@@ -540,30 +551,11 @@ mod windows_rules {
         parse_rules(&run_script(&list_script()).await?)
     }
 
-    fn list_rules_blocking() -> Result<Vec<Rule>> {
-        parse_rules(&run_script_blocking(&list_script())?)
-    }
-
     async fn remove_rules(names: &[String]) -> Result<()> {
         if names.is_empty() {
             return Ok(());
         }
         run_script(&remove_script(names)).await.map(|_| ())
-    }
-
-    fn remove_rules_blocking(names: &[String]) -> Result<()> {
-        if names.is_empty() {
-            return Ok(());
-        }
-        run_script_blocking(&remove_script(names)).map(|_| ())
-    }
-
-    async fn clear_cache() -> Result<()> {
-        run_script(&clear_cache_script()).await.map(|_| ())
-    }
-
-    fn clear_cache_blocking() -> Result<()> {
-        run_script_blocking(&clear_cache_script()).map(|_| ())
     }
 
     fn lock_path() -> Result<PathBuf> {
@@ -608,24 +600,12 @@ mod windows_rules {
             return Ok(None);
         };
 
-        let stale = list_rules()
-            .await
-            .context("读取旧 mesh DNS NRPT 规则失败")?
-            .into_iter()
-            .filter(|rule| rule.comment.starts_with(COMMENT_PREFIX))
-            .map(|rule| rule.name)
-            .filter(|name| !name.is_empty())
-            .collect::<Vec<_>>();
-        remove_rules(&stale)
-            .await
-            .context("清理旧 mesh DNS NRPT 规则失败")?;
-
         let comment = format!(
             "{COMMENT_PREFIX}{}-{}",
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         );
-        if let Err(error) = run_script(&add_script(resolver, domains, &comment)).await {
+        if let Err(error) = run_script(&replace_script(resolver, domains, &comment)).await {
             if let Ok(rules) = list_rules().await {
                 let names = rules
                     .into_iter()
@@ -635,9 +615,6 @@ mod windows_rules {
                 let _ = remove_rules(&names).await;
             }
             return Err(error).context("添加 Windows mesh DNS NRPT 分流规则失败");
-        }
-        if let Err(error) = clear_cache().await {
-            tracing::warn!(error = %format!("{error:#}"), "清空 Windows DNS 客户端缓存失败");
         }
         tracing::info!(
             "Windows mesh DNS 分流规则已接管: resolver={}, domains={:?}",
@@ -656,21 +633,9 @@ mod windows_rules {
             if self.restored {
                 return Ok(());
             }
-            let rules = list_rules()
-                .await
-                .context("读取 mesh DNS NRPT 规则失败")?;
-            let names = rules
-                .into_iter()
-                .filter(|rule| rule.comment == self.comment)
-                .map(|rule| rule.name)
-                .filter(|name| !name.is_empty())
-                .collect::<Vec<_>>();
-            remove_rules(&names)
+            run_script(&remove_comment_script(&self.comment))
                 .await
                 .context("删除 mesh DNS NRPT 规则失败")?;
-            if let Err(error) = clear_cache().await {
-                tracing::warn!(error = %format!("{error:#}"), "清空 Windows DNS 客户端缓存失败");
-            }
             self.restored = true;
             Ok(())
         }
@@ -679,18 +644,9 @@ mod windows_rules {
             if self.restored {
                 return;
             }
-            let result = (|| -> Result<()> {
-                let rules = list_rules_blocking().context("读取 mesh DNS NRPT 规则失败")?;
-                let names = rules
-                    .into_iter()
-                    .filter(|rule| rule.comment == self.comment)
-                    .map(|rule| rule.name)
-                    .filter(|name| !name.is_empty())
-                    .collect::<Vec<_>>();
-                remove_rules_blocking(&names).context("删除 mesh DNS NRPT 规则失败")?;
-                let _ = clear_cache_blocking();
-                Ok(())
-            })();
+            let result = run_script_blocking(&remove_comment_script(&self.comment))
+                .map(|_| ())
+                .context("删除 mesh DNS NRPT 规则失败");
             match result {
                 Ok(()) => self.restored = true,
                 Err(error) => tracing::warn!(

@@ -83,6 +83,55 @@ fn setup_system_tray(app: &tauri::App) -> Result<bool, Box<dyn std::error::Error
     Ok(true)
 }
 
+fn percent_encode_html(html: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::with_capacity(html.len() * 3);
+    for byte in html.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char);
+            }
+            _ => {
+                let _ = write!(&mut encoded, "%{byte:02X}");
+            }
+        }
+    }
+    encoded
+}
+
+fn data_page_url(html: &str) -> Result<tauri::Url, String> {
+    tauri::Url::parse(&format!(
+        "data:text/html;charset=utf-8,{}",
+        percent_encode_html(html)
+    ))
+    .map_err(|error| format!("启动页面地址无效（{error}）。"))
+}
+
+fn loading_page_url() -> Result<tauri::Url, String> {
+    data_page_url(
+        r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>fuckipv6</title>
+<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#0f1115;color:#e6e8ee;font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}.box{display:flex;flex-direction:column;align-items:center;gap:14px}.spinner{width:28px;height:28px;border:3px solid rgba(255,255,255,.18);border-top-color:#6ea8ff;border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.title{font-size:15px;font-weight:600}.hint{color:#8b93a7;font-size:12px}</style></head>
+<body><div class="box"><div class="spinner"></div><div class="title">正在启动 fuckipv6…</div><div class="hint">正在准备本地网络与界面，请稍候</div></div></body></html>"#,
+    )
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn error_page_url(error: &str) -> Result<tauri::Url, String> {
+    let html = format!(
+        r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>fuckipv6</title>
+<style>body{{margin:0;display:flex;align-items:center;justify-content:center;height:100vh;background:#0f1115;color:#e6e8ee;font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}}.box{{max-width:760px;padding:24px}}h1{{font-size:16px}}pre{{white-space:pre-wrap;word-break:break-word;background:#171a21;border:1px solid #2a2f3a;border-radius:8px;padding:12px;color:#f0b4b4}}</style></head>
+<body><div class="box"><h1>无法启动 fuckipv6</h1><pre>{}</pre><p>可关闭托盘中的 fuckipv6 后重试。</p></div></body></html>"#,
+        html_escape(error)
+    );
+    data_page_url(&html)
+}
+
 fn run_inner() -> Result<(), String> {
     let url = std::env::var("FUCKIPV6_WEBUI_URL").unwrap_or_else(|_| DEFAULT_WEBUI_URL.to_string());
     let parsed = url
@@ -95,7 +144,7 @@ fn run_inner() -> Result<(), String> {
     let port = parsed
         .port_or_known_default()
         .ok_or("桌面客户端地址缺少端口。")?;
-    let parsed = tauri::async_runtime::block_on(desktop_backend::start(port))?;
+    let origin = parsed.origin();
     let app = tauri::Builder::default()
         .setup(move |app| {
             let tray_ready = match setup_system_tray(app) {
@@ -105,10 +154,12 @@ fn run_inner() -> Result<(), String> {
                     false
                 }
             };
-            let origin = parsed.origin();
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
+            // 先显示窗口与启动页，后台服务启动完成后再导航到 WebUI，避免等待
+            // control/node/TUN/DNS 初始化期间窗口迟迟不出现。
+            let loading = loading_page_url()?;
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(loading))
                 .user_agent("fuckipv6-desktop-shell/1")
-                .on_navigation(move |target| target.origin() == origin)
+                .on_navigation(move |target| target.origin() == origin || target.scheme() == "data")
                 .on_permission_request(|_, kind| match kind {
                     PermissionKind::Microphone
                     | PermissionKind::Camera
@@ -128,6 +179,22 @@ fn run_inner() -> Result<(), String> {
                     }
                 });
             }
+            let backend_window = window.clone();
+            tauri::async_runtime::spawn(async move {
+                match desktop_backend::start(port).await {
+                    Ok(url) => {
+                        if let Err(error) = backend_window.navigate(url) {
+                            eprintln!("fuckipv6 无法打开 WebUI：{error}");
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("fuckipv6 无法启动：{error}");
+                        if let Ok(page) = error_page_url(&error) {
+                            let _ = backend_window.navigate(page);
+                        }
+                    }
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())

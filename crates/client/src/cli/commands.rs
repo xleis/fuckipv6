@@ -134,6 +134,8 @@ const RELAY_SELECTION_MAX_ATTEMPTS: u32 = 3;
 const RELAY_SELECTION_HEALTH_MAX_AGE_MS: u64 = 30_000;
 const RELAY_SELECTION_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 const RELAY_SELECTION_SWITCH_COOLDOWN_MS: u64 = 5_000;
+const RELAY_RECONNECT_BASE_BACKOFF: Duration = Duration::from_secs(30);
+const RELAY_RECONNECT_MAX_BACKOFF: Duration = Duration::from_secs(300);
 const EXIT_CONNECTION_WATCHDOG_INTERVAL: Duration = Duration::from_millis(250);
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 const EXIT_READINESS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -732,6 +734,8 @@ pub(crate) struct ClientRuntime {
     pub(crate) config_reload_task: Option<JoinHandle<()>>,
     pub(crate) relay_reconnect_task: Option<JoinHandle<()>>,
     pub(crate) relay_grant_renewal_task: Option<JoinHandle<()>>,
+    relay_reconnect_failures: u32,
+    relay_reconnect_next_at: Option<Instant>,
     coordinator_takeover_wakeup: Option<mpsc::UnboundedSender<()>>,
 }
 
@@ -2188,6 +2192,8 @@ pub(crate) async fn prepare_client_runtime_ext(
         config_reload_task: tasks.config_reload_task,
         relay_reconnect_task: None,
         relay_grant_renewal_task: None,
+        relay_reconnect_failures: 0,
+        relay_reconnect_next_at: None,
         coordinator_takeover_wakeup: None,
     };
     initializing_p2p.engine.take();
@@ -2342,14 +2348,14 @@ async fn connect_signaling(
 async fn wait_for_assigned_ips(signaling: &SignalingClient) -> Result<VirtualIps> {
     tracing::info!("等待获取虚拟 IP 地址 (双栈/单栈)...");
 
-    for _ in 0..50 {
+    for _ in 0..200 {
         if let Some(ips) = signaling.assigned_virtual_ips().await {
             return Ok(ips);
         }
         if let Some(ip) = signaling.assigned_ip().await {
             return Ok(VirtualIps::from_ipv6(ip));
         }
-        sleep(Duration::from_millis(100)).await;
+        sleep(Duration::from_millis(25)).await;
     }
 
     anyhow::bail!("无法获取虚拟 IP 地址");
@@ -2907,6 +2913,13 @@ fn relay_grant_renewal_due(expires_at_unix_ms: u64, now_unix_ms: u64) -> bool {
     let renew_ahead_ms =
         u64::try_from(RELAY_MEMBER_GRANT_RENEW_AHEAD.as_millis()).unwrap_or(u64::MAX);
     now_unix_ms.saturating_add(renew_ahead_ms) >= expires_at_unix_ms
+}
+
+fn relay_reconnect_backoff(failures: u32) -> Duration {
+    let shift = failures.min(4);
+    RELAY_RECONNECT_BASE_BACKOFF
+        .saturating_mul(1u32 << shift)
+        .min(RELAY_RECONNECT_MAX_BACKOFF)
 }
 
 fn renewed_relay_grant<'a>(
@@ -4044,11 +4057,30 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 if runtime.signaling.send_heartbeat().is_ok() {
                     runtime.stats.record_signaling_sent().await;
                 }
-                if runtime.outbound.relay_handle().await.is_none()
-                    && runtime.outbound.begin_relay_reconnect().await
-                {
-                    runtime.relay_reconnect_task = Some(spawn_relay_reconnect(runtime));
-                } else if runtime.outbound.relay_handle().await.is_some() {
+                let relay_connected = runtime.outbound.relay_handle().await.is_some();
+                if !relay_connected {
+                    let now = Instant::now();
+                    let retry_due = runtime
+                        .relay_reconnect_next_at
+                        .is_none_or(|next_at| now >= next_at);
+                    if retry_due && runtime.outbound.begin_relay_reconnect().await {
+                        runtime.relay_reconnect_task = Some(spawn_relay_reconnect(runtime));
+                        let delay = relay_reconnect_backoff(runtime.relay_reconnect_failures);
+                        runtime.relay_reconnect_failures =
+                            runtime.relay_reconnect_failures.saturating_add(1);
+                        runtime.relay_reconnect_next_at = Some(now + delay);
+                        if runtime.relay_reconnect_failures == 3 {
+                            tracing::warn!(
+                                diagnostic_id = "relay.selection.backoff",
+                                failures = runtime.relay_reconnect_failures,
+                                next_retry_secs = delay.as_secs(),
+                                "QUIC Relay 连续连接失败，已延长重试间隔；请确认客户端到 Relay 地址的 UDP 入站未被防火墙或 NAT 阻断"
+                            );
+                        }
+                    }
+                } else {
+                    runtime.relay_reconnect_failures = 0;
+                    runtime.relay_reconnect_next_at = None;
                     #[cfg(any(target_os = "linux", target_os = "windows"))]
                     {
                         runtime.relay_recovery_path = PathRecoveryState::Connected;

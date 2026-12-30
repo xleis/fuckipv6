@@ -2668,6 +2668,9 @@ pub(crate) struct NetworkRuntimeManager {
     sender: mpsc::Sender<RuntimeControlCommand>,
     operation_gate: Arc<OperationGate>,
     task: Arc<tokio::sync::Mutex<Option<JoinHandle<()>>>>,
+    /// 最近一次由 actor 同步的「网络名 → TUN 名」映射，供状态刷新直接读取，
+    /// 避免在 actor 正忙于启动/停止网络时因排队而超时。
+    live_tun_names: Arc<std::sync::RwLock<BTreeMap<String, String>>>,
 }
 
 impl NetworkRuntimeManager {
@@ -2750,6 +2753,7 @@ impl NetworkRuntimeManager {
         coordinator_takeover_wakeups: Option<mpsc::UnboundedReceiver<()>>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(16);
+        let live_tun_names = Arc::new(std::sync::RwLock::new(BTreeMap::new()));
         let task = tokio::spawn(run_actor(
             receiver,
             NetworkRuntimeActor {
@@ -2762,21 +2766,24 @@ impl NetworkRuntimeManager {
                 services,
                 launcher,
                 sessions: HashMap::new(),
-                network_activity_failures: std::sync::atomic::AtomicU32::new(0),
-                network_activity_paused_until_ms: AtomicU64::new(0),
-                published_activity_ids: std::sync::Mutex::new(BTreeMap::new()),
+                network_activity_failures: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+                network_activity_paused_until_ms: Arc::new(AtomicU64::new(0)),
+                published_activity_ids: Arc::new(std::sync::Mutex::new(BTreeMap::new())),
+                network_activity_task: None,
                 retained_owners: HashMap::new(),
                 cleanup_failures: BTreeMap::new(),
                 completed_cleanup: BTreeMap::new(),
                 timeouts,
                 coordinator_takeover_wakeups,
                 active_traffic_policy: None,
+                live_tun_names: Arc::clone(&live_tun_names),
             },
         ));
         Self {
             sender,
             operation_gate: OperationGate::new(),
             task: Arc::new(tokio::sync::Mutex::new(Some(task))),
+            live_tun_names,
         }
     }
 
@@ -3626,16 +3633,10 @@ impl NetworkRuntimeManager {
     /// Return the exact network-to-TUN mapping owned by live runtime sessions.
     /// This is authoritative for classifying product interfaces.
     pub async fn live_tun_names(&self) -> Result<BTreeMap<String, String>, RuntimeControlError> {
-        timeout(SNAPSHOT_OBSERVATION_TIMEOUT, async {
-            let (reply, response) = oneshot::channel();
-            self.send(RuntimeControlCommand::LiveTunNames { reply })
-                .await?;
-            response
-                .await
-                .map_err(|_| RuntimeControlError::ActorClosed)?
-        })
-        .await
-        .map_err(|_| RuntimeControlError::Timeout("读取运行时 TUN 信息超时".into()))?
+        self.live_tun_names
+            .read()
+            .map(|names| names.clone())
+            .map_err(|_| RuntimeControlError::Unavailable("读取运行时 TUN 信息失败".into()))
     }
 
     pub(crate) async fn apply_traffic_policy(
@@ -3919,7 +3920,7 @@ async fn run_actor(
             }
             _ = refresh.tick() => {
                 actor.refresh_local_exit_client_counts().await;
-                actor.refresh_network_activity().await;
+                actor.spawn_network_activity_refresh();
             }
             _ = sleep_until(takeover_deadline) => {
                 if matches!(
@@ -3966,18 +3967,22 @@ struct NetworkRuntimeActor {
     launcher: Arc<dyn NetworkRuntimeLauncher>,
     sessions: HashMap<String, NetworkRuntimeSession>,
     /// Consecutive activity rounds where every reachable Coordinator failed.
-    network_activity_failures: std::sync::atomic::AtomicU32,
+    network_activity_failures: Arc<std::sync::atomic::AtomicU32>,
     /// Epoch milliseconds until which network activity fetching stays paused.
-    network_activity_paused_until_ms: AtomicU64,
+    network_activity_paused_until_ms: Arc<AtomicU64>,
     /// Audit ids of this node's own entries already mirrored to each network
     /// Coordinator, so a refresh round never re-publishes the same action.
-    published_activity_ids: std::sync::Mutex<BTreeMap<NetworkId, BTreeSet<AuditId>>>,
+    published_activity_ids: Arc<std::sync::Mutex<BTreeMap<NetworkId, BTreeSet<AuditId>>>>,
+    /// 后台网络活动刷新任务；避免拉取活动（每网络最多 4 秒超时）阻塞 actor
+    /// 对启动/停止/状态查询等命令的响应。
+    network_activity_task: Option<tokio::task::JoinHandle<()>>,
     retained_owners: HashMap<String, Box<dyn ResidualRuntimeOwner>>,
     cleanup_failures: BTreeMap<String, RuntimeCleanupOutcome>,
     completed_cleanup: BTreeMap<String, RuntimeCleanupOutcome>,
     timeouts: RuntimeTimeouts,
     coordinator_takeover_wakeups: Option<mpsc::UnboundedReceiver<()>>,
     active_traffic_policy: Option<TrafficPolicy>,
+    live_tun_names: Arc<std::sync::RwLock<BTreeMap<String, String>>>,
 }
 
 impl NetworkRuntimeActor {
@@ -4251,17 +4256,71 @@ impl NetworkRuntimeActor {
     /// here because no other node knows it. Already mirrored entries are tracked
     /// per network by audit id so a refresh round never sends the same action
     /// twice.
-    async fn publish_local_network_activity(&self, sessions: &[(NetworkId, Arc<SignalingClient>)]) {
+    fn spawn_network_activity_refresh(&mut self) {
+        if self
+            .network_activity_task
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            return;
+        }
+        let sessions: Vec<(NetworkId, Arc<SignalingClient>)> = self
+            .sessions
+            .values()
+            .filter_map(|session| {
+                let signaling = session.signaling.as_ref()?;
+                let network_id = session.network_id.as_deref()?;
+                Some((NetworkId::parse(network_id).ok()?, Arc::clone(signaling)))
+            })
+            .collect();
         if sessions.is_empty() {
             return;
         }
-        let snapshot = self.state.snapshot().await;
+        if self
+            .network_activity_paused_until_ms
+            .load(Ordering::Relaxed)
+            > unix_time_ms()
+        {
+            return;
+        }
+        let state = self.state.clone();
+        let published_activity_ids = Arc::clone(&self.published_activity_ids);
+        let network_activity_failures = Arc::clone(&self.network_activity_failures);
+        let network_activity_paused_until_ms =
+            Arc::clone(&self.network_activity_paused_until_ms);
+        self.network_activity_task = Some(tokio::spawn(async move {
+            Self::refresh_network_activity_task(
+                sessions,
+                state,
+                published_activity_ids,
+                network_activity_failures,
+                network_activity_paused_until_ms,
+            )
+            .await;
+        }));
+    }
+
+    /// operations (file-share grants, local routing or owner settings changes)
+    /// would otherwise never reach the network feed. Only entries whose actor is
+    /// this node are published, which stops a member from replaying somebody
+    /// else's feed back into the network, and the local display name is attached
+    /// here because no other node knows it. Already mirrored entries are tracked
+    /// per network by audit id so a refresh round never sends the same action
+    /// twice.
+    async fn publish_local_network_activity_task(
+        state: &NodeStateStore,
+        published_activity_ids: &std::sync::Mutex<BTreeMap<NetworkId, BTreeSet<AuditId>>>,
+        sessions: &[(NetworkId, Arc<SignalingClient>)],
+    ) {
+        if sessions.is_empty() {
+            return;
+        }
+        let snapshot = state.snapshot().await;
         let Some(identity) = snapshot.identity.as_ref() else {
             return;
         };
         let local_name = identity.display_name.clone();
-        let mut published = self
-            .published_activity_ids
+        let mut published = published_activity_ids
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for (network_id, signaling) in sessions {
@@ -4313,29 +4372,27 @@ impl NetworkRuntimeActor {
     /// Merge the Coordinator-side audit replay of every reachable network into
     /// the canonical activity feed, so the activity view shows what other nodes
     /// did in the network instead of only this node's own operations.
-    async fn refresh_network_activity(&self) {
-        let sessions: Vec<(NetworkId, Arc<SignalingClient>)> = self
-            .sessions
-            .values()
-            .filter_map(|session| {
-                let signaling = session.signaling.as_ref()?;
-                let network_id = session.network_id.as_deref()?;
-                Some((NetworkId::parse(network_id).ok()?, Arc::clone(signaling)))
-            })
-            .collect();
+    async fn refresh_network_activity_task(
+        sessions: Vec<(NetworkId, Arc<SignalingClient>)>,
+        state: NodeStateStore,
+        published_activity_ids: Arc<std::sync::Mutex<BTreeMap<NetworkId, BTreeSet<AuditId>>>>,
+        network_activity_failures: Arc<std::sync::atomic::AtomicU32>,
+        network_activity_paused_until_ms: Arc<AtomicU64>,
+    ) {
         if sessions.is_empty() {
             return;
         }
-        if self
-            .network_activity_paused_until_ms
-            .load(Ordering::Relaxed)
-            > unix_time_ms()
-        {
+        if network_activity_paused_until_ms.load(Ordering::Relaxed) > unix_time_ms() {
             return;
         }
         // Push first: the local entries still sit in the short activity window,
         // and the replay fetched below would immediately crowd them out.
-        self.publish_local_network_activity(&sessions).await;
+        Self::publish_local_network_activity_task(
+            &state,
+            &published_activity_ids,
+            &sessions,
+        )
+        .await;
 
         let mut entries = Vec::new();
         let mut failures = 0usize;
@@ -4355,21 +4412,21 @@ impl NetworkRuntimeActor {
         }
 
         if !entries.is_empty() {
-            self.state.merge_recent_activity(entries).await;
+            state.merge_recent_activity(entries).await;
         }
         if failures == 0 {
-            self.network_activity_failures.store(0, Ordering::Relaxed);
+            network_activity_failures.store(0, Ordering::Relaxed);
             return;
         }
         if failures < sessions.len() {
             return;
         }
-        let streak = self.network_activity_failures.fetch_add(1, Ordering::Relaxed) + 1;
+        let streak = network_activity_failures.fetch_add(1, Ordering::Relaxed) + 1;
         if streak < NETWORK_ACTIVITY_FAILURE_THRESHOLD {
             return;
         }
-        self.network_activity_failures.store(0, Ordering::Relaxed);
-        self.network_activity_paused_until_ms
+        network_activity_failures.store(0, Ordering::Relaxed);
+        network_activity_paused_until_ms
             .store(unix_time_ms() + NETWORK_ACTIVITY_RETRY_AFTER_MS, Ordering::Relaxed);
         tracing::info!(
             diagnostic_id = "network.activity.unsupported",
@@ -4610,11 +4667,26 @@ impl NetworkRuntimeActor {
 
     async fn live_tun_names(&mut self) -> Result<BTreeMap<String, String>, RuntimeControlError> {
         self.reconcile_finished_sessions().await;
-        Ok(self
+        let names = self
             .sessions
             .iter()
             .map(|(network_name, session)| (network_name.clone(), session.tun_name.clone()))
-            .collect())
+            .collect();
+        self.sync_live_tun_names();
+        Ok(names)
+    }
+
+    fn sync_live_tun_names(&self) {
+        if let Ok(mut guard) = self.live_tun_names.write() {
+            guard.clear();
+            guard.extend(
+                self.sessions
+                    .iter()
+                    .map(|(network_name, session)| {
+                        (network_name.clone(), session.tun_name.clone())
+                    }),
+            );
+        }
     }
 
     async fn execute_join_request_command(
@@ -6389,6 +6461,7 @@ impl NetworkRuntimeActor {
                 handle: started.handle,
             },
         );
+        self.sync_live_tun_names();
         if let Some(policy) = self.active_traffic_policy.clone() {
             if let Err(error) = request_runtime_apply_traffic_policy(
                 &session_routing_control,
@@ -7518,6 +7591,7 @@ impl NetworkRuntimeActor {
                 service_targets.push(name.clone());
             }
         }
+        self.sync_live_tun_names();
 
         let services = self.services.clone();
         let session_waits =
@@ -7548,6 +7622,7 @@ impl NetworkRuntimeActor {
                 // The task is still running its bounded cleanup. Keep the
                 // session so a later stop can observe the real outcome.
                 self.sessions.insert(network_name.clone(), session);
+                self.sync_live_tun_names();
                 let message = session_result.result.err().map_or_else(
                     || "停止任务未返回清理结果".into(),
                     |error| error.to_string(),
@@ -8237,6 +8312,7 @@ impl NetworkRuntimeActor {
             }
         }
         if had_finished_sessions {
+            self.sync_live_tun_names();
             self.refresh_local_exit_capability_state().await;
         }
     }

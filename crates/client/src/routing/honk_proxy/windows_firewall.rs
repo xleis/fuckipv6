@@ -29,9 +29,16 @@ impl ExitFirewallAllowance {
         let mut allowance = Self::default();
         for ip in ips {
             let name = rule_name(*ip, port);
-            // Replace a rule left behind by a previous interrupted process.
-            let _ = delete_rule(&name).await;
-            match add_rule(&name, &executable, *ip, port).await {
+            // 正常退出会删除规则，先直接添加可省掉一次 netsh 调用；
+            // 仅当旧进程遗留同名规则时才删除后重加。
+            let result = match add_rule(&name, &executable, *ip, port).await {
+                Ok(()) => Ok(()),
+                Err(_) => {
+                    let _ = delete_rule(&name).await;
+                    add_rule(&name, &executable, *ip, port).await
+                }
+            };
+            match result {
                 Ok(()) => allowance.rules.push(name),
                 Err(error) => {
                     tracing::warn!(%error, %ip, "无法添加 L4 Exit 代理 Windows 防火墙入站规则");

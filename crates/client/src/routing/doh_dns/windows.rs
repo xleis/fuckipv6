@@ -72,31 +72,31 @@ fn list_dot_rules_script() -> String {
     )
 }
 
-fn remove_rules_script(names: &[String]) -> String {
-    let names = names
-        .iter()
-        .map(|name| powershell_quote(name))
-        .collect::<Vec<_>>()
-        .join(",");
+/// 在同一个 PowerShell 进程内完成旧规则清理、新规则写入与缓存刷新，避免启动时
+/// 反复拉起 powershell.exe。
+fn replace_rule_script(listen_ip: IpAddr) -> String {
     format!(
-        "{} foreach ($name in @({})) {{ Remove-DnsClientNrptRule -Name $name -Force -Confirm:$false }}",
-        powershell_prefix(),
-        names
-    )
-}
-
-fn add_rule_script(listen_ip: IpAddr) -> String {
-    format!(
-        "{prefix} Add-DnsClientNrptRule -Namespace {namespace} -NameServers {server} -Comment {comment} | Out-Null",
+        "{prefix} $rules = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }}); \
+         foreach ($rule in $rules) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
+         Add-DnsClientNrptRule -Namespace {namespace} -NameServers {server} -Comment {comment} | Out-Null; \
+         Clear-DnsClientCache",
         prefix = powershell_prefix(),
+        pattern = powershell_quote(&format!("{DOH_RULE_COMMENT}*")),
         namespace = powershell_quote("."),
         server = powershell_quote(&listen_ip.to_string()),
         comment = powershell_quote(DOH_RULE_COMMENT),
     )
 }
 
-fn clear_cache_script() -> String {
-    format!("{} Clear-DnsClientCache", powershell_prefix())
+/// 一次 PowerShell 调用删除本模块遗留的 NRPT 规则并刷新 DNS 缓存。
+fn remove_and_clear_script() -> String {
+    format!(
+        "{prefix} $rules = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }}); \
+         foreach ($rule in $rules) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
+         Clear-DnsClientCache",
+        prefix = powershell_prefix(),
+        pattern = powershell_quote(&format!("{DOH_RULE_COMMENT}*")),
+    )
 }
 
 fn decode_powershell_output(output: std::process::Output) -> Result<String> {
@@ -212,54 +212,6 @@ async fn list_dot_rules() -> Result<Vec<NrptRule>> {
 
 fn list_dot_rules_blocking() -> Result<Vec<NrptRule>> {
     parse_rules(&run_powershell_blocking(&list_dot_rules_script())?)
-}
-
-async fn remove_rule_names(names: &[String]) -> Result<()> {
-    if names.is_empty() {
-        return Ok(());
-    }
-    let script = remove_rules_script(names);
-    run_powershell(&script).await.map(|_| ())
-}
-
-fn remove_rule_names_blocking(names: &[String]) -> Result<()> {
-    if names.is_empty() {
-        return Ok(());
-    }
-    let script = remove_rules_script(names);
-    run_powershell_blocking(&script).map(|_| ())
-}
-
-async fn remove_our_rules() -> Result<usize> {
-    let rules = list_dot_rules().await?;
-    let names = rules
-        .into_iter()
-        .filter(NrptRule::is_ours)
-        .map(|rule| rule.name)
-        .filter(|name| !name.is_empty())
-        .collect::<Vec<_>>();
-    remove_rule_names(&names).await?;
-    Ok(names.len())
-}
-
-fn remove_our_rules_blocking() -> Result<usize> {
-    let rules = list_dot_rules_blocking()?;
-    let names = rules
-        .into_iter()
-        .filter(NrptRule::is_ours)
-        .map(|rule| rule.name)
-        .filter(|name| !name.is_empty())
-        .collect::<Vec<_>>();
-    remove_rule_names_blocking(&names)?;
-    Ok(names.len())
-}
-
-async fn clear_dns_cache() -> Result<()> {
-    run_powershell(&clear_cache_script()).await.map(|_| ())
-}
-
-fn clear_dns_cache_blocking() -> Result<()> {
-    run_powershell_blocking(&clear_cache_script()).map(|_| ())
 }
 
 fn lock_path() -> Result<PathBuf> {
@@ -385,8 +337,6 @@ impl DohDnsGuard {
             });
         };
 
-        remove_our_rules().await.context("清理旧的 DoH DNS NRPT 规则失败")?;
-
         let udp = UdpSocket::bind(listen_addr)
             .await
             .with_context(|| format!("绑定本地 DoH DNS UDP 地址失败: {listen_addr}"))?;
@@ -400,15 +350,9 @@ impl DohDnsGuard {
             .build()
             .context("创建 DoH HTTP 客户端失败")?;
 
-        run_powershell(&add_rule_script(listen_addr.ip()))
+        run_powershell(&replace_rule_script(listen_addr.ip()))
             .await
-            .context("添加 Windows DoH DNS NRPT 规则失败")?;
-        if let Err(error) = clear_dns_cache().await {
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "清空 Windows DNS 客户端缓存失败"
-            );
-        }
+            .context("配置 Windows DoH DNS NRPT 规则失败")?;
 
         let (shutdown, shutdown_rx) = watch::channel(false);
         let tasks = vec![
@@ -444,9 +388,8 @@ impl DohDnsGuard {
             let Some(_lock) = acquire_lock()? else {
                 return Ok(());
             };
-            remove_our_rules_blocking()
+            run_powershell_blocking(&remove_and_clear_script())
                 .context("清理上次异常退出遗留的 Windows DoH DNS NRPT 规则失败")?;
-            let _ = clear_dns_cache_blocking();
             Ok(())
         })()
         .map_err(|error| ensure_stage(error, NetworkSetupStage::DnsSetup))
@@ -490,16 +433,13 @@ impl DohDnsGuard {
             }
         }
 
-        match remove_our_rules().await {
+        match run_powershell(&remove_and_clear_script()).await {
             Ok(_) => {
                 if self.tasks.is_empty() {
                     self.restored = true;
                 }
             }
             Err(error) => failures.push(format!("清理 Windows DoH DNS NRPT 规则失败: {error:#}")),
-        }
-        if let Err(error) = clear_dns_cache().await {
-            tracing::warn!(error = %format!("{error:#}"), "清空 Windows DNS 客户端缓存失败");
         }
         finish_shutdown(failures)
     }
@@ -514,10 +454,9 @@ impl Drop for DohDnsGuard {
         for task in &self.tasks {
             task.abort();
         }
-        match remove_our_rules_blocking() {
+        match run_powershell_blocking(&remove_and_clear_script()) {
             Ok(_) => {
                 self.restored = true;
-                let _ = clear_dns_cache_blocking();
             }
             Err(error) => {
                 tracing::warn!(

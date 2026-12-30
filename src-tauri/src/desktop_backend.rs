@@ -322,8 +322,10 @@ fn terminate_other_instances() {
 #[cfg(windows)]
 async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, String> {
     STANDALONE_ACTIVE.store(true, Ordering::Release);
-    terminate_other_instances();
     if !probe_local_http(port).await {
+        // 已有健康的内置后台（control/node/webui）时直接复用，避免每次启动
+        // 都杀掉常驻进程做冷启动；只有没有可用后台时才清理旧实例。
+        terminate_other_instances();
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let exe = std::env::current_exe()
@@ -380,7 +382,7 @@ async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, Strin
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         if !probe_local_http(port).await {
             let details = standalone_error_details();

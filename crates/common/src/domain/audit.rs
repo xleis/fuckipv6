@@ -188,7 +188,7 @@ pub struct ActivityEntry {
     /// Human-readable name of `actor` when roster evidence was available.
     /// Optional: entries produced by older nodes, or events whose actor is not
     /// in the local roster, keep only the bare node id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub actor_display_name: Option<String>,
     pub network_id: Option<NetworkId>,
     pub action: String,
@@ -204,16 +204,16 @@ pub struct ActivityEntry {
     pub severity: ActivitySeverity,
     /// Stable role label captured at audit time. It is not re-derived from the
     /// viewer's current role.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub actor_role: Option<String>,
     /// Stable typed object identity used for filtering and permission-checked
     /// links. `resource` remains the immutable audit resource string.
     #[serde(default)]
     pub object_kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub object_id: Option<String>,
     /// Stable reason/denial code, never arbitrary localized prose.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub reason: Option<String>,
     pub details: BTreeMap<String, String>,
 }

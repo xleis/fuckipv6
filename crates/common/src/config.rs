@@ -495,7 +495,7 @@ impl NetworkAuthorizationRevocation {
 }
 
 /// 网络地址分配
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct NetworkAllocation {
     /// 虚拟网络工作模式 (ipv4_only, ipv6_only, dual_stack)
     #[serde(default = "default_network_mode")]
@@ -510,8 +510,32 @@ pub struct NetworkAllocation {
     pub ipv6_pool: String,
 
     /// 兼容旧版 IP地址池配置
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub ip_pool: Option<String>,
+}
+
+impl Serialize for NetworkAllocation {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        // Postcard 是位置编码：每个字段都必须写出，包括 None。
+        // JSON/TOML 等人类可读格式继续省略可选的旧字段。
+        let include_legacy = !serializer.is_human_readable() || self.ip_pool.is_some();
+        let mut state = serializer.serialize_struct(
+            "NetworkAllocation",
+            if include_legacy { 4 } else { 3 },
+        )?;
+        state.serialize_field("mode", &self.mode)?;
+        state.serialize_field("ipv4_pool", &self.ipv4_pool)?;
+        state.serialize_field("ipv6_pool", &self.ipv6_pool)?;
+        if include_legacy {
+            state.serialize_field("ip_pool", &self.ip_pool)?;
+        }
+        state.end()
+    }
 }
 
 impl Default for NetworkAllocation {

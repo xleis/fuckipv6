@@ -1836,6 +1836,7 @@ function AppShell({
                   checkingMessages={messageSupport.isPending}
                   recentDiagnostics={recentDiagnostics}
                   lastSnapshotReceivedAt={lastAuthoritativeAt}
+                  requestedAction={requestedAction}
                   headingActions={
                     <ActionPanel
                       key={activePage.id}

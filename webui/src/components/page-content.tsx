@@ -51,6 +51,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Settings as SettingsIcon,
@@ -59,6 +60,7 @@ import {
   Wifi,
   WifiOff,
   Waypoints,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -198,6 +200,11 @@ export type PageContentProps = {
   headingActions?: ReactNode;
   pageStatus?: ReactNode;
   footer?: ReactNode;
+  requestedAction?: {
+    requestId?: number;
+    actionId: string;
+    values?: ActionValues;
+  } | null;
   onSelectNetwork(name: string): void;
   onNavigate(pageId: string, networkName?: string): void;
   onRequestAction(actionId: string, initialValues?: ActionValues): void;
@@ -7777,6 +7784,22 @@ function roleToneClass(role: string | null | undefined): string {
   return "network-role-member";
 }
 
+const NETWORK_DRAWER_MEDIA_QUERY = "(max-width: 1180px)";
+
+function useNetworkDrawerLayout(): boolean {
+  const [drawerLayout, setDrawerLayout] = useState(() =>
+    window.matchMedia(NETWORK_DRAWER_MEDIA_QUERY).matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia(NETWORK_DRAWER_MEDIA_QUERY);
+    const update = () => setDrawerLayout(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return drawerLayout;
+}
+
 function NetworksPage(props: PageContentProps) {
   const {
     page,
@@ -7787,9 +7810,82 @@ function NetworksPage(props: PageContentProps) {
     onNavigate,
     onRequestAction,
     onSelectNetwork,
+    requestedAction,
   } = props;
   const [inspectorTab, setInspectorTab] =
     useState<NetworkInspectorTab>("overview");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const drawerLayout = useNetworkDrawerLayout();
+  const inspectorPaneRef = useRef<HTMLElement | null>(null);
+  const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
+  const inspectorCloseRef = useRef<HTMLButtonElement | null>(null);
+  const requestNetworkAction = useCallback(
+    (actionId: string, initialValues?: ActionValues) => {
+      setInspectorOpen(true);
+      onRequestAction(actionId, initialValues);
+    },
+    [onRequestAction],
+  );
+  useEffect(() => {
+    if (!requestedAction) return;
+    const frame = window.requestAnimationFrame(() => setInspectorOpen(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [requestedAction]);
+  useEffect(() => {
+    if (!inspectorOpen || !drawerLayout) return;
+    const pane = inspectorPaneRef.current;
+    const hasNestedOverlay = () =>
+      Array.from(document.querySelectorAll('[role="dialog"]')).some(
+        (dialog) => dialog !== pane,
+      ) ||
+      document.querySelector("[data-radix-popper-content-wrapper]") !== null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (event.defaultPrevented || hasNestedOverlay()) return;
+        setInspectorOpen(false);
+        inspectorToggleRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab" || !pane || hasNestedOverlay()) return;
+      const focusable = Array.from(
+        pane.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter(
+        (element) =>
+          element.getClientRects().length > 0 &&
+          window.getComputedStyle(element).visibility !== "hidden",
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        pane.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const focusIndex = focusable.indexOf(
+        document.activeElement as HTMLElement,
+      );
+      if (event.shiftKey && focusIndex <= 0) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (focusIndex === -1 || focusIndex === focusable.length - 1)
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    const frame = window.requestAnimationFrame(() => {
+      inspectorCloseRef.current?.focus();
+    });
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [drawerLayout, inspectorOpen]);
   const topology = snapshot.topology ?? null;
   const inventory = useMemo(() => networkInventory(snapshot), [snapshot]);
   const activeNetworkName = useMemo(() => {
@@ -7990,18 +8086,10 @@ function NetworksPage(props: PageContentProps) {
   }, [snapshot.peers, snapshot.routing_summaries, snapshot.traffic_session?.state]);
 
   return (
-    <div className="network-workbench network-workbench-split">
+    <div
+      className={`network-workbench${inspectorOpen ? " inspector-open" : ""}`}
+    >
       <section className="network-canvas-pane" aria-label={label(locale, page.title_key)}>
-        <NetworkTopologyFlow
-          topology={topology}
-          locale={locale}
-          nodeNames={nodeNames}
-          nodeAddresses={nodeAddresses}
-          onOpenNetwork={focusNetwork}
-          activeNetworkId={context.id ?? null}
-          selfAvatar={snapshot.identity?.avatar ?? null}
-          peerMetrics={peerMetrics}
-        />
         <div className="network-canvas-bar">
           <div className="network-workbench-heading">
             <h1 className="sr-only" id="page-title">
@@ -8018,7 +8106,7 @@ function NetworksPage(props: PageContentProps) {
               <button
                 className="primary-button"
                 type="button"
-                onClick={() => onRequestAction("create_network")}
+                onClick={() => requestNetworkAction("create_network")}
               >
                 <Plus size={15} aria-hidden="true" />{" "}
                 {label(locale, "action.create_network")}
@@ -8027,7 +8115,7 @@ function NetworksPage(props: PageContentProps) {
             <button
               className="secondary-button"
               type="button"
-              onClick={() => onRequestAction("join_network")}
+              onClick={() => requestNetworkAction("join_network")}
             >
               <UserPlus size={15} aria-hidden="true" />{" "}
               {label(locale, "action.join_network")}
@@ -8041,11 +8129,69 @@ function NetworksPage(props: PageContentProps) {
             >
               <Compass size={17} aria-hidden="true" />
             </button>
+            <button
+              ref={inspectorToggleRef}
+              className="secondary-button network-inspector-toggle"
+              type="button"
+              aria-expanded={inspectorOpen}
+              aria-controls="network-inspector-pane"
+              aria-label={label(locale, "network.workspace.manage_aria")}
+              onClick={() => setInspectorOpen(true)}
+            >
+              <SlidersHorizontal size={15} aria-hidden="true" />{" "}
+              {label(locale, "network.workspace.manage")}
+            </button>
           </div>
         </div>
+        <NetworkTopologyFlow
+          topology={topology}
+          locale={locale}
+          nodeNames={nodeNames}
+          nodeAddresses={nodeAddresses}
+          onOpenNetwork={focusNetwork}
+          activeNetworkId={context.id ?? null}
+          selfAvatar={snapshot.identity?.avatar ?? null}
+          peerMetrics={peerMetrics}
+        />
       </section>
 
-      <aside className="network-inspector-pane">
+      <button
+        type="button"
+        className="network-inspector-scrim"
+        aria-hidden="true"
+        tabIndex={-1}
+        onClick={() => {
+          setInspectorOpen(false);
+          inspectorToggleRef.current?.focus();
+        }}
+      />
+      <aside
+        ref={inspectorPaneRef}
+        id="network-inspector-pane"
+        className="network-inspector-pane"
+        role={drawerLayout ? "dialog" : undefined}
+        aria-modal={drawerLayout ? true : undefined}
+        aria-label={label(locale, "network.workspace.manage_title")}
+        tabIndex={drawerLayout ? -1 : undefined}
+      >
+        <div className="network-inspector-drawer-head">
+          <span className="network-section-label">
+            {label(locale, "network.workspace.manage_title")}
+          </span>
+          <button
+            ref={inspectorCloseRef}
+            type="button"
+            className="icon-button"
+            aria-label={label(locale, "common.close")}
+            title={label(locale, "common.close")}
+            onClick={() => {
+              setInspectorOpen(false);
+              inspectorToggleRef.current?.focus();
+            }}
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
+        </div>
         <div className="network-rail-section">
           <div className="network-section-head">
             <span className="network-section-label">
@@ -8154,7 +8300,7 @@ function NetworksPage(props: PageContentProps) {
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() => onRequestAction(lifecycleAction.id)}
+                  onClick={() => requestNetworkAction(lifecycleAction.id)}
                 >
                   {activeStatus === "online" ? (
                     <RefreshCw size={14} aria-hidden="true" />
@@ -8421,7 +8567,7 @@ function NetworksPage(props: PageContentProps) {
                               ? "primary-button network-action-primary"
                               : "network-action-row"
                           }
-                          onClick={() => onRequestAction(action.id)}
+                          onClick={() => requestNetworkAction(action.id)}
                         >
                           <span className="network-action-row-copy">
                             <Icon size={15} aria-hidden="true" />
@@ -8451,7 +8597,7 @@ function NetworksPage(props: PageContentProps) {
                           key={action.id}
                           type="button"
                           className="network-action-row"
-                          onClick={() => onRequestAction(action.id)}
+                          onClick={() => requestNetworkAction(action.id)}
                         >
                           <span className="network-action-row-copy">
                             <Icon size={15} aria-hidden="true" />
@@ -8477,7 +8623,7 @@ function NetworksPage(props: PageContentProps) {
                           key={action.id}
                           type="button"
                           className="network-action-row"
-                          onClick={() => onRequestAction(action.id)}
+                          onClick={() => requestNetworkAction(action.id)}
                         >
                           <span className="network-action-row-copy">
                             <Icon size={15} aria-hidden="true" />
@@ -8503,7 +8649,7 @@ function NetworksPage(props: PageContentProps) {
                           key={action.id}
                           type="button"
                           className="network-action-row danger"
-                          onClick={() => onRequestAction(action.id)}
+                          onClick={() => requestNetworkAction(action.id)}
                         >
                           <span className="network-action-row-copy">
                             <Icon size={15} aria-hidden="true" />

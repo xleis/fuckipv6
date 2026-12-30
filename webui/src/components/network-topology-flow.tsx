@@ -30,6 +30,17 @@ const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2;
 const MAX_FIT_ZOOM = 1.75;
 const GRAPH_PADDING = 28;
+const GRAPH_BOTTOM_PADDING = 112;
+const GRAPH_MINIMAP_BOTTOM_PADDING = 124;
+
+function topologyGraphPadding(showMinimap: boolean): number[] {
+  return [
+    GRAPH_PADDING,
+    GRAPH_PADDING,
+    showMinimap ? GRAPH_MINIMAP_BOTTOM_PADDING : GRAPH_BOTTOM_PADDING,
+    GRAPH_PADDING,
+  ];
+}
 
 const DARK_FALLBACK: NetworkTopologyPalette = {
   surface: "#292724",
@@ -511,7 +522,7 @@ function NetworkTopologyCanvas({
       height: Math.max(container.clientHeight, 1),
       animation: false,
       zoomRange: [MIN_ZOOM, MAX_ZOOM],
-      padding: GRAPH_PADDING,
+      padding: topologyGraphPadding(false),
       behaviors: [
         "drag-canvas",
         "zoom-canvas",
@@ -1096,7 +1107,7 @@ function NetworkTopologyCanvas({
       }
       readyRef.current = true;
       graph.setOptions({
-        padding: showMinimap ? [28, 28, 108, 28] : GRAPH_PADDING,
+        padding: topologyGraphPadding(showMinimap),
       });
       const container = containerRef.current;
       if (container) {
@@ -1134,11 +1145,19 @@ function NetworkTopologyCanvas({
       size.height <= 0
     )
       return;
+    let cancelled = false;
     const [currentWidth, currentHeight] = graph.getSize();
-    if (currentWidth === size.width && currentHeight === size.height) return;
-    graph.resize(size.width, size.height);
-    setZoom(graph.getZoom());
-  }, [graph, size.width, size.height]);
+    if (currentWidth !== size.width || currentHeight !== size.height) {
+      graph.resize(size.width, size.height);
+    }
+    graph.setOptions({ padding: topologyGraphPadding(showMinimap) });
+    void fitNetworkGraph(graph).then(() => {
+      if (!cancelled && !graph.destroyed) setZoom(graph.getZoom());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [graph, size.width, size.height, showMinimap]);
 
   // 60fps real-time dynamic traffic particle & online pulse overlay synced to G6 viewport
   useEffect(() => {

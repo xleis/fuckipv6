@@ -1636,6 +1636,15 @@ button:disabled {
   min-height: 0;
 }
 
+.app-main[data-page="networks"]
+  .workspace
+  > .page-content-stack
+  > .page-content
+  > .merged-page-hub {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 /* 窄屏放弃表格布局：每行变成一张带字段标签的卡片。 */
 @media (max-width: 640px) {
   .activity-page {

@@ -1695,12 +1695,14 @@ function AppShell({
             </button>
           ) : null}
           <div className="global-topbar-tools">
-            {knownNetworkNames(snapshot).length > 0 ? (
-              <label className="global-network-switch" title={label(locale, "field.network_name")}>
+            {knownNetworkNames(snapshot).length > 1 ? (
+              <div className="global-network-switch" title={label(locale, "field.network_name")}>
                 <NetworkIcon size={14} aria-hidden="true" />
-                <select
-                  value={selectedNetwork}
+                <Select
+                  className="global-network-select"
+                  menuClassName="global-network-menu"
                   aria-label={label(locale, "field.network_name")}
+                  value={selectedNetwork}
                   onChange={(event) => onUiSessionChange({ selectedNetwork: event.target.value })}
                 >
                   {knownNetworkNames(snapshot).map((name) => (
@@ -1708,8 +1710,8 @@ function AppShell({
                       {name}
                     </option>
                   ))}
-                </select>
-              </label>
+                </Select>
+              </div>
             ) : null}
           </div>
           <div className="global-context">

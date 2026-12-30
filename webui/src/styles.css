@@ -12780,25 +12780,94 @@ html[data-has-background="true"] .app-shell :is(
 .global-network-switch {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-sm);
-  background: var(--control-bg);
-  color: var(--text-secondary);
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-muted);
   font-size: 13px;
+  transition: background var(--motion-duration-base) var(--motion-ease-standard);
 }
 
-.global-network-switch select {
-  border: none;
+.global-network-switch:hover {
+  background: var(--surface-hover);
+}
+
+.global-network-switch:focus-within {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.global-network-switch > svg {
+  flex: 0 0 auto;
+}
+
+.global-network-switch .global-network-select {
+  width: auto;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 24px 0 2px;
+  border: 0;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--text);
-  font: inherit;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: none;
+  transition: none;
+}
+
+.global-network-switch .global-network-select:hover:not([data-disabled="true"]) {
+  background: transparent;
+}
+
+.global-network-switch .global-network-select:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.global-network-switch .global-network-select .ui-select-trigger:focus-visible {
   outline: none;
-  cursor: pointer;
-  min-width: 72px;
+}
+
+.global-network-switch .global-network-select .ui-select-chevron {
+  right: 5px;
+  color: var(--text-muted);
+}
+
+.global-network-menu {
+  padding: 6px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--panel-solid);
+  box-shadow:
+    0 16px 38px -18px rgba(0, 0, 0, 0.42),
+    0 4px 10px -4px rgba(0, 0, 0, 0.18);
+  overscroll-behavior: contain;
+  animation: global-network-menu-in 0.14s var(--motion-ease-standard) both;
+}
+
+.global-network-menu .ui-select-option {
+  min-height: 34px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.global-network-menu .ui-select-option[aria-selected="true"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+@keyframes global-network-menu-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* ---------- Topology Node Right-Click Context Menu ---------- */

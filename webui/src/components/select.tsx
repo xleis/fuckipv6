@@ -74,6 +74,7 @@ type SelectProps = Omit<
   disabled?: boolean;
   children?: ReactNode;
   className?: string;
+  menuClassName?: string;
 };
 
 export function Select({
@@ -82,6 +83,7 @@ export function Select({
   disabled = false,
   children,
   className,
+  menuClassName,
   onClick,
   ...buttonProps
 }: SelectProps) {
@@ -264,7 +266,7 @@ export function Select({
               ref={menuRef}
               id={menuId}
               role="listbox"
-              className="ui-select-menu"
+              className={menuClassName ? `ui-select-menu ${menuClassName}` : "ui-select-menu"}
               aria-label={buttonProps["aria-label"]}
               style={{
                 left: position.left,

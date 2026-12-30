@@ -1794,6 +1794,7 @@ fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<()> {
             .with_context(|| format!("无法同步临时文件: {}", temporary_path.display()))?;
         std::fs::rename(&temporary_path, path)
             .with_context(|| format!("无法替换文件: {}", path.display()))?;
+        #[cfg(unix)]
         std::fs::File::open(parent)
             .and_then(|directory| directory.sync_all())
             .with_context(|| format!("无法同步目录: {}", parent.display()))?;

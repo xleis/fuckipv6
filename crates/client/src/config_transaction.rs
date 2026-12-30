@@ -1487,9 +1487,17 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 fn sync_dir(path: &Path) -> Result<()> {
-    let directory =
-        File::open(path).with_context(|| format!("无法打开目录: {}", path.display()))?;
-    directory
-        .sync_all()
-        .with_context(|| format!("无法同步目录: {}", path.display()))
+    #[cfg(unix)]
+    {
+        let directory =
+            File::open(path).with_context(|| format!("无法打开目录: {}", path.display()))?;
+        directory
+            .sync_all()
+            .with_context(|| format!("无法同步目录: {}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
 }

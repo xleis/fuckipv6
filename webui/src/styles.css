@@ -12959,6 +12959,18 @@ html[data-has-background="true"] .app-shell :is(
   flex: 1 1 auto;
 }
 
+.merged-hub-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .merged-subtabs {
   display: inline-flex;
   align-items: center;

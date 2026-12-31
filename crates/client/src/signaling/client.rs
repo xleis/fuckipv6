@@ -36,6 +36,8 @@ use tokio_tungstenite::{
 const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+const SIGNALING_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
+const SIGNALING_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(6);
 const JOIN_REQUEST_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const SERVICE_GROUP_CACHE_TTL: Duration = Duration::from_secs(1);
 const SERVICE_GROUP_REQUEST_TIMEOUT: Duration = Duration::from_millis(750);
@@ -44,6 +46,32 @@ const INVITATION_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const NETWORK_JOIN_PREVIEW_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const COORDINATOR_CANDIDATE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const ADMIN_RECOVERY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone)]
+struct SignalingHeartbeat {
+    last_seen: Arc<StdMutex<Instant>>,
+}
+
+impl SignalingHeartbeat {
+    fn new() -> Self {
+        Self {
+            last_seen: Arc::new(StdMutex::new(Instant::now())),
+        }
+    }
+
+    fn mark(&self) {
+        if let Ok(mut last_seen) = self.last_seen.lock() {
+            *last_seen = Instant::now();
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.last_seen
+            .lock()
+            .map(|last_seen| last_seen.elapsed())
+            .unwrap_or(Duration::ZERO)
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SignalingCloseError {
@@ -78,6 +106,7 @@ pub struct SignalingClient {
     known_peers_rx: watch::Receiver<Vec<PeerInfo>>,
     shutdown_tx: watch::Sender<bool>,
     reconnect: Arc<tokio::sync::Notify>,
+    heartbeat: SignalingHeartbeat,
     task: StdMutex<Option<JoinHandle<()>>>,
     join_requests: Arc<JoinRequestResponseHub>,
     join_request_gate: Arc<Mutex<()>>,
@@ -157,7 +186,7 @@ pub(crate) enum JoinRequestResponse {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum JoinRequestControlError {
     #[error("审批控制连接已断开")]
     Disconnected,
@@ -167,6 +196,8 @@ pub(crate) enum JoinRequestControlError {
     DispatchExpired,
     #[error("审批控制请求被拒绝")]
     Rejected(u16),
+    #[error("{1}")]
+    RejectedWithDetail(u16, String),
     #[error("审批控制响应无效")]
     InvalidResponse,
     #[error("审批控制连接尚未就绪")]
@@ -179,11 +210,22 @@ impl JoinRequestControlError {
             Self::Disconnected | Self::Unavailable => "join_request.error.unavailable",
             Self::TimedOut => "join_request.error.timeout",
             Self::DispatchExpired => "topology.batch.skip.deadline",
-            Self::Rejected(401) => "join_request.error.unauthorized",
-            Self::Rejected(403) => "join_request.error.forbidden",
-            Self::Rejected(404) => "join_request.error.not_found",
-            Self::Rejected(429) => "join_request.error.rate_limited",
-            Self::Rejected(503) => "join_request.error.overloaded",
+            Self::Rejected(401) | Self::RejectedWithDetail(401, _) => {
+                "join_request.error.unauthorized"
+            }
+            Self::Rejected(403) | Self::RejectedWithDetail(403, _) => {
+                "join_request.error.forbidden"
+            }
+            Self::Rejected(404) | Self::RejectedWithDetail(404, _) => {
+                "join_request.error.not_found"
+            }
+            Self::Rejected(429) | Self::RejectedWithDetail(429, _) => {
+                "join_request.error.rate_limited"
+            }
+            Self::Rejected(503) | Self::RejectedWithDetail(503, _) => {
+                "join_request.error.overloaded"
+            }
+            Self::RejectedWithDetail(_, _) => "error.invalid_request",
             Self::Rejected(_) | Self::InvalidResponse => "join_request.error.unavailable",
         }
     }
@@ -410,8 +452,11 @@ impl JoinRequestResponseHub {
             SignalingMessage::MemberLifecycleChangeAck { change } => {
                 JoinRequestResponse::LifecycleChanged(change.clone())
             }
-            SignalingMessage::Error { code, .. } => {
-                return self.finish(Err(JoinRequestControlError::Rejected(*code)));
+            SignalingMessage::Error { code, message } => {
+                return self.finish(Err(JoinRequestControlError::RejectedWithDetail(
+                    *code,
+                    message.clone(),
+                )));
             }
             _ => unreachable!("approval response match was checked above"),
         };
@@ -1481,6 +1526,7 @@ struct RegistrationIdentity {
 
 struct ConnectionConfig {
     reconnect: Arc<tokio::sync::Notify>,
+    heartbeat: SignalingHeartbeat,
     url: String,
     registration: RegistrationIdentity,
     p2p_port: u16,
@@ -1570,8 +1616,10 @@ impl SignalingClient {
         };
 
         let registered_node_id = NodeId::from_public_key(&registration.public_key);
+        let heartbeat = SignalingHeartbeat::new();
         let connection_config = ConnectionConfig {
             reconnect: Arc::new(tokio::sync::Notify::new()),
+            heartbeat: heartbeat.clone(),
             url: normalize_ws_url(url),
             registration,
             p2p_port,
@@ -1613,6 +1661,7 @@ impl SignalingClient {
             known_peers_rx,
             shutdown_tx,
             reconnect,
+            heartbeat,
             task: StdMutex::new(Some(task)),
             join_requests,
             join_request_gate: Arc::new(Mutex::new(())),
@@ -2229,6 +2278,9 @@ impl SignalingClient {
         expected: PendingJoinRequest,
         deadline: Option<Instant>,
     ) -> std::result::Result<JoinRequestResponse, JoinRequestControlError> {
+        if !self.signaling_link_healthy() {
+            return Err(JoinRequestControlError::Unavailable);
+        }
         let _gate = match deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, self.join_request_gate.lock())
                 .await
@@ -2789,6 +2841,9 @@ impl SignalingClient {
         &self,
         request: NetworkJoinPreviewRequest,
     ) -> std::result::Result<NetworkJoinPreview, NetworkJoinPreviewControlError> {
+        if !self.signaling_link_healthy() {
+            return Err(NetworkJoinPreviewControlError::Unavailable);
+        }
         let _gate = self.network_join_preview_gate.lock().await;
         let receiver = self.network_join_previews.register(request.clone())?;
         if self
@@ -2815,6 +2870,9 @@ impl SignalingClient {
         message: SignalingMessage,
         expected: PendingInvitation,
     ) -> std::result::Result<InvitationResponse, InvitationControlError> {
+        if !self.signaling_link_healthy() {
+            return Err(InvitationControlError::Unavailable);
+        }
         let _gate = self.invitation_gate.lock().await;
         let receiver = self.invitations.register(expected)?;
         if self.send(message).is_err() {
@@ -2876,6 +2934,14 @@ impl SignalingClient {
         {
             task.abort();
         }
+    }
+
+    fn signaling_link_healthy(&self) -> bool {
+        if self.heartbeat.elapsed() < SIGNALING_HEARTBEAT_TIMEOUT {
+            return true;
+        }
+        self.request_reconnect();
+        false
     }
 
     /// Host path notification, scoped to this existing transport session. It
@@ -3032,6 +3098,7 @@ async fn handle_connected_signaling<S>(
 {
     tracing::info!("WebSocket 信令链路已建立");
     state.reconnect_delay = config.initial_reconnect_delay;
+    config.heartbeat.mark();
 
     if state.has_connected_once {
         let _ = channels.event_tx.send(SignalingEvent::Reconnected);
@@ -3052,6 +3119,7 @@ async fn handle_connected_signaling<S>(
         config.nat_type,
         &config.candidate_endpoints,
         &mut state.assigned_ips,
+        &config.heartbeat,
         &mut runtime,
     )
     .await
@@ -3096,6 +3164,7 @@ async fn run_connection<S>(
     nat_type: NatType,
     candidate_endpoints: &[SocketAddr],
     assigned_ips: &mut Option<VirtualIps>,
+    heartbeat: &SignalingHeartbeat,
     runtime: &mut ConnectionRuntime<'_>,
 ) -> Result<()>
 where
@@ -3119,6 +3188,10 @@ where
         .await
         .context("failed to flush pending signaling messages")?;
 
+    let mut heartbeat_interval = tokio::time::interval(SIGNALING_HEARTBEAT_INTERVAL);
+    heartbeat_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    heartbeat_interval.tick().await;
+
     loop {
         tokio::select! {
             _ = runtime.shutdown_rx.changed() => {
@@ -3126,6 +3199,20 @@ where
                     let _ = ws_sender.send(Message::Close(None)).await;
                     return Ok(());
                 }
+            }
+
+            _ = heartbeat_interval.tick() => {
+                let elapsed = heartbeat.elapsed();
+                if elapsed >= SIGNALING_HEARTBEAT_TIMEOUT {
+                    anyhow::bail!("coordinator signaling heartbeat timed out after {elapsed:?}");
+                }
+                tokio::time::timeout(
+                    SIGNALING_HEARTBEAT_TIMEOUT,
+                    ws_sender.send(Message::Ping(Bytes::new())),
+                )
+                .await
+                .context("signaling heartbeat ping timed out")?
+                .context("failed to send signaling heartbeat ping")?;
             }
 
             maybe_msg = runtime.outbound_rx.recv() => {
@@ -3141,7 +3228,7 @@ where
                     anyhow::bail!("coordinator closed signaling stream");
                 };
 
-                handle_ws_message(ws_msg, &mut ws_sender, runtime, assigned_ips).await?;
+                handle_ws_message(ws_msg, &mut ws_sender, runtime, assigned_ips, heartbeat).await?;
             }
         }
     }
@@ -3181,6 +3268,7 @@ async fn handle_ws_message<S>(
     ws_sender: &mut S,
     runtime: &ConnectionRuntime<'_>,
     assigned_ips: &mut Option<VirtualIps>,
+    heartbeat: &SignalingHeartbeat,
 ) -> Result<()>
 where
     S: SinkExt<Message> + Unpin,
@@ -3188,6 +3276,7 @@ where
 {
     match ws_msg {
         Ok(Message::Binary(data)) => {
+            heartbeat.mark();
             validate_signaling_message_len(data.len())
                 .context("signaling websocket frame exceeds the configured limit")?;
             let msg = codec::decode::<SignalingMessage>(&data)
@@ -3195,10 +3284,14 @@ where
             handle_incoming_message(msg, runtime.channels, assigned_ips)?;
         }
         Ok(Message::Ping(data)) => {
+            heartbeat.mark();
             ws_sender
                 .send(Message::Pong(data))
                 .await
                 .context("failed to send signaling pong")?;
+        }
+        Ok(Message::Pong(_)) | Ok(Message::Text(_)) => {
+            heartbeat.mark();
         }
         Ok(Message::Close(_)) => {
             anyhow::bail!("coordinator closed signaling connection");

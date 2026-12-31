@@ -37,6 +37,7 @@ import {
   type JSX,
 } from "react";
 import { CAPABILITY_KIND_VALUES } from "../../../contracts/typescript/node-contract-v1";
+import { HttpError, NodeReadTimeoutError } from "../api/client";
 import { NODE_AVATAR_PRESETS } from "../node-avatar";
 import { AvatarUpload } from "./avatar-upload";
 import type {
@@ -613,9 +614,43 @@ function operationFailureSummary(
 
 function actionFailureMessage(error: unknown, locale: Locale): string {
   const cancelledMessage = label(locale, "owner_auth.reauth.cancelled");
-  return error instanceof Error && error.message === cancelledMessage
-    ? cancelledMessage
-    : label(locale, "common.operation_failed_generic");
+  if (error instanceof Error && error.message === cancelledMessage) {
+    return cancelledMessage;
+  }
+  if (error instanceof NodeReadTimeoutError) {
+    return label(locale, "error.operation_timed_out");
+  }
+  if (error instanceof HttpError) {
+    const key = error.payload?.message_key;
+    const genericKeys = new Set([
+      "error.not_found",
+      "error.unavailable",
+      "error.invalid_request",
+      "error.permission_denied",
+      "error.internal",
+      "error.conflict",
+    ]);
+    if (key && !genericKeys.has(key)) {
+      const translated = tr(locale, key, error.payload?.params ?? {});
+      if (translated !== key) return translated;
+    }
+    const detail = error.message.trim();
+    if (detail) {
+      const translated = tr(locale, "common.operation_failed", { error: detail });
+      if (translated !== "common.operation_failed") return translated;
+    }
+    return label(locale, "common.operation_failed_generic");
+  }
+  if (
+    error instanceof Error &&
+    !(error instanceof TypeError) &&
+    !error.message.startsWith("node-ui-contract:") &&
+    error.message.trim()
+  ) {
+    const translated = tr(locale, "common.operation_failed", { error: error.message.trim() });
+    if (translated !== "common.operation_failed") return translated;
+  }
+  return label(locale, "common.operation_failed_generic");
 }
 
 type NetworkProfileOutcome = Extract<

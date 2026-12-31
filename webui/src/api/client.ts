@@ -73,7 +73,7 @@ export type JsonResult<T> = {
   payload: T | null;
 };
 
-const NODE_READ_TIMEOUT_MS = 10_000;
+const NODE_READ_TIMEOUT_MS = 25_000;
 
 async function withDeadline<T>(
   read: (signal: AbortSignal) => Promise<T>,

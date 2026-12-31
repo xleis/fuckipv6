@@ -348,25 +348,35 @@ pub(crate) fn network_setup_problem_code(stage: NetworkSetupStage) -> NodeProble
 }
 
 fn map_join_request_error(error: JoinRequestControlError) -> RuntimeControlError {
-    let code = match error {
+    let message = error.to_string();
+    let code = match &error {
         JoinRequestControlError::Disconnected
         | JoinRequestControlError::Unavailable
         | JoinRequestControlError::Rejected(429)
-        | JoinRequestControlError::Rejected(503) => NodeProblemCode::Unavailable,
+        | JoinRequestControlError::Rejected(503)
+        | JoinRequestControlError::RejectedWithDetail(429, _)
+        | JoinRequestControlError::RejectedWithDetail(503, _) => NodeProblemCode::Unavailable,
         JoinRequestControlError::TimedOut | JoinRequestControlError::DispatchExpired => {
             NodeProblemCode::TimedOut
         }
-        JoinRequestControlError::Rejected(401) => NodeProblemCode::AuthenticationRequired,
-        JoinRequestControlError::Rejected(403) => NodeProblemCode::PermissionDenied,
-        JoinRequestControlError::Rejected(404) => NodeProblemCode::NotFound,
+        JoinRequestControlError::Rejected(401)
+        | JoinRequestControlError::RejectedWithDetail(401, _) => {
+            NodeProblemCode::AuthenticationRequired
+        }
+        JoinRequestControlError::Rejected(403)
+        | JoinRequestControlError::RejectedWithDetail(403, _) => NodeProblemCode::PermissionDenied,
+        JoinRequestControlError::Rejected(404)
+        | JoinRequestControlError::RejectedWithDetail(404, _) => NodeProblemCode::NotFound,
+        JoinRequestControlError::RejectedWithDetail(_, _) => NodeProblemCode::InvalidRequest,
         JoinRequestControlError::Rejected(_) | JoinRequestControlError::InvalidResponse => {
             NodeProblemCode::InvalidRequest
         }
     };
+    let message_key = error.message_key();
     RuntimeControlError::JoinRequest {
         code,
-        message_key: error.message_key(),
-        message: error.to_string(),
+        message_key,
+        message,
     }
 }
 

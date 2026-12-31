@@ -1592,6 +1592,13 @@ impl Ipv4SubnetAllocator {
         }
     }
 
+    fn is_usable_lease(&self, ip: Ipv4Addr) -> bool {
+        let mask = self.network_mask();
+        let net_base = u32::from(self.base) & mask;
+        let offset = u32::from(ip) & !mask;
+        u32::from(ip) & mask == net_base && (1..=self.max_hosts()).contains(&offset)
+    }
+
     fn allocate(&mut self) -> Result<Ipv4Addr> {
         let max_hosts = self.max_hosts();
         if max_hosts == 0 {
@@ -1697,6 +1704,15 @@ impl Ipv6SubnetAllocator {
         }
     }
 
+    fn is_usable_lease(&self, ip: Ipv6Addr) -> bool {
+        let mask = self.network_mask();
+        let net_base = u128::from(self.base) & mask;
+        let offset = u128::from(ip) & !mask;
+        u128::from(ip) & mask == net_base
+            && offset != 0
+            && offset <= u128::from(self.max_offsets())
+    }
+
     fn allocate(&mut self) -> Result<Ipv6Addr> {
         let max_offsets = self.max_offsets();
         if max_offsets == 0 {
@@ -1780,27 +1796,27 @@ impl IpAllocator {
         };
 
         // A network allocation controls the identity lease of every online
-        // session. Never rebuild the allocators as empty tables: if a live
-        // address remains inside the new pool, reserve it in the replacement
-        // allocator; if it does not, reject the update without mutating runtime
-        // state so a new client cannot be assigned an already-used address.
+        // session. Keep live leases working across a pool or mode change:
+        // reserve every old address that is still a usable host address in
+        // the replacement pool so new clients never receive an already-used
+        // address. Old addresses outside the new pool are disjoint from every
+        // address the replacement allocator can issue; those sessions keep
+        // their current lease until they reconnect and receive a new one.
         if let Some(previous) = &self.v4_allocator {
-            for ip in previous.allocated.keys().copied() {
-                let Some(next) = v4_allocator.as_mut() else {
-                    anyhow::bail!("已有会话正在使用 IPv4 地址 {ip}，不能切换为仅 IPv6 模式");
-                };
-                if !next.reserve(ip) {
-                    anyhow::bail!("已有会话正在使用 IPv4 地址 {ip}，该地址不在新 IPv4 地址池内");
+            if let Some(next) = v4_allocator.as_mut() {
+                for ip in previous.allocated.keys().copied() {
+                    if next.is_usable_lease(ip) && !next.reserve(ip) {
+                        anyhow::bail!("已有会话正在使用 IPv4 地址 {ip}，无法在新地址池中保留该地址");
+                    }
                 }
             }
         }
         if let Some(previous) = &self.v6_allocator {
-            for ip in previous.allocated.keys().copied() {
-                let Some(next) = v6_allocator.as_mut() else {
-                    anyhow::bail!("已有会话正在使用 IPv6 地址 {ip}，不能切换为仅 IPv4 模式");
-                };
-                if !next.reserve(ip) {
-                    anyhow::bail!("已有会话正在使用 IPv6 地址 {ip}，该地址不在新 IPv6 地址池内");
+            if let Some(next) = v6_allocator.as_mut() {
+                for ip in previous.allocated.keys().copied() {
+                    if next.is_usable_lease(ip) && !next.reserve(ip) {
+                        anyhow::bail!("已有会话正在使用 IPv6 地址 {ip}，无法在新地址池中保留该地址");
+                    }
                 }
             }
         }

@@ -200,6 +200,7 @@ export type PageContentProps = {
   headingActions?: ReactNode;
   pageStatus?: ReactNode;
   footer?: ReactNode;
+  dnsConfiguration?: ReactNode;
   requestedAction?: {
     requestId?: number;
     actionId: string;
@@ -8717,7 +8718,10 @@ function NetworksHubPage(props: PageContentProps) {
       ) : subTab === "mesh" ? (
         <MeshNetworkPage {...props} />
       ) : (
-        <DhcpDnsPage {...props} />
+        <div className="merged-hub-scroll">
+          <DhcpDnsPage {...props} />
+          {props.dnsConfiguration}
+        </div>
       )}
     </div>
   );

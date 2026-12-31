@@ -1044,6 +1044,18 @@ function AppShell({
     ],
     [manifest],
   );
+  const configurationActions = useMemo(
+    () =>
+      [
+        ...new Map(
+          pages
+            .flatMap((page) => page.actions)
+            .filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))
+            .map((action) => [action.id, action]),
+        ).values(),
+      ],
+    [pages],
+  );
   const searchResults = useMemo(
     () =>
       searchNodeSnapshot({ ...manifest, pages }, snapshot, searchQuery, locale),
@@ -1922,9 +1934,7 @@ function AppShell({
                       {(() => {
                         const cfgActions =
                           activePage.id === "settings"
-                            ? manifest.pages
-                                .flatMap((p) => p.actions)
-                                .filter((action) => CONFIGURATION_ACTION_IDS.has(action.id))
+                            ? configurationActions
                             : activePage.actions.filter((action) =>
                                 CONFIGURATION_ACTION_IDS.has(action.id),
                               );
@@ -1948,6 +1958,26 @@ function AppShell({
                         );
                       })()}
                     </>
+                  }
+                  dnsConfiguration={
+                    activePage.id === "networks" &&
+                    configurationActions.length > 0 ? (
+                      <ConfigurationWorkflow
+                        connectionForm
+                        meshDnsForm
+                        actions={configurationActions}
+                        snapshot={snapshot}
+                        selectedNetwork={selectedNetwork}
+                        locale={locale}
+                        pendingAction={pendingActionFor(
+                          CONFIGURATION_ACTION_IDS,
+                        )}
+                        interactionBlocked={interactionBlocked}
+                        draft={uiSession.configurationDraft}
+                        onDraftChange={handleConfigurationDraftChange}
+                        onSubmit={submitConfigurationAction}
+                      />
+                    ) : null
                   }
                   onSelectNetwork={setSelectedNetworkState}
                   onNavigate={navigate}

@@ -15,6 +15,17 @@ const TRAFFIC_BUCKET_VALUE_MASK: u64 = u32::MAX as u64;
 const NANOS_PER_SEC: u64 = 1_000_000_000;
 const NO_ACTIVITY: u64 = 0;
 
+/// A probe is only considered lost after enough time has passed for an
+/// answered round trip on the current path. Slow links keep responding for
+/// several RTTs, so treating them as lost after one second fabricates loss
+/// exactly when latency is high.
+fn effective_loss_grace(response_grace: Duration, rtt_us: Option<u64>) -> Duration {
+    let rtt_grace = rtt_us
+        .map(|rtt_us| Duration::from_micros(rtt_us.saturating_mul(3)))
+        .unwrap_or_default();
+    response_grace.max(rtt_grace)
+}
+
 #[derive(Debug, Clone)]
 pub struct ConnectionHealthSnapshot {
     pub rtt_us: Option<u64>,
@@ -168,14 +179,14 @@ impl PeerHealth {
     ) -> ConnectionHealthSnapshot {
         let now_nanos = self.traffic.elapsed_nanos();
         let probes = self.probes();
-        let (window_probes, window_lost, loss_rate) =
-            probes.window_loss(now_micros, response_grace);
+        let loss_grace = effective_loss_grace(response_grace, probes.rtt_us);
+        let (window_probes, window_lost, loss_rate) = probes.window_loss(now_micros, loss_grace);
         let probe_success_rate = if window_probes == 0 {
             0.0
         } else {
             1.0 - loss_rate
         };
-        let healthy = self.is_healthy_from_state(&probes, now_micros, response_grace, threshold);
+        let healthy = self.is_healthy_from_state(&probes, now_micros, loss_grace, threshold);
 
         ConnectionHealthSnapshot {
             rtt_us: probes.rtt_us,
@@ -203,7 +214,7 @@ impl PeerHealth {
         &self,
         probes: &ProbeHealth,
         now_micros: u64,
-        response_grace: Duration,
+        loss_grace: Duration,
         threshold: &FallbackThreshold,
     ) -> bool {
         let now_nanos = self.traffic.elapsed_nanos();
@@ -221,7 +232,7 @@ impl PeerHealth {
             }
         }
 
-        let (eligible_probes, _, loss_rate) = probes.window_loss(now_micros, response_grace);
+        let (eligible_probes, _, loss_rate) = probes.window_loss(now_micros, loss_grace);
         !(eligible_probes > 0 && loss_rate > threshold.max_loss_rate)
     }
 

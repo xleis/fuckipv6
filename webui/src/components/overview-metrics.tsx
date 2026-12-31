@@ -3,8 +3,9 @@ import { type HTMLAttributes, useId, useMemo, useState } from "react";
 import type { NodeSnapshot, TrafficProtectionState } from "../../../contracts/typescript/node-contract-v1";
 import { i18n, label, trafficProtectionStatus } from "../contract/invariants";
 import {
-  connectionTotals, isMeasuringNetwork, OVERVIEW_GRAPH_MS,
-  type TelemetryPoint, useOverviewTelemetry,
+  connectionTotals, OVERVIEW_GRAPH_MS,
+  OVERVIEW_QUALITY_MIN_SAMPLES, OVERVIEW_QUALITY_MIN_UPTIME_SECS,
+  type NetworkQuality, type TelemetryPoint, useOverviewTelemetry,
 } from "../overview-telemetry";
 
 const DIRECTIONS = [["download", ArrowDown], ["upload", ArrowUp]] as const;
@@ -37,11 +38,13 @@ const TONE_RANK: Record<OverviewTone, number> = { neutral: 0, good: 1, warn: 2, 
 const QUALITY_RING_RADIUS = 8.5;
 const QUALITY_RING_CIRCUMFERENCE = 2 * Math.PI * QUALITY_RING_RADIUS;
 const QUALITY_RING_FILL: Record<OverviewTone, number> = { good: 1, warn: 0.66, bad: 0.33, neutral: 0 };
-const QUALITY_VERDICT_KEYS: Record<OverviewTone, string> = {
+type QualityVerdict = OverviewTone | "measuring";
+const QUALITY_VERDICT_KEYS: Record<QualityVerdict, string> = {
   good: "overview.quality.verdict.good",
   warn: "overview.quality.verdict.warn",
   bad: "overview.quality.verdict.bad",
   neutral: "overview.quality.verdict.neutral",
+  measuring: "overview.quality.verdict.measuring",
 };
 
 export function latencyTone(latency: number | null): OverviewTone {
@@ -60,6 +63,13 @@ export function lossTone(loss: number | null): OverviewTone {
 
 function worseTone(left: OverviewTone, right: OverviewTone): OverviewTone {
   return TONE_RANK[left] >= TONE_RANK[right] ? left : right;
+}
+
+export function qualityMeasuring(quality: NetworkQuality): boolean {
+  return quality.uptime < OVERVIEW_QUALITY_MIN_UPTIME_SECS
+    || quality.samples < OVERVIEW_QUALITY_MIN_SAMPLES
+    || quality.latency === null
+    || quality.loss === null;
 }
 
 function unitFor(value: number, units: string[]) {
@@ -216,9 +226,6 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
   const latest = points.at(-1);
   const peak = Math.max(0, ...points.map((point) => Math.max(point.download ?? 0, point.upload ?? 0)));
   const number = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale]);
-  const duration = snapshot.networks.filter((network) => isMeasuringNetwork(network.status));
-  const uptime = Math.max(-1, ...duration.map((network) => network.uptime_secs ?? -1));
-  const disconnected = Math.max(0, ...snapshot.networks.map((network) => network.last_disconnected_at_unix_ms ?? 0));
   const totals = sampledAt === null ? null : connectionTotals(snapshot.networks);
   const exitStatus = trafficProtectionStatus(snapshot, locale);
   const exitName = !unavailable && exitStatus.id === "protected" ? snapshot.traffic_exit_name?.trim() : null;
@@ -229,13 +236,7 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
   const unknown = label(locale, "overview.metric.unmeasured");
   const measured = points.some((point) => point.download !== null || point.upload !== null);
   const graphState = peak > 0 ? "history" : measured ? "idle" : "unmeasured";
-  const latency = latest?.latency ?? null;
-  const loss = latest?.loss ?? null;
-  const latencyQuality = latencyTone(latency);
-  const lossQuality = lossTone(loss);
-  const qualityTone = latency === null ? "neutral" : worseTone(latencyQuality, lossQuality);
-  const qualityVerdict = label(locale, QUALITY_VERDICT_KEYS[qualityTone]);
-  const qualityRing = QUALITY_RING_FILL[qualityTone];
+  const qualityRows = latest?.quality ?? [];
 
   return (
     <div className="overview-dashboard">
@@ -277,68 +278,101 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
       <section className="overview-quality" aria-labelledby="overview-quality-heading">
         <div className="overview-section-heading">
           <h3 id="overview-quality-heading">{label(locale, "overview.quality.title")}</h3>
-          <span className={`overview-quality-verdict overview-tone-${qualityTone}`}>
-            <svg className="overview-quality-ring" viewBox="0 0 24 24" aria-hidden="true">
-              <circle className="overview-quality-ring-track" cx="12" cy="12" r={QUALITY_RING_RADIUS} />
-              <circle
-                className="overview-quality-ring-value"
-                cx="12"
-                cy="12"
-                r={QUALITY_RING_RADIUS}
-                strokeDasharray={`${QUALITY_RING_CIRCUMFERENCE * qualityRing} ${QUALITY_RING_CIRCUMFERENCE}`}
-              />
-            </svg>
-            {qualityVerdict}
-          </span>
         </div>
-        <dl className="overview-quality-readings">
-          <div>
-            <dt title={label(locale, "overview.metric.latency.scope")}>{label(locale, "overview.metric.latency")}</dt>
-            <dd className={`overview-tone-${latencyQuality}`} title={latency == null ? unknown : undefined}>{latency == null ? "—" : <>{number.format(latency)}<small> ms</small></>}</dd>
-          </div>
-          <div>
-            <dt title={label(locale, "overview.metric.loss.scope")}>{label(locale, "overview.metric.loss")}</dt>
-            <dd className={`overview-tone-${lossQuality}`} title={loss == null ? unknown : undefined}>{loss == null ? "—" : <>{number.format(loss)}<small>%</small></>}</dd>
-          </div>
-        </dl>
-        <details className="overview-quality-details" open>
-          <summary>{label(locale, "overview.quality.details")}<ChevronDown size={15} aria-hidden="true" /></summary>
-          <dl>
-            <div><dt title={label(locale, "overview.metric.variation.scope")}>{label(locale, "overview.metric.variation")}</dt><dd>{reading(latest?.variation ?? null, "ms", number)}</dd></div>
-            <div><dt>{label(locale, duration.length <= 1 ? "overview.metric.uptime" : "overview.metric.longest_uptime")}</dt><dd>{uptime >= 0 && sampledAt !== null ? formatDuration(uptime) : "—"}</dd></div>
-            <div><dt>{label(locale, "overview.metric.last_disconnected")}</dt><dd>{disconnected && !unavailable ? formatTimestamp(disconnected) : "—"}</dd></div>
-            {natFamilies.length > 0 ? (
-              <div className="overview-nat">
-                <dt>{label(locale, "overview.nat_type")}</dt>
-                <dd title={natDetail}>
-                  {natFamilies.map(({ family, kind, tone }) => (
-                    <div className="overview-nat-family" key={family}>
-                      <svg className={`overview-nat-icon overview-tone-${tone}`} viewBox="0 0 16 16" aria-hidden="true">
-                        {family === "IPv4" ? (
-                          <>
-                            <path d="M8 2.2v11.6" />
-                            <path d="M2.2 4.8h3.6M5.8 4.8 4.4 3.4M5.8 4.8 4.4 6.2" />
-                            <path d="M13.8 11.2h-3.6M10.2 11.2l1.4-1.4M10.2 11.2l1.4 1.4" />
-                          </>
-                        ) : (
-                          <>
-                            <circle cx="8" cy="8" r="5.6" />
-                            <ellipse cx="8" cy="8" rx="2.5" ry="5.6" />
-                            <path d="M2.4 8h11.2M3.6 5.4h8.8M3.6 10.6h8.8" />
-                          </>
-                        )}
-                      </svg>
-                      <span className="overview-nat-name">{family}</span>
-                      <span className={`overview-nat-kind overview-tone-${tone}`}>{kind}</span>
-                    </div>
-                  ))}
-                </dd>
-              </div>
-            ) : natValue ? (
-              <div><dt>{label(locale, "overview.nat_type")}</dt><dd title={natDetail}>{natValue}</dd></div>
-            ) : null}
-          </dl>
-        </details>
+        <div className="overview-quality-networks">
+          {qualityRows.length === 0 ? (
+            <p className="overview-quality-empty">{label(locale, "overview.metric.unmeasured")}</p>
+          ) : qualityRows.map((quality) => {
+            const measuring = qualityMeasuring(quality);
+            const latencyQuality = measuring ? "neutral" : latencyTone(quality.latency);
+            const lossQuality = measuring ? "neutral" : lossTone(quality.loss);
+            const qualityTone = measuring ? "neutral" : worseTone(latencyQuality, lossQuality);
+            const qualityVerdict = label(locale, QUALITY_VERDICT_KEYS[measuring ? "measuring" : qualityTone]);
+            const qualityRing = measuring ? 0 : QUALITY_RING_FILL[qualityTone];
+            return (
+              <section className="overview-quality-network" key={quality.network}>
+                <div className="overview-quality-network-head">
+                  <div className="overview-quality-network-name">
+                    <strong>{quality.network}</strong>
+                    <span>
+                      {i18n().tr(locale, "overview.quality.network_scope", {
+                        nodes: number.format(quality.onlinePeers),
+                      })}
+                    </span>
+                  </div>
+                  <span className={`overview-quality-verdict overview-tone-${qualityTone}`}>
+                    <svg className="overview-quality-ring" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle className="overview-quality-ring-track" cx="12" cy="12" r={QUALITY_RING_RADIUS} />
+                      <circle
+                        className="overview-quality-ring-value"
+                        cx="12"
+                        cy="12"
+                        r={QUALITY_RING_RADIUS}
+                        strokeDasharray={`${QUALITY_RING_CIRCUMFERENCE * qualityRing} ${QUALITY_RING_CIRCUMFERENCE}`}
+                      />
+                    </svg>
+                    {qualityVerdict}
+                  </span>
+                </div>
+                <dl className="overview-quality-readings">
+                  <div>
+                    <dt title={label(locale, "overview.metric.latency.scope")}>{label(locale, "overview.metric.latency")}</dt>
+                    <dd className={`overview-tone-${latencyQuality}`} title={quality.latency == null ? unknown : undefined}>{quality.latency == null ? "—" : <>{number.format(quality.latency)}<small> ms</small></>}</dd>
+                  </div>
+                  <div>
+                    <dt title={label(locale, "overview.metric.loss.scope")}>{label(locale, "overview.metric.loss")}</dt>
+                    <dd className={`overview-tone-${lossQuality}`} title={quality.loss == null ? unknown : undefined}>{quality.loss == null ? "—" : <>{number.format(quality.loss)}<small>%</small></>}</dd>
+                  </div>
+                </dl>
+                <dl className="overview-quality-meta">
+                  <div><dt title={label(locale, "overview.metric.variation.scope")}>{label(locale, "overview.metric.variation")}</dt><dd>{reading(quality.variation, "ms", number)}</dd></div>
+                  <div><dt>{label(locale, "overview.metric.uptime")}</dt><dd>{formatDuration(quality.uptime)}</dd></div>
+                  <div><dt>{label(locale, "overview.metric.last_disconnected")}</dt><dd>{quality.lastDisconnectedAt && !unavailable ? formatTimestamp(quality.lastDisconnectedAt) : "—"}</dd></div>
+                  <div><dt>{label(locale, "overview.quality.samples")}</dt><dd>{number.format(quality.samples)}</dd></div>
+                  <div><dt>{label(locale, "overview.quality.observed_at")}</dt><dd>{latest ? formatTimestamp(latest.at) : "—"}</dd></div>
+                </dl>
+                {measuring ? <p className="overview-quality-measuring">{label(locale, "overview.quality.measuring_hint")}</p> : null}
+              </section>
+            );
+          })}
+        </div>
+        {natFamilies.length > 0 || natValue ? (
+          <details className="overview-quality-details" open>
+            <summary>{label(locale, "overview.quality.details")}<ChevronDown size={15} aria-hidden="true" /></summary>
+            <dl>
+              {natFamilies.length > 0 ? (
+                <div className="overview-nat">
+                  <dt>{label(locale, "overview.nat_type")}</dt>
+                  <dd title={natDetail}>
+                    {natFamilies.map(({ family, kind, tone }) => (
+                      <div className="overview-nat-family" key={family}>
+                        <svg className={`overview-nat-icon overview-tone-${tone}`} viewBox="0 0 16 16" aria-hidden="true">
+                          {family === "IPv4" ? (
+                            <>
+                              <path d="M8 2.2v11.6" />
+                              <path d="M2.2 4.8h3.6M5.8 4.8 4.4 3.4M5.8 4.8 4.4 6.2" />
+                              <path d="M13.8 11.2h-3.6M10.2 11.2l1.4-1.4M10.2 11.2l1.4 1.4" />
+                            </>
+                          ) : (
+                            <>
+                              <circle cx="8" cy="8" r="5.6" />
+                              <ellipse cx="8" cy="8" rx="2.5" ry="5.6" />
+                              <path d="M2.4 8h11.2M3.6 5.4h8.8M3.6 10.6h8.8" />
+                            </>
+                          )}
+                        </svg>
+                        <span className="overview-nat-name">{family}</span>
+                        <span className={`overview-nat-kind overview-tone-${tone}`}>{kind}</span>
+                      </div>
+                    ))}
+                  </dd>
+                </div>
+              ) : (
+                <div><dt>{label(locale, "overview.nat_type")}</dt><dd title={natDetail}>{natValue}</dd></div>
+              )}
+            </dl>
+          </details>
+        ) : null}
         <div className="overview-exit">
           <button type="button" className="overview-exit-link" onClick={onExitDetails}>
             <span className={`overview-exit-icon ${unavailable ? "neutral" : exitStatus.tone}`}><Globe2 size={20} aria-hidden="true" /></span>

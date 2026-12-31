@@ -6,11 +6,29 @@ export function isMeasuringNetwork(status: NodeSnapshot["networks"][number]["sta
 }
 
 type Traffic = { upload: number; download: number };
-type NetworkCounters = { traffic: Traffic | null; uptime: number };
+type NetworkCounters = {
+  traffic: Traffic | null;
+  uptime: number;
+  lastDisconnectedAt: number | null;
+};
 type Sample = { at: number; networks: Map<string, NetworkCounters> };
-type NetworkQuality = { latency: number | null; loss: number | null; variation: number | null };
+export type NetworkQuality = {
+  network: string;
+  onlinePeers: number;
+  latency: number | null;
+  variation: number | null;
+  loss: number | null;
+  samples: number;
+  uptime: number;
+  lastDisconnectedAt: number | null;
+};
 
-export type TelemetryPoint = { at: number; upload: number | null; download: number | null } & NetworkQuality;
+export type TelemetryPoint = {
+  at: number;
+  upload: number | null;
+  download: number | null;
+  quality: NetworkQuality[];
+};
 export type TrafficRateSample = { at: number; upload: number; download: number };
 export type OverviewTelemetry = {
   sample: Sample | null;
@@ -22,6 +40,8 @@ export const OVERVIEW_IDLE_REFRESH_MS = 2_000;
 export const OVERVIEW_GRAPH_MS = 60_000;
 export const TRAFFIC_RATE_HISTORY_MS = 5 * 60_000;
 export const OVERVIEW_MAX_SAMPLE_GAP_MS = 15_000;
+export const OVERVIEW_QUALITY_MIN_UPTIME_SECS = 15;
+export const OVERVIEW_QUALITY_MIN_SAMPLES = 5;
 
 function nonnegative(value: number | undefined | null): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -65,15 +85,34 @@ export function observedPaths(peers: NodeSnapshot["peers"]) {
   return paths;
 }
 
-function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCounters>): NetworkQuality {
-  const rtts = [];
-  const variations = [];
-  let probes = 0;
-  let lost = 0;
+function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCounters>): NetworkQuality[] {
+  const networks = new Map<string, {
+    onlinePeers: number;
+    uptime: number;
+    lastDisconnectedAt: number | null;
+    rtts: number[];
+    variations: number[];
+    probes: number;
+    lost: number;
+  }>();
+  for (const [name, counters] of active) {
+    networks.set(name, {
+      onlinePeers: 0,
+      uptime: counters.uptime,
+      lastDisconnectedAt: counters.lastDisconnectedAt,
+      rtts: [],
+      variations: [],
+      probes: 0,
+      lost: 0,
+    });
+  }
   for (const peer of peers) {
-    if (peer.online !== true || !active.has(peer.network_name)) continue;
-    if (nonnegative(peer.rtt_us)) rtts.push(peer.rtt_us / 1_000);
-    if (nonnegative(peer.rtt_variation_us)) variations.push(peer.rtt_variation_us / 1_000);
+    if (peer.online !== true) continue;
+    const quality = networks.get(peer.network_name);
+    if (!quality) continue;
+    quality.onlinePeers += 1;
+    if (nonnegative(peer.rtt_us)) quality.rtts.push(peer.rtt_us / 1_000);
+    if (nonnegative(peer.rtt_variation_us)) quality.variations.push(peer.rtt_variation_us / 1_000);
     if (
       (peer.p2p_active || nonnegative(peer.rtt_us)) &&
       nonnegative(peer.loss_probe_count) &&
@@ -81,11 +120,20 @@ function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCo
       nonnegative(peer.loss_rate) &&
       peer.loss_rate <= 1
     ) {
-      probes += peer.loss_probe_count;
-      lost += Math.round(peer.loss_rate * peer.loss_probe_count);
+      quality.probes += peer.loss_probe_count;
+      quality.lost += Math.round(peer.loss_rate * peer.loss_probe_count);
     }
   }
-  return { latency: median(rtts), variation: median(variations), loss: probes ? lost / probes * 100 : null };
+  return [...networks.entries()].map(([network, quality]) => ({
+    network,
+    onlinePeers: quality.onlinePeers,
+    latency: median(quality.rtts),
+    variation: median(quality.variations),
+    loss: quality.probes > 0 ? quality.lost / quality.probes * 100 : null,
+    samples: quality.probes,
+    uptime: quality.uptime,
+    lastDisconnectedAt: quality.lastDisconnectedAt,
+  }));
 }
 
 let sharedTelemetry: OverviewTelemetry = EMPTY_TELEMETRY;
@@ -125,7 +173,11 @@ export function measureOverview(
   const networks = new Map<string, NetworkCounters>();
   for (const network of snapshot.networks) {
     if (!isMeasuringNetwork(network.status)) continue;
-    networks.set(network.name, { traffic: trafficCounters(network), uptime: network.uptime_secs });
+    networks.set(network.name, {
+      traffic: trafficCounters(network),
+      uptime: network.uptime_secs,
+      lastDisconnectedAt: network.last_disconnected_at_unix_ms ?? null,
+    });
   }
   if (!networks.size) return EMPTY_TELEMETRY;
 
@@ -166,7 +218,10 @@ export function measureOverview(
   }
   return {
     sample: { at, networks },
-    points: [...history.filter((point) => point.at >= at - OVERVIEW_GRAPH_MS), { at, upload, download, ...meshQuality(snapshot.peers, networks) }],
+    points: [
+      ...history.filter((point) => point.at >= at - OVERVIEW_GRAPH_MS),
+      { at, upload, download, quality: meshQuality(snapshot.peers, networks) },
+    ],
     rateHistory: nextRates,
   };
 }

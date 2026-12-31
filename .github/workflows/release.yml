@@ -197,7 +197,7 @@ jobs:
           package="fuckipv6-windows-x86_64-${version}"
           mkdir -p "dist/${package}"
           cp target/x86_64-pc-windows-gnu/release/fuckipv6.exe "dist/${package}/"
-          cp install_windows.ps1 README_WINDOWS.md QUICKSTART_WINDOWS.md WINDOWS_TEST_CHECKLIST.md "dist/${package}/"
+          cp install_windows.cmd README_WINDOWS.md QUICKSTART_WINDOWS.md WINDOWS_TEST_CHECKLIST.md "dist/${package}/"
           cp examples/node.toml.example "dist/${package}/"
           (cd dist && zip -r "${package}.zip" "${package}")
 

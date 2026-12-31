@@ -2,7 +2,7 @@
 //!
 //! 平台相关的接管与恢复逻辑位于子模块：
 //! - Linux: `resolvectl` + `/etc/resolv.conf` / `nsswitch.conf` 接管
-//! - Windows: NRPT 策略（PowerShell cmdlet）接管
+//! - Windows: NRPT 策略（直接写 DnsPolicyConfig 注册表）接管
 
 use anyhow::{bail, Context, Result};
 use reqwest::header::{ACCEPT, CONTENT_TYPE};

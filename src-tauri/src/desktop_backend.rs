@@ -676,32 +676,14 @@ async fn dispatch_os_notification(title: &str, body: &str, urgent: bool) {
     }
     #[cfg(target_os = "windows")]
     {
-        let esc = |s: &str| s.replace('\'', "''");
-        let script = format!(
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
-             $tpl = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
-             $nodes = $tpl.GetElementsByTagName('text'); \
-             $nodes.Item(0).AppendChild($tpl.CreateTextNode('{}')) > $null; \
-             $nodes.Item(1).AppendChild($tpl.CreateTextNode('{}')) > $null; \
-             $toast = [Windows.UI.Notifications.ToastNotification]::new($tpl); \
-             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('fuckipv6').Show($toast);",
-            esc(title),
-            esc(body)
-        );
-        let mut command = tokio::process::Command::new("powershell");
-        command.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &script,
-        ]);
-        #[cfg(target_os = "windows")]
-        command.creation_flags(0x0800_0000);
-        command.stdin(std::process::Stdio::null());
-        let _ = command.status().await;
-        let _ = urgent;
+        use tauri_winrt_notification::{Scenario, Toast};
+        let toast = Toast::new("fuckipv6").title(title).text1(body);
+        let toast = if urgent {
+            toast.scenario(Scenario::Reminder)
+        } else {
+            toast
+        };
+        let _ = toast.show();
     }
 }
 

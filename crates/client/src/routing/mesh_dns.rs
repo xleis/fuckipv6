@@ -1,9 +1,9 @@
 //! DNS listeners owned by a single tunnel adapter and optional split DNS.
 //!
 //! Linux steers per-link split DNS through `resolvectl`; Windows installs
-//! tagged NRPT rules through the built-in `DnsClient` PowerShell cmdlets so
-//! the rules can be removed again without touching the registry. The listener
-//! code itself is shared. Logging keeps the module compiling everywhere.
+//! tagged NRPT rules directly in the registry so the rules can be removed
+//! again cleanly. The listener code itself is shared. Logging keeps the module
+//! compiling everywhere.
 
 use anyhow::{ensure, Context, Result};
 use fuckipv6_common::{routing::MeshDns, VirtualIps};
@@ -367,196 +367,19 @@ pub(crate) async fn start(
 
 #[cfg(target_os = "windows")]
 mod windows_rules {
-    use anyhow::{bail, Context, Result};
+    use anyhow::{Context, Result};
     use fs2::FileExt;
-    use serde_json::Value;
     use std::fs::{File, OpenOptions};
     use std::net::IpAddr;
     use std::path::PathBuf;
-    use std::process::Stdio;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
 
-    const POWERSHELL: &str = "powershell.exe";
+    use crate::routing::windows_nrpt;
+
     const COMMENT_PREFIX: &str = "fuckipv6-mesh-dns:";
     const LOCK_NAME: &str = "mesh-dns.lock";
-    const POWERSHELL_TIMEOUT: Duration = Duration::from_secs(20);
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-    #[derive(Debug, Clone)]
-    struct Rule {
-        name: String,
-        comment: String,
-    }
-
-    fn script_prefix() -> &'static str {
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
-         $OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
-         $ProgressPreference = 'SilentlyContinue'; \
-         $ErrorActionPreference = 'Stop'; "
-    }
-
-    fn quote(value: &str) -> String {
-        format!("'{}'", value.replace('\'', "''"))
-    }
-
-    fn list_script() -> String {
-        format!(
-            "{prefix} $items = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }} | ForEach-Object {{ \
-             [pscustomobject]@{{ Name = [string]$_.Name; Comment = [string]$_.Comment }} }}); \
-             if ($items.Count -eq 0) {{ [Console]::Out.Write('[]') }} else {{ [Console]::Out.Write((ConvertTo-Json -InputObject $items -Depth 3 -Compress)) }}",
-            prefix = script_prefix(),
-            pattern = quote("fuckipv6-mesh-dns:*"),
-        )
-    }
-
-    fn remove_script(names: &[String]) -> String {
-        let names = names
-            .iter()
-            .map(|name| quote(name))
-            .collect::<Vec<_>>()
-            .join(",");
-        format!(
-            "{} foreach ($name in @({})) {{ Remove-DnsClientNrptRule -Name $name -Force -Confirm:$false }}",
-            script_prefix(),
-            names
-        )
-    }
-
-    /// 在同一个 PowerShell 进程内清理旧规则、写入新规则并刷新缓存。
-    fn replace_script(resolver: IpAddr, domains: &[String], comment: &str) -> String {
-        let domains = domains
-            .iter()
-            .map(|domain| quote(domain))
-            .collect::<Vec<_>>()
-            .join(",");
-        format!(
-            "{prefix} $stale = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }}); \
-             foreach ($rule in $stale) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
-             foreach ($domain in @({domains})) {{ Add-DnsClientNrptRule -Namespace $domain -NameServers {server} -Comment {comment} | Out-Null }}; \
-             Clear-DnsClientCache",
-            prefix = script_prefix(),
-            pattern = quote("fuckipv6-mesh-dns:*"),
-            domains = domains,
-            server = quote(&resolver.to_string()),
-            comment = quote(comment),
-        )
-    }
-
-    fn remove_comment_script(comment: &str) -> String {
-        format!(
-            "{prefix} $rules = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -eq {comment} }}); \
-             foreach ($rule in $rules) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
-             Clear-DnsClientCache",
-            prefix = script_prefix(),
-            comment = quote(comment),
-        )
-    }
-
-    fn decode_output(output: std::process::Output) -> Result<String> {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let detail = if stderr.trim().is_empty() {
-                stdout.trim().to_string()
-            } else {
-                stderr.trim().to_string()
-            };
-            bail!("PowerShell 退出码 {:?}: {}", output.status.code(), detail);
-        }
-        Ok(stdout
-            .trim_start_matches('\u{feff}')
-            .trim_end()
-            .to_string())
-    }
-
-    async fn run_script(script: &str) -> Result<String> {
-        let mut command = tokio::process::Command::new(POWERSHELL);
-        command.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ]);
-        command.creation_flags(CREATE_NO_WINDOW);
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let child = command.spawn().context("启动 PowerShell 失败")?;
-        let output = tokio::time::timeout(POWERSHELL_TIMEOUT, child.wait_with_output())
-            .await
-            .context("执行 PowerShell 超时")??;
-        decode_output(output)
-    }
-
-    fn run_script_blocking(script: &str) -> Result<String> {
-        use std::os::windows::process::CommandExt;
-        let mut command = std::process::Command::new(POWERSHELL);
-        command.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ]);
-        command.creation_flags(CREATE_NO_WINDOW);
-        let output = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .context("启动 PowerShell 失败")?;
-        decode_output(output)
-    }
-
-    fn parse_rules(json: &str) -> Result<Vec<Rule>> {
-        let text = json.trim().trim_start_matches('\u{feff}');
-        if text.is_empty() {
-            return Ok(Vec::new());
-        }
-        let value: Value =
-            serde_json::from_str(text).with_context(|| format!("解析 NRPT 规则 JSON 失败: {text}"))?;
-        let items = match &value {
-            Value::Array(items) => items.iter().collect::<Vec<_>>(),
-            Value::Object(_) => vec![&value],
-            _ => bail!("NRPT 规则 JSON 不是对象或数组: {text}"),
-        };
-        Ok(items
-            .into_iter()
-            .map(|item| Rule {
-                name: item
-                    .get("Name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                comment: item
-                    .get("Comment")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-            })
-            .collect())
-    }
-
-    async fn list_rules() -> Result<Vec<Rule>> {
-        parse_rules(&run_script(&list_script()).await?)
-    }
-
-    async fn remove_rules(names: &[String]) -> Result<()> {
-        if names.is_empty() {
-            return Ok(());
-        }
-        run_script(&remove_script(names)).await.map(|_| ())
-    }
 
     fn lock_path() -> Result<PathBuf> {
         use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
@@ -605,21 +428,26 @@ mod windows_rules {
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         );
-        if let Err(error) = run_script(&replace_script(resolver, domains, &comment)).await {
-            if let Ok(rules) = list_rules().await {
-                let names = rules
-                    .into_iter()
-                    .filter(|rule| rule.comment == comment)
-                    .map(|rule| rule.name)
-                    .collect::<Vec<_>>();
-                let _ = remove_rules(&names).await;
-            }
+        let namespaces = domains
+            .iter()
+            .map(|domain| {
+                if domain.starts_with('.') {
+                    domain.clone()
+                } else {
+                    format!(".{domain}")
+                }
+            })
+            .collect::<Vec<_>>();
+        windows_nrpt::remove_rules_by_comment_prefix(COMMENT_PREFIX)
+            .context("清理旧 Windows mesh DNS NRPT 规则失败")?;
+        if let Err(error) = windows_nrpt::add_rule(&comment, &namespaces, &[resolver]) {
+            let _ = windows_nrpt::remove_rules_by_comment(&comment);
             return Err(error).context("添加 Windows mesh DNS NRPT 分流规则失败");
         }
         tracing::info!(
             "Windows mesh DNS 分流规则已接管: resolver={}, domains={:?}",
             resolver,
-            domains
+            namespaces
         );
         Ok(Some(MeshDnsNrpt {
             comment,
@@ -633,8 +461,7 @@ mod windows_rules {
             if self.restored {
                 return Ok(());
             }
-            run_script(&remove_comment_script(&self.comment))
-                .await
+            windows_nrpt::remove_rules_by_comment(&self.comment)
                 .context("删除 mesh DNS NRPT 规则失败")?;
             self.restored = true;
             Ok(())
@@ -644,8 +471,7 @@ mod windows_rules {
             if self.restored {
                 return;
             }
-            let result = run_script_blocking(&remove_comment_script(&self.comment))
-                .map(|_| ())
+            let result = windows_nrpt::remove_rules_by_comment(&self.comment)
                 .context("删除 mesh DNS NRPT 规则失败");
             match result {
                 Ok(()) => self.restored = true,

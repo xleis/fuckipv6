@@ -5,9 +5,9 @@ Linux 交叉编译不能替代本清单。请在隔离的 Windows 10/11 虚拟�
 ## 首次安装与用户权限
 
 - [ ] 记录 Windows 版本、架构、当前登录用户和桌面用户 SID。
-- [ ] 解压发布 ZIP；确认同时包含 `fuckipv6.exe`、`fuckipv6-desktop.exe` 和 `install_windows.ps1`。
-- [ ] 在非管理员 PowerShell 中运行 `./install_windows.ps1`；确认弹出 UAC，并且安装后 SCM 显示 `fuckipv6` 为 `LocalSystem` 自动服务。
-- [ ] 以普通用户启动 `fuckipv6-desktop.exe`；用任务管理器确认 UI 不是提升的管理员进程。
+- [ ] 解压发布 ZIP；确认同时包含 `fuckipv6.exe` 和 `install_windows.cmd`。
+- [ ] 在非管理员命令提示符 中运行 `install_windows.cmd`；确认弹出 UAC，并且安装后 SCM 显示 `fuckipv6` 为 `LocalSystem` 自动服务。
+- [ ] 以普通用户启动 `fuckipv6.exe`；用任务管理器确认 UI 不是提升的管理员进程。
 - [ ] 使用一个未授权的本机账号尝试打开命名管道；确认被 ACL 拒绝。远程命名管道连接应被拒绝。
 - [ ] 停止、断开、关闭桌面，再打开；确认节点生命周期符合界面操作，不因关闭窗口意外停止服务。
 

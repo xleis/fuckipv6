@@ -11167,27 +11167,44 @@ async fn print_macos_stats(tun_name: &str) -> Result<()> {
 
 #[cfg(target_os = "windows")]
 async fn print_windows_stats() -> Result<()> {
-    let output = tokio::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "Get-NetAdapterStatistics -Name 'fuckipv6' | Format-List",
-        ])
-        .output()
-        .await
-        .context("执行 PowerShell 网卡统计查询失败")?;
-
-    if output.status.success() {
-        print!("{}", String::from_utf8_lossy(&output.stdout));
-    } else {
-        print!("{}", String::from_utf8_lossy(&output.stderr));
-        println!("未找到 TUN 设备，客户端是否正在运行？");
+    use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    let status = unsafe { GetIfTable2(&mut table) };
+    if status != 0 || table.is_null() {
+        anyhow::bail!("读取 Windows 网卡统计失败 (错误码: {status})");
     }
-
-    Ok(())
+    let rows = unsafe {
+        std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+    };
+    let found = rows.iter().find_map(|row| {
+        let alias_len = row.Alias.iter().position(|&unit| unit == 0).unwrap_or(row.Alias.len());
+        let alias = String::from_utf16_lossy(&row.Alias[..alias_len]);
+        if !alias.eq_ignore_ascii_case("fuckipv6") {
+            return None;
+        }
+        Some(InterfaceStats {
+            rx_packets: row.InUcastPkts + row.InNUcastPkts,
+            rx_bytes: row.InOctets,
+            tx_packets: row.OutUcastPkts + row.OutNUcastPkts,
+            tx_bytes: row.OutOctets,
+        })
+    });
+    unsafe {
+        FreeMibTable(table as *const _);
+    }
+    match found {
+        Some(stats) => {
+            print_interface_stats(stats);
+            Ok(())
+        }
+        None => {
+            println!("未找到 TUN 设备，客户端是否正在运行？");
+            Ok(())
+        }
+    }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[derive(Debug, PartialEq, Eq)]
 struct InterfaceStats {
     rx_packets: u64,
@@ -11239,7 +11256,7 @@ fn parse_macos_netstat_line(line: &str) -> Option<(&str, InterfaceStats)> {
     ))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn print_interface_stats(stats: InterfaceStats) {
     println!();
     println!("下行接收 (RX - Received):");
@@ -11494,30 +11511,36 @@ async fn print_journal_logs(service: &str, lines: usize) -> Result<()> {
 
 #[cfg(target_os = "windows")]
 async fn print_windows_event_logs(service: &str, lines: usize) -> Result<()> {
-    let log_name = if service.eq_ignore_ascii_case("coordinator") {
-        "fuckipv6-coordinator"
-    } else {
-        "fuckipv6"
-    };
-    let output = tokio::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Get-EventLog -LogName Application -Source '{}' -Newest {}",
-                log_name, lines
-            ),
-        ])
-        .output()
-        .await
-        .context("Failed to execute PowerShell log query")?;
-
-    if !output.status.success() {
-        print!("{}", String::from_utf8_lossy(&output.stderr));
-        anyhow::bail!("Failed to read Windows event logs");
+    use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
+    let log_dir = crate::service::windows_service_storage::known_folder(&FOLDERID_ProgramData)?
+        .join("fuckipv6")
+        .join("log");
+    let mut printed = false;
+    for name in ["node.log", "node.err.log"] {
+        let path = log_dir.join(name);
+        match tokio::fs::read_to_string(&path).await {
+            Ok(content) => {
+                println!("==> {} <==", path.display());
+                let all: Vec<&str> = content.lines().collect();
+                let start = all.len().saturating_sub(lines);
+                for line in &all[start..] {
+                    println!("{line}");
+                }
+                printed = true;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("读取 {} 失败: {error}", path.display());
+            }
+        }
     }
-
-    print!("{}", String::from_utf8_lossy(&output.stdout));
+    if !printed {
+        println!(
+            "未找到 {} 服务的日志文件（{}）",
+            service,
+            log_dir.display()
+        );
+    }
     Ok(())
 }
 

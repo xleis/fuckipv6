@@ -1,10 +1,9 @@
 //! Windows host DNS takeover for the loopback DoH bridge.
 //!
 //! The bridge listens on loopback exactly like the Linux implementation. The
-//! host is pointed at it with an NRPT wildcard rule (`Namespace: "."`) managed
-//! through the built-in `DnsClient` PowerShell cmdlets. Rules are tagged with
-//! a fixed comment so they can be identified, replaced and removed after a
-//! crash. Nothing here touches the registry directly.
+//! host is pointed at it with an NRPT wildcard rule (`Namespace: "."`) written
+//! directly to the Windows registry. Rules are tagged with a fixed comment so
+//! they can be identified, replaced and removed after a crash.
 
 use super::{
     finish_shutdown, listen_addr_from_env, remaining_before, run_tcp, run_udp, upstreams_from_env,
@@ -12,207 +11,21 @@ use super::{
 };
 use crate::network_setup::{ensure_stage, NetworkSetupStage};
 use crate::routing::recovery::{DnsRecoveryMode, DnsRecoverySnapshot, RecoveryResourceState};
-use anyhow::{bail, Context, Result};
+use crate::routing::windows_nrpt;
+use anyhow::{Context, Result};
 use fs2::FileExt;
-use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, Instant};
 
-const POWERSHELL: &str = "powershell.exe";
 const DOH_RULE_COMMENT: &str = "fuckipv6-doh-dns";
 const DOH_DIR_NAME: &str = "fuckipv6-dns";
 const DOH_LOCK_NAME: &str = "doh.lock";
-const POWERSHELL_TIMEOUT: Duration = Duration::from_secs(20);
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-#[derive(Debug, Clone)]
-struct NrptRule {
-    name: String,
-    namespaces: Vec<String>,
-    name_servers: Vec<String>,
-    comment: String,
-}
-
-impl NrptRule {
-    fn is_ours(&self) -> bool {
-        self.comment.starts_with(DOH_RULE_COMMENT)
-    }
-}
-
-fn powershell_prefix() -> &'static str {
-    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
-     $OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
-     $ProgressPreference = 'SilentlyContinue'; \
-     $ErrorActionPreference = 'Stop'; "
-}
-
-fn powershell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-fn list_dot_rules_script() -> String {
-    format!(
-        "{} $items = @(Get-DnsClientNrptRule | Where-Object {{ @($_.Namespace) -contains '.' }} | ForEach-Object {{ \
-         [pscustomobject]@{{ \
-           Name = [string]$_.Name; \
-           Namespace = @($_.Namespace | ForEach-Object {{ [string]$_ }}); \
-           NameServers = @($_.NameServers | ForEach-Object {{ [string]$_ }}); \
-           Comment = [string]$_.Comment \
-         }} }}); \
-         if ($items.Count -eq 0) {{ [Console]::Out.Write('[]') }} else {{ [Console]::Out.Write((ConvertTo-Json -InputObject $items -Depth 4 -Compress)) }}",
-        powershell_prefix()
-    )
-}
-
-/// 在同一个 PowerShell 进程内完成旧规则清理、新规则写入与缓存刷新，避免启动时
-/// 反复拉起 powershell.exe。
-fn replace_rule_script(listen_ip: IpAddr) -> String {
-    format!(
-        "{prefix} $rules = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }}); \
-         foreach ($rule in $rules) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
-         Add-DnsClientNrptRule -Namespace {namespace} -NameServers {server} -Comment {comment} | Out-Null; \
-         Clear-DnsClientCache",
-        prefix = powershell_prefix(),
-        pattern = powershell_quote(&format!("{DOH_RULE_COMMENT}*")),
-        namespace = powershell_quote("."),
-        server = powershell_quote(&listen_ip.to_string()),
-        comment = powershell_quote(DOH_RULE_COMMENT),
-    )
-}
-
-/// 一次 PowerShell 调用删除本模块遗留的 NRPT 规则并刷新 DNS 缓存。
-fn remove_and_clear_script() -> String {
-    format!(
-        "{prefix} $rules = @(Get-DnsClientNrptRule | Where-Object {{ [string]$_.Comment -like {pattern} }}); \
-         foreach ($rule in $rules) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false }}; \
-         Clear-DnsClientCache",
-        prefix = powershell_prefix(),
-        pattern = powershell_quote(&format!("{DOH_RULE_COMMENT}*")),
-    )
-}
-
-fn decode_powershell_output(output: std::process::Output) -> Result<String> {
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = if stderr.trim().is_empty() {
-            stdout.trim().to_string()
-        } else {
-            stderr.trim().to_string()
-        };
-        bail!("PowerShell 退出码 {:?}: {}", output.status.code(), detail);
-    }
-    Ok(stdout
-        .trim_start_matches('\u{feff}')
-        .trim_end()
-        .to_string())
-}
-
-#[cfg(windows)]
-async fn run_powershell(script: &str) -> Result<String> {
-    let mut command = tokio::process::Command::new(POWERSHELL);
-    command.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        script,
-    ]);
-    command.creation_flags(CREATE_NO_WINDOW);
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let child = command.spawn().context("启动 PowerShell 失败")?;
-    let output = timeout(POWERSHELL_TIMEOUT, child.wait_with_output())
-        .await
-        .context("执行 PowerShell 超时")??;
-    decode_powershell_output(output)
-}
-
-#[cfg(windows)]
-fn run_powershell_blocking(script: &str) -> Result<String> {
-    use std::os::windows::process::CommandExt;
-    let mut command = std::process::Command::new(POWERSHELL);
-    command.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        script,
-    ]);
-    command.creation_flags(CREATE_NO_WINDOW);
-    let output = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .context("启动 PowerShell 失败")?;
-    decode_powershell_output(output)
-}
-
-fn json_strings(value: Option<&Value>) -> Vec<String> {
-    match value {
-        Some(Value::String(text)) => vec![text.clone()],
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|item| item.as_str().map(ToOwned::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn parse_rules(json: &str) -> Result<Vec<NrptRule>> {
-    let text = json.trim().trim_start_matches('\u{feff}');
-    if text.is_empty() {
-        return Ok(Vec::new());
-    }
-    let value: Value =
-        serde_json::from_str(text).with_context(|| format!("解析 NRPT 规则 JSON 失败: {text}"))?;
-    let items = match &value {
-        Value::Array(items) => items.iter().collect::<Vec<_>>(),
-        Value::Object(_) => vec![&value],
-        _ => bail!("NRPT 规则 JSON 不是对象或数组: {text}"),
-    };
-    Ok(items
-        .into_iter()
-        .map(|item| NrptRule {
-            name: item
-                .get("Name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            namespaces: json_strings(item.get("Namespace")),
-            name_servers: json_strings(item.get("NameServers")),
-            comment: item
-                .get("Comment")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-        })
-        .collect())
-}
-
-async fn list_dot_rules() -> Result<Vec<NrptRule>> {
-    parse_rules(&run_powershell(&list_dot_rules_script()).await?)
-}
-
-fn list_dot_rules_blocking() -> Result<Vec<NrptRule>> {
-    parse_rules(&run_powershell_blocking(&list_dot_rules_script())?)
-}
 
 fn lock_path() -> Result<PathBuf> {
     use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
@@ -243,7 +56,7 @@ fn acquire_lock() -> Result<Option<File>> {
 /// (including extra resolvers) is reported as an unmanaged system resolver.
 pub(crate) fn recovery_snapshot() -> Result<DnsRecoverySnapshot> {
     let managed = listen_addr_from_env()?.ip();
-    let rules = list_dot_rules_blocking()?;
+    let rules = windows_nrpt::list_rules().context("读取 Windows NRPT 规则失败")?;
     if rules.is_empty() {
         return Ok(DnsRecoverySnapshot {
             mode: DnsRecoveryMode::Disabled,
@@ -350,8 +163,9 @@ impl DohDnsGuard {
             .build()
             .context("创建 DoH HTTP 客户端失败")?;
 
-        run_powershell(&replace_rule_script(listen_addr.ip()))
-            .await
+        windows_nrpt::remove_rules_by_comment_prefix(DOH_RULE_COMMENT)
+            .context("清理旧 Windows DoH DNS NRPT 规则失败")?;
+        windows_nrpt::add_rule(DOH_RULE_COMMENT, &[".".to_string()], &[listen_addr.ip()])
             .context("配置 Windows DoH DNS NRPT 规则失败")?;
 
         let (shutdown, shutdown_rx) = watch::channel(false);
@@ -388,7 +202,7 @@ impl DohDnsGuard {
             let Some(_lock) = acquire_lock()? else {
                 return Ok(());
             };
-            run_powershell_blocking(&remove_and_clear_script())
+            windows_nrpt::remove_rules_by_comment_prefix(DOH_RULE_COMMENT)
                 .context("清理上次异常退出遗留的 Windows DoH DNS NRPT 规则失败")?;
             Ok(())
         })()
@@ -433,8 +247,8 @@ impl DohDnsGuard {
             }
         }
 
-        match run_powershell(&remove_and_clear_script()).await {
-            Ok(_) => {
+        match windows_nrpt::remove_rules_by_comment_prefix(DOH_RULE_COMMENT) {
+            Ok(()) => {
                 if self.tasks.is_empty() {
                     self.restored = true;
                 }
@@ -454,8 +268,8 @@ impl Drop for DohDnsGuard {
         for task in &self.tasks {
             task.abort();
         }
-        match run_powershell_blocking(&remove_and_clear_script()) {
-            Ok(_) => {
+        match windows_nrpt::remove_rules_by_comment_prefix(DOH_RULE_COMMENT) {
+            Ok(()) => {
                 self.restored = true;
             }
             Err(error) => {

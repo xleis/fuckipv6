@@ -16,6 +16,8 @@ pub(crate) mod linux_route_probe;
 pub(crate) mod mesh_dns;
 
 #[cfg(target_os = "windows")]
+pub(crate) mod windows_nrpt;
+#[cfg(target_os = "windows")]
 pub(crate) mod windows_recovery;
 #[cfg(target_os = "windows")]
 pub(crate) mod windows_recovery_events;

@@ -1806,6 +1806,24 @@ impl CoordinatorCandidateStore {
         Ok(self.load_cached_unlocked()?.audit_log.entries().to_vec())
     }
 
+    /// Read only the newest `limit` audit entries.
+    ///
+    /// The audit log is append-only and can hold tens of thousands of entries;
+    /// periodic activity replay only needs a bounded tail, so it must not clone
+    /// the full history on every request.
+    pub fn audit_entries_tail(&self, limit: usize) -> Result<Vec<AuditEntry>> {
+        let _process_guard = self
+            .process_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("coordinator_candidate.error.store_lock_poisoned"))?;
+        self.ensure_parent()?;
+        let _file_lock = lock_candidate_file(&self.path)?;
+        let file = self.load_cached_unlocked()?;
+        let entries = file.audit_log.entries();
+        let start = entries.len().saturating_sub(limit);
+        Ok(entries[start..].to_vec())
+    }
+
     fn apply_emergency_issue(
         &self,
         file: &mut CoordinatorCandidateFile,

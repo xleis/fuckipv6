@@ -42,6 +42,9 @@ use super::session::SessionManager;
 
 const COORDINATOR_EMERGENCY_RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 
+/// Bounded tail of each store's audit log read for one activity-replay request.
+const NETWORK_ACTIVITY_AUDIT_TAIL_LIMIT: usize = 2048;
+
 fn verify_registration(
     client_id: &str,
     public_key: &[u8],
@@ -2939,7 +2942,11 @@ fn collect_network_audit_entries(
         member_lifecycle_store.and_then(|store| store.audit_entries().ok()),
         admin_recovery_store.and_then(|store| store.audit_entries().ok()),
         exit_contribution_store.and_then(|store| store.audit_entries().ok()),
-        coordinator_candidate_store.and_then(|store| store.audit_entries().ok()),
+        coordinator_candidate_store.and_then(|store| {
+            store
+                .audit_entries_tail(NETWORK_ACTIVITY_AUDIT_TAIL_LIMIT)
+                .ok()
+        }),
     ];
     let mut entries: Vec<AuditEntry> = batches
         .into_iter()

@@ -36,7 +36,7 @@ export function MeshDnsSettings({ networks, selectedNetwork, locale, disabled, d
   const name = names.includes(selectedNetwork) ? selectedNetwork : names[0];
   const [error, setError] = useState("");
   const t = (key: string) => label(locale, `mesh_dns.${key}`);
-  if (!name) return <p>{label(locale, "discovery.empty.joined")}</p>;
+  if (!name) return <p>{label(locale, "empty.joined_networks")}</p>;
   const config = networks[name] as { routing?: { mesh_dns?: Settings } };
   const dns = config.routing?.mesh_dns ?? {};
   const records = dns.records ?? [];

@@ -277,12 +277,7 @@ impl OperationService {
         };
         let operation_id = new_operation_id()?;
         let now = unix_time_ms();
-        let cancellable = matches!(
-            request.command.kind(),
-            super::NodeCommandKind::GetDiagnostics
-                | super::NodeCommandKind::RefreshDiscoveryIndex
-                | super::NodeCommandKind::RetryDiscoveryIndex
-        );
+        let cancellable = matches!(request.command.kind(), super::NodeCommandKind::GetDiagnostics);
         let operation = Operation {
             operation_id: operation_id.clone(),
             kind: operation_kind(&request.command),
@@ -776,19 +771,9 @@ pub(crate) fn operation_kind(command: &NodeCommand) -> OperationKind {
         NodeCommand::CleanupResiduals { .. } => OperationKind::NodeCleanup,
         NodeCommand::CreateNetwork(_) => OperationKind::NetworkCreate,
         NodeCommand::UpdateNetworkProfile(_) => OperationKind::NetworkProfileUpdate,
-        NodeCommand::PublishNetworkDiscovery(_)
-        | NodeCommand::UpdateNetworkDiscovery(_)
-        | NodeCommand::UnpublishNetworkDiscovery(_)
-        | NodeCommand::RefreshDiscoveryIndex { .. }
-        | NodeCommand::RetryDiscoveryIndex => OperationKind::DiscoveryIndexUpdate,
         NodeCommand::JoinNetwork(_)
-        | NodeCommand::SubmitJoinRequest(_)
-        | NodeCommand::ReviewJoinRequest(_)
-        | NodeCommand::BatchReviewJoinRequests(_)
         | NodeCommand::ChangeMemberLifecycle(_)
         | NodeCommand::ChangeMemberLifecycleBatch(_)
-        | NodeCommand::WithdrawJoinRequest(_)
-        | NodeCommand::ResubmitJoinRequest(_)
         | NodeCommand::CreateInvitation(_)
         | NodeCommand::RevokeInvitation(_)
         | NodeCommand::RedeemInvitation(_)
@@ -813,7 +798,6 @@ pub(crate) fn operation_kind(command: &NodeCommand) -> OperationKind {
             OperationKind::ClientBlacklistUpdate
         }
         NodeCommand::UpdateNetworkAllocation(_) => OperationKind::NetworkAllocationUpdate,
-        NodeCommand::ApplyNetworkGroups(_) => OperationKind::PolicyApply,
         NodeCommand::ApplyConfiguration(_) | NodeCommand::ApplyPolicy(_) => {
             OperationKind::PolicyApply
         }
@@ -840,11 +824,7 @@ pub(crate) fn operation_kind(command: &NodeCommand) -> OperationKind {
         | NodeCommand::GetConfiguration
         | NodeCommand::PreviewConfiguration(_)
         | NodeCommand::PreviewNetworkProfile(_)
-        | NodeCommand::PreviewJoinNetwork(_)
-        | NodeCommand::ListJoinRequests(_)
         | NodeCommand::ListNetworkMembers(_)
-        | NodeCommand::ListNetworkGroups { .. }
-        | NodeCommand::PreviewNetworkGroups(_)
         | NodeCommand::PreviewMemberRemoval(_)
         | NodeCommand::ListInvitations(_)
         | NodeCommand::GetInvitationStatus(_)
@@ -869,26 +849,12 @@ pub(crate) fn operation_target(command: &NodeCommand, local_node_id: &NodeId) ->
         NodeCommand::CreateNetwork(command) => network_target(&command.name),
         NodeCommand::PreviewNetworkProfile(command)
         | NodeCommand::UpdateNetworkProfile(command) => network_target(&command.network_name),
-        NodeCommand::PublishNetworkDiscovery(command)
-        | NodeCommand::UpdateNetworkDiscovery(command)
-        | NodeCommand::UnpublishNetworkDiscovery(command) => network_target(&command.network_name),
-        NodeCommand::PreviewJoinNetwork(command) => network_target(&command.network_id),
-        NodeCommand::ListJoinRequests(command) => network_target(&command.network_id),
         NodeCommand::ListNetworkMembers(command) => network_target(&command.network_id),
-        NodeCommand::ListNetworkGroups { network_id } => network_target(network_id.as_str()),
-        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => {
-            network_target(command.network_id.as_str())
-        }
         NodeCommand::PreviewMemberRemoval(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycle(command) => network_target(&command.network_id),
         NodeCommand::ChangeMemberLifecycleBatch(command) => {
             network_target(command.network_id.as_str())
         }
-        NodeCommand::SubmitJoinRequest(command) => network_target(&command.network_id),
-        NodeCommand::ReviewJoinRequest(command) => network_target(&command.network_id),
-        NodeCommand::BatchReviewJoinRequests(command) => network_target(&command.network_id),
-        NodeCommand::WithdrawJoinRequest(command) => network_target(&command.network_id),
-        NodeCommand::ResubmitJoinRequest(command) => network_target(&command.network_id),
         NodeCommand::CreateInvitation(command) => network_target(command.network_id.as_str()),
         NodeCommand::ListInvitations(command) => network_target(command.network_id.as_str()),
         NodeCommand::GetInvitationStatus(command) => network_target(command.network_id.as_str()),
@@ -900,7 +866,6 @@ pub(crate) fn operation_target(command: &NodeCommand, local_node_id: &NodeId) ->
         NodeCommand::JoinNetwork(command) => command
             .network_name
             .as_deref()
-            .or(command.network_id.as_deref())
             .map(network_target)
             .unwrap_or_else(node_target),
         NodeCommand::LeaveNetwork(command) => network_target(&command.network_name),
@@ -955,8 +920,6 @@ pub(crate) fn operation_target(command: &NodeCommand, local_node_id: &NodeId) ->
         | NodeCommand::RollbackTrafficPolicy(_)
         | NodeCommand::GetTrafficPolicyHistory
         | NodeCommand::TestTrafficPolicy(_)
-        | NodeCommand::RefreshDiscoveryIndex { .. }
-        | NodeCommand::RetryDiscoveryIndex
         | NodeCommand::SetNodeDisplayName(_)
         | NodeCommand::RotateNodeIdentity(_)
         | NodeCommand::Shutdown => node_target(),

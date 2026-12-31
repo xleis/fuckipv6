@@ -16,7 +16,6 @@ use fuckipv6_coordinator::{
     signaling::coordinator_candidates::CoordinatorCandidateStore,
     signaling::exit_contribution::ExitContributionRequestStore,
     signaling::invitations::InvitationStore,
-    signaling::join_requests::JoinRequestStore,
     signaling::member_lifecycle::MemberLifecycleStore,
     signaling::server::{RelayEndpointDirectory, SignalingServer},
     signaling::session::SessionManager,
@@ -301,19 +300,6 @@ impl EmbeddedCoordinator {
         }
         let member_lifecycle_store = Arc::new(member_lifecycle);
 
-        let mut join_request = JoinRequestStore::new(
-            blacklist_path.with_file_name("join_requests.json"),
-            Some(network_record_path.clone()),
-            Some(owner_node_id.clone()),
-            Vec::new(),
-        )
-        .context("无法初始化审批请求存储")?
-        .with_member_lifecycle_store(member_lifecycle_store.clone());
-        if let Some(store) = coordinator_candidate_store.clone() {
-            join_request = join_request.with_coordinator_candidate_store(store);
-        }
-        let join_request_store = Arc::new(join_request);
-
         let mut invitation = InvitationStore::new(
             blacklist_path.with_file_name("invitations.json"),
             Some(network_record_path.clone()),
@@ -356,15 +342,9 @@ impl EmbeddedCoordinator {
             .await
             .context("无法加载节点持久黑名单")?;
 
-        let group_roster = fuckipv6_coordinator::signaling::GroupRosterSource {
-            join_requests: join_request_store.clone(),
-            invitations: Some(invitation_store.clone()),
-            lifecycle: member_lifecycle_store.clone(),
-        };
         let signaling_bind = format!("0.0.0.0:{}", request.signaling_port);
         let mut signaling_server =
             SignalingServer::new_with_manager(signaling_bind, session_manager.clone())
-                .with_join_request_store(join_request_store)
                 .with_invitation_store(invitation_store)
                 .with_admin_recovery_store(admin_recovery_store)
                 .with_member_lifecycle_store(member_lifecycle_store)
@@ -420,14 +400,11 @@ impl EmbeddedCoordinator {
         });
 
         let signaling_addr = actual_signaling_addr;
-        let relay_policy_authority = Arc::new(
-            DurableRelayPolicyAuthority::new(
-                config_manager.clone(),
-                network_name,
-                PolicySnapshot::default(),
-            )
-            .with_group_roster(group_roster),
-        );
+        let relay_policy_authority = Arc::new(DurableRelayPolicyAuthority::new(
+            config_manager.clone(),
+            network_name,
+            PolicySnapshot::default(),
+        ));
         let mut coordinator = Self {
             ticket,
             signaling_addr,

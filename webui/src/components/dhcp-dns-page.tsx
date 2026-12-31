@@ -14,7 +14,7 @@ export function DhcpDnsPage(props: PageContentProps) {
   const { snapshot, locale, selectedNetwork } = props;
   const names = snapshot.configuration?.networks.map(network => network.network_name) ?? snapshot.networks.map(network => network.name);
   const name = names.includes(selectedNetwork) ? selectedNetwork : names[0] ?? "";
-  if (!name) return <div className="empty-state">{label(locale, "discovery.empty.joined")}</div>;
+  if (!name) return <div className="empty-state">{label(locale, "empty.joined_networks")}</div>;
   return <NetworkAllocation key={name} {...props} name={name} names={names} />;
 }
 

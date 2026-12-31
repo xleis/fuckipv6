@@ -2,7 +2,6 @@ package cc.xlei.fuckipv6.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -10,7 +9,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +25,7 @@ import cc.xlei.fuckipv6.android.contract.SharedContracts
 import java.util.Locale
 
 /**
- * Networks this node belongs to, plus Create / Join / Discovery controls (W16-05).
+ * Networks this node belongs to, plus Create / Join controls (W16-05).
  */
 @Composable
 fun NetworksContent(
@@ -36,7 +34,6 @@ fun NetworksContent(
     networks: List<NetworkView>?,
     onCreateNetwork: ((name: String) -> Unit)? = null,
     onJoinNetwork: ((ticket: String, name: String?) -> Unit)? = null,
-    onRefreshDiscovery: (() -> Unit)? = null,
 ) {
     var newNetworkName by remember { mutableStateOf("") }
     var joinTicket by remember { mutableStateOf("") }
@@ -90,7 +87,7 @@ fun NetworksContent(
                         }
                     }
                 }
-                if (onCreateNetwork != null || onJoinNetwork != null || onRefreshDiscovery != null) {
+                if (onCreateNetwork != null || onJoinNetwork != null) {
                     HorizontalDivider()
                     if (onCreateNetwork != null) {
                         OutlinedTextField(
@@ -132,30 +129,19 @@ fun NetworksContent(
                             label = { Text(contracts.i18n.translate(locale, "nav.networks")) },
                             singleLine = true,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp),
-                                onClick = {
-                                    val ticket = joinTicket.trim()
-                                    if (ticket.isNotEmpty()) {
-                                        onJoinNetwork(ticket, joinAlias.trim().ifEmpty { null })
-                                        joinTicket = ""
-                                        joinAlias = ""
-                                    }
-                                },
-                            ) {
-                                Text(contracts.i18n.translate(locale, "android.networks.join"))
-                            }
-                            if (onRefreshDiscovery != null) {
-                                OutlinedButton(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp),
-                                    onClick = onRefreshDiscovery,
-                                ) {
-                                    Text(contracts.i18n.translate(locale, "android.networks.discover"))
+                        Button(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp),
+                            onClick = {
+                                val ticket = joinTicket.trim()
+                                if (ticket.isNotEmpty()) {
+                                    onJoinNetwork(ticket, joinAlias.trim().ifEmpty { null })
+                                    joinTicket = ""
+                                    joinAlias = ""
                                 }
-                            }
+                            },
+                        ) {
+                            Text(contracts.i18n.translate(locale, "android.networks.join"))
                         }
                     }
                 }

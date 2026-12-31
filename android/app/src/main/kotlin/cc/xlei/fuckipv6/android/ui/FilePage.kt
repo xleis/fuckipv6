@@ -189,11 +189,33 @@ fun FilePageContent(
                                     Text(share.displayLabel, style = MaterialTheme.typography.bodyMedium)
                                     Text(
                                         text = buildString {
-                                            append(if (share.revoked) "REVOKED" else "GRANTED")
-                                            append(" · r=")
-                                            append(share.readGranted)
-                                            append(" w=")
-                                            append(share.writeGranted)
+                                            append(
+                                                contracts.i18n.translate(
+                                                    locale,
+                                                    if (share.revoked) {
+                                                        "android.saf.share.revoked"
+                                                    } else {
+                                                        "android.saf.share.active"
+                                                    },
+                                                ),
+                                            )
+                                            append(" · ")
+                                            append(
+                                                contracts.i18n.translate(
+                                                    locale,
+                                                    "android.saf.share.grants",
+                                                    mapOf(
+                                                        "read" to contracts.i18n.translate(
+                                                            locale,
+                                                            if (share.readGranted) "common.yes" else "common.no",
+                                                        ),
+                                                        "write" to contracts.i18n.translate(
+                                                            locale,
+                                                            if (share.writeGranted) "common.yes" else "common.no",
+                                                        ),
+                                                    ),
+                                                ),
+                                            )
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (share.revoked) {

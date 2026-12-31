@@ -12,15 +12,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::exit_contribution::{ExitAvailabilityState, ExitContributionAvailability};
-use super::ids::{GroupId, NodeId};
+use super::ids::NodeId;
 use super::traffic_failure::TrafficFailureRouteContext;
 use super::traffic_policy::TrafficAction;
 use super::traffic_routing_page::TrafficRoutingHardConstraints;
 use super::{DomainError, DomainResult};
 
 pub const EXIT_SELECTION_MAX_EXITS: usize = 256;
-pub const EXIT_SELECTION_MAX_GROUPS: usize = 128;
-pub const EXIT_SELECTION_MAX_MEMBERS_PER_GROUP: usize = 4096;
 pub const EXIT_SELECTION_MAX_MEMBER_RULES: usize = 4096;
 
 /// Whether administrators pin one Exit or let members select from the final
@@ -132,19 +130,6 @@ pub enum ExitSessionTransitionPolicy {
     FailClosed,
 }
 
-/// An administrator-defined group scope. Membership is part of this policy so
-/// an Exit decision never depends on a client-supplied or stale role label.
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct ExitSelectionGroupRule {
-    pub group_id: GroupId,
-    #[serde(default)]
-    pub members: Vec<NodeId>,
-    #[serde(default)]
-    pub allow: Vec<NodeId>,
-    #[serde(default)]
-    pub deny: Vec<NodeId>,
-}
-
 /// A member-specific narrowing or deny. A deny always wins over every allow.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct ExitSelectionMemberRule {
@@ -156,10 +141,9 @@ pub struct ExitSelectionMemberRule {
 }
 
 /// Versioned administrator policy. `available_exits` is the network-level
-/// allow set and therefore the universe of all other scopes. Group `allow`
-/// lists narrow that universe when the subject belongs to a matching group;
-/// member `allow` lists narrow it further. Any matching deny removes an Exit
-/// regardless of allow rules at any scope.
+/// allow set and therefore the universe of all other scopes. Member `allow`
+/// lists narrow that universe; member `deny` removes an Exit
+/// regardless of allow rules.
 #[derive(Debug, Clone, Default, PartialEq, Eq, JsonSchema, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExitSelectionPolicy {
@@ -167,7 +151,6 @@ pub struct ExitSelectionPolicy {
     pub default_exit: Option<NodeId>,
     pub available_exits: Vec<NodeId>,
     pub denied_exits: Vec<NodeId>,
-    pub groups: Vec<ExitSelectionGroupRule>,
     pub members: Vec<ExitSelectionMemberRule>,
     pub session_transition: ExitSessionTransitionPolicy,
 }
@@ -185,7 +168,6 @@ impl Serialize for ExitSelectionPolicy {
                 default_exit: &'a Option<NodeId>,
                 available_exits: &'a [NodeId],
                 denied_exits: &'a [NodeId],
-                groups: &'a [ExitSelectionGroupRule],
                 members: &'a [ExitSelectionMemberRule],
                 session_transition: ExitSessionTransitionPolicy,
             }
@@ -195,7 +177,6 @@ impl Serialize for ExitSelectionPolicy {
                 default_exit: &self.default_exit,
                 available_exits: &self.available_exits,
                 denied_exits: &self.denied_exits,
-                groups: &self.groups,
                 members: &self.members,
                 session_transition: self.session_transition,
             }
@@ -207,7 +188,6 @@ impl Serialize for ExitSelectionPolicy {
                 default_exit: &'a Option<NodeId>,
                 available_exits: &'a [NodeId],
                 denied_exits: &'a [NodeId],
-                groups: &'a [ExitSelectionGroupRule],
                 members: &'a [ExitSelectionMemberRule],
                 session_transition: ExitSessionTransitionPolicy,
             }
@@ -217,7 +197,6 @@ impl Serialize for ExitSelectionPolicy {
                 default_exit: &self.default_exit,
                 available_exits: &self.available_exits,
                 denied_exits: &self.denied_exits,
-                groups: &self.groups,
                 members: &self.members,
                 session_transition: self.session_transition,
             }
@@ -231,7 +210,6 @@ impl Serialize for ExitSelectionPolicy {
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum ExitSelectionSource {
     Network,
-    Group { group_id: GroupId },
     Member,
     SelectionMode,
     Availability,
@@ -517,32 +495,10 @@ impl ExitSelectionPolicy {
                 ));
             }
         }
-        if self.groups.len() > EXIT_SELECTION_MAX_GROUPS {
-            return Err(DomainError::invalid_value(
-                "Exit selection policy contains too many group rules",
-            ));
-        }
         if self.members.len() > EXIT_SELECTION_MAX_MEMBER_RULES {
             return Err(DomainError::invalid_value(
                 "Exit selection policy contains too many member rules",
             ));
-        }
-
-        let mut group_ids = BTreeSet::new();
-        for group in &self.groups {
-            if !group_ids.insert(&group.group_id) {
-                return Err(DomainError::invariant(
-                    "Exit selection policy contains duplicate group rules",
-                ));
-            }
-            if group.members.len() > EXIT_SELECTION_MAX_MEMBERS_PER_GROUP {
-                return Err(DomainError::invalid_value(
-                    "Exit selection group contains too many members",
-                ));
-            }
-            validate_unique_nodes("group members", &group.members)?;
-            validate_rule_exits("group allow", &group.allow, &available)?;
-            validate_rule_exits("group deny", &group.deny, &available)?;
         }
 
         let mut member_ids = BTreeSet::new();

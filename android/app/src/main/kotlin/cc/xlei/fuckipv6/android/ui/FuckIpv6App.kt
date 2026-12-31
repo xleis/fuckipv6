@@ -88,9 +88,6 @@ fun FuckIpv6App(
     members: cc.xlei.fuckipv6.android.bridge.MemberDirectoryView? = null,
     onRefreshMembers: (() -> Unit)? = null,
     onMemberLifecycleAction: ((String, cc.xlei.fuckipv6.android.bridge.MemberView) -> Unit)? = null,
-    joinRequests: List<cc.xlei.fuckipv6.android.bridge.JoinRequestView>? = null,
-    onJoinReview: ((String, cc.xlei.fuckipv6.android.bridge.JoinRequestView) -> Unit)? = null,
-    onBatchApprove: ((List<cc.xlei.fuckipv6.android.bridge.JoinRequestView>) -> Unit)? = null,
     invitations: List<cc.xlei.fuckipv6.android.bridge.InvitationView>? = null,
     issuedInvitationCode: String? = null,
     onCreateInvitation: (() -> Unit)? = null,
@@ -114,7 +111,6 @@ fun FuckIpv6App(
     onRollbackTrafficPolicy: ((Long) -> Unit)? = null,
     onCreateNetwork: ((String) -> Unit)? = null,
     onJoinNetwork: ((String, String?) -> Unit)? = null,
-    onRefreshDiscovery: (() -> Unit)? = null,
     safShares: List<cc.xlei.fuckipv6.android.platform.PersistedSafShare> = emptyList(),
     safRevokedNotice: Boolean = false,
     onPickSafFolder: (() -> Unit)? = null,
@@ -250,9 +246,6 @@ fun FuckIpv6App(
                 members = members,
                 onRefreshMembers = onRefreshMembers,
                 onMemberLifecycleAction = onMemberLifecycleAction,
-                joinRequests = joinRequests,
-                onJoinReview = onJoinReview,
-                onBatchApprove = onBatchApprove,
                 invitations = invitations,
                 issuedInvitationCode = issuedInvitationCode,
                 onCreateInvitation = onCreateInvitation,
@@ -275,7 +268,6 @@ fun FuckIpv6App(
                 onRollbackTrafficPolicy = onRollbackTrafficPolicy,
                 onCreateNetwork = onCreateNetwork,
                 onJoinNetwork = onJoinNetwork,
-                onRefreshDiscovery = onRefreshDiscovery,
                 safShares = safShares,
                 safRevokedNotice = safRevokedNotice,
                 onPickSafFolder = onPickSafFolder,
@@ -358,9 +350,6 @@ fun PageContent(
     members: cc.xlei.fuckipv6.android.bridge.MemberDirectoryView? = null,
     onRefreshMembers: (() -> Unit)? = null,
     onMemberLifecycleAction: ((String, cc.xlei.fuckipv6.android.bridge.MemberView) -> Unit)? = null,
-    joinRequests: List<cc.xlei.fuckipv6.android.bridge.JoinRequestView>? = null,
-    onJoinReview: ((String, cc.xlei.fuckipv6.android.bridge.JoinRequestView) -> Unit)? = null,
-    onBatchApprove: ((List<cc.xlei.fuckipv6.android.bridge.JoinRequestView>) -> Unit)? = null,
     invitations: List<cc.xlei.fuckipv6.android.bridge.InvitationView>? = null,
     issuedInvitationCode: String? = null,
     onCreateInvitation: (() -> Unit)? = null,
@@ -384,7 +373,6 @@ fun PageContent(
     onRollbackTrafficPolicy: ((Long) -> Unit)? = null,
     onCreateNetwork: ((String) -> Unit)? = null,
     onJoinNetwork: ((String, String?) -> Unit)? = null,
-    onRefreshDiscovery: (() -> Unit)? = null,
     safShares: List<cc.xlei.fuckipv6.android.platform.PersistedSafShare> = emptyList(),
     safRevokedNotice: Boolean = false,
     onPickSafFolder: (() -> Unit)? = null,
@@ -442,13 +430,6 @@ fun PageContent(
                             directory = members,
                             onRefresh = onRefreshMembers,
                             onLifecycleAction = onMemberLifecycleAction,
-                        )
-                        JoinRequestListContent(
-                            contracts = contracts,
-                            locale = locale,
-                            requests = joinRequests,
-                            onReview = onJoinReview,
-                            onBatchApprove = onBatchApprove,
                         )
                         InvitationListContent(
                             contracts = contracts,
@@ -533,7 +514,6 @@ fun PageContent(
                             networks = it,
                             onCreateNetwork = onCreateNetwork,
                             onJoinNetwork = onJoinNetwork,
-                            onRefreshDiscovery = onRefreshDiscovery,
                         )
                     }
                     BlacklistContent(
@@ -579,7 +559,6 @@ fun PageContent(
                     networks = networks,
                     onCreateNetwork = onCreateNetwork,
                     onJoinNetwork = onJoinNetwork,
-                    onRefreshDiscovery = onRefreshDiscovery,
                 )
             pageId == "logs" && logs != null ->
                 LogsContent(contracts = contracts, locale = locale, feed = logs)

@@ -141,6 +141,15 @@ private fun MemberRow(
     onLifecycleAction: ((String) -> Unit)?,
 ) {
     val label = member.displayName ?: member.nodeId
+    val roleText = member.role?.let {
+        contracts.i18n.translate(locale, "choice.role.$it")
+    } ?: contracts.i18n.translate(locale, "common.unknown")
+    val statusText = member.status?.let {
+        contracts.i18n.translate(locale, "member_directory.lifecycle_state.$it")
+    } ?: contracts.i18n.translate(locale, "common.unknown")
+    val lifecycleText = member.lifecycleState?.let {
+        contracts.i18n.translate(locale, "member_directory.lifecycle_state.$it")
+    } ?: contracts.i18n.translate(locale, "common.unknown")
     Column(
         modifier = Modifier
             .fillMaxWidth(),
@@ -148,15 +157,15 @@ private fun MemberRow(
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyLarge)
         Text(
-            text = "${member.role ?: "unknown"} · ${member.status ?: "unknown"}",
+            text = "$roleText · $statusText",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = contracts.i18n.translate(locale, "member.row.lifecycle") +
-                ": " + (member.lifecycleState ?: "unknown") +
+                "：" + lifecycleText +
                 " · " + contracts.i18n.translate(locale, "member.row.actions") +
-                ": " + member.availableActions.size,
+                "：" + member.availableActions.size,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

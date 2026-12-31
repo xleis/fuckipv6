@@ -1,23 +1,5 @@
 {
   "$defs": {
-    "AccessDecisionView": {
-      "description": "Serializable projection of a [`PermissionDecision`]. The decision code is\nkept so a preview can explain why access changed, while the internal layer\ntag stays out of the wire format.",
-      "properties": {
-        "allowed": {
-          "type": "boolean"
-        },
-        "code": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "allowed"
-      ],
-      "type": "object"
-    },
     "AclAction": {
       "description": "访问控制规则动作",
       "enum": [
@@ -45,6 +27,7 @@
           "$ref": "#/$defs/NodeId"
         },
         "actor_display_name": {
+          "default": null,
           "description": "Human-readable name of `actor` when roster evidence was available.\nOptional: entries produced by older nodes, or events whose actor is not\nin the local roster, keep only the bare node id.",
           "type": [
             "string",
@@ -52,6 +35,7 @@
           ]
         },
         "actor_role": {
+          "default": null,
           "description": "Stable role label captured at audit time. It is not re-derived from the\nviewer's current role.",
           "type": [
             "string",
@@ -84,6 +68,7 @@
           ]
         },
         "object_id": {
+          "default": null,
           "type": [
             "string",
             "null"
@@ -113,6 +98,7 @@
           "$ref": "#/$defs/AuditOutcome"
         },
         "reason": {
+          "default": null,
           "description": "Stable reason/denial code, never arbitrary localized prose.",
           "type": [
             "string",
@@ -1635,15 +1621,6 @@
       ],
       "type": "string"
     },
-    "DiscoveryTransport": {
-      "enum": [
-        "quic",
-        "tcp",
-        "websocket",
-        "local"
-      ],
-      "type": "string"
-    },
     "DisplayEnvironment": {
       "enum": [
         "linux_x11",
@@ -1661,33 +1638,6 @@
     "DomainSuffix": {
       "description": "Canonical DNS suffix. A bare domain matches itself and descendant labels;\na leading `*.` is accepted only as an explicit spelling of that same\ncomplete-label boundary rule. It never performs substring matching.",
       "type": "string"
-    },
-    "DynamicGroupSelector": {
-      "additionalProperties": false,
-      "properties": {
-        "capabilities": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/CapabilityKind"
-          },
-          "type": "array"
-        },
-        "nodes": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "roles": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/NetworkRole"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
     },
     "EffectiveAccess": {
       "properties": {
@@ -1888,13 +1838,6 @@
         },
         {
           "properties": {
-            "groups": {
-              "default": [],
-              "items": {
-                "$ref": "#/$defs/GroupId"
-              },
-              "type": "array"
-            },
             "kind": {
               "const": "selected",
               "type": "string"
@@ -1922,7 +1865,7 @@
       ]
     },
     "ExitContributionMode": {
-      "description": "Explicit Exit contribution policy. The legacy obligation/scope pair remains\non the wire for compatibility, but it cannot distinguish voluntary\ncontribution from a prohibition or an authorization flow. New policies bind\nthis mode into terms hashes and signed discovery data.",
+      "description": "Explicit Exit contribution policy. The legacy obligation/scope pair remains\non the wire for compatibility, but it cannot distinguish voluntary\ncontribution from a prohibition or an authorization flow. New policies bind\nthis mode into terms hashes and signed network data.",
       "oneOf": [
         {
           "const": "autonomous",
@@ -2511,39 +2454,6 @@
       ],
       "type": "object"
     },
-    "ExitSelectionGroupRule": {
-      "description": "An administrator-defined group scope. Membership is part of this policy so\nan Exit decision never depends on a client-supplied or stale role label.",
-      "properties": {
-        "allow": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "deny": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "group_id": {
-          "$ref": "#/$defs/GroupId"
-        },
-        "members": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "group_id"
-      ],
-      "type": "object"
-    },
     "ExitSelectionMemberRule": {
       "description": "A member-specific narrowing or deny. A deny always wins over every allow.",
       "properties": {
@@ -2605,7 +2515,7 @@
     },
     "ExitSelectionPolicy": {
       "additionalProperties": false,
-      "description": "Versioned administrator policy. `available_exits` is the network-level\nallow set and therefore the universe of all other scopes. Group `allow`\nlists narrow that universe when the subject belongs to a matching group;\nmember `allow` lists narrow it further. Any matching deny removes an Exit\nregardless of allow rules at any scope.",
+      "description": "Versioned administrator policy. `available_exits` is the network-level\nallow set and therefore the universe of all other scopes. Member `allow`\nlists narrow that universe; member `deny` removes an Exit\nregardless of allow rules.",
       "properties": {
         "available_exits": {
           "default": [],
@@ -2629,13 +2539,6 @@
           "default": [],
           "items": {
             "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "groups": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/ExitSelectionGroupRule"
           },
           "type": "array"
         },
@@ -2737,22 +2640,6 @@
           },
           "required": [
             "scope"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "group_id": {
-              "$ref": "#/$defs/GroupId"
-            },
-            "scope": {
-              "const": "group",
-              "type": "string"
-            }
-          },
-          "required": [
-            "scope",
-            "group_id"
           ],
           "type": "object"
         },
@@ -2880,345 +2767,6 @@
       "required": [
         "field",
         "visibility"
-      ],
-      "type": "object"
-    },
-    "GroupCatalog": {
-      "description": "Versioned, immutable-per-revision group catalog.",
-      "properties": {
-        "groups": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/NetworkGroup"
-          },
-          "type": "array"
-        },
-        "network_id": {
-          "$ref": "#/$defs/NetworkId"
-        },
-        "revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "network_id",
-        "revision"
-      ],
-      "type": "object"
-    },
-    "GroupChangePreview": {
-      "description": "Preview of a prospective group change. Nothing is applied here.",
-      "properties": {
-        "added_group_ids": {
-          "items": {
-            "$ref": "#/$defs/GroupId"
-          },
-          "type": "array"
-        },
-        "applicable": {
-          "type": "boolean"
-        },
-        "base_revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "blocking_references": {
-          "description": "References that must be resolved before the change can be applied.",
-          "items": {
-            "$ref": "#/$defs/GroupReference"
-          },
-          "type": "array"
-        },
-        "candidate_revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "identity_changes": {
-          "description": "Groups change authorization inputs only. Membership identity is never\nrewritten, so this is always zero.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "member_changes": {
-          "items": {
-            "$ref": "#/$defs/GroupMemberChange"
-          },
-          "type": "array"
-        },
-        "permission_impact": {
-          "items": {
-            "$ref": "#/$defs/MemberAccessChange"
-          },
-          "type": "array"
-        },
-        "removed_group_ids": {
-          "items": {
-            "$ref": "#/$defs/GroupId"
-          },
-          "type": "array"
-        },
-        "updated_group_ids": {
-          "items": {
-            "$ref": "#/$defs/GroupId"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "base_revision",
-        "candidate_revision",
-        "added_group_ids",
-        "removed_group_ids",
-        "updated_group_ids",
-        "member_changes",
-        "permission_impact",
-        "identity_changes",
-        "blocking_references",
-        "applicable"
-      ],
-      "type": "object"
-    },
-    "GroupDefinition": {
-      "oneOf": [
-        {
-          "properties": {
-            "data": {
-              "properties": {
-                "members": {
-                  "items": {
-                    "$ref": "#/$defs/NodeId"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "members"
-              ],
-              "type": "object"
-            },
-            "kind": {
-              "const": "manual",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
-              "properties": {
-                "selector": {
-                  "$ref": "#/$defs/DynamicGroupSelector"
-                }
-              },
-              "required": [
-                "selector"
-              ],
-              "type": "object"
-            },
-            "kind": {
-              "const": "dynamic",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Nested groups resolve to the union of their child groups. References\nare checked by `GroupCatalog` for existence, cycles and depth.",
-          "properties": {
-            "data": {
-              "properties": {
-                "members": {
-                  "items": {
-                    "$ref": "#/$defs/GroupId"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "members"
-              ],
-              "type": "object"
-            },
-            "kind": {
-              "const": "nested",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "data"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "GroupEvaluation": {
-      "description": "Deterministic, explainable resolution of a single group.",
-      "properties": {
-        "direct_members": {
-          "description": "Members matched directly by the group's own definition.",
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "group_id": {
-          "$ref": "#/$defs/GroupId"
-        },
-        "kind": {
-          "$ref": "#/$defs/GroupKind"
-        },
-        "resolved_members": {
-          "description": "Sorted union of direct and nested members that exist in the roster.",
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "via": {
-          "additionalProperties": {
-            "items": {
-              "$ref": "#/$defs/GroupId"
-            },
-            "type": "array"
-          },
-          "description": "For nested members, the child groups that contributed the node.",
-          "type": "object"
-        }
-      },
-      "required": [
-        "group_id",
-        "kind",
-        "direct_members",
-        "resolved_members",
-        "via"
-      ],
-      "type": "object"
-    },
-    "GroupId": {
-      "type": "string"
-    },
-    "GroupKind": {
-      "enum": [
-        "manual",
-        "dynamic",
-        "nested"
-      ],
-      "type": "string"
-    },
-    "GroupMemberChange": {
-      "description": "Per-group member diff produced by a preview.",
-      "properties": {
-        "added_nodes": {
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "group_id": {
-          "$ref": "#/$defs/GroupId"
-        },
-        "removed_nodes": {
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "group_id",
-        "added_nodes",
-        "removed_nodes"
-      ],
-      "type": "object"
-    },
-    "GroupReference": {
-      "description": "A reference that blocks deletion of a group.",
-      "properties": {
-        "group_id": {
-          "$ref": "#/$defs/GroupId"
-        },
-        "source": {
-          "$ref": "#/$defs/GroupReferenceSource"
-        }
-      },
-      "required": [
-        "group_id",
-        "source"
-      ],
-      "type": "object"
-    },
-    "GroupReferenceSource": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "nested_group": {
-              "properties": {
-                "group_id": {
-                  "$ref": "#/$defs/GroupId"
-                }
-              },
-              "required": [
-                "group_id"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "nested_group"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "permission_rule": {
-              "properties": {
-                "rule_id": {
-                  "$ref": "#/$defs/SecurityRuleId"
-                }
-              },
-              "required": [
-                "rule_id"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "permission_rule"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "GroupRosterEntry": {
-      "properties": {
-        "display_name": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "node_id": {
-          "$ref": "#/$defs/NodeId"
-        }
-      },
-      "required": [
-        "node_id"
       ],
       "type": "object"
     },
@@ -3521,210 +3069,6 @@
       ],
       "type": "object"
     },
-    "JoinApplicantProfile": {
-      "description": "Public applicant metadata shown to authorized reviewers. It contains no\nprivate network address, endpoint, activity or credential material.",
-      "properties": {
-        "display_name": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "node_id": {
-          "$ref": "#/$defs/NodeId"
-        },
-        "public_key_fingerprint": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "node_id",
-        "public_key_fingerprint"
-      ],
-      "type": "object"
-    },
-    "JoinRequest": {
-      "description": "Durable approval request. The prose reason is optional solely so retention\ncleanup can redact it after the terminal retention deadline; a live pending\nrequest always has a non-empty reason.",
-      "properties": {
-        "applicant": {
-          "$ref": "#/$defs/JoinApplicantProfile"
-        },
-        "approved_at_unix_ms": {
-          "default": null,
-          "description": "Exact admission time. `decided_at_unix_ms` is shared by rejection,\nwithdrawal and expiry and therefore can never be used as join time.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "created_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "decided_at_unix_ms": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "expires_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "grant_preview": {
-          "$ref": "#/$defs/JoinRequestGrantPreview"
-        },
-        "information_request": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "network_id": {
-          "$ref": "#/$defs/NetworkId"
-        },
-        "reason": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "reason_retention_until_unix_ms": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "reason_visibility": {
-          "$ref": "#/$defs/JoinRequestReasonVisibility",
-          "default": "owners_and_administrators"
-        },
-        "request_id": {
-          "$ref": "#/$defs/JoinRequestId"
-        },
-        "reviewer_node_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NodeId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "revision": {
-          "description": "Optimistic concurrency token. A review must supply the revision it was\ndisplayed with so two administrators cannot both approve stale copies.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "schema_version": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "state": {
-          "$ref": "#/$defs/JoinRequestState"
-        },
-        "terms": {
-          "$ref": "#/$defs/MembershipTerms"
-        },
-        "updated_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "schema_version",
-        "request_id",
-        "network_id",
-        "applicant",
-        "state",
-        "revision",
-        "terms",
-        "grant_preview",
-        "created_at_unix_ms",
-        "updated_at_unix_ms",
-        "expires_at_unix_ms"
-      ],
-      "type": "object"
-    },
-    "JoinRequestGrantPreview": {
-      "description": "Exact authority the member would receive if this request is approved. This\nis persisted at submission time so reviewers cannot approve terms different\nfrom those shown in the approval dialog.",
-      "properties": {
-        "capabilities": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/CapabilityKind"
-          },
-          "type": "array"
-        },
-        "exit_contribution": {
-          "$ref": "#/$defs/ExitContributionObligation",
-          "default": "not_required"
-        },
-        "exit_contribution_mode": {
-          "$ref": "#/$defs/ExitContributionMode",
-          "default": "disabled"
-        },
-        "exit_contribution_scope": {
-          "$ref": "#/$defs/ExitContributionScope",
-          "default": "not_applicable"
-        },
-        "file_access": {
-          "default": false,
-          "type": "boolean"
-        },
-        "grants_data_plane_access": {
-          "default": false,
-          "type": "boolean"
-        },
-        "role": {
-          "$ref": "#/$defs/MembershipRole"
-        }
-      },
-      "required": [
-        "role"
-      ],
-      "type": "object"
-    },
-    "JoinRequestId": {
-      "type": "string"
-    },
-    "JoinRequestReasonVisibility": {
-      "description": "The only supported visibility for request prose. The reason is deliberately\nrepresented in the durable request record, not in discovery, snapshots,\nactivities, audit details or event payloads.",
-      "enum": [
-        "owners_and_administrators"
-      ],
-      "type": "string"
-    },
-    "JoinRequestState": {
-      "enum": [
-        "pending",
-        "needs_information",
-        "approved",
-        "rejected",
-        "withdrawn",
-        "expired"
-      ],
-      "type": "string"
-    },
     "LeakDetectionAssessment": {
       "additionalProperties": false,
       "properties": {
@@ -4018,26 +3362,6 @@
       ],
       "type": "string"
     },
-    "MemberAccessChange": {
-      "description": "Access change for one roster member between two catalog revisions.",
-      "properties": {
-        "after": {
-          "$ref": "#/$defs/AccessDecisionView"
-        },
-        "before": {
-          "$ref": "#/$defs/AccessDecisionView"
-        },
-        "node_id": {
-          "$ref": "#/$defs/NodeId"
-        }
-      },
-      "required": [
-        "node_id",
-        "before",
-        "after"
-      ],
-      "type": "object"
-    },
     "MemberLifecycleAction": {
       "description": "Every durable governance action uses this vocabulary. Runtime connection\nstates stay in `MembershipState`; this enum is the operation semantics shared\nby the Coordinator, command bus, audit/activity projections and UI adapters.",
       "enum": [
@@ -4048,7 +3372,9 @@
         "resume",
         "exit",
         "remove",
-        "undo_remove"
+        "undo_remove",
+        "promote_admin",
+        "demote_admin"
       ],
       "type": "string"
     },
@@ -4307,7 +3633,7 @@
       "type": "object"
     },
     "NetworkAcl": {
-      "description": "Revisioned network ACL. Explicit deny rules live in `rules`; direct\nrole/group/node grants live in `grants` and are subject to expiry,\nrevocation and reauthentication freshness.",
+      "description": "Revisioned network ACL. Explicit deny rules live in `rules`; direct\nrole/node grants live in `grants` and are subject to expiry,\nrevocation and reauthentication freshness.",
       "properties": {
         "expires_at_unix_ms": {
           "format": "uint64",
@@ -4466,311 +3792,6 @@
       ],
       "type": "object"
     },
-    "NetworkDiscoveryDocument": {
-      "description": "Signed discovery data. Endpoints may change between revisions; the stable\nnetwork ID remains bound to the immutable network public key.",
-      "properties": {
-        "administrators": {
-          "default": [],
-          "description": "Public governance roles disclosed before joining. Full member IDs,\nendpoints beyond the signed public hints, topology and activity remain\noutside this document.",
-          "items": {
-            "$ref": "#/$defs/NodeId"
-          },
-          "type": "array"
-        },
-        "capability_summary": {
-          "description": "Canonical capability declaration summary. This is discoverability\nmetadata, not proof that a capability is currently operational.",
-          "items": {
-            "$ref": "#/$defs/CapabilityKind"
-          },
-          "type": "array"
-        },
-        "endpoints": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/NetworkEndpoint"
-          },
-          "type": "array"
-        },
-        "exit_contribution": {
-          "$ref": "#/$defs/ExitContributionObligation",
-          "default": "not_required"
-        },
-        "exit_contribution_mode": {
-          "$ref": "#/$defs/ExitContributionMode",
-          "default": "disabled"
-        },
-        "exit_contribution_scope": {
-          "$ref": "#/$defs/ExitContributionScope",
-          "default": "not_applicable"
-        },
-        "expires_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "issued_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "join_mode": {
-          "$ref": "#/$defs/NetworkJoinMode"
-        },
-        "language": {
-          "default": "und",
-          "description": "Public discovery facets. Schema v2 includes these fields in the signed\npayload. Defaults keep older local JSON readable while validation still\nrejects records created under a different document schema.",
-          "type": "string"
-        },
-        "member_count": {
-          "default": 0,
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "member_limit": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "name": {
-          "type": "string"
-        },
-        "network_id": {
-          "$ref": "#/$defs/NetworkId"
-        },
-        "owner": {
-          "$ref": "#/$defs/NodeId"
-        },
-        "policy_revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "privacy_changes": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "privacy_policy_revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "public_key": {
-          "$ref": "#/$defs/PublicKey"
-        },
-        "publisher": {
-          "$ref": "#/$defs/NodeId",
-          "description": "Node that published this revision. Schema v1 binds the publisher to the\nnetwork owner so another member cannot publish an owner-authorized card."
-        },
-        "purpose": {
-          "type": "string"
-        },
-        "region": {
-          "default": "ZZ",
-          "type": "string"
-        },
-        "revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "revoked_at_unix_ms": {
-          "description": "A signed tombstone is a normal revision with this timestamp set. Once a\nclient accepts one, every older or non-identical successor is rejected.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "schema_version": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "tags": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "visibility": {
-          "$ref": "#/$defs/NetworkVisibility"
-        }
-      },
-      "required": [
-        "schema_version",
-        "network_id",
-        "public_key",
-        "publisher",
-        "name",
-        "purpose",
-        "visibility",
-        "join_mode",
-        "owner",
-        "revision",
-        "policy_revision",
-        "privacy_policy_revision",
-        "issued_at_unix_ms",
-        "expires_at_unix_ms",
-        "capability_summary"
-      ],
-      "type": "object"
-    },
-    "NetworkDiscoveryRecord": {
-      "properties": {
-        "document": {
-          "$ref": "#/$defs/NetworkDiscoveryDocument"
-        },
-        "signature": {
-          "$ref": "#/$defs/Signature"
-        }
-      },
-      "required": [
-        "document",
-        "signature"
-      ],
-      "type": "object"
-    },
-    "NetworkEndpoint": {
-      "description": "A decoupled discovery hint. It is never part of the stable network identity.",
-      "properties": {
-        "host": {
-          "type": "string"
-        },
-        "port": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "transport": {
-          "$ref": "#/$defs/DiscoveryTransport"
-        }
-      },
-      "required": [
-        "transport",
-        "host",
-        "port"
-      ],
-      "type": "object"
-    },
-    "NetworkGroup": {
-      "properties": {
-        "definition": {
-          "$ref": "#/$defs/GroupDefinition"
-        },
-        "group_id": {
-          "$ref": "#/$defs/GroupId"
-        },
-        "name": {
-          "type": "string"
-        },
-        "network_id": {
-          "$ref": "#/$defs/NetworkId"
-        }
-      },
-      "required": [
-        "group_id",
-        "network_id",
-        "name",
-        "definition"
-      ],
-      "type": "object"
-    },
-    "NetworkGroupAclImpact": {
-      "properties": {
-        "action": {
-          "$ref": "#/$defs/PolicyAction"
-        },
-        "after": {
-          "$ref": "#/$defs/AccessDecisionView"
-        },
-        "before": {
-          "$ref": "#/$defs/AccessDecisionView"
-        },
-        "node_id": {
-          "$ref": "#/$defs/NodeId"
-        },
-        "resource": {
-          "$ref": "#/$defs/ResourceKind"
-        }
-      },
-      "required": [
-        "node_id",
-        "resource",
-        "action",
-        "before",
-        "after"
-      ],
-      "type": "object"
-    },
-    "NetworkGroupPreview": {
-      "properties": {
-        "acl_impact": {
-          "items": {
-            "$ref": "#/$defs/NetworkGroupAclImpact"
-          },
-          "type": "array"
-        },
-        "affected_rule_ids": {
-          "items": {
-            "$ref": "#/$defs/SecurityRuleId"
-          },
-          "type": "array"
-        },
-        "changes": {
-          "$ref": "#/$defs/GroupChangePreview"
-        },
-        "network_id": {
-          "$ref": "#/$defs/NetworkId"
-        }
-      },
-      "required": [
-        "network_id",
-        "changes",
-        "affected_rule_ids",
-        "acl_impact"
-      ],
-      "type": "object"
-    },
-    "NetworkGroupState": {
-      "properties": {
-        "available_members": {
-          "items": {
-            "$ref": "#/$defs/GroupRosterEntry"
-          },
-          "type": "array"
-        },
-        "can_rollback": {
-          "type": "boolean"
-        },
-        "catalog": {
-          "$ref": "#/$defs/GroupCatalog"
-        },
-        "evaluations": {
-          "items": {
-            "$ref": "#/$defs/GroupEvaluation"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "catalog",
-        "evaluations",
-        "available_members",
-        "can_rollback"
-      ],
-      "type": "object"
-    },
     "NetworkId": {
       "type": "string"
     },
@@ -4834,6 +3855,13 @@
           },
           "type": "array"
         },
+        "avatar": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "capabilities": {
           "default": null,
           "items": {
@@ -4861,12 +3889,6 @@
             "state": "unknown"
           },
           "description": "Authoritative Exit observation for this member. A roster declaration is\nnot an observation, so missing evidence remains `unknown`."
-        },
-        "groups": {
-          "items": {
-            "$ref": "#/$defs/NetworkMemberGroup"
-          },
-          "type": "array"
         },
         "identity_fingerprint": {
           "default": null,
@@ -4910,7 +3932,6 @@
       "required": [
         "node_id",
         "role",
-        "groups",
         "status",
         "lifecycle_state",
         "revision",
@@ -4938,14 +3959,13 @@
           "default": {
             "available_exits": [],
             "denied_exits": [],
-            "groups": [],
             "members": [],
             "mode": {
               "mode": "member_choice"
             },
             "session_transition": "fail_closed"
           },
-          "description": "Administrator Exit selection policy for this network. This is part of\nthe authenticated member projection rather than the public discovery\ndocument so member and group rules are only exposed to network members."
+          "description": "Administrator Exit selection policy for this network. This is part of\nthe authenticated member projection so per-member rules are only exposed\nto network members."
         },
         "exit_selection_policy_revision": {
           "default": 0,
@@ -4988,15 +4008,6 @@
         "members"
       ],
       "type": "object"
-    },
-    "NetworkMemberGroup": {
-      "description": "Current system groups. Custom and dynamic groups are introduced separately;\nrole-derived groups here are never inferred from a client-owned label.",
-      "enum": [
-        "owner",
-        "administrator",
-        "member"
-      ],
-      "type": "string"
     },
     "NetworkMemberObservationSource": {
       "description": "Why presence has its current value. The timestamp lets both UIs display the\nobservation's freshness without inventing a client-side observation.",
@@ -5436,7 +4447,7 @@
       "type": "string"
     },
     "NetworkVisibility": {
-      "description": "How much of a network's public profile is discoverable without membership.",
+      "description": "How much of a network's public profile is exposed without membership.",
       "enum": [
         "public",
         "unlisted",
@@ -5758,22 +4769,6 @@
         {
           "properties": {
             "data": {
-              "$ref": "#/$defs/NodeNetworkJoinPreview"
-            },
-            "status": {
-              "const": "network_join_preview",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
               "$ref": "#/$defs/NodeNetworkJoinResult"
             },
             "status": {
@@ -5790,74 +4785,10 @@
         {
           "properties": {
             "data": {
-              "$ref": "#/$defs/JoinRequest"
-            },
-            "status": {
-              "const": "join_request_submitted",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
-              "$ref": "#/$defs/NodeJoinRequestListResult"
-            },
-            "status": {
-              "const": "join_requests",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
               "$ref": "#/$defs/NetworkMemberDirectory"
             },
             "status": {
               "const": "network_members",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
-              "$ref": "#/$defs/NetworkGroupState"
-            },
-            "status": {
-              "const": "network_groups",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
-              "$ref": "#/$defs/NetworkGroupPreview"
-            },
-            "status": {
-              "const": "network_group_preview",
               "type": "string"
             }
           },
@@ -5906,38 +4837,6 @@
             },
             "status": {
               "const": "member_lifecycle_batch",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
-              "$ref": "#/$defs/NodeJoinRequestReviewAck"
-            },
-            "status": {
-              "const": "join_requests_reviewed",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "data"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "data": {
-              "$ref": "#/$defs/JoinRequest"
-            },
-            "status": {
-              "const": "join_request_updated",
               "type": "string"
             }
           },
@@ -6816,229 +5715,6 @@
       ],
       "type": "object"
     },
-    "NodeDiscoveryIndexError": {
-      "properties": {
-        "category": {
-          "$ref": "#/$defs/NodeDiscoveryIndexErrorCategory"
-        },
-        "retryable": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "category",
-        "retryable"
-      ],
-      "type": "object"
-    },
-    "NodeDiscoveryIndexErrorCategory": {
-      "description": "Stable, non-secret categories for persisted request failures.",
-      "enum": [
-        "offline",
-        "timeout",
-        "tls",
-        "signature",
-        "partial_corruption",
-        "incompatible_version",
-        "unsupported",
-        "rejected",
-        "invalid_response",
-        "storage",
-        "server",
-        "cancelled"
-      ],
-      "type": "string"
-    },
-    "NodeDiscoveryIndexMetrics": {
-      "description": "Aggregate-only discovery telemetry. It deliberately has no URL, response\nbody, search text, record name or free-form error text.",
-      "properties": {
-        "cancellations": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "last_request_duration_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "records_accepted": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "records_rejected": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "request_attempts": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "requests_failed": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "requests_succeeded": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "retries_scheduled": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "request_attempts",
-        "requests_succeeded",
-        "requests_failed",
-        "retries_scheduled",
-        "cancellations",
-        "records_accepted",
-        "records_rejected"
-      ],
-      "type": "object"
-    },
-    "NodeDiscoveryIndexRecordSnapshot": {
-      "properties": {
-        "accepted_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "digest": {
-          "type": "string"
-        },
-        "discoverable": {
-          "type": "boolean"
-        },
-        "invalid_reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "record": {
-          "$ref": "#/$defs/NetworkDiscoveryRecord"
-        },
-        "source": {
-          "$ref": "#/$defs/NodeDiscoveryIndexSource"
-        }
-      },
-      "required": [
-        "record",
-        "digest",
-        "accepted_at_unix_ms",
-        "source",
-        "discoverable"
-      ],
-      "type": "object"
-    },
-    "NodeDiscoveryIndexSnapshot": {
-      "description": "Public discovery-index status included in the canonical node snapshot.",
-      "properties": {
-        "data_plane_affected": {
-          "description": "The discovery index is a control-plane convenience. Its state never\nchanges any joined network's lifecycle or forwarding data plane.",
-          "type": "boolean"
-        },
-        "index_url": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "last_attempt_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "last_error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NodeDiscoveryIndexError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "last_success_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "metrics": {
-          "$ref": "#/$defs/NodeDiscoveryIndexMetrics"
-        },
-        "records": {
-          "items": {
-            "$ref": "#/$defs/NodeDiscoveryIndexRecordSnapshot"
-          },
-          "type": "array"
-        },
-        "rejected_record_count": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "search_history_stored": {
-          "description": "The discovery index client has no search-query field. This explicit flag\ndocuments the privacy contract for generated UI and Android clients.",
-          "type": "boolean"
-        },
-        "source": {
-          "$ref": "#/$defs/NodeDiscoveryIndexSource"
-        },
-        "state": {
-          "$ref": "#/$defs/NodeDiscoveryIndexState"
-        }
-      },
-      "required": [
-        "state",
-        "source",
-        "rejected_record_count",
-        "records",
-        "metrics",
-        "data_plane_affected",
-        "search_history_stored"
-      ],
-      "type": "object"
-    },
-    "NodeDiscoveryIndexSource": {
-      "description": "One signed record accepted from the index or supplied by a join flow.\n\n`discoverable` is false for expired, malformed or revoked records. The raw\nsigned record is retained so revocations and revision watermarks survive a\nrestart and can reject later rollback attempts.",
-      "enum": [
-        "none",
-        "cache",
-        "network",
-        "join"
-      ],
-      "type": "string"
-    },
-    "NodeDiscoveryIndexState": {
-      "description": "Stable discovery-index states consumed by every UI adapter.",
-      "enum": [
-        "idle",
-        "pending",
-        "ready",
-        "degraded",
-        "failed",
-        "unsupported"
-      ],
-      "type": "string"
-    },
     "NodeEmbeddedServiceSnapshot": {
       "description": "Non-secret runtime state for one network's embedded signaling and relay\nservices. Invitation tickets, identity material, and host-local paths are\ndeliberately excluded from this shared UI contract.",
       "properties": {
@@ -7479,64 +6155,6 @@
         "unknown"
       ],
       "type": "string"
-    },
-    "NodeJoinRequestListResult": {
-      "properties": {
-        "network_id": {
-          "type": "string"
-        },
-        "requests": {
-          "description": "Reviewer callers receive every network request; other callers receive\nonly their own requests. Reason and notes remain private fields.",
-          "items": {
-            "$ref": "#/$defs/JoinRequest"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "network_id",
-        "requests"
-      ],
-      "type": "object"
-    },
-    "NodeJoinRequestReviewAck": {
-      "properties": {
-        "network_id": {
-          "type": "string"
-        },
-        "reviews": {
-          "items": {
-            "$ref": "#/$defs/NodeJoinRequestReviewOutcome"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "network_id",
-        "reviews"
-      ],
-      "type": "object"
-    },
-    "NodeJoinRequestReviewOutcome": {
-      "properties": {
-        "request_id": {
-          "type": "string"
-        },
-        "revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "state": {
-          "$ref": "#/$defs/JoinRequestState"
-        }
-      },
-      "required": [
-        "request_id",
-        "state",
-        "revision"
-      ],
-      "type": "object"
     },
     "NodeLifecycleSnapshot": {
       "description": "Shared lifecycle snapshot consumed by CLI, IPC, WebUI, and Tauri.",
@@ -8101,203 +6719,6 @@
       ],
       "type": "object"
     },
-    "NodeNetworkJoinPreview": {
-      "description": "Complete, signed disclosure shown before a direct local join. It contains\npublic governance metadata only: no member addresses, topology, activity,\ninvitation credentials or private keys cross this boundary.",
-      "properties": {
-        "administrators": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "already_member": {
-          "type": "boolean"
-        },
-        "blocked_reason_key": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "can_join": {
-          "type": "boolean"
-        },
-        "can_join_without_local_exit": {
-          "description": "True only when a member can join without promising Exit contribution.",
-          "type": "boolean"
-        },
-        "capability_summary": {
-          "items": {
-            "$ref": "#/$defs/CapabilityKind"
-          },
-          "type": "array"
-        },
-        "contribution_policy_key": {
-          "type": "string"
-        },
-        "discovery_revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "endpoints": {
-          "items": {
-            "$ref": "#/$defs/NetworkEndpoint"
-          },
-          "type": "array"
-        },
-        "exit_contribution": {
-          "$ref": "#/$defs/ExitContributionObligation"
-        },
-        "exit_contribution_bandwidth_impact_key": {
-          "type": "string"
-        },
-        "exit_contribution_disable_key": {
-          "type": "string"
-        },
-        "exit_contribution_logging_boundary_key": {
-          "type": "string"
-        },
-        "exit_contribution_mode": {
-          "$ref": "#/$defs/ExitContributionMode"
-        },
-        "exit_contribution_operational_impact_key": {
-          "type": "string"
-        },
-        "exit_contribution_purpose_key": {
-          "description": "Stable disclosure keys cover what the local owner is consenting to.\nThey never enable or advertise the local Exit service by themselves.",
-          "type": "string"
-        },
-        "exit_contribution_scope": {
-          "$ref": "#/$defs/ExitContributionScope"
-        },
-        "exit_contribution_traffic_impact_key": {
-          "type": "string"
-        },
-        "expires_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "issued_at_unix_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "join_mode": {
-          "$ref": "#/$defs/NetworkJoinMode"
-        },
-        "join_requires_exit_consent": {
-          "description": "The direct join confirmation must explicitly acknowledge this obligation.",
-          "type": "boolean"
-        },
-        "local_exit_available": {
-          "description": "Local host support is separate from the network's declaration.",
-          "type": "boolean"
-        },
-        "local_exit_enabled": {
-          "description": "This is the node's actual local role state, never inferred from terms.",
-          "type": "boolean"
-        },
-        "locally_contributed_capabilities": {
-          "description": "Capabilities remain locally controlled. The only admission obligation\nis disclosed separately as Exit contribution.",
-          "items": {
-            "$ref": "#/$defs/CapabilityKind"
-          },
-          "type": "array"
-        },
-        "member_count": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "member_limit": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "network_id": {
-          "type": "string"
-        },
-        "network_name": {
-          "type": "string"
-        },
-        "network_policy_revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "owner": {
-          "type": "string"
-        },
-        "preview_digest": {
-          "description": "The digest also binds discovery revision, policy disclosures, endpoints,\ncapability declarations and expiry.",
-          "type": "string"
-        },
-        "privacy_changes": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "privacy_policy_revision": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "public_key": {
-          "type": "string"
-        },
-        "terms_hash": {
-          "$ref": "#/$defs/ContentHash",
-          "description": "Current join terms are hashed exactly as acknowledged by the owner."
-        },
-        "visibility": {
-          "$ref": "#/$defs/NetworkVisibility"
-        }
-      },
-      "required": [
-        "network_id",
-        "network_name",
-        "public_key",
-        "owner",
-        "administrators",
-        "discovery_revision",
-        "network_policy_revision",
-        "privacy_policy_revision",
-        "join_mode",
-        "visibility",
-        "capability_summary",
-        "endpoints",
-        "member_count",
-        "exit_contribution",
-        "exit_contribution_scope",
-        "exit_contribution_mode",
-        "exit_contribution_purpose_key",
-        "exit_contribution_bandwidth_impact_key",
-        "exit_contribution_traffic_impact_key",
-        "exit_contribution_logging_boundary_key",
-        "exit_contribution_operational_impact_key",
-        "exit_contribution_disable_key",
-        "local_exit_available",
-        "local_exit_enabled",
-        "can_join_without_local_exit",
-        "join_requires_exit_consent",
-        "privacy_changes",
-        "already_member",
-        "can_join",
-        "terms_hash",
-        "preview_digest",
-        "issued_at_unix_ms",
-        "expires_at_unix_ms",
-        "locally_contributed_capabilities",
-        "contribution_policy_key"
-      ],
-      "type": "object"
-    },
     "NodeNetworkJoinResult": {
       "properties": {
         "config_saved": {
@@ -8369,7 +6790,7 @@
               "type": "null"
             }
           ],
-          "description": "Signed terms most recently observed from discovery. When these differ\nfrom `terms_hash`, members see a policy-change notice; the separate\nboolean distinguishes notice-only metadata changes from Exit disclosure\nor privacy changes that require explicit acknowledgement."
+          "description": "Signed terms most recently observed from the network record. When these differ\nfrom `terms_hash`, members see a policy-change notice; the separate\nboolean distinguishes notice-only metadata changes from Exit disclosure\nor privacy changes that require explicit acknowledgement."
         },
         "current_terms_hash": {
           "type": [
@@ -8583,7 +7004,6 @@
       "description": "Network roles are capabilities within a network, never product identities.",
       "enum": [
         "member",
-        "discovery",
         "relay",
         "exit_node"
       ],
@@ -9427,27 +7847,6 @@
           "default": "unknown",
           "description": "Health of the UI adapter's control connection. This is local transport\nobservation, not authoritative node state, so changing it must not\nmanufacture a new node revision."
         },
-        "discovery_index": {
-          "$ref": "#/$defs/NodeDiscoveryIndexSnapshot",
-          "default": {
-            "data_plane_affected": false,
-            "metrics": {
-              "cancellations": 0,
-              "records_accepted": 0,
-              "records_rejected": 0,
-              "request_attempts": 0,
-              "requests_failed": 0,
-              "requests_succeeded": 0,
-              "retries_scheduled": 0
-            },
-            "records": [],
-            "rejected_record_count": 0,
-            "search_history_stored": false,
-            "source": "none",
-            "state": "idle"
-          },
-          "description": "Signed public discovery-index projection. This control-plane state is\nisolated from joined network lifecycle and forwarding data planes."
-        },
         "embedded_services": {
           "default": [],
           "items": {
@@ -9817,25 +8216,10 @@
             "create_network",
             "preview_network_profile",
             "update_network_profile",
-            "publish_network_discovery",
-            "update_network_discovery",
-            "unpublish_network_discovery",
-            "refresh_discovery_index",
-            "retry_discovery_index",
-            "preview_join_network",
             "join_network",
-            "submit_join_request",
-            "list_join_requests",
             "list_network_members",
-            "list_network_groups",
-            "preview_network_groups",
-            "apply_network_groups",
             "preview_member_removal",
             "change_member_lifecycle",
-            "review_join_request",
-            "batch_review_join_requests",
-            "withdraw_join_request",
-            "resubmit_join_request",
             "create_invitation",
             "list_invitations",
             "get_invitation_status",
@@ -9972,7 +8356,6 @@
       "enum": [
         "create_and_join",
         "members_and_invitations",
-        "discovery",
         "runtime",
         "routing",
         "security",
@@ -10111,11 +8494,6 @@
         "exit_contribution",
         "exit_contribution_scope",
         "exit_selection_policy_json",
-        "join_request_id",
-        "join_request_note",
-        "join_request_reason",
-        "join_request_review_action",
-        "join_request_reviews",
         "node_id",
         "member_lifecycle_action",
         "member_lifecycle_reason",
@@ -10128,7 +8506,6 @@
         "role",
         "routing_mode",
         "url_or_ticket",
-        "discovery_index_url",
         "timeout_ms",
         "admin_recovery_request_json",
         "admin_recovery_request_id",
@@ -10259,11 +8636,6 @@
         "exit_contribution",
         "exit_contribution_scope",
         "exit_selection_policy_json",
-        "join_request_id",
-        "join_request_note",
-        "join_request_reason",
-        "join_request_review_action",
-        "join_request_reviews",
         "node_id",
         "member_lifecycle_action",
         "member_lifecycle_reason",
@@ -11154,7 +9526,6 @@
         "member_display_name",
         "member_identity_fingerprint",
         "member_role",
-        "member_groups",
         "member_capabilities",
         "member_status",
         "member_lifecycle_state",
@@ -11867,22 +10238,6 @@
             "value"
           ],
           "type": "object"
-        },
-        {
-          "properties": {
-            "kind": {
-              "const": "group",
-              "type": "string"
-            },
-            "value": {
-              "$ref": "#/$defs/GroupId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "type": "object"
         }
       ]
     },
@@ -12033,6 +10388,12 @@
     "TopologyNode": {
       "description": "Exactly one entry per `NodeId`, regardless of how many networks it joins.",
       "properties": {
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "capabilities": {
           "default": [],
           "items": {

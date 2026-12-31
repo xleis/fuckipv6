@@ -38,6 +38,21 @@ import cc.xlei.fuckipv6.android.bridge.TrafficRuleItem
 import cc.xlei.fuckipv6.android.contract.SharedContracts
 import java.util.Locale
 
+private fun actionKindLabel(
+    contracts: SharedContracts,
+    locale: Locale,
+    kind: String?,
+): String = when (kind) {
+    null -> contracts.i18n.translate(locale, "common.unknown")
+    else -> contracts.i18n.translateOr(locale, "routing.action.$kind", kind)
+}
+
+private fun matcherKindLabel(
+    contracts: SharedContracts,
+    locale: Locale,
+    kind: String,
+): String = contracts.i18n.translateOr(locale, "routing.matcher.$kind", kind)
+
 /**
  * Applied routing summary + structured Traffic Policy editor/tester/rollback
  * surface (W11-08 #7 / W16-05 #5).
@@ -116,13 +131,28 @@ fun RoutingContent(
                             Text(summary.networkName, style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 text = buildString {
-                                    append(summary.defaultActionKind ?: "unknown")
+                                    append(actionKindLabel(contracts, locale, summary.defaultActionKind))
                                     summary.defaultActionValue?.let { append(" → $it") }
-                                    append(" · rules ")
-                                    append(summary.enabledRuleCount)
                                     append(" · ")
-                                    append(summary.status ?: "unknown")
-                                    summary.lastAppliedRevision?.let { append(" · rev $it") }
+                                    append(
+                                        contracts.i18n.translate(
+                                            locale,
+                                            "routing.policy.rules",
+                                            mapOf("count" to summary.enabledRuleCount.toString()),
+                                        ),
+                                    )
+                                    append(" · ")
+                                    append(summary.status ?: contracts.i18n.translate(locale, "common.unknown"))
+                                    summary.lastAppliedRevision?.let {
+                                        append(" · ")
+                                        append(
+                                            contracts.i18n.translate(
+                                                locale,
+                                                "routing.policy.revision",
+                                                mapOf("revision" to it.toString()),
+                                            ),
+                                        )
+                                    }
                                     summary.problemCode?.let { append(" · $it") }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -210,7 +240,7 @@ fun RoutingContent(
                                     .heightIn(min = 48.dp),
                                 selected = draftDefaultKind == kind,
                                 onClick = { draftDefaultKind = kind },
-                                label = { Text(kind) },
+                                label = { Text(actionKindLabel(contracts, locale, kind)) },
                             )
                         }
                     }
@@ -233,11 +263,27 @@ fun RoutingContent(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "#${index + 1} ${rule.name} (${rule.matcherKind}=${rule.matcherValue})",
+                                    text = contracts.i18n.translate(
+                                        locale,
+                                        "routing.policy.rule_title",
+                                        mapOf(
+                                            "index" to (index + 1).toString(),
+                                            "name" to rule.name,
+                                            "matcher" to matcherKindLabel(contracts, locale, rule.matcherKind),
+                                            "value" to rule.matcherValue,
+                                        ),
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                                 Text(
-                                    text = "${rule.actionKind}${rule.actionTarget?.let { " → $it" }.orEmpty()}${if (rule.fixedExit) " · fixed-exit" else ""}",
+                                    text = buildString {
+                                        append(actionKindLabel(contracts, locale, rule.actionKind))
+                                        rule.actionTarget?.let { append(" → $it") }
+                                        if (rule.fixedExit) {
+                                            append(" · ")
+                                            append(contracts.i18n.translate(locale, "routing.policy.fixed_exit"))
+                                        }
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -266,7 +312,7 @@ fun RoutingContent(
                             .fillMaxWidth(),
                         value = newRuleDomain,
                         onValueChange = { newRuleDomain = it },
-                        label = { Text("domain / CIDR") },
+                        label = { Text(contracts.i18n.translate(locale, "routing.policy.matcher_label")) },
                         singleLine = true,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -275,7 +321,7 @@ fun RoutingContent(
                                 modifier = Modifier.heightIn(min = 48.dp),
                                 selected = newRuleAction == kind,
                                 onClick = { newRuleAction = kind },
-                                label = { Text(kind) },
+                                label = { Text(actionKindLabel(contracts, locale, kind)) },
                             )
                         }
                     }
@@ -345,7 +391,22 @@ fun RoutingContent(
 
                     trafficPolicyPreview?.let { preview ->
                         Text(
-                            text = "rev ${preview.currentRevision} → ${preview.candidateRevision} · changes=${preview.changeCount}${preview.riskSummary?.let { " · risk: $it" }.orEmpty()}",
+                            text = contracts.i18n.translate(
+                                locale,
+                                "routing.policy.preview",
+                                mapOf(
+                                    "from" to preview.currentRevision.toString(),
+                                    "to" to preview.candidateRevision.toString(),
+                                    "count" to preview.changeCount.toString(),
+                                    "risk" to preview.riskSummary?.let {
+                                        contracts.i18n.translate(
+                                            locale,
+                                            "routing.policy.preview_risk",
+                                            mapOf("risk" to it),
+                                        )
+                                    }.orEmpty(),
+                                ),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -378,7 +439,21 @@ fun RoutingContent(
                     }
                     trafficPolicyTest?.let { result ->
                         Text(
-                            text = "current=${result.currentAction} → candidate=${result.candidateAction}${result.matchedRuleId?.let { " · rule=$it" }.orEmpty()}",
+                            text = contracts.i18n.translate(
+                                locale,
+                                "routing.policy.test",
+                                mapOf(
+                                    "current" to actionKindLabel(contracts, locale, result.currentAction),
+                                    "candidate" to actionKindLabel(contracts, locale, result.candidateAction),
+                                    "matched" to result.matchedRuleId?.let {
+                                        contracts.i18n.translate(
+                                            locale,
+                                            "routing.policy.matched_rule",
+                                            mapOf("rule" to it),
+                                        )
+                                    }.orEmpty(),
+                                ),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -394,7 +469,17 @@ fun RoutingContent(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("rev ${rev.revision} (${rev.action})", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    contracts.i18n.translate(
+                                        locale,
+                                        "routing.policy.history_item",
+                                        mapOf(
+                                            "revision" to rev.revision.toString(),
+                                            "action" to rev.action,
+                                        ),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
                                 TextButton(
                                     onClick = { onRollbackTrafficPolicy(rev.revision) },
                                 ) {

@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::capability::CapabilityKind;
-use super::ids::{ContentHash, JoinRequestId, NetworkId, NodeId};
+use super::ids::{ContentHash, NetworkId, NodeId};
 use super::membership_lifecycle::{MemberLifecycleAction, MemberLifecycleStatus};
 use super::{DomainError, DomainResult};
 
@@ -90,7 +90,7 @@ pub enum ExitContributionObligation {
 /// Explicit Exit contribution policy. The legacy obligation/scope pair remains
 /// on the wire for compatibility, but it cannot distinguish voluntary
 /// contribution from a prohibition or an authorization flow. New policies bind
-/// this mode into terms hashes and signed discovery data.
+/// this mode into terms hashes and signed network data.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExitContributionMode {
@@ -322,251 +322,6 @@ pub struct JoinTermsAck {
     pub acknowledged_at_unix_ms: u64,
 }
 
-/// Bound shown in the UI and enforced by the shared domain model. The count is
-/// Unicode scalar values, not UTF-8 bytes, so one emoji cannot consume four
-/// characters of the user's allowance.
-pub const JOIN_REQUEST_MAX_REASON_CHARS: usize = 1000;
-pub const JOIN_REQUEST_MAX_INFORMATION_REQUEST_CHARS: usize = 500;
-pub const JOIN_REQUEST_DEFAULT_EXPIRY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-/// Request text is kept only long enough to resolve disputes and appeals. The
-/// same deadline is applied to rejected, withdrawn and expired requests.
-pub const JOIN_REQUEST_REASON_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JoinRequestState {
-    Pending,
-    NeedsInformation,
-    Approved,
-    Rejected,
-    Withdrawn,
-    Expired,
-}
-
-impl JoinRequestState {
-    pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Approved | Self::Rejected | Self::Withdrawn | Self::Expired
-        )
-    }
-
-    pub fn can_transition_to(self, target: Self) -> bool {
-        matches!(
-            (self, target),
-            (Self::Pending, Self::NeedsInformation)
-                | (Self::Pending, Self::Approved)
-                | (Self::Pending, Self::Rejected)
-                | (Self::Pending, Self::Withdrawn)
-                | (Self::Pending, Self::Expired)
-                | (Self::NeedsInformation, Self::Pending)
-                | (Self::NeedsInformation, Self::Approved)
-                | (Self::NeedsInformation, Self::Rejected)
-                | (Self::NeedsInformation, Self::Withdrawn)
-                | (Self::NeedsInformation, Self::Expired)
-        )
-    }
-}
-
-/// The only supported visibility for request prose. The reason is deliberately
-/// represented in the durable request record, not in discovery, snapshots,
-/// activities, audit details or event payloads.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JoinRequestReasonVisibility {
-    #[default]
-    OwnersAndAdministrators,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JoinRequestReviewAction {
-    Approve,
-    Reject,
-    RequestInformation,
-}
-
-/// Public applicant metadata shown to authorized reviewers. It contains no
-/// private network address, endpoint, activity or credential material.
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct JoinApplicantProfile {
-    pub node_id: NodeId,
-    #[serde(default)]
-    pub display_name: Option<String>,
-    pub public_key_fingerprint: String,
-}
-
-impl JoinApplicantProfile {
-    fn validate(&self) -> DomainResult<()> {
-        if self.public_key_fingerprint.is_empty() || self.public_key_fingerprint.len() > 128 {
-            return Err(DomainError::invalid_value(
-                "join applicant public key fingerprint is invalid",
-            ));
-        }
-        if self.display_name.as_ref().is_some_and(|name| {
-            name.is_empty()
-                || name.chars().count() > 80
-                || name.trim() != name
-                || name.chars().any(char::is_control)
-        }) {
-            return Err(DomainError::invalid_value(
-                "join applicant display name is invalid",
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Exact authority the member would receive if this request is approved. This
-/// is persisted at submission time so reviewers cannot approve terms different
-/// from those shown in the approval dialog.
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize)]
-pub struct JoinRequestGrantPreview {
-    pub role: MembershipRole,
-    #[serde(default)]
-    pub capabilities: Vec<CapabilityKind>,
-    #[serde(default)]
-    pub exit_contribution: ExitContributionObligation,
-    #[serde(default)]
-    pub exit_contribution_scope: ExitContributionScope,
-    #[serde(default)]
-    pub exit_contribution_mode: ExitContributionMode,
-    #[serde(default)]
-    pub file_access: bool,
-    #[serde(default)]
-    pub grants_data_plane_access: bool,
-}
-
-impl<'de> Deserialize<'de> for JoinRequestGrantPreview {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        if deserializer.is_human_readable() {
-            #[derive(Deserialize)]
-            struct RawGrantPreview {
-                role: MembershipRole,
-                #[serde(default)]
-                capabilities: Vec<CapabilityKind>,
-                #[serde(default)]
-                exit_contribution: ExitContributionObligation,
-                #[serde(default)]
-                exit_contribution_scope: Option<ExitContributionScope>,
-                #[serde(default)]
-                exit_contribution_mode: Option<ExitContributionMode>,
-                #[serde(default)]
-                file_access: bool,
-                #[serde(default)]
-                grants_data_plane_access: bool,
-            }
-
-            let raw = RawGrantPreview::deserialize(deserializer)?;
-            Ok(Self {
-                role: raw.role,
-                capabilities: raw.capabilities,
-                exit_contribution: raw.exit_contribution,
-                exit_contribution_scope: raw
-                    .exit_contribution_scope
-                    .unwrap_or_else(|| legacy_exit_contribution_scope(raw.exit_contribution)),
-                exit_contribution_mode: raw
-                    .exit_contribution_mode
-                    .unwrap_or_else(|| ExitContributionMode::from_legacy(raw.exit_contribution)),
-                file_access: raw.file_access,
-                grants_data_plane_access: raw.grants_data_plane_access,
-            })
-        } else {
-            #[derive(Deserialize)]
-            struct WireGrantPreview {
-                role: MembershipRole,
-                capabilities: Vec<CapabilityKind>,
-                exit_contribution: ExitContributionObligation,
-                exit_contribution_scope: ExitContributionScope,
-                exit_contribution_mode: ExitContributionMode,
-                file_access: bool,
-                grants_data_plane_access: bool,
-            }
-
-            let wire = WireGrantPreview::deserialize(deserializer)?;
-            Ok(Self {
-                role: wire.role,
-                capabilities: wire.capabilities,
-                exit_contribution: wire.exit_contribution,
-                exit_contribution_scope: wire.exit_contribution_scope,
-                exit_contribution_mode: wire.exit_contribution_mode,
-                file_access: wire.file_access,
-                grants_data_plane_access: wire.grants_data_plane_access,
-            })
-        }
-    }
-}
-
-impl JoinRequestGrantPreview {
-    fn validate(&self) -> DomainResult<()> {
-        if self.role != MembershipRole::Member {
-            return Err(DomainError::invalid_value(
-                "join request grants must begin with the member role",
-            ));
-        }
-        let mut capabilities = self.capabilities.clone();
-        capabilities.sort_by_key(|capability| capability.wire_name());
-        capabilities.dedup();
-        if capabilities != self.capabilities {
-            return Err(DomainError::invalid_value(
-                "join request capabilities must be unique and canonical",
-            ));
-        }
-        if self.file_access != self.capabilities.contains(&CapabilityKind::File) {
-            return Err(DomainError::invariant(
-                "join request file impact does not match granted capabilities",
-            ));
-        }
-        validate_exit_contribution_policy(
-            self.exit_contribution,
-            self.exit_contribution_scope,
-            self.exit_contribution_mode,
-        )?;
-        Ok(())
-    }
-}
-
-/// Durable approval request. The prose reason is optional solely so retention
-/// cleanup can redact it after the terminal retention deadline; a live pending
-/// request always has a non-empty reason.
-#[derive(Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct JoinRequest {
-    pub schema_version: u16,
-    pub request_id: JoinRequestId,
-    pub network_id: NetworkId,
-    pub applicant: JoinApplicantProfile,
-    #[serde(default)]
-    pub reason: Option<String>,
-    #[serde(default)]
-    pub reason_visibility: JoinRequestReasonVisibility,
-    pub state: JoinRequestState,
-    /// Optimistic concurrency token. A review must supply the revision it was
-    /// displayed with so two administrators cannot both approve stale copies.
-    pub revision: u64,
-    pub terms: MembershipTerms,
-    pub grant_preview: JoinRequestGrantPreview,
-    pub created_at_unix_ms: u64,
-    pub updated_at_unix_ms: u64,
-    pub expires_at_unix_ms: u64,
-    #[serde(default)]
-    pub reason_retention_until_unix_ms: Option<u64>,
-    #[serde(default)]
-    pub reviewer_node_id: Option<NodeId>,
-    #[serde(default)]
-    pub decided_at_unix_ms: Option<u64>,
-    #[serde(default)]
-    pub information_request: Option<String>,
-    /// Exact admission time. `decided_at_unix_ms` is shared by rejection,
-    /// withdrawal and expiry and therefore can never be used as join time.
-    #[serde(default)]
-    pub approved_at_unix_ms: Option<u64>,
-}
-
-pub const JOIN_REQUEST_SCHEMA_VERSION: u16 = 1;
-
 /// Authoritative, sanitized member status shown by governance surfaces.
 ///
 /// This is deliberately distinct from [`MembershipState`], which tracks the
@@ -583,16 +338,6 @@ pub enum NetworkMemberStatus {
     Exited,
     Removed,
     Expired,
-}
-
-/// Current system groups. Custom and dynamic groups are introduced separately;
-/// role-derived groups here are never inferred from a client-owned label.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NetworkMemberGroup {
-    Owner,
-    Administrator,
-    Member,
 }
 
 /// Three-state presence. Unknown means the Coordinator has never observed the
@@ -659,7 +404,6 @@ pub struct NetworkMember {
     #[serde(default)]
     pub identity_fingerprint: Option<String>,
     pub role: MembershipRole,
-    pub groups: Vec<NetworkMemberGroup>,
     #[serde(default)]
     pub capabilities: Option<Vec<CapabilityKind>>,
     pub status: NetworkMemberStatus,
@@ -703,7 +447,6 @@ impl Serialize for NetworkMember {
                 #[serde(skip_serializing_if = "Option::is_none")]
                 identity_fingerprint: &'a Option<String>,
                 role: MembershipRole,
-                groups: &'a [NetworkMemberGroup],
                 #[serde(skip_serializing_if = "Option::is_none")]
                 capabilities: &'a Option<Vec<CapabilityKind>>,
                 status: NetworkMemberStatus,
@@ -724,7 +467,6 @@ impl Serialize for NetworkMember {
                 display_name: &self.display_name,
                 identity_fingerprint: &self.identity_fingerprint,
                 role: self.role,
-                groups: &self.groups,
                 capabilities: &self.capabilities,
                 status: self.status,
                 lifecycle_state: self.lifecycle_state,
@@ -744,7 +486,6 @@ impl Serialize for NetworkMember {
                 display_name: &'a Option<String>,
                 identity_fingerprint: &'a Option<String>,
                 role: MembershipRole,
-                groups: &'a [NetworkMemberGroup],
                 capabilities: &'a Option<Vec<CapabilityKind>>,
                 status: NetworkMemberStatus,
                 lifecycle_state: MemberLifecycleStatus,
@@ -762,7 +503,6 @@ impl Serialize for NetworkMember {
                 display_name: &self.display_name,
                 identity_fingerprint: &self.identity_fingerprint,
                 role: self.role,
-                groups: &self.groups,
                 capabilities: &self.capabilities,
                 status: self.status,
                 lifecycle_state: self.lifecycle_state,
@@ -789,8 +529,8 @@ pub struct NetworkMemberDirectory {
     pub viewer_role: MembershipRole,
     pub can_manage_members: bool,
     /// Administrator Exit selection policy for this network. This is part of
-    /// the authenticated member projection rather than the public discovery
-    /// document so member and group rules are only exposed to network members.
+    /// the authenticated member projection so per-member rules are only exposed
+    /// to network members.
     #[serde(default)]
     pub exit_selection_policy: super::exit_selection::ExitSelectionPolicy,
     /// Revision of the network policy carried with the directory. Consumers
@@ -807,343 +547,6 @@ pub struct NetworkMemberDirectory {
     #[serde(default)]
     pub capability_declarations: Vec<super::CapabilityKind>,
     pub members: Vec<NetworkMember>,
-}
-
-impl std::fmt::Debug for JoinRequest {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("JoinRequest")
-            .field("request_id", &self.request_id)
-            .field("network_id", &self.network_id)
-            .field("applicant", &self.applicant)
-            .field("state", &self.state)
-            .field("revision", &self.revision)
-            .field("reason", &self.reason.as_ref().map(|_| "[redacted]"))
-            .field("reason_visibility", &self.reason_visibility)
-            .field("created_at_unix_ms", &self.created_at_unix_ms)
-            .field("updated_at_unix_ms", &self.updated_at_unix_ms)
-            .field("expires_at_unix_ms", &self.expires_at_unix_ms)
-            .field(
-                "reason_retention_until_unix_ms",
-                &self.reason_retention_until_unix_ms,
-            )
-            .field("reviewer_node_id", &self.reviewer_node_id)
-            .field("decided_at_unix_ms", &self.decided_at_unix_ms)
-            .field(
-                "information_request",
-                &self.information_request.as_ref().map(|_| "[redacted]"),
-            )
-            .field("approved_at_unix_ms", &self.approved_at_unix_ms)
-            .finish()
-    }
-}
-
-impl JoinRequest {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        request_id: JoinRequestId,
-        network_id: NetworkId,
-        applicant: JoinApplicantProfile,
-        reason: impl Into<String>,
-        terms: MembershipTerms,
-        grant_preview: JoinRequestGrantPreview,
-        created_at_unix_ms: u64,
-        expires_at_unix_ms: u64,
-    ) -> DomainResult<Self> {
-        let request = Self {
-            schema_version: JOIN_REQUEST_SCHEMA_VERSION,
-            request_id,
-            network_id,
-            applicant,
-            reason: Some(reason.into()),
-            reason_visibility: JoinRequestReasonVisibility::OwnersAndAdministrators,
-            state: JoinRequestState::Pending,
-            revision: 1,
-            terms,
-            grant_preview,
-            created_at_unix_ms,
-            updated_at_unix_ms: created_at_unix_ms,
-            expires_at_unix_ms,
-            reason_retention_until_unix_ms: None,
-            reviewer_node_id: None,
-            decided_at_unix_ms: None,
-            information_request: None,
-            approved_at_unix_ms: None,
-        };
-        request.validate()?;
-        Ok(request)
-    }
-
-    /// Deterministic identifier makes transport retries idempotent while still
-    /// separating requests from the same applicant for different networks.
-    pub fn derived_id(
-        network_id: &NetworkId,
-        applicant: &NodeId,
-        submission_nonce: &str,
-    ) -> JoinRequestId {
-        let bytes = format!("{}:{}:{}", network_id, applicant, submission_nonce);
-        JoinRequestId::from_public_key(bytes.as_bytes())
-    }
-
-    pub fn review(
-        &mut self,
-        expected_revision: u64,
-        action: JoinRequestReviewAction,
-        reviewer: NodeId,
-        note: Option<String>,
-        now_unix_ms: u64,
-    ) -> DomainResult<()> {
-        if self.revision != expected_revision {
-            return Err(DomainError::new(
-                "domain.join_request_revision_conflict",
-                "join request changed after it was displayed",
-            ));
-        }
-        self.expire_if_due(now_unix_ms)?;
-        if now_unix_ms < self.updated_at_unix_ms {
-            return Err(DomainError::invariant(
-                "join request update time moved backwards",
-            ));
-        }
-        let note = note.map(|note| note.trim().to_owned());
-        let target = match action {
-            JoinRequestReviewAction::Approve => {
-                if note.is_some() {
-                    return Err(DomainError::invalid_value(
-                        "approval must not carry an information request or rejection note",
-                    ));
-                }
-                JoinRequestState::Approved
-            }
-            JoinRequestReviewAction::Reject => {
-                validate_optional_note(note.as_deref())?;
-                JoinRequestState::Rejected
-            }
-            JoinRequestReviewAction::RequestInformation => {
-                let note = note.as_deref().ok_or_else(|| {
-                    DomainError::invalid_value("requesting information requires a note")
-                })?;
-                validate_information_request(note)?;
-                JoinRequestState::NeedsInformation
-            }
-        };
-        self.ensure_transition(target)?;
-        self.state = target;
-        self.revision = self.revision.saturating_add(1);
-        self.updated_at_unix_ms = now_unix_ms;
-        self.reviewer_node_id = Some(reviewer);
-        self.information_request = (target == JoinRequestState::NeedsInformation).then(|| {
-            note.clone()
-                .expect("request-information transition validated a note")
-        });
-        if target == JoinRequestState::Approved {
-            self.approved_at_unix_ms = Some(now_unix_ms);
-        }
-        if target.is_terminal() {
-            self.decided_at_unix_ms = Some(now_unix_ms);
-            self.reason_retention_until_unix_ms =
-                Some(now_unix_ms.saturating_add(JOIN_REQUEST_REASON_RETENTION_MS));
-        }
-        Ok(())
-    }
-
-    /// The applicant may answer a request for information without creating a
-    /// second request. The revision advances so a reviewer holding the prior
-    /// card cannot apply an action against the old submission.
-    pub fn resubmit(
-        &mut self,
-        expected_revision: u64,
-        reason: impl Into<String>,
-        now_unix_ms: u64,
-    ) -> DomainResult<()> {
-        if self.revision != expected_revision {
-            return Err(DomainError::new(
-                "domain.join_request_revision_conflict",
-                "join request changed after it was displayed",
-            ));
-        }
-        self.expire_if_due(now_unix_ms)?;
-        self.ensure_transition(JoinRequestState::Pending)?;
-        if now_unix_ms < self.updated_at_unix_ms {
-            return Err(DomainError::invariant(
-                "join request update time moved backwards",
-            ));
-        }
-        let reason = reason.into();
-        validate_reason(&reason)?;
-        self.state = JoinRequestState::Pending;
-        self.reason = Some(reason);
-        self.information_request = None;
-        self.reviewer_node_id = None;
-        self.revision = self.revision.saturating_add(1);
-        self.updated_at_unix_ms = now_unix_ms;
-        Ok(())
-    }
-
-    pub fn withdraw(&mut self, applicant: &NodeId, now_unix_ms: u64) -> DomainResult<()> {
-        if self.applicant.node_id != *applicant {
-            return Err(DomainError::new(
-                "domain.join_request_forbidden",
-                "only the applicant can withdraw this request",
-            ));
-        }
-        self.expire_if_due(now_unix_ms)?;
-        self.ensure_transition(JoinRequestState::Withdrawn)?;
-        if now_unix_ms < self.updated_at_unix_ms {
-            return Err(DomainError::invariant(
-                "join request update time moved backwards",
-            ));
-        }
-        self.state = JoinRequestState::Withdrawn;
-        self.revision = self.revision.saturating_add(1);
-        self.updated_at_unix_ms = now_unix_ms;
-        self.decided_at_unix_ms = Some(now_unix_ms);
-        self.reason_retention_until_unix_ms =
-            Some(now_unix_ms.saturating_add(JOIN_REQUEST_REASON_RETENTION_MS));
-        Ok(())
-    }
-
-    pub fn expire_if_due(&mut self, now_unix_ms: u64) -> DomainResult<bool> {
-        if !self.state.is_terminal() && now_unix_ms >= self.expires_at_unix_ms {
-            if now_unix_ms < self.updated_at_unix_ms {
-                return Err(DomainError::invariant(
-                    "join request update time moved backwards",
-                ));
-            }
-            self.state = JoinRequestState::Expired;
-            self.revision = self.revision.saturating_add(1);
-            self.updated_at_unix_ms = now_unix_ms;
-            self.decided_at_unix_ms = Some(now_unix_ms);
-            self.reason_retention_until_unix_ms =
-                Some(now_unix_ms.saturating_add(JOIN_REQUEST_REASON_RETENTION_MS));
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    pub fn scrub_expired_reason(&mut self, now_unix_ms: u64) -> bool {
-        if self.state.is_terminal()
-            && self
-                .reason_retention_until_unix_ms
-                .is_some_and(|deadline| now_unix_ms >= deadline)
-            && (self.reason.is_some() || self.information_request.is_some())
-        {
-            self.reason = None;
-            self.information_request = None;
-            return true;
-        }
-        false
-    }
-
-    pub fn validate(&self) -> DomainResult<()> {
-        if self.schema_version != JOIN_REQUEST_SCHEMA_VERSION {
-            return Err(DomainError::new(
-                "domain.join_request_unsupported_version",
-                "join request schema version is unsupported",
-            ));
-        }
-        if self.revision == 0 || self.created_at_unix_ms == 0 {
-            return Err(DomainError::invalid_value(
-                "join request revision and creation time must be positive",
-            ));
-        }
-        if self.updated_at_unix_ms < self.created_at_unix_ms
-            || self.expires_at_unix_ms <= self.created_at_unix_ms
-        {
-            return Err(DomainError::invariant(
-                "join request timestamps are inconsistent",
-            ));
-        }
-        self.applicant.validate()?;
-        self.terms.validate()?;
-        self.grant_preview.validate()?;
-        if !self.state.is_terminal() && self.reason.as_deref().is_none_or(str::is_empty) {
-            return Err(DomainError::invariant(
-                "active join request is missing its review reason",
-            ));
-        }
-        if let Some(reason) = &self.reason {
-            validate_reason(reason)?;
-        }
-        if self.state == JoinRequestState::NeedsInformation {
-            let note = self.information_request.as_deref().ok_or_else(|| {
-                DomainError::invariant("information request state has no explanation")
-            })?;
-            validate_information_request(note)?;
-        }
-        if self.state.is_terminal()
-            && (self.decided_at_unix_ms.is_none() || self.reason_retention_until_unix_ms.is_none())
-        {
-            return Err(DomainError::invariant(
-                "terminal join request is missing its decision retention deadline",
-            ));
-        }
-        match (self.state, self.approved_at_unix_ms) {
-            (JoinRequestState::Approved, None) => {
-                return Err(DomainError::invariant(
-                    "approved join request is missing its admission time",
-                ));
-            }
-            (state, Some(_)) if state != JoinRequestState::Approved => {
-                return Err(DomainError::invariant(
-                    "non-approved join request cannot carry an admission time",
-                ));
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn ensure_transition(&self, target: JoinRequestState) -> DomainResult<()> {
-        if !self.state.can_transition_to(target) {
-            return Err(DomainError::new(
-                "domain.invalid_join_request_transition",
-                format!(
-                    "join request cannot transition from {:?} to {:?}",
-                    self.state, target
-                ),
-            ));
-        }
-        Ok(())
-    }
-}
-
-pub fn validate_join_request_reason(reason: &str) -> DomainResult<()> {
-    validate_reason(reason)
-}
-
-fn validate_reason(reason: &str) -> DomainResult<()> {
-    let trimmed = reason.trim();
-    if trimmed.is_empty()
-        || trimmed != reason
-        || reason.chars().count() > JOIN_REQUEST_MAX_REASON_CHARS
-        || reason.chars().any(char::is_control)
-    {
-        return Err(DomainError::invalid_value(format!(
-            "join request reason must be non-empty, trimmed, control-free and at most {JOIN_REQUEST_MAX_REASON_CHARS} characters"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_information_request(note: &str) -> DomainResult<()> {
-    if note.trim().is_empty()
-        || note.trim() != note
-        || note.chars().count() > JOIN_REQUEST_MAX_INFORMATION_REQUEST_CHARS
-        || note.chars().any(char::is_control)
-    {
-        return Err(DomainError::invalid_value(format!(
-            "information request must be non-empty, trimmed, control-free and at most {JOIN_REQUEST_MAX_INFORMATION_REQUEST_CHARS} characters"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_optional_note(note: Option<&str>) -> DomainResult<()> {
-    if let Some(note) = note {
-        validate_information_request(note)?;
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]

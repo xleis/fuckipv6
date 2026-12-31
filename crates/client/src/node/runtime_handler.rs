@@ -9,13 +9,13 @@ use fuckipv6_common::domain::{
     validate_exit_contribution_policy, CapabilityKind, ExitContributionMode,
     ExitContributionObligation, ExitContributionScope, IdempotencyKey, InvitationCreateRequest,
     InvitationPreview, InvitationRedeemRequest, InvitationRedemption, InvitationState,
-    JoinApplicantProfile, JoinRequest, JoinRequestGrantPreview, JoinRequestId, JoinTermsAck,
+    JoinTermsAck,
     MemberLifecycleAction, MemberLifecycleChangeRequest, MemberRemovalPreviewRequest,
-    MembershipRole, MembershipTerms, NetworkDiscoveryRecord, NetworkId, NetworkJoinPreview,
+    MembershipRole, MembershipTerms, NetworkId, NetworkJoinPreview,
     NetworkMembership, NetworkProfileWarning, NetworkProfileWarningCode, NetworkRecord, NodeId,
-    OperationId, TrafficRoutingWorkflowState, JOIN_REQUEST_DEFAULT_EXPIRY_MS,
+    OperationId, TrafficRoutingWorkflowState,
 };
-use fuckipv6_common::{Identity, JoinRequestBatchReviewItem, NetworkTicket};
+use fuckipv6_common::NetworkTicket;
 
 use super::runtime_control::{
     local_exit_unsupported_error, network_setup_problem_code, runtime_control_problem,
@@ -27,23 +27,17 @@ use super::state::{
 use super::{NetworkRuntimeManager, RuntimeControlError, StartSummary};
 use super::{
     NodeCommandContext, NodeCommandFuture, NodeCommandHandler, NodeCommandOutcome,
-    NodeCommandRequest, NodeCommandResult, NodeNetworkJoinPreview, NodeNetworkStatus,
+    NodeCommandRequest, NodeCommandResult, NodeNetworkStatus,
     NodePeerProbeSnapshot, NodeProblem, NodeProblemCode, NodeStateStore, NodeValidationIssue,
 };
 use crate::config_manager::{ConfigManager, NetworkProfileError};
 use crate::config_transaction::{ConfigurationTransactionError, ConfigurationValidationCode};
-use crate::discovery_index::{
-    DiscoveryIndexError, DiscoveryIndexManager, NodeDiscoveryIndexErrorCategory,
-    NodeDiscoveryIndexSnapshot,
-};
 use crate::file_share::FileOwnerService;
 use crate::ipc::MultiNetworkRegistry;
 use crate::network_setup::NetworkSetupStage;
 use crate::node::command::{
     NodeChangeMemberLifecycleBatchCommand, NodeChangeMemberLifecycleCommand,
-    NodeJoinRequestListResult, NodeJoinRequestReviewAck, NodeJoinRequestReviewOutcome,
-    NodeMemberRemovalPreviewCommand, NodeNetworkProfileCommand, NodeResubmitJoinRequestCommand,
-    NodeSubmitJoinRequestCommand,
+    NodeMemberRemovalPreviewCommand, NodeNetworkProfileCommand,
 };
 use crate::policy_transaction::{
     PolicyCurrent, PolicySnapshot, PolicyTransactionError, PolicyTransactionStore,
@@ -79,7 +73,6 @@ pub(crate) struct NodeStateRefresher {
     configs: Option<ConfigManager>,
     policy_store: Option<PolicyTransactionStore>,
     traffic_policy_store: Option<TrafficPolicyTransactionStore>,
-    discovery: Option<DiscoveryIndexManager>,
     policy_gate: Arc<Mutex<()>>,
     traffic_policy_gate: Arc<Mutex<()>>,
     traffic_policy_recovered: Arc<AtomicBool>,
@@ -92,7 +85,6 @@ impl NodeStateRefresher {
         tokio::join!(
             self.refresh_embedded_runtime(),
             self.refresh_policy(),
-            self.refresh_discovery(),
             self.refresh_profiles(),
             self.refresh_memberships(),
             self.refresh_local_exit_intent(),
@@ -109,11 +101,6 @@ impl NodeStateRefresher {
         tasks.push(spawn_refresh_task(move || {
             let refresher = refresher.clone();
             async move { refresher.refresh_policy().await }
-        }));
-        let refresher = self.clone();
-        tasks.push(spawn_refresh_task(move || {
-            let refresher = refresher.clone();
-            async move { refresher.refresh_discovery().await }
         }));
         let refresher = self.clone();
         tasks.push(spawn_refresh_task(move || {
@@ -163,14 +150,6 @@ impl NodeStateRefresher {
         let _guard = self.policy_gate.lock().await;
         if let Err(error) = refresh_policy_state(&self.state, policy_store).await {
             tracing::warn!(%error, "刷新策略状态失败，保留上一份快照");
-        }
-    }
-
-    async fn refresh_discovery(&self) {
-        if let Some(discovery) = self.discovery.as_ref() {
-            self.state
-                .replace_discovery_index(discovery.snapshot())
-                .await;
         }
     }
 
@@ -296,7 +275,6 @@ pub struct NodeRuntimeHandler {
     configs: Option<ConfigManager>,
     policy_store: Option<PolicyTransactionStore>,
     traffic_policy_store: Option<TrafficPolicyTransactionStore>,
-    discovery: Option<DiscoveryIndexManager>,
     join_gate: Arc<Mutex<()>>,
     policy_gate: Arc<Mutex<()>>,
     traffic_policy_gate: Arc<Mutex<()>>,
@@ -322,7 +300,6 @@ impl NodeRuntimeHandler {
             configs: None,
             policy_store: None,
             traffic_policy_store: None,
-            discovery: None,
             join_gate: Arc::new(Mutex::new(())),
             policy_gate: Arc::new(Mutex::new(())),
             traffic_policy_gate: Arc::new(Mutex::new(())),
@@ -338,7 +315,6 @@ impl NodeRuntimeHandler {
         runtime: NetworkRuntimeManager,
         configs: ConfigManager,
     ) -> Self {
-        let discovery = DiscoveryIndexManager::production(&configs);
         let policy_store = PolicyTransactionStore::new(configs.config_dir().to_path_buf());
         let traffic_policy_store =
             TrafficPolicyTransactionStore::new(configs.config_dir().to_path_buf());
@@ -350,7 +326,6 @@ impl NodeRuntimeHandler {
             configs: Some(configs),
             policy_store: Some(policy_store),
             traffic_policy_store: Some(traffic_policy_store),
-            discovery: Some(discovery),
             join_gate: Arc::new(Mutex::new(())),
             policy_gate: Arc::new(Mutex::new(())),
             traffic_policy_gate: Arc::new(Mutex::new(())),
@@ -373,7 +348,6 @@ impl NodeRuntimeHandler {
             configs: self.configs.clone(),
             policy_store: self.policy_store.clone(),
             traffic_policy_store: self.traffic_policy_store.clone(),
-            discovery: self.discovery.clone(),
             policy_gate: self.policy_gate.clone(),
             traffic_policy_gate: self.traffic_policy_gate.clone(),
             traffic_policy_recovered: self.traffic_policy_recovered.clone(),
@@ -395,7 +369,6 @@ impl NodeRuntimeHandler {
         let configs = self.configs.clone();
         let policy_store = self.policy_store.clone();
         let traffic_policy_store = self.traffic_policy_store.clone();
-        let discovery = self.discovery.clone();
         let join_gate = self.join_gate.clone();
         let policy_gate = self.policy_gate.clone();
         let traffic_policy_gate = self.traffic_policy_gate.clone();
@@ -783,96 +756,6 @@ impl NodeRuntimeHandler {
                     (None, _) => unavailable(request_id, "更新网络资料需要节点配置管理器"),
                     (_, None) => unavailable(request_id, "更新网络资料缺少受信任的认证上下文"),
                 },
-                super::NodeCommand::PublishNetworkDiscovery(command) => {
-                    match (configs, discovery) {
-                        (Some(configs), Some(discovery)) => {
-                            let operation_id = context
-                                .as_ref()
-                                .and_then(|context| context.operation_id.clone());
-                            let result = discovery
-                                .publish(
-                                    &state,
-                                    &configs,
-                                    &command.network_name,
-                                    &command.index_url,
-                                    operation_id,
-                                )
-                                .await;
-                            discovery_command_result(request_id, result)
-                        }
-                        (None, _) => unavailable(request_id, "发布发现索引需要节点配置管理器"),
-                        (_, None) => unavailable(request_id, "发现索引管理器尚未初始化"),
-                    }
-                }
-                super::NodeCommand::UpdateNetworkDiscovery(command) => match (configs, discovery) {
-                    (Some(configs), Some(discovery)) => {
-                        let operation_id = context
-                            .as_ref()
-                            .and_then(|context| context.operation_id.clone());
-                        let result = discovery
-                            .update(
-                                &state,
-                                &configs,
-                                &command.network_name,
-                                &command.index_url,
-                                operation_id,
-                            )
-                            .await;
-                        discovery_command_result(request_id, result)
-                    }
-                    (None, _) => unavailable(request_id, "更新发现索引需要节点配置管理器"),
-                    (_, None) => unavailable(request_id, "发现索引管理器尚未初始化"),
-                },
-                super::NodeCommand::UnpublishNetworkDiscovery(command) => {
-                    match (configs, discovery) {
-                        (Some(configs), Some(discovery)) => {
-                            let operation_id = context
-                                .as_ref()
-                                .and_then(|context| context.operation_id.clone());
-                            let result = discovery
-                                .unpublish(
-                                    &state,
-                                    &configs,
-                                    &command.network_name,
-                                    &command.index_url,
-                                    operation_id,
-                                )
-                                .await;
-                            discovery_command_result(request_id, result)
-                        }
-                        (None, _) => unavailable(request_id, "下线发现索引需要节点配置管理器"),
-                        (_, None) => unavailable(request_id, "发现索引管理器尚未初始化"),
-                    }
-                }
-                super::NodeCommand::RefreshDiscoveryIndex { index_url } => match discovery {
-                    Some(discovery) => {
-                        let result = discovery
-                            .refresh_cancellable(&state, index_url.as_deref(), cancel)
-                            .await;
-                        discovery_command_result(request_id, result)
-                    }
-                    None => unavailable(request_id, "发现索引管理器尚未初始化"),
-                },
-                super::NodeCommand::RetryDiscoveryIndex => match discovery {
-                    Some(discovery) => {
-                        let result = discovery.retry_cancellable(&state, cancel).await;
-                        discovery_command_result(request_id, result)
-                    }
-                    None => unavailable(request_id, "发现索引管理器尚未初始化"),
-                },
-                super::NodeCommand::PreviewJoinNetwork(command) => match discovery {
-                    Some(discovery) => {
-                        preview_discovery_join(
-                            &discovery,
-                            &state,
-                            configs.as_ref(),
-                            request_id,
-                            command.network_id,
-                        )
-                        .await
-                    }
-                    None => unavailable(request_id, "加入预览需要持久化签名发现记录"),
-                },
                 super::NodeCommand::AcknowledgeMembershipPolicy(command) => match configs {
                     Some(configs) => {
                         acknowledge_membership_policy(&state, &configs, request_id, command).await
@@ -888,11 +771,10 @@ impl NodeRuntimeHandler {
                     }
                     _ => unavailable(request_id, "退出网络需要节点配置和运行时清理能力"),
                 },
-                super::NodeCommand::JoinNetwork(command) => match (runtime, discovery) {
-                    (Some(runtime), discovery) => {
+                super::NodeCommand::JoinNetwork(command) => match runtime {
+                    Some(runtime) => {
                         join_runtime_network(
                             &runtime,
-                            discovery.as_ref(),
                             &state,
                             configs.as_ref(),
                             &join_gate,
@@ -901,149 +783,35 @@ impl NodeRuntimeHandler {
                         )
                         .await
                     }
-                    (None, _) => unavailable(request_id, "加入网络尚未接入内嵌网络服务 actor"),
+                    None => unavailable(request_id, "加入网络尚未接入内嵌网络服务 actor"),
                 },
-                super::NodeCommand::SubmitJoinRequest(command) => {
-                    match (runtime, discovery, configs) {
-                        (Some(runtime), Some(discovery), Some(configs)) => {
-                            submit_join_request(&runtime, &discovery, &configs, request_id, command)
-                                .await
-                        }
-                        _ => unavailable(request_id, "提交加入申请需要节点配置、发现索引和运行时"),
-                    }
-                }
-                super::NodeCommand::ListJoinRequests(command) => match runtime {
-                    Some(runtime) => {
-                        list_join_requests(
-                            &runtime,
-                            discovery.as_ref(),
-                            request_id,
-                            command.network_id,
-                        )
-                        .await
-                    }
-                    None => unavailable(request_id, "列出加入申请需要运行中的节点控制面"),
-                },
-                super::NodeCommand::ListNetworkGroups { network_id } => {
-                    execute_network_groups(
-                        runtime.as_ref(),
-                        discovery.as_ref(),
-                        context.as_ref(),
-                        request_id,
-                        network_id,
-                        fuckipv6_common::domain::NetworkGroupOperation::Read,
-                    )
-                    .await
-                }
-                super::NodeCommand::PreviewNetworkGroups(command) => {
-                    edit_network_groups(
-                        runtime.as_ref(),
-                        discovery.as_ref(),
-                        &state,
-                        configs.as_ref(),
-                        context.as_ref(),
-                        request_id,
-                        command,
-                        false,
-                    )
-                    .await
-                }
-                super::NodeCommand::ApplyNetworkGroups(command) => {
-                    let _guard = policy_gate.lock().await;
-                    edit_network_groups(
-                        runtime.as_ref(),
-                        discovery.as_ref(),
-                        &state,
-                        configs.as_ref(),
-                        context.as_ref(),
-                        request_id,
-                        command,
-                        true,
-                    )
-                    .await
-                }
                 super::NodeCommand::ListNetworkMembers(command) => match runtime {
                     Some(runtime) => {
-                        list_network_members(
-                            &runtime,
-                            discovery.as_ref(),
-                            &state,
-                            request_id,
-                            command.network_id,
-                        )
+                        list_network_members(&runtime, &state, request_id, command.network_id)
                         .await
                     }
                     None => unavailable(request_id, "列出成员目录需要运行中的节点控制面"),
                 },
                 super::NodeCommand::PreviewMemberRemoval(command) => match runtime {
                     Some(runtime) => {
-                        preview_member_removal(&runtime, discovery.as_ref(), request_id, command)
+                        preview_member_removal(&runtime, &state, request_id, command)
                             .await
                     }
                     None => unavailable(request_id, "预览成员移除需要运行中的节点控制面"),
                 },
                 super::NodeCommand::ChangeMemberLifecycle(command) => match runtime {
                     Some(runtime) => {
-                        change_member_lifecycle(&runtime, discovery.as_ref(), request_id, command)
+                        change_member_lifecycle(&runtime, &state, request_id, command)
                             .await
                     }
                     None => unavailable(request_id, "变更成员生命周期需要运行中的节点控制面"),
                 },
                 super::NodeCommand::ChangeMemberLifecycleBatch(command) => match runtime {
                     Some(runtime) => {
-                        change_member_lifecycle_batch(
-                            &runtime,
-                            discovery.as_ref(),
-                            request_id,
-                            command,
-                        )
+                        change_member_lifecycle_batch(&runtime, &state, request_id, command)
                         .await
                     }
                     None => unavailable(request_id, "批量变更成员生命周期需要运行中的节点控制面"),
-                },
-                super::NodeCommand::ReviewJoinRequest(command) => match runtime {
-                    Some(runtime) => {
-                        review_join_requests(
-                            &runtime,
-                            request_id,
-                            command.network_id,
-                            vec![command.review],
-                        )
-                        .await
-                    }
-                    None => unavailable(request_id, "审批加入申请需要运行中的节点控制面"),
-                },
-                super::NodeCommand::BatchReviewJoinRequests(command) => match runtime {
-                    Some(runtime) => {
-                        review_join_requests(
-                            &runtime,
-                            request_id,
-                            command.network_id,
-                            command.reviews,
-                        )
-                        .await
-                    }
-                    None => unavailable(request_id, "批量审批加入申请需要运行中的节点控制面"),
-                },
-                super::NodeCommand::WithdrawJoinRequest(command) => match runtime {
-                    Some(runtime) => {
-                        withdraw_join_request(
-                            &runtime,
-                            discovery.as_ref(),
-                            request_id,
-                            command.network_id,
-                            command.request_id,
-                        )
-                        .await
-                    }
-                    None => unavailable(request_id, "撤回加入申请需要运行中的节点控制面"),
-                },
-                super::NodeCommand::ResubmitJoinRequest(command) => match runtime {
-                    Some(runtime) => {
-                        resubmit_join_request(&runtime, discovery.as_ref(), request_id, command)
-                            .await
-                    }
-                    None => unavailable(request_id, "重申加入申请需要运行中的节点控制面"),
                 },
                 super::NodeCommand::CreateInvitation(command) => match runtime {
                     Some(runtime) => create_invitation(&runtime, request_id, command).await,
@@ -1458,41 +1226,6 @@ impl NodeCommandHandler for NodeRuntimeHandler {
         self.execute(None, request, None)
     }
 
-    fn resolve_command_groups(
-        &self,
-        network_id: NetworkId,
-        actor: NodeId,
-        group_ids: std::collections::BTreeSet<fuckipv6_common::domain::GroupId>,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Option<fuckipv6_common::domain::ResolvedNetworkGroups>>
-                + Send
-                + '_,
-        >,
-    > {
-        use fuckipv6_common::domain::{NetworkGroupOperation, NetworkGroupReply};
-        Box::pin(async move {
-            let runtime = self.runtime.as_ref()?;
-            let url = approval_coordinator_url(self.discovery.as_ref(), &network_id).await;
-            match runtime
-                .network_groups(
-                    network_id,
-                    actor.to_string(),
-                    url,
-                    NetworkGroupOperation::Resolve {
-                        subject: actor,
-                        group_ids,
-                    },
-                )
-                .await
-                .ok()?
-            {
-                NetworkGroupReply::Resolved(evidence) => Some(evidence),
-                _ => None,
-            }
-        })
-    }
-
     fn handle_authorized(
         &self,
         context: NodeCommandContext,
@@ -1665,30 +1398,11 @@ async fn refresh_network_memberships(
         .iter()
         .map(|network| (network.name.clone(), network.status))
         .collect::<std::collections::BTreeMap<_, _>>();
-    let mut current_terms = snapshot
-        .discovery_index
-        .records
-        .iter()
-        .filter(|record| record.discoverable)
-        .map(|record| {
-            let document = &record.record.document;
-            (
-                document.network_id.as_str().to_owned(),
-                fuckipv6_common::domain::MembershipTerms {
-                    network_policy_revision: document.policy_revision,
-                    privacy_policy_revision: document.privacy_policy_revision,
-                    exit_contribution: document.exit_contribution,
-                    exit_contribution_scope: document.exit_contribution_scope,
-                    exit_contribution_mode: document.exit_contribution_mode,
-                    member_limit: document.member_limit,
-                },
-            )
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut current_terms = std::collections::BTreeMap::new();
     let configs = configs.clone();
     let memberships = tokio::task::spawn_blocking(move || {
-        // Unlisted networks are intentionally absent from the public discovery
-        // index. Their owner still keeps the authoritative signed network
+        // Unlisted networks are not exposed publicly. Their owner still keeps
+        // the authoritative signed network
         // record in the local network directory, so use it to keep the local
         // membership projection current. Only inspect records referenced by an
         // existing membership so one unrelated corrupt directory cannot block
@@ -3405,154 +3119,7 @@ async fn create_runtime_network(
     }
 }
 
-fn discovery_command_result(
-    request_id: u64,
-    result: Result<NodeDiscoveryIndexSnapshot, DiscoveryIndexError>,
-) -> NodeCommandResult {
-    match result {
-        Ok(snapshot) => NodeCommandResult::completed(
-            request_id,
-            NodeCommandOutcome::Completed {
-                message: format!(
-                    "发现索引状态: {}；已验证记录: {}；数据面受影响: {}",
-                    snapshot.state.as_str(),
-                    snapshot.records.len(),
-                    snapshot.data_plane_affected
-                ),
-            },
-        ),
-        Err(error) => NodeCommandResult::rejected(request_id, discovery_problem(error)),
-    }
-}
-
-fn discovery_problem(error: DiscoveryIndexError) -> NodeProblem {
-    let code = match error.category {
-        NodeDiscoveryIndexErrorCategory::Unsupported
-        | NodeDiscoveryIndexErrorCategory::IncompatibleVersion => NodeProblemCode::Unsupported,
-        NodeDiscoveryIndexErrorCategory::Rejected | NodeDiscoveryIndexErrorCategory::Signature => {
-            NodeProblemCode::InvalidRequest
-        }
-        NodeDiscoveryIndexErrorCategory::Storage => NodeProblemCode::Internal,
-        NodeDiscoveryIndexErrorCategory::Cancelled => NodeProblemCode::Cancelled,
-        NodeDiscoveryIndexErrorCategory::Offline
-        | NodeDiscoveryIndexErrorCategory::Timeout
-        | NodeDiscoveryIndexErrorCategory::Tls
-        | NodeDiscoveryIndexErrorCategory::PartialCorruption
-        | NodeDiscoveryIndexErrorCategory::InvalidResponse
-        | NodeDiscoveryIndexErrorCategory::Server => NodeProblemCode::Unavailable,
-    };
-    NodeProblem::new(
-        code,
-        format!("发现索引请求失败: {}", error.category.as_str()),
-    )
-    .with_message_key(error.message_key())
-    .with_param("discovery_error", error.category.as_str())
-    .retryable(error.retryable())
-}
-
-async fn preview_discovery_join(
-    discovery: &DiscoveryIndexManager,
-    state: &NodeStateStore,
-    configs: Option<&ConfigManager>,
-    request_id: u64,
-    network_id: String,
-) -> NodeCommandResult {
-    let already_member = join_membership_exists(state, configs, &network_id).await;
-    let mut preview = match discovery
-        .preview_join_record(&network_id, already_member)
-        .await
-    {
-        Ok(preview) => preview,
-        Err(error) => return NodeCommandResult::rejected(request_id, discovery_problem(error)),
-    };
-    let snapshot = state.snapshot().await;
-    apply_local_join_capabilities(&mut preview, &snapshot);
-    NodeCommandResult::completed(
-        request_id,
-        NodeCommandOutcome::NetworkJoinPreview(Box::new(preview)),
-    )
-}
-
-fn apply_local_join_capabilities(
-    preview: &mut NodeNetworkJoinPreview,
-    snapshot: &super::NodeSnapshot,
-) {
-    preview.locally_contributed_capabilities = snapshot
-        .capabilities
-        .capabilities
-        .iter()
-        .filter(|capability| capability.state.is_operational())
-        .map(|capability| capability.kind)
-        .collect();
-    preview.local_exit_available = snapshot.exit_node_capabilities.supported;
-    preview.local_exit_enabled = snapshot.local_exit.owner_exit_enabled;
-    if preview.exit_contribution_mode.requires_join_commitment() && !preview.local_exit_available {
-        preview.can_join = false;
-        preview.blocked_reason_key = Some("join.error.exit_capability_required".into());
-    }
-}
-
-async fn join_membership_exists(
-    state: &NodeStateStore,
-    configs: Option<&ConfigManager>,
-    network_id: &str,
-) -> bool {
-    if state
-        .snapshot()
-        .await
-        .memberships
-        .iter()
-        .any(|membership| membership.network_id == network_id)
-    {
-        return true;
-    }
-    if let Some(configs) = configs {
-        let configs = configs.clone();
-        let network_id = network_id.to_owned();
-        if tokio::task::spawn_blocking(move || {
-            configs
-                .joined_membership(&network_id)
-                .ok()
-                .flatten()
-                .is_some()
-        })
-        .await
-        .unwrap_or(false)
-        {
-            return true;
-        }
-    }
-    configs.is_some_and(|configs| {
-        configs.list_networks().is_ok_and(|networks| {
-            networks
-                .iter()
-                .any(|network| network.network_id.as_deref() == Some(network_id))
-        })
-    })
-}
-
-fn join_target_from_record(
-    record: &fuckipv6_common::domain::NetworkDiscoveryRecord,
-) -> Option<String> {
-    record
-        .document
-        .endpoints
-        .iter()
-        .find(|endpoint| {
-            endpoint.transport == fuckipv6_common::domain::DiscoveryTransport::Websocket
-        })
-        .map(|endpoint| {
-            let host = endpoint.host.trim();
-            let host = if host.contains(':') && !host.starts_with('[') {
-                format!("[{host}]")
-            } else {
-                host.to_owned()
-            };
-            format!("ws://{host}:{}", endpoint.port)
-        })
-}
-
-fn join_request_rejection(
+fn member_governance_rejection(
     request_id: u64,
     message_key: &'static str,
     message: impl Into<String>,
@@ -3563,90 +3130,24 @@ fn join_request_rejection(
     )
 }
 
-async fn approval_coordinator_url(
-    discovery: Option<&DiscoveryIndexManager>,
+async fn member_governance_coordinator_url(
+    state: &NodeStateStore,
     network_id: &NetworkId,
 ) -> Option<String> {
-    let record = discovery?
-        .approval_join_record(network_id.as_str())
-        .await
-        .ok()?;
-    join_target_from_record(&record)
-}
-
-fn approval_join_request_from_record(
-    record: &NetworkDiscoveryRecord,
-    identity: &Identity,
-    display_name: Option<String>,
-    reason: String,
-    now_unix_ms: u64,
-) -> Result<JoinRequest, String> {
-    let document = &record.document;
-    let applicant_node_id = NodeId::from_public_key(&identity.public_key_bytes());
-    let applicant = JoinApplicantProfile {
-        node_id: applicant_node_id.clone(),
-        display_name,
-        public_key_fingerprint: Identity::public_key_fingerprint(&identity.public_key_bytes()),
-    };
-    let terms = MembershipTerms {
-        network_policy_revision: document.policy_revision,
-        privacy_policy_revision: document.privacy_policy_revision,
-        exit_contribution: document.exit_contribution,
-        exit_contribution_scope: document.exit_contribution_scope,
-        exit_contribution_mode: document.exit_contribution_mode,
-        member_limit: document.member_limit,
-    };
-    let grant_preview = JoinRequestGrantPreview {
-        role: MembershipRole::Member,
-        capabilities: document.capability_summary.clone(),
-        exit_contribution: document.exit_contribution,
-        exit_contribution_scope: document.exit_contribution_scope,
-        exit_contribution_mode: document.exit_contribution_mode,
-        file_access: document.capability_summary.contains(&CapabilityKind::File),
-        grants_data_plane_access: true,
-    };
-    let submission_nonce = format!(
-        "{}:{}",
-        document.revision,
-        blake3::hash(reason.as_bytes()).to_hex()
-    );
-    let request_id =
-        JoinRequest::derived_id(&document.network_id, &applicant_node_id, &submission_nonce);
-    let expires_at_unix_ms = now_unix_ms
-        .saturating_add(JOIN_REQUEST_DEFAULT_EXPIRY_MS)
-        .min(document.expires_at_unix_ms);
-    JoinRequest::new(
-        request_id,
-        document.network_id.clone(),
-        applicant,
-        reason,
-        terms,
-        grant_preview,
-        now_unix_ms,
-        expires_at_unix_ms,
-    )
-    .map_err(|error| error.to_string())
-}
-
-fn apply_join_request_status(
-    request: &mut JoinRequest,
-    status: crate::signaling::client::JoinRequestStatusSnapshot,
-    reason: Option<String>,
-    now_unix_ms: u64,
-) {
-    request.state = status.state;
-    request.revision = status.revision;
-    request.updated_at_unix_ms = now_unix_ms;
-    request.information_request = status.information_request;
-    if let Some(reason) = reason {
-        request.reason = Some(reason);
-    }
-    if request.state.is_terminal() {
-        request.decided_at_unix_ms.get_or_insert(now_unix_ms);
-        request.reason_retention_until_unix_ms.get_or_insert(
-            now_unix_ms.saturating_add(fuckipv6_common::domain::JOIN_REQUEST_REASON_RETENTION_MS),
-        );
-    }
+    let snapshot = state.snapshot().await;
+    let network_name = snapshot
+        .network_profiles
+        .iter()
+        .find(|profile| profile.network_id == network_id.as_str())?
+        .name
+        .clone();
+    snapshot
+        .configuration
+        .networks
+        .iter()
+        .find(|network| network.network_name == network_name)
+        .map(|network| network.coordinator_url.clone())
+        .filter(|url| !url.trim().is_empty())
 }
 
 async fn create_invitation(
@@ -4151,13 +3652,6 @@ async fn redeem_invitation(
         target: command.coordinator_url,
         network_name: Some(preview.network_name.clone()),
         start: false,
-        discovery_record: None,
-        network_id: Some(preview.network_id.to_string()),
-        preview_digest: Some(command.request.preview_digest.as_str().to_owned()),
-        network_policy_revision: Some(preview.terms.network_policy_revision),
-        privacy_policy_revision: Some(preview.terms.privacy_policy_revision),
-        terms_hash: Some(command.request.terms_hash.clone()),
-        acknowledged_at_unix_ms: Some(command.request.acknowledged_at_unix_ms),
         exit_contribution_acknowledged: command.request.exit_contribution_acknowledged,
         signed_join_preview: None,
     };
@@ -4381,318 +3875,8 @@ async fn acknowledge_membership_policy(
     )
 }
 
-async fn submit_join_request(
-    runtime: &NetworkRuntimeManager,
-    discovery: &DiscoveryIndexManager,
-    configs: &ConfigManager,
-    request_id: u64,
-    command: NodeSubmitJoinRequestCommand,
-) -> NodeCommandResult {
-    let network_id = match NetworkId::parse(command.network_id) {
-        Ok(network_id) => network_id,
-        Err(_) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_network_id",
-                "网络 ID 格式无效",
-            );
-        }
-    };
-    let record = match discovery.approval_join_record(network_id.as_str()).await {
-        Ok(record) => record,
-        Err(error) => return NodeCommandResult::rejected(request_id, discovery_problem(error)),
-    };
-    let Some(coordinator_url) = join_target_from_record(&record) else {
-        return unavailable(request_id, "签名发现记录没有可用的 Websocket 审批端点");
-    };
-    let identity = match configs.load_node_identity() {
-        Ok(identity) => identity,
-        Err(error) => return unavailable(request_id, format!("加载节点身份失败: {error:#}")),
-    };
-    let display_name = match configs.node_display_name() {
-        Ok(display_name) => display_name,
-        Err(error) => return unavailable(request_id, format!("加载节点显示名称失败: {error:#}")),
-    };
-    let now = unix_time_ms();
-    let mut request = match approval_join_request_from_record(
-        &record,
-        &identity,
-        display_name,
-        command.reason,
-        now,
-    ) {
-        Ok(request) => request,
-        Err(error) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_request",
-                format!("构造加入申请失败: {error}"),
-            );
-        }
-    };
-    match runtime
-        .submit_join_request(request.clone(), Some(coordinator_url.clone()))
-        .await
-    {
-        Ok(status) => {
-            apply_join_request_status(&mut request, status, None, unix_time_ms());
-            NodeCommandResult::completed(
-                request_id,
-                NodeCommandOutcome::JoinRequestSubmitted(Box::new(request)),
-            )
-        }
-        Err(error) => {
-            runtime_rejection_for_network(request_id, error, request.network_id.to_string())
-        }
-    }
-}
-
-async fn list_join_requests(
-    runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
-    request_id: u64,
-    network_id: String,
-) -> NodeCommandResult {
-    let network_id = match NetworkId::parse(network_id) {
-        Ok(network_id) => network_id,
-        Err(_) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_network_id",
-                "网络 ID 格式无效",
-            );
-        }
-    };
-    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
-    match runtime
-        .list_join_requests(network_id.clone(), coordinator_url)
-        .await
-    {
-        Ok(requests) => NodeCommandResult::completed(
-            request_id,
-            NodeCommandOutcome::JoinRequests(Box::new(NodeJoinRequestListResult {
-                network_id: network_id.to_string(),
-                requests,
-            })),
-        ),
-        Err(error) => runtime_rejection_for_network(request_id, error, network_id.to_string()),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn edit_network_groups(
-    runtime: Option<&NetworkRuntimeManager>,
-    discovery: Option<&DiscoveryIndexManager>,
-    state: &NodeStateStore,
-    configs: Option<&ConfigManager>,
-    context: Option<&NodeCommandAuditContext>,
-    request_id: u64,
-    change: fuckipv6_common::domain::NetworkGroupChange,
-    apply: bool,
-) -> NodeCommandResult {
-    use fuckipv6_common::domain::NetworkGroupOperation;
-    let network_id = change.network_id.clone();
-    let snapshot = state.snapshot().await;
-    let Ok(acl) = snapshot.access_control.network_acl_for(&network_id) else {
-        return unavailable(request_id, "network access policy unavailable");
-    };
-    let acl = acl.cloned().map(Box::new);
-    let local_policy = snapshot
-        .access_control
-        .local_policy
-        .as_ref()
-        .filter(|policy| policy.network_scope.allows(&network_id));
-    let share = if let Some(configs) = configs {
-        match crate::file_share::FileShareConfigStore::at(configs.config_dir()).load() {
-            Ok(config) => config.share,
-            Err(error) => {
-                tracing::warn!(%error, "could not load File group references");
-                return unavailable(request_id, "File group references unavailable");
-            }
-        }
-    } else {
-        None
-    };
-    let local_rules = local_group_reference_rules(&network_id, local_policy, share.as_ref());
-    let operation = if apply {
-        NetworkGroupOperation::Apply {
-            change,
-            acl,
-            local_rules,
-        }
-    } else {
-        NetworkGroupOperation::Preview {
-            change,
-            acl,
-            local_rules,
-        }
-    };
-    execute_network_groups(
-        runtime, discovery, context, request_id, network_id, operation,
-    )
-    .await
-}
-
-/// Project service references into the catalog's deletion check without
-/// disclosing share paths or treating service rules as network ACL grants.
-fn local_group_reference_rules(
-    network_id: &NetworkId,
-    local_policy: Option<&fuckipv6_common::domain::NodeLocalAccessPolicy>,
-    share: Option<&fuckipv6_common::domain::FileShare>,
-) -> Vec<fuckipv6_common::domain::PermissionRule> {
-    use fuckipv6_common::domain::{
-        ExitContributionMemberScope, PermissionEffect, PermissionRule, PolicyAction, ResourceKind,
-        SecurityRuleId, SubjectSelector,
-    };
-
-    let mut rules = local_policy.map_or_else(Vec::new, |policy| policy.rules.clone());
-    let mut reference = |id: SecurityRuleId, resource, subjects: Vec<SubjectSelector>| {
-        if !subjects.is_empty() {
-            rules.push(PermissionRule {
-                rule_id: id,
-                effect: PermissionEffect::Allow,
-                subjects,
-                resources: vec![resource],
-                actions: vec![PolicyAction::Use],
-                conditions: Vec::new(),
-            });
-        }
-    };
-    if let Some(ExitContributionMemberScope::Selected { groups, .. }) = local_policy
-        .and_then(|policy| policy.exit_contribution.as_ref())
-        .map(|restrictions| &restrictions.members)
-    {
-        reference(
-            SecurityRuleId::from_public_key(format!("exit-members:{network_id}").as_bytes()),
-            ResourceKind::ExitGrant,
-            groups.iter().cloned().map(SubjectSelector::Group).collect(),
-        );
-    }
-    if let Some(share) = share.filter(|share| &share.network_id == network_id) {
-        for (layer, acl) in [("network", &share.network_acl), ("local", &share.local_acl)] {
-            for rule in &acl.rules {
-                reference(
-                    SecurityRuleId::from_public_key(
-                        format!("file:{}:{layer}:{}", share.id, rule.id).as_bytes(),
-                    ),
-                    ResourceKind::FileShare,
-                    rule.subjects
-                        .iter()
-                        .filter(|subject| matches!(subject, SubjectSelector::Group(_)))
-                        .cloned()
-                        .collect(),
-                );
-            }
-        }
-    }
-    rules
-}
-
-async fn execute_network_groups(
-    runtime: Option<&NetworkRuntimeManager>,
-    discovery: Option<&DiscoveryIndexManager>,
-    context: Option<&NodeCommandAuditContext>,
-    request_id: u64,
-    network_id: NetworkId,
-    operation: fuckipv6_common::domain::NetworkGroupOperation,
-) -> NodeCommandResult {
-    use fuckipv6_common::domain::{NetworkGroupError, NetworkGroupReply};
-    let Some(runtime) = runtime else {
-        return unavailable(request_id, "network runtime unavailable");
-    };
-    let Some(context) = context else {
-        return NodeCommandResult::rejected(
-            request_id,
-            NodeProblem::new(
-                NodeProblemCode::PermissionDenied,
-                "Authenticated actor required",
-            ),
-        );
-    };
-    let url = approval_coordinator_url(discovery, &network_id).await;
-    let reply = match runtime
-        .network_groups(network_id.clone(), context.actor.clone(), url, operation)
-        .await
-    {
-        Ok(reply) => reply,
-        Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string());
-        }
-    };
-    let error = match reply {
-        NetworkGroupReply::State(state) => {
-            return NodeCommandResult::completed(
-                request_id,
-                NodeCommandOutcome::NetworkGroups(state),
-            );
-        }
-        NetworkGroupReply::Preview(preview) => {
-            return NodeCommandResult::completed(
-                request_id,
-                NodeCommandOutcome::NetworkGroupPreview(preview),
-            );
-        }
-        NetworkGroupReply::Rejected(error) => error,
-        NetworkGroupReply::Resolved(_) => NetworkGroupError::Invalid,
-    };
-    let (code, key, message) = match error {
-        NetworkGroupError::Forbidden => (
-            NodeProblemCode::PermissionDenied,
-            "groups.error.forbidden",
-            "Network owner or administrator required",
-        ),
-        NetworkGroupError::Frozen => (
-            NodeProblemCode::PermissionDenied,
-            "groups.error.frozen",
-            "Coordinator governance is frozen",
-        ),
-        NetworkGroupError::StaleRevision => (
-            NodeProblemCode::Conflict,
-            "groups.error.stale",
-            "Group catalog changed",
-        ),
-        NetworkGroupError::Referenced => (
-            NodeProblemCode::Conflict,
-            "groups.error.referenced",
-            "Group is referenced",
-        ),
-        NetworkGroupError::Unavailable => (
-            NodeProblemCode::Unavailable,
-            "groups.error.unavailable",
-            "Group catalog unavailable",
-        ),
-        NetworkGroupError::Invalid => (
-            NodeProblemCode::InvalidRequest,
-            "groups.error.invalid",
-            "Invalid group change",
-        ),
-        NetworkGroupError::Cycle => (
-            NodeProblemCode::InvalidRequest,
-            "groups.error.cycle",
-            "Nested groups form a cycle",
-        ),
-        NetworkGroupError::DepthLimit => (
-            NodeProblemCode::InvalidRequest,
-            "groups.error.depth",
-            "Nested groups are too deep",
-        ),
-        NetworkGroupError::UnknownGroup => (
-            NodeProblemCode::InvalidRequest,
-            "groups.error.unknown",
-            "Group does not exist",
-        ),
-    };
-    NodeCommandResult::rejected(
-        request_id,
-        NodeProblem::new(code, message)
-            .with_message_key(key)
-            .for_network(network_id.to_string()),
-    )
-}
-
 async fn list_network_members(
     runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
     state: &NodeStateStore,
     request_id: u64,
     network_id: String,
@@ -4700,14 +3884,14 @@ async fn list_network_members(
     let network_id = match NetworkId::parse(network_id) {
         Ok(network_id) => network_id,
         Err(_) => {
-            return join_request_rejection(
+            return member_governance_rejection(
                 request_id,
-                "join_request.error.invalid_network_id",
+                "membership.error.invalid_network_id",
                 "网络 ID 格式无效",
             );
         }
     };
-    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
+    let coordinator_url = member_governance_coordinator_url(state, &network_id).await;
     match runtime
         .list_network_members(network_id, coordinator_url)
         .await
@@ -4727,14 +3911,14 @@ async fn list_network_members(
 
 async fn preview_member_removal(
     runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
+    state: &NodeStateStore,
     request_id: u64,
     command: NodeMemberRemovalPreviewCommand,
 ) -> NodeCommandResult {
     let network_id = match NetworkId::parse(command.network_id) {
         Ok(network_id) => network_id,
         Err(_) => {
-            return join_request_rejection(
+            return member_governance_rejection(
                 request_id,
                 "member_lifecycle.error.invalid_network",
                 "网络 ID 格式无效",
@@ -4744,14 +3928,14 @@ async fn preview_member_removal(
     let target_node_id = match NodeId::parse(command.target_node_id) {
         Ok(node_id) => node_id,
         Err(_) => {
-            return join_request_rejection(
+            return member_governance_rejection(
                 request_id,
                 "member_lifecycle.error.invalid_target",
                 "目标节点 ID 格式无效",
             );
         }
     };
-    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
+    let coordinator_url = member_governance_coordinator_url(state, &network_id).await;
     let request = MemberRemovalPreviewRequest {
         network_id: network_id.clone(),
         target_node_id,
@@ -4770,14 +3954,14 @@ async fn preview_member_removal(
 
 async fn change_member_lifecycle(
     runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
+    state: &NodeStateStore,
     request_id: u64,
     command: NodeChangeMemberLifecycleCommand,
 ) -> NodeCommandResult {
     let network_id = match NetworkId::parse(command.network_id) {
         Ok(network_id) => network_id,
         Err(_) => {
-            return join_request_rejection(
+            return member_governance_rejection(
                 request_id,
                 "member_lifecycle.error.invalid_network",
                 "网络 ID 格式无效",
@@ -4787,7 +3971,7 @@ async fn change_member_lifecycle(
     let target_node_id = match NodeId::parse(command.target_node_id) {
         Ok(node_id) => node_id,
         Err(_) => {
-            return join_request_rejection(
+            return member_governance_rejection(
                 request_id,
                 "member_lifecycle.error.invalid_target",
                 "目标节点 ID 格式无效",
@@ -4802,7 +3986,7 @@ async fn change_member_lifecycle(
         command.expected_revision,
         command.reason.as_deref(),
     );
-    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
+    let coordinator_url = member_governance_coordinator_url(state, &network_id).await;
     match runtime
         .change_member_lifecycle(request, coordinator_url)
         .await
@@ -4817,12 +4001,12 @@ async fn change_member_lifecycle(
 
 async fn change_member_lifecycle_batch(
     runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
+    state: &NodeStateStore,
     request_id: u64,
     command: NodeChangeMemberLifecycleBatchCommand,
 ) -> NodeCommandResult {
     let network_id = command.network_id.clone();
-    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
+    let coordinator_url = member_governance_coordinator_url(state, &network_id).await;
     match runtime
         .change_member_lifecycle_batch(command, coordinator_url)
         .await
@@ -4879,202 +4063,6 @@ pub(super) fn member_lifecycle_request(
     }
 }
 
-fn domain_join_request_reviews(
-    reviews: Vec<crate::node::command::NodeJoinRequestReviewItem>,
-) -> Result<Vec<JoinRequestBatchReviewItem>, NodeProblem> {
-    reviews
-        .into_iter()
-        .map(|review| {
-            let request_id = JoinRequestId::parse(review.request_id).map_err(|_| {
-                NodeProblem::new(NodeProblemCode::InvalidRequest, "加入申请 ID 格式无效")
-                    .with_message_key("join_request.error.invalid_request_id")
-            })?;
-            Ok(JoinRequestBatchReviewItem {
-                request_id,
-                expected_revision: review.expected_revision,
-                action: review.action,
-                note: review.note,
-            })
-        })
-        .collect()
-}
-
-async fn review_join_requests(
-    runtime: &NetworkRuntimeManager,
-    request_id: u64,
-    network_id: String,
-    reviews: Vec<crate::node::command::NodeJoinRequestReviewItem>,
-) -> NodeCommandResult {
-    let network_id = match NetworkId::parse(network_id) {
-        Ok(network_id) => network_id,
-        Err(_) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_network_id",
-                "网络 ID 格式无效",
-            );
-        }
-    };
-    let reviews = match domain_join_request_reviews(reviews) {
-        Ok(reviews) => reviews,
-        Err(problem) => return NodeCommandResult::rejected(request_id, problem),
-    };
-    match runtime
-        .review_join_requests(network_id.clone(), reviews)
-        .await
-    {
-        Ok(reviews) => NodeCommandResult::completed(
-            request_id,
-            NodeCommandOutcome::JoinRequestsReviewed(Box::new(NodeJoinRequestReviewAck {
-                network_id: network_id.to_string(),
-                reviews: reviews
-                    .into_iter()
-                    .map(|review| NodeJoinRequestReviewOutcome {
-                        request_id: review.request_id.to_string(),
-                        state: review.state,
-                        revision: review.revision,
-                    })
-                    .collect(),
-            })),
-        ),
-        Err(error) => runtime_rejection_for_network(request_id, error, network_id.to_string()),
-    }
-}
-
-async fn withdraw_join_request(
-    runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
-    request_id: u64,
-    network_id: String,
-    join_request_id: String,
-) -> NodeCommandResult {
-    let network_id = match NetworkId::parse(network_id) {
-        Ok(network_id) => network_id,
-        Err(_) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_network_id",
-                "网络 ID 格式无效",
-            );
-        }
-    };
-    let join_request_id = match JoinRequestId::parse(join_request_id) {
-        Ok(request_id) => request_id,
-        Err(_) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_request_id",
-                "加入申请 ID 格式无效",
-            );
-        }
-    };
-    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
-    let mut request = match runtime
-        .list_join_requests(network_id.clone(), coordinator_url.clone())
-        .await
-    {
-        Ok(requests) => match requests
-            .into_iter()
-            .find(|request| request.request_id == join_request_id)
-        {
-            Some(request) => request,
-            None => {
-                return runtime_rejection_for_network(
-                    request_id,
-                    RuntimeControlError::NotFound("加入申请不存在或已被清理".into()),
-                    network_id.to_string(),
-                );
-            }
-        },
-        Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string());
-        }
-    };
-    match runtime
-        .withdraw_join_request(network_id.clone(), join_request_id, coordinator_url)
-        .await
-    {
-        Ok(status) => {
-            apply_join_request_status(&mut request, status, None, unix_time_ms());
-            NodeCommandResult::completed(
-                request_id,
-                NodeCommandOutcome::JoinRequestUpdated(Box::new(request)),
-            )
-        }
-        Err(error) => runtime_rejection_for_network(request_id, error, network_id.to_string()),
-    }
-}
-
-async fn resubmit_join_request(
-    runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
-    request_id: u64,
-    command: NodeResubmitJoinRequestCommand,
-) -> NodeCommandResult {
-    let network_id = match NetworkId::parse(command.network_id) {
-        Ok(network_id) => network_id,
-        Err(_) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_network_id",
-                "网络 ID 格式无效",
-            );
-        }
-    };
-    let join_request_id = match JoinRequestId::parse(command.request_id) {
-        Ok(request_id) => request_id,
-        Err(_) => {
-            return join_request_rejection(
-                request_id,
-                "join_request.error.invalid_request_id",
-                "加入申请 ID 格式无效",
-            );
-        }
-    };
-    let coordinator_url = approval_coordinator_url(discovery, &network_id).await;
-    let mut request = match runtime
-        .list_join_requests(network_id.clone(), coordinator_url.clone())
-        .await
-    {
-        Ok(requests) => match requests
-            .into_iter()
-            .find(|request| request.request_id == join_request_id)
-        {
-            Some(request) => request,
-            None => {
-                return runtime_rejection_for_network(
-                    request_id,
-                    RuntimeControlError::NotFound("加入申请不存在或已被清理".into()),
-                    network_id.to_string(),
-                );
-            }
-        },
-        Err(error) => {
-            return runtime_rejection_for_network(request_id, error, network_id.to_string());
-        }
-    };
-    let reason = command.reason;
-    match runtime
-        .resubmit_join_request(
-            network_id.clone(),
-            join_request_id,
-            command.expected_revision,
-            reason.clone(),
-            coordinator_url,
-        )
-        .await
-    {
-        Ok(status) => {
-            apply_join_request_status(&mut request, status, Some(reason), unix_time_ms());
-            NodeCommandResult::completed(
-                request_id,
-                NodeCommandOutcome::JoinRequestUpdated(Box::new(request)),
-            )
-        }
-        Err(error) => runtime_rejection_for_network(request_id, error, network_id.to_string()),
-    }
-}
-
 #[derive(Clone)]
 struct JoinAcceptance {
     network_name: String,
@@ -5084,22 +4072,6 @@ struct JoinAcceptance {
 }
 
 impl JoinAcceptance {
-    fn from_discovery_record(record: &NetworkDiscoveryRecord, ack: JoinTermsAck) -> Self {
-        Self {
-            network_name: record.document.name.clone(),
-            network_id: record.document.network_id.clone(),
-            terms: MembershipTerms {
-                network_policy_revision: record.document.policy_revision,
-                privacy_policy_revision: record.document.privacy_policy_revision,
-                exit_contribution: record.document.exit_contribution,
-                exit_contribution_scope: record.document.exit_contribution_scope,
-                exit_contribution_mode: record.document.exit_contribution_mode,
-                member_limit: record.document.member_limit,
-            },
-            ack,
-        }
-    }
-
     fn from_signed_preview(preview: &NetworkJoinPreview, ack: JoinTermsAck) -> Self {
         Self {
             network_name: preview.network_name.clone(),
@@ -5136,13 +4108,6 @@ fn validate_signed_ticket_join_preview(
     preview: &NetworkJoinPreview,
     now_unix_ms: u64,
 ) -> Result<JoinTermsAck, NodeProblem> {
-    if command.discovery_record.is_some() {
-        return Err(signed_ticket_join_rejection(
-            preview.network_name.clone(),
-            "join.error.preview_conflict",
-            "直接票据加入不能同时提交发现记录",
-        ));
-    }
     let ticket = NetworkTicket::parse(&command.target).map_err(|_| {
         signed_ticket_join_rejection(
             preview.network_name.clone(),
@@ -5234,44 +4199,7 @@ fn validate_signed_ticket_join_preview(
             ));
         }
     }
-    if command
-        .network_id
-        .as_deref()
-        .is_some_and(|network_id| network_id != preview.network_id.as_str())
-        || command
-            .preview_digest
-            .as_deref()
-            .is_some_and(|digest| digest != preview.preview_digest.as_str())
-        || command
-            .network_policy_revision
-            .is_some_and(|revision| revision != preview.terms.network_policy_revision)
-        || command
-            .privacy_policy_revision
-            .is_some_and(|revision| revision != preview.terms.privacy_policy_revision)
-        || command
-            .terms_hash
-            .as_ref()
-            .is_some_and(|hash| hash != &preview.terms_hash)
-    {
-        return Err(signed_ticket_join_rejection(
-            preview.network_name.clone(),
-            "join.error.signed_preview_changed",
-            "加入命令字段与已验签预览不一致",
-        ));
-    }
-    let latest_valid_acknowledgement = now_unix_ms.max(preview.issued_at_unix_ms);
-    let acknowledged_at_unix_ms = command
-        .acknowledged_at_unix_ms
-        .unwrap_or(latest_valid_acknowledgement);
-    if acknowledged_at_unix_ms < preview.issued_at_unix_ms
-        || acknowledged_at_unix_ms > latest_valid_acknowledgement
-    {
-        return Err(signed_ticket_join_rejection(
-            preview.network_name.clone(),
-            "join.error.acknowledgement_time_invalid",
-            "加入条款确认时间无效",
-        ));
-    }
+    let acknowledged_at_unix_ms = now_unix_ms.max(preview.issued_at_unix_ms);
     Ok(JoinTermsAck {
         terms_hash: preview.terms_hash.clone(),
         acknowledged_at_unix_ms,
@@ -5280,119 +4208,28 @@ fn validate_signed_ticket_join_preview(
 
 async fn join_runtime_network(
     runtime: &NetworkRuntimeManager,
-    discovery: Option<&DiscoveryIndexManager>,
     state: &NodeStateStore,
     configs: Option<&ConfigManager>,
     join_gate: &Arc<Mutex<()>>,
     request_id: u64,
     mut command: Box<super::NodeJoinNetworkCommand>,
 ) -> NodeCommandResult {
-    // A complete join owns discovery confirmation, membership persistence,
-    // configuration mutation and runtime start. Serializing the whole sequence
-    // prevents two UI submissions from racing the member-limit check.
+    // A complete join owns membership persistence, configuration mutation and
+    // runtime start. Serializing the whole sequence prevents two UI submissions
+    // from racing the member-limit check.
     let _join_guard = join_gate.lock().await;
-    let mut confirmed_record = None;
-    let mut membership_acceptance = None;
-
-    if let Some(preview) = command.signed_join_preview.clone() {
+    let membership_acceptance = if let Some(preview) = command.signed_join_preview.clone() {
         let ack =
             match validate_signed_ticket_join_preview(command.as_ref(), &preview, unix_time_ms()) {
                 Ok(ack) => ack,
                 Err(problem) => return NodeCommandResult::rejected(request_id, problem),
             };
         command.network_name = Some(preview.network_name.clone());
-        command.network_id = Some(preview.network_id.to_string());
-        command.preview_digest = Some(preview.preview_digest.as_str().to_owned());
-        command.network_policy_revision = Some(preview.terms.network_policy_revision);
-        command.privacy_policy_revision = Some(preview.terms.privacy_policy_revision);
-        command.terms_hash = Some(preview.terms_hash.clone());
-        command.acknowledged_at_unix_ms = Some(ack.acknowledged_at_unix_ms);
-        membership_acceptance = Some(JoinAcceptance::from_signed_preview(&preview, ack));
-    } else if let Some(network_id) = command.network_id.as_deref() {
-        let Some(discovery) = discovery else {
-            return unavailable(request_id, "加入网络前无法验证持久化签名发现记录");
-        };
-        let already_member = join_membership_exists(state, configs, network_id).await;
-        let record = match discovery
-            .confirm_join_record(
-                network_id,
-                command.preview_digest.as_deref().unwrap_or_default(),
-                command.network_policy_revision.unwrap_or_default(),
-                command.privacy_policy_revision.unwrap_or_default(),
-                command
-                    .terms_hash
-                    .as_ref()
-                    .expect("validated join command has terms hash"),
-                already_member,
-            )
-            .await
-        {
-            Ok(record) => record,
-            Err(error) => {
-                return NodeCommandResult::rejected(request_id, discovery_problem(error));
-            }
-        };
-        if command
-            .network_name
-            .as_deref()
-            .is_some_and(|name| name != record.document.name)
-        {
-            return NodeCommandResult::rejected(
-                request_id,
-                NodeProblem::new(
-                    NodeProblemCode::InvalidRequest,
-                    "加入网络名称与已确认的签名发现记录不一致",
-                )
-                .with_message_key("join.error.name_changed")
-                .for_network(record.document.name.clone()),
-            );
-        }
-        let Some(target) = join_target_from_record(&record) else {
-            return NodeCommandResult::rejected(
-                request_id,
-                NodeProblem::new(
-                    NodeProblemCode::InvalidRequest,
-                    "已确认网络没有可用的 Websocket 协调端点",
-                )
-                .with_message_key("join.error.endpoint_unavailable")
-                .for_network(record.document.name.clone()),
-            );
-        };
-        command.network_name = Some(record.document.name.clone());
-        command.target = target;
-        let ack = JoinTermsAck {
-            terms_hash: command
-                .terms_hash
-                .clone()
-                .expect("validated join command has terms hash"),
-            acknowledged_at_unix_ms: command
-                .acknowledged_at_unix_ms
-                .expect("validated join command has acknowledgement time"),
-        };
-        command.discovery_record = Some(record.clone());
-        membership_acceptance = Some(JoinAcceptance::from_discovery_record(&record, ack));
-        confirmed_record = Some(record);
-    } else if let Some(record) = command.discovery_record.take() {
-        let Some(discovery) = discovery else {
-            return unavailable(request_id, "加入网络前无法验证签名发现记录");
-        };
-        if let Err(error) = discovery.validate_join_record(&record) {
-            return NodeCommandResult::rejected(request_id, discovery_problem(error));
-        }
-        confirmed_record = Some(record);
-    }
-    if let Some(record) = confirmed_record.as_ref() {
-        if let Err(problem) = validate_exit_contribution_admission(
-            &state.snapshot().await,
-            record.document.exit_contribution,
-            record.document.exit_contribution_scope,
-            record.document.exit_contribution_mode,
-            command.exit_contribution_acknowledged,
-            &record.document.name,
-        ) {
-            return NodeCommandResult::rejected(request_id, problem);
-        }
-    } else if let Some(acceptance) = membership_acceptance.as_ref() {
+        Some(JoinAcceptance::from_signed_preview(&preview, ack))
+    } else {
+        None
+    };
+    if let Some(acceptance) = membership_acceptance.as_ref() {
         if let Err(problem) = validate_exit_contribution_admission(
             &state.snapshot().await,
             acceptance.terms.exit_contribution,

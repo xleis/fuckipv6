@@ -3,7 +3,7 @@
 > 由 `scripts/feature-evidence-matrix.py` 从共享 manifest 生成并校验：表中的每一行对应 manifest 里的一个可见动作，
 > 证据列必须指向仓库内**真实提到该命令**的文件；缺失或对不上即视为“看起来可用但没有可验证路径”。
 
-- 可见动作：**77**（implemented 77 / 未实现 0）
+- 可见动作：**65**（implemented 65 / 未实现 0）
 - 生成状态：**passed**
 
 | 页面 | 动作 | 命令 | 权限 | 审计策略 | 后端 | 证据 |
@@ -11,22 +11,10 @@
 | `networks` | `create_network` | `create_network` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `preview_network_profile` | `preview_network_profile` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `update_network_profile` | `update_network_profile` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `publish_network_discovery` | `publish_network_discovery` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `update_network_discovery` | `update_network_discovery` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `unpublish_network_discovery` | `unpublish_network_discovery` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `refresh_discovery_index` | `refresh_discovery_index` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `retry_discovery_index` | `retry_discovery_index` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `preview_join_network` | `preview_join_network` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `join_network` | `join_network` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `submit_join_request` | `submit_join_request` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `list_join_requests` | `list_join_requests` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `list_network_members` | `list_network_members` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `preview_member_removal` | `preview_member_removal` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `change_member_lifecycle` | `change_member_lifecycle` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `review_join_request` | `review_join_request` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `batch_review_join_requests` | `batch_review_join_requests` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `withdraw_join_request` | `withdraw_join_request` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
-| `networks` | `resubmit_join_request` | `resubmit_join_request` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `create_invitation` | `create_invitation` | `manage_networks` | `record_outcome` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `list_invitations` | `list_invitations` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |
 | `networks` | `get_invitation_status` | `get_invitation_status` | `view_state` | `none` | `implemented` | `crates/client/src/node/command.rs` |

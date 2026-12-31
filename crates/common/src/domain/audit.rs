@@ -250,7 +250,6 @@ fn classify_activity_category(action: &str, outcome: AuditOutcome) -> ActivityCa
     }
     if action.starts_with("network.blacklist.")
         || action.starts_with("network.invitation.")
-        || action.starts_with("network.join_request.review")
         || action.starts_with("membership.")
         || action.starts_with("node.identity.")
         || action.starts_with("policy.")

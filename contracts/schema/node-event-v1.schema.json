@@ -305,7 +305,6 @@
       "description": "Network roles are capabilities within a network, never product identities.",
       "enum": [
         "member",
-        "discovery",
         "relay",
         "exit_node"
       ],

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FuckIPv6</string>
+    <string name="vpn_notification_channel_name">FuckIPv6 隧道</string>
+    <string name="vpn_notification_restoring">正在恢复节点与隧道</string>
+    <string name="vpn_notification_control_running">节点控制服务运行中</string>
+    <string name="vpn_notification_need_permission">需要 VPN 权限</string>
+    <string name="vpn_notification_establishing">正在建立隧道</string>
+    <string name="vpn_notification_data_plane_stopped">数据面已停止，控制服务在线</string>
+    <string name="vpn_notification_action_pause">暂停</string>
+    <string name="vpn_notification_action_stop">停止</string>
+    <string name="vpn_notification_traffic_suffix"> · 收 %1$s · 发 %2$s</string>
+    <string name="vpn_notification_alert">告警：%1$s</string>
+    <string name="vpn_notification_running">隧道运行中（%1$d 个网络）%2$s</string>
+    <string name="vpn_notification_online">控制服务在线%1$s</string>
+    <string name="vpn_notification_stopped">已停止</string>
+</resources>

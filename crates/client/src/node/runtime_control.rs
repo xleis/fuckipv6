@@ -14,18 +14,17 @@ use fuckipv6_common::domain::{
     ExitHealthProtocol, ExitHealthRetest, ExitHealthRetestPhase, ExitHealthSnapshot,
     ExitHealthSource, ExitHealthTarget, InvitationCode, InvitationCreateRequest, InvitationId,
     InvitationPreview, InvitationRedeemRequest, InvitationRedemption, InvitationStatusView,
-    IssuedInvitation, JoinRequest, JoinRequestId, LeakDetectionEvidence,
+    IssuedInvitation, LeakDetectionEvidence,
     LeakDetectionEvidenceState, LeakDetectionIsolationAction, LeakDetectionProtocol,
     LeakDetectionSnapshot, LeakDetectionSource, LeakDetectionTarget, MemberLifecycleAction,
     MemberLifecycleChange, MemberLifecycleChangeRequest, MemberRemovalPreview,
-    MemberRemovalPreviewRequest, MembershipRole, NetworkGroupOperation, NetworkGroupReply,
-    NetworkId, NetworkMemberDirectory, NodeId, RelayAuthorizationAuditSnapshot,
+    MemberRemovalPreviewRequest, MembershipRole, NetworkId, NetworkMemberDirectory, NodeId,
+    RelayAuthorizationAuditSnapshot,
     RelayGovernanceAuditSnapshot, RelayHealthSnapshot, TrafficPolicy, TrafficProtectionState,
     TrafficRoutingObservation,
 };
 use fuckipv6_common::{
-    ClientConfig, ExitNodeCapabilities, ExitNodeUnsupportedReason, JoinRequestBatchReviewItem,
-    JoinRequestReviewResult, NatType, NetworkTicket,
+    ClientConfig, ExitNodeCapabilities, ExitNodeUnsupportedReason, NatType, NetworkTicket,
 };
 use futures::future::join_all;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -72,7 +71,7 @@ use crate::owner_security::audit::OwnerSecurityAudit;
 use crate::routing::leak_detection::{collect_leak_detection, LeakDetectionContext};
 use crate::signaling::client::{
     AdminRecoveryControlError, CoordinatorCandidateControlError, InvitationControlError,
-    JoinRequestControlError, JoinRequestStatusSnapshot, SignalingClient,
+    MemberGovernanceControlError, SignalingClient,
 };
 use crate::symmetric::{
     EmbeddedServiceError, EmbeddedServiceManager, EmbeddedServiceSnapshot,
@@ -173,7 +172,7 @@ pub(crate) enum RuntimeControlError {
     #[error("{0}")]
     Timeout(String),
     #[error("{message}")]
-    JoinRequest {
+    MemberGovernance {
         code: NodeProblemCode,
         message_key: &'static str,
         message: String,
@@ -221,7 +220,7 @@ impl RuntimeControlError {
             | Self::Launch(_) => NodeProblemCode::Unavailable,
             Self::ResourceExhausted(_) => NodeProblemCode::ResourceExhausted,
             Self::Timeout(_) => NodeProblemCode::TimedOut,
-            Self::JoinRequest { code, .. } => *code,
+            Self::MemberGovernance { code, .. } => *code,
             Self::Invitation { code, .. } => *code,
             Self::CoordinatorCandidate { code, .. } => *code,
             Self::AdminRecovery { code, .. } => *code,
@@ -233,7 +232,7 @@ impl RuntimeControlError {
             Self::NetworkSetup { stage, .. } => stage.message_key(),
             Self::CreationConflict { .. } => "error.conflict",
             Self::PermissionDenied(_) => "error.permission_denied",
-            Self::JoinRequest { message_key, .. } => message_key,
+            Self::MemberGovernance { message_key, .. } => message_key,
             Self::Invitation { message_key, .. } => message_key,
             Self::CoordinatorCandidate { message_key, .. } => message_key,
             Self::AdminRecovery { message_key, .. } => message_key,
@@ -265,7 +264,7 @@ impl RuntimeControlError {
                         | NetworkSetupStage::PlatformUnsupported,
                     ..
                 }
-                | Self::JoinRequest {
+                | Self::MemberGovernance {
                     code: NodeProblemCode::AuthenticationRequired
                         | NodeProblemCode::InvalidRequest
                         | NodeProblemCode::NotFound
@@ -347,43 +346,42 @@ pub(crate) fn network_setup_problem_code(stage: NetworkSetupStage) -> NodeProble
     }
 }
 
-fn map_join_request_error(error: JoinRequestControlError) -> RuntimeControlError {
+fn map_member_governance_error(error: MemberGovernanceControlError) -> RuntimeControlError {
     let message = error.to_string();
     let code = match &error {
-        JoinRequestControlError::Disconnected
-        | JoinRequestControlError::Unavailable
-        | JoinRequestControlError::Rejected(429)
-        | JoinRequestControlError::Rejected(503)
-        | JoinRequestControlError::RejectedWithDetail(429, _)
-        | JoinRequestControlError::RejectedWithDetail(503, _) => NodeProblemCode::Unavailable,
-        JoinRequestControlError::TimedOut | JoinRequestControlError::DispatchExpired => {
-            NodeProblemCode::TimedOut
-        }
-        JoinRequestControlError::Rejected(401)
-        | JoinRequestControlError::RejectedWithDetail(401, _) => {
+        MemberGovernanceControlError::Disconnected
+        | MemberGovernanceControlError::Unavailable
+        | MemberGovernanceControlError::Rejected(429)
+        | MemberGovernanceControlError::Rejected(503)
+        | MemberGovernanceControlError::RejectedWithDetail(429, _)
+        | MemberGovernanceControlError::RejectedWithDetail(503, _) => NodeProblemCode::Unavailable,
+        MemberGovernanceControlError::TimedOut
+        | MemberGovernanceControlError::DispatchExpired => NodeProblemCode::TimedOut,
+        MemberGovernanceControlError::Rejected(401)
+        | MemberGovernanceControlError::RejectedWithDetail(401, _) => {
             NodeProblemCode::AuthenticationRequired
         }
-        JoinRequestControlError::Rejected(403)
-        | JoinRequestControlError::RejectedWithDetail(403, _) => NodeProblemCode::PermissionDenied,
-        JoinRequestControlError::Rejected(404)
-        | JoinRequestControlError::RejectedWithDetail(404, _) => NodeProblemCode::NotFound,
-        JoinRequestControlError::RejectedWithDetail(_, _) => NodeProblemCode::InvalidRequest,
-        JoinRequestControlError::Rejected(_) | JoinRequestControlError::InvalidResponse => {
+        MemberGovernanceControlError::Rejected(403)
+        | MemberGovernanceControlError::RejectedWithDetail(403, _) => NodeProblemCode::PermissionDenied,
+        MemberGovernanceControlError::Rejected(404)
+        | MemberGovernanceControlError::RejectedWithDetail(404, _) => NodeProblemCode::NotFound,
+        MemberGovernanceControlError::RejectedWithDetail(_, _) => NodeProblemCode::InvalidRequest,
+        MemberGovernanceControlError::Rejected(_) | MemberGovernanceControlError::InvalidResponse => {
             NodeProblemCode::InvalidRequest
         }
     };
     let message_key = error.message_key();
-    RuntimeControlError::JoinRequest {
+    RuntimeControlError::MemberGovernance {
         code,
         message_key,
         message,
     }
 }
 
-fn join_request_unavailable(message: impl Into<String>) -> RuntimeControlError {
-    RuntimeControlError::JoinRequest {
+fn member_governance_unavailable(message: impl Into<String>) -> RuntimeControlError {
+    RuntimeControlError::MemberGovernance {
         code: NodeProblemCode::Unavailable,
-        message_key: "join_request.error.unavailable",
+        message_key: "membership.error.unavailable",
         message: message.into(),
     }
 }
@@ -398,12 +396,12 @@ async fn execute_member_lifecycle_batch(
     let directory = signaling
         .list_network_members_until(command.network_id.clone(), Some(deadline))
         .await
-        .map_err(map_join_request_error)?;
+        .map_err(map_member_governance_error)?;
     if directory.network_id != command.network_id
         || !directory.can_manage_members
         || directory.viewer_role == MembershipRole::Member
     {
-        return Err(RuntimeControlError::JoinRequest {
+        return Err(RuntimeControlError::MemberGovernance {
             code: NodeProblemCode::PermissionDenied,
             message_key: "member_lifecycle.error.permission_denied",
             message: "无权管理此网络的成员".into(),
@@ -424,7 +422,7 @@ async fn execute_member_lifecycle_batch(
         reason_key: reason_key.to_owned(),
     };
     let failure = |error| {
-        let problem = runtime_control_problem(&map_join_request_error(error));
+        let problem = runtime_control_problem(&map_member_governance_error(error));
         if matches!(
             problem.code,
             NodeProblemCode::TimedOut | NodeProblemCode::Unavailable
@@ -467,11 +465,11 @@ async fn execute_member_lifecycle_batch(
                     .await
                 {
                     Ok(preview) => preview,
-                    Err(JoinRequestControlError::DispatchExpired) => {
+                    Err(MemberGovernanceControlError::DispatchExpired) => {
                         return skipped("topology.batch.skip.deadline");
                     }
                     Err(error) => {
-                        return Failed(Box::new(runtime_control_problem(&map_join_request_error(
+                        return Failed(Box::new(runtime_control_problem(&map_member_governance_error(
                             error,
                         ))));
                     }
@@ -504,7 +502,7 @@ async fn execute_member_lifecycle_batch(
                 .await
             {
                 Ok(change) => Changed(Box::new(change)),
-                Err(JoinRequestControlError::DispatchExpired) => {
+                Err(MemberGovernanceControlError::DispatchExpired) => {
                     skipped("topology.batch.skip.deadline")
                 }
                 Err(error) => failure(error),
@@ -2288,9 +2286,9 @@ enum RuntimeControlCommand {
         _operation: OperationGuard,
         reply: oneshot::Sender<Result<LocalExitCapabilitySnapshot, RuntimeControlError>>,
     },
-    JoinRequest {
-        command: JoinRequestRuntimeCommand,
-        reply: oneshot::Sender<Result<JoinRequestExecutionResult, RuntimeControlError>>,
+    MemberGovernance {
+        command: MemberGovernanceRuntimeCommand,
+        reply: oneshot::Sender<Result<MemberGovernanceExecutionResult, RuntimeControlError>>,
     },
     Invitation {
         command: InvitationRuntimeCommand,
@@ -2345,24 +2343,10 @@ enum RuntimeControlCommand {
     },
 }
 
-enum JoinRequestRuntimeCommand {
-    Submit {
-        request: Box<JoinRequest>,
-        coordinator_url: Option<String>,
-    },
-    List {
-        network_id: NetworkId,
-        coordinator_url: Option<String>,
-    },
+enum MemberGovernanceRuntimeCommand {
     ListMembers {
         network_id: NetworkId,
         coordinator_url: Option<String>,
-    },
-    NetworkGroups {
-        network_id: NetworkId,
-        actor: String,
-        coordinator_url: Option<String>,
-        operation: NetworkGroupOperation,
     },
     AdminGetAllocation {
         network_name: String,
@@ -2395,33 +2379,13 @@ enum JoinRequestRuntimeCommand {
         coordinator_url: Option<String>,
         deadline: Instant,
     },
-    Review {
-        network_id: NetworkId,
-        reviews: Vec<JoinRequestBatchReviewItem>,
-    },
-    Withdraw {
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-        coordinator_url: Option<String>,
-    },
-    Resubmit {
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-        expected_revision: u64,
-        reason: String,
-        coordinator_url: Option<String>,
-    },
 }
 
-enum JoinRequestExecutionResult {
-    Status(JoinRequestStatusSnapshot),
-    List(Vec<JoinRequest>),
+enum MemberGovernanceExecutionResult {
     Members(NetworkMemberDirectory),
-    Groups(NetworkGroupReply),
     RemovalPreview(MemberRemovalPreview),
     LifecycleChanged(MemberLifecycleChange),
     LifecycleBatch(NodeMemberLifecycleBatchResult),
-    Review(Vec<JoinRequestReviewResult>),
     AdminAllocation(NodeNetworkAllocationSnapshot),
     AdminBlacklist(NodeBlacklistSnapshot),
 }
@@ -2939,89 +2903,24 @@ impl NetworkRuntimeManager {
             .map_err(|_| RuntimeControlError::ActorClosed)?
     }
 
-    pub async fn submit_join_request(
-        &self,
-        request: JoinRequest,
-        coordinator_url: Option<String>,
-    ) -> Result<JoinRequestStatusSnapshot, RuntimeControlError> {
-        match self
-            .execute_join_request(JoinRequestRuntimeCommand::Submit {
-                request: Box::new(request),
-                coordinator_url,
-            })
-            .await?
-        {
-            JoinRequestExecutionResult::Status(status) => Ok(status),
-            _ => Err(RuntimeControlError::JoinRequest {
-                code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
-                message: "审批控制返回了不匹配的提交响应".into(),
-            }),
-        }
-    }
-
-    pub async fn list_join_requests(
-        &self,
-        network_id: NetworkId,
-        coordinator_url: Option<String>,
-    ) -> Result<Vec<JoinRequest>, RuntimeControlError> {
-        match self
-            .execute_join_request(JoinRequestRuntimeCommand::List {
-                network_id,
-                coordinator_url,
-            })
-            .await?
-        {
-            JoinRequestExecutionResult::List(requests) => Ok(requests),
-            _ => Err(RuntimeControlError::JoinRequest {
-                code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
-                message: "审批控制返回了不匹配的列表响应".into(),
-            }),
-        }
-    }
-
     pub async fn list_network_members(
         &self,
         network_id: NetworkId,
         coordinator_url: Option<String>,
     ) -> Result<NetworkMemberDirectory, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::ListMembers {
+            .execute_member_governance(MemberGovernanceRuntimeCommand::ListMembers {
                 network_id,
                 coordinator_url,
             })
             .await?
         {
-            JoinRequestExecutionResult::Members(directory) => Ok(directory),
-            _ => Err(RuntimeControlError::JoinRequest {
+            MemberGovernanceExecutionResult::Members(directory) => Ok(directory),
+            _ => Err(RuntimeControlError::MemberGovernance {
                 code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
+                message_key: "membership.error.unavailable",
                 message: "审批控制返回了不匹配的成员目录响应".into(),
             }),
-        }
-    }
-
-    pub(crate) async fn network_groups(
-        &self,
-        network_id: NetworkId,
-        actor: String,
-        coordinator_url: Option<String>,
-        operation: NetworkGroupOperation,
-    ) -> Result<NetworkGroupReply, RuntimeControlError> {
-        match self
-            .execute_join_request(JoinRequestRuntimeCommand::NetworkGroups {
-                network_id,
-                actor,
-                coordinator_url,
-                operation,
-            })
-            .await?
-        {
-            JoinRequestExecutionResult::Groups(reply) => Ok(reply),
-            _ => Err(join_request_unavailable(
-                "unexpected group operation response",
-            )),
         }
     }
 
@@ -3030,11 +2929,11 @@ impl NetworkRuntimeManager {
         network_name: String,
     ) -> Result<NodeNetworkAllocationSnapshot, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::AdminGetAllocation { network_name })
+            .execute_member_governance(MemberGovernanceRuntimeCommand::AdminGetAllocation { network_name })
             .await?
         {
-            JoinRequestExecutionResult::AdminAllocation(snapshot) => Ok(snapshot),
-            _ => Err(join_request_unavailable("地址池远程查询返回了不匹配的响应")),
+            MemberGovernanceExecutionResult::AdminAllocation(snapshot) => Ok(snapshot),
+            _ => Err(member_governance_unavailable("地址池远程查询返回了不匹配的响应")),
         }
     }
 
@@ -3044,14 +2943,14 @@ impl NetworkRuntimeManager {
         allocation: NodeNetworkAllocation,
     ) -> Result<NodeNetworkAllocationSnapshot, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::AdminUpdateAllocation {
+            .execute_member_governance(MemberGovernanceRuntimeCommand::AdminUpdateAllocation {
                 network_name,
                 allocation,
             })
             .await?
         {
-            JoinRequestExecutionResult::AdminAllocation(snapshot) => Ok(snapshot),
-            _ => Err(join_request_unavailable("地址池远程更新返回了不匹配的响应")),
+            MemberGovernanceExecutionResult::AdminAllocation(snapshot) => Ok(snapshot),
+            _ => Err(member_governance_unavailable("地址池远程更新返回了不匹配的响应")),
         }
     }
 
@@ -3060,11 +2959,11 @@ impl NetworkRuntimeManager {
         network_name: String,
     ) -> Result<NodeBlacklistSnapshot, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::AdminGetBlacklist { network_name })
+            .execute_member_governance(MemberGovernanceRuntimeCommand::AdminGetBlacklist { network_name })
             .await?
         {
-            JoinRequestExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
-            _ => Err(join_request_unavailable("黑名单远程查询返回了不匹配的响应")),
+            MemberGovernanceExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
+            _ => Err(member_governance_unavailable("黑名单远程查询返回了不匹配的响应")),
         }
     }
 
@@ -3074,14 +2973,14 @@ impl NetworkRuntimeManager {
         client_id: String,
     ) -> Result<NodeBlacklistSnapshot, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::AdminBanClient {
+            .execute_member_governance(MemberGovernanceRuntimeCommand::AdminBanClient {
                 network_name,
                 client_id,
             })
             .await?
         {
-            JoinRequestExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
-            _ => Err(join_request_unavailable("黑名单远程封禁返回了不匹配的响应")),
+            MemberGovernanceExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
+            _ => Err(member_governance_unavailable("黑名单远程封禁返回了不匹配的响应")),
         }
     }
 
@@ -3091,14 +2990,14 @@ impl NetworkRuntimeManager {
         client_id: String,
     ) -> Result<NodeBlacklistSnapshot, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::AdminUnbanClient {
+            .execute_member_governance(MemberGovernanceRuntimeCommand::AdminUnbanClient {
                 network_name,
                 client_id,
             })
             .await?
         {
-            JoinRequestExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
-            _ => Err(join_request_unavailable("黑名单远程解封返回了不匹配的响应")),
+            MemberGovernanceExecutionResult::AdminBlacklist(snapshot) => Ok(snapshot),
+            _ => Err(member_governance_unavailable("黑名单远程解封返回了不匹配的响应")),
         }
     }
 
@@ -3108,16 +3007,16 @@ impl NetworkRuntimeManager {
         coordinator_url: Option<String>,
     ) -> Result<MemberRemovalPreview, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::PreviewRemoval {
+            .execute_member_governance(MemberGovernanceRuntimeCommand::PreviewRemoval {
                 request,
                 coordinator_url,
             })
             .await?
         {
-            JoinRequestExecutionResult::RemovalPreview(preview) => Ok(preview),
-            _ => Err(RuntimeControlError::JoinRequest {
+            MemberGovernanceExecutionResult::RemovalPreview(preview) => Ok(preview),
+            _ => Err(RuntimeControlError::MemberGovernance {
                 code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
+                message_key: "membership.error.unavailable",
                 message: "审批控制返回了不匹配的移除预览响应".into(),
             }),
         }
@@ -3129,16 +3028,16 @@ impl NetworkRuntimeManager {
         coordinator_url: Option<String>,
     ) -> Result<MemberLifecycleChange, RuntimeControlError> {
         match self
-            .execute_join_request(JoinRequestRuntimeCommand::LifecycleChange {
+            .execute_member_governance(MemberGovernanceRuntimeCommand::LifecycleChange {
                 request,
                 coordinator_url,
             })
             .await?
         {
-            JoinRequestExecutionResult::LifecycleChanged(change) => Ok(change),
-            _ => Err(RuntimeControlError::JoinRequest {
+            MemberGovernanceExecutionResult::LifecycleChanged(change) => Ok(change),
+            _ => Err(RuntimeControlError::MemberGovernance {
                 code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
+                message_key: "membership.error.unavailable",
                 message: "审批控制返回了不匹配的生命周期变更响应".into(),
             }),
         }
@@ -3154,7 +3053,7 @@ impl NetworkRuntimeManager {
         let deadline = Instant::now() + Duration::from_secs(75);
         let result = timeout(
             Duration::from_secs(105),
-            self.execute_join_request(JoinRequestRuntimeCommand::LifecycleBatch {
+            self.execute_member_governance(MemberGovernanceRuntimeCommand::LifecycleBatch {
                 command,
                 coordinator_url,
                 deadline,
@@ -3163,88 +3062,17 @@ impl NetworkRuntimeManager {
         .await
         .map_err(|_| RuntimeControlError::Timeout("成员治理批量回执超时".into()))??;
         match result {
-            JoinRequestExecutionResult::LifecycleBatch(batch) => Ok(batch),
-            _ => Err(join_request_unavailable("成员治理批量响应类型错误")),
+            MemberGovernanceExecutionResult::LifecycleBatch(batch) => Ok(batch),
+            _ => Err(member_governance_unavailable("成员治理批量响应类型错误")),
         }
     }
 
-    pub async fn review_join_requests(
+    async fn execute_member_governance(
         &self,
-        network_id: NetworkId,
-        reviews: Vec<JoinRequestBatchReviewItem>,
-    ) -> Result<Vec<JoinRequestReviewResult>, RuntimeControlError> {
-        match self
-            .execute_join_request(JoinRequestRuntimeCommand::Review {
-                network_id,
-                reviews,
-            })
-            .await?
-        {
-            JoinRequestExecutionResult::Review(reviews) => Ok(reviews),
-            _ => Err(RuntimeControlError::JoinRequest {
-                code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
-                message: "审批控制返回了不匹配的审批响应".into(),
-            }),
-        }
-    }
-
-    pub async fn withdraw_join_request(
-        &self,
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-        coordinator_url: Option<String>,
-    ) -> Result<JoinRequestStatusSnapshot, RuntimeControlError> {
-        match self
-            .execute_join_request(JoinRequestRuntimeCommand::Withdraw {
-                network_id,
-                request_id,
-                coordinator_url,
-            })
-            .await?
-        {
-            JoinRequestExecutionResult::Status(status) => Ok(status),
-            _ => Err(RuntimeControlError::JoinRequest {
-                code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
-                message: "审批控制返回了不匹配的撤回响应".into(),
-            }),
-        }
-    }
-
-    pub async fn resubmit_join_request(
-        &self,
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-        expected_revision: u64,
-        reason: String,
-        coordinator_url: Option<String>,
-    ) -> Result<JoinRequestStatusSnapshot, RuntimeControlError> {
-        match self
-            .execute_join_request(JoinRequestRuntimeCommand::Resubmit {
-                network_id,
-                request_id,
-                expected_revision,
-                reason,
-                coordinator_url,
-            })
-            .await?
-        {
-            JoinRequestExecutionResult::Status(status) => Ok(status),
-            _ => Err(RuntimeControlError::JoinRequest {
-                code: NodeProblemCode::Internal,
-                message_key: "join_request.error.unavailable",
-                message: "审批控制返回了不匹配的重申响应".into(),
-            }),
-        }
-    }
-
-    async fn execute_join_request(
-        &self,
-        command: JoinRequestRuntimeCommand,
-    ) -> Result<JoinRequestExecutionResult, RuntimeControlError> {
+        command: MemberGovernanceRuntimeCommand,
+    ) -> Result<MemberGovernanceExecutionResult, RuntimeControlError> {
         let (reply, response) = oneshot::channel();
-        self.send(RuntimeControlCommand::JoinRequest { command, reply })
+        self.send(RuntimeControlCommand::MemberGovernance { command, reply })
             .await?;
         response
             .await
@@ -3857,8 +3685,8 @@ async fn run_actor(
                         let result = actor.set_local_exit_capability(enabled).await;
                         let _ = reply.send(result);
                     }
-                    RuntimeControlCommand::JoinRequest { command, reply } => {
-                        let result = actor.execute_join_request_command(command).await;
+                    RuntimeControlCommand::MemberGovernance { command, reply } => {
+                        let result = actor.execute_member_governance_command(command).await;
                         let _ = reply.send(result);
                     }
                     RuntimeControlCommand::Invitation { command, reply } => {
@@ -4699,80 +4527,26 @@ impl NetworkRuntimeActor {
         }
     }
 
-    async fn execute_join_request_command(
+    async fn execute_member_governance_command(
         &mut self,
-        command: JoinRequestRuntimeCommand,
-    ) -> Result<JoinRequestExecutionResult, RuntimeControlError> {
+        command: MemberGovernanceRuntimeCommand,
+    ) -> Result<MemberGovernanceExecutionResult, RuntimeControlError> {
         match command {
-            JoinRequestRuntimeCommand::Submit {
-                request,
-                coordinator_url,
-            } => {
-                let network_id = request.network_id.clone();
-                let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
-                    .await?;
-                let result = signaling.submit_join_request(*request).await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
-                    .await;
-                result
-                    .map(JoinRequestExecutionResult::Status)
-                    .map_err(map_join_request_error)
-            }
-            JoinRequestRuntimeCommand::List {
+            MemberGovernanceRuntimeCommand::ListMembers {
                 network_id,
                 coordinator_url,
             } => {
                 let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
-                    .await?;
-                let result = signaling.list_join_requests(network_id).await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
-                    .await;
-                result
-                    .map(JoinRequestExecutionResult::List)
-                    .map_err(map_join_request_error)
-            }
-            JoinRequestRuntimeCommand::ListMembers {
-                network_id,
-                coordinator_url,
-            } => {
-                let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
+                    .member_governance_signaling(&network_id, coordinator_url.as_deref(), true)
                     .await?;
                 let result = signaling.list_network_members(network_id).await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
+                self.close_ephemeral_member_governance_signaling(&signaling, ephemeral)
                     .await;
                 result
-                    .map(JoinRequestExecutionResult::Members)
-                    .map_err(map_join_request_error)
+                    .map(MemberGovernanceExecutionResult::Members)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::NetworkGroups {
-                network_id,
-                actor,
-                coordinator_url,
-                operation,
-            } => {
-                let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
-                    .await?;
-                if signaling.registered_node_id().as_str() != actor {
-                    self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
-                        .await;
-                    return Ok(JoinRequestExecutionResult::Groups(
-                        NetworkGroupReply::Rejected(
-                            fuckipv6_common::domain::NetworkGroupError::Forbidden,
-                        ),
-                    ));
-                }
-                let result = signaling.network_groups(network_id, operation).await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
-                    .await;
-                result
-                    .map(JoinRequestExecutionResult::Groups)
-                    .map_err(map_join_request_error)
-            }
-            JoinRequestRuntimeCommand::AdminGetAllocation { network_name } => {
+            MemberGovernanceRuntimeCommand::AdminGetAllocation { network_name } => {
                 let (network_id, signaling, ephemeral) =
                     self.coordinator_candidate_signaling(&network_name).await?;
                 let result = signaling.admin_get_allocation(network_id).await;
@@ -4780,7 +4554,7 @@ impl NetworkRuntimeActor {
                     .await;
                 result
                     .map(|allocation| {
-                        JoinRequestExecutionResult::AdminAllocation(
+                        MemberGovernanceExecutionResult::AdminAllocation(
                             NodeNetworkAllocationSnapshot {
                                 network_name,
                                 allocation: NodeNetworkAllocation::from_network_allocation(
@@ -4790,9 +4564,9 @@ impl NetworkRuntimeActor {
                             },
                         )
                     })
-                    .map_err(map_join_request_error)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::AdminUpdateAllocation {
+            MemberGovernanceRuntimeCommand::AdminUpdateAllocation {
                 network_name,
                 allocation,
             } => {
@@ -4805,7 +4579,7 @@ impl NetworkRuntimeActor {
                     .await;
                 result
                     .map(|allocation| {
-                        JoinRequestExecutionResult::AdminAllocation(
+                        MemberGovernanceExecutionResult::AdminAllocation(
                             NodeNetworkAllocationSnapshot {
                                 network_name,
                                 allocation: NodeNetworkAllocation::from_network_allocation(
@@ -4815,9 +4589,9 @@ impl NetworkRuntimeActor {
                             },
                         )
                     })
-                    .map_err(map_join_request_error)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::AdminGetBlacklist { network_name } => {
+            MemberGovernanceRuntimeCommand::AdminGetBlacklist { network_name } => {
                 let (network_id, signaling, ephemeral) =
                     self.coordinator_candidate_signaling(&network_name).await?;
                 let result = signaling.admin_get_blacklist(network_id).await;
@@ -4825,15 +4599,15 @@ impl NetworkRuntimeActor {
                     .await;
                 result
                     .map(|(clients, changed)| {
-                        JoinRequestExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
+                        MemberGovernanceExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
                             network_name,
                             clients,
                             changed,
                         })
                     })
-                    .map_err(map_join_request_error)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::AdminBanClient {
+            MemberGovernanceRuntimeCommand::AdminBanClient {
                 network_name,
                 client_id,
             } => {
@@ -4844,15 +4618,15 @@ impl NetworkRuntimeActor {
                     .await;
                 result
                     .map(|(clients, changed)| {
-                        JoinRequestExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
+                        MemberGovernanceExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
                             network_name,
                             clients,
                             changed,
                         })
                     })
-                    .map_err(map_join_request_error)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::AdminUnbanClient {
+            MemberGovernanceRuntimeCommand::AdminUnbanClient {
                 network_name,
                 client_id,
             } => {
@@ -4863,45 +4637,45 @@ impl NetworkRuntimeActor {
                     .await;
                 result
                     .map(|(clients, changed)| {
-                        JoinRequestExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
+                        MemberGovernanceExecutionResult::AdminBlacklist(NodeBlacklistSnapshot {
                             network_name,
                             clients,
                             changed,
                         })
                     })
-                    .map_err(map_join_request_error)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::PreviewRemoval {
+            MemberGovernanceRuntimeCommand::PreviewRemoval {
                 request,
                 coordinator_url,
             } => {
                 let network_id = request.network_id.clone();
                 let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
+                    .member_governance_signaling(&network_id, coordinator_url.as_deref(), true)
                     .await?;
                 let result = signaling.preview_member_removal(request).await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
+                self.close_ephemeral_member_governance_signaling(&signaling, ephemeral)
                     .await;
                 result
-                    .map(JoinRequestExecutionResult::RemovalPreview)
-                    .map_err(map_join_request_error)
+                    .map(MemberGovernanceExecutionResult::RemovalPreview)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::LifecycleChange {
+            MemberGovernanceRuntimeCommand::LifecycleChange {
                 request,
                 coordinator_url,
             } => {
                 let network_id = request.network_id.clone();
                 let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
+                    .member_governance_signaling(&network_id, coordinator_url.as_deref(), true)
                     .await?;
                 let result = signaling.change_member_lifecycle(request).await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
+                self.close_ephemeral_member_governance_signaling(&signaling, ephemeral)
                     .await;
                 result
-                    .map(JoinRequestExecutionResult::LifecycleChanged)
-                    .map_err(map_join_request_error)
+                    .map(MemberGovernanceExecutionResult::LifecycleChanged)
+                    .map_err(map_member_governance_error)
             }
-            JoinRequestRuntimeCommand::LifecycleBatch {
+            MemberGovernanceRuntimeCommand::LifecycleBatch {
                 command,
                 coordinator_url,
                 deadline,
@@ -4912,62 +4686,12 @@ impl NetworkRuntimeActor {
                     ));
                 }
                 let (signaling, ephemeral) = self
-                    .join_request_signaling(&command.network_id, coordinator_url.as_deref(), true)
+                    .member_governance_signaling(&command.network_id, coordinator_url.as_deref(), true)
                     .await?;
                 let result = execute_member_lifecycle_batch(&signaling, command, deadline).await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
+                self.close_ephemeral_member_governance_signaling(&signaling, ephemeral)
                     .await;
-                result.map(JoinRequestExecutionResult::LifecycleBatch)
-            }
-            JoinRequestRuntimeCommand::Review {
-                network_id,
-                reviews,
-            } => {
-                let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, None, false)
-                    .await?;
-                debug_assert!(!ephemeral);
-                signaling
-                    .review_join_requests(network_id, reviews)
-                    .await
-                    .map(JoinRequestExecutionResult::Review)
-                    .map_err(map_join_request_error)
-            }
-            JoinRequestRuntimeCommand::Withdraw {
-                network_id,
-                request_id,
-                coordinator_url,
-            } => {
-                let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
-                    .await?;
-                let result = signaling
-                    .withdraw_join_request(network_id, request_id)
-                    .await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
-                    .await;
-                result
-                    .map(JoinRequestExecutionResult::Status)
-                    .map_err(map_join_request_error)
-            }
-            JoinRequestRuntimeCommand::Resubmit {
-                network_id,
-                request_id,
-                expected_revision,
-                reason,
-                coordinator_url,
-            } => {
-                let (signaling, ephemeral) = self
-                    .join_request_signaling(&network_id, coordinator_url.as_deref(), true)
-                    .await?;
-                let result = signaling
-                    .resubmit_join_request(network_id, request_id, expected_revision, reason)
-                    .await;
-                self.close_ephemeral_join_request_signaling(&signaling, ephemeral)
-                    .await;
-                result
-                    .map(JoinRequestExecutionResult::Status)
-                    .map_err(map_join_request_error)
+                result.map(MemberGovernanceExecutionResult::LifecycleBatch)
             }
         }
     }
@@ -5783,7 +5507,7 @@ impl NetworkRuntimeActor {
     /// when the target network has not been joined yet. Reusing the active
     /// session is mandatory when present so the Coordinator never sees two
     /// registrations for the same node on the same network.
-    async fn join_request_signaling(
+    async fn member_governance_signaling(
         &mut self,
         network_id: &NetworkId,
         coordinator_url: Option<&str>,
@@ -5799,27 +5523,27 @@ impl NetworkRuntimeActor {
             return Ok((signaling, false));
         }
         if !allow_ephemeral {
-            return Err(join_request_unavailable(
+            return Err(member_governance_unavailable(
                 "审批操作需要目标网络使用中的权威数据面连接",
             ));
         }
         let Some(coordinator_url) = coordinator_url.filter(|url| !url.trim().is_empty()) else {
-            return Err(join_request_unavailable(
+            return Err(member_governance_unavailable(
                 "目标网络当前未运行，且没有可用的签名协调端点",
             ));
         };
         let identity = self.configs.load_node_identity().map_err(|error| {
-            join_request_unavailable(format!("加载审批连接所需节点身份失败: {error:#}"))
+            member_governance_unavailable(format!("加载审批连接所需节点身份失败: {error:#}"))
         })?;
         let signaling = SignalingClient::connect(coordinator_url, identity, 0, NatType::Unknown)
             .await
             .map_err(|error| {
-                join_request_unavailable(format!("建立审批控制连接失败: {error:#}"))
+                member_governance_unavailable(format!("建立审批控制连接失败: {error:#}"))
             })?;
         Ok((Arc::new(signaling), true))
     }
 
-    async fn close_ephemeral_join_request_signaling(
+    async fn close_ephemeral_member_governance_signaling(
         &self,
         signaling: &Arc<SignalingClient>,
         ephemeral: bool,
@@ -6702,27 +6426,14 @@ impl NetworkRuntimeActor {
                 ))
             })?;
 
-        if let Some(network_id) = command.network_id.as_deref() {
-            let network_public_key = command
-                .discovery_record
-                .as_ref()
-                .map(|record| record.document.public_key.to_string())
-                .or_else(|| {
-                    command
-                        .signed_join_preview
-                        .as_ref()
-                        .map(|preview| preview.public_key.to_string())
-                });
-            let metadata_result = match network_public_key.as_deref() {
-                Some(public_key) => self.configs.set_network_identity_metadata(
-                    &network_name,
-                    network_id,
-                    public_key,
-                ),
-                None => self
-                    .configs
-                    .set_network_id_metadata(&network_name, network_id),
-            };
+        if let Some(preview) = command.signed_join_preview.as_ref() {
+            let network_id = preview.network_id.to_string();
+            let network_public_key = preview.public_key.to_string();
+            let metadata_result = self.configs.set_network_identity_metadata(
+                &network_name,
+                &network_id,
+                &network_public_key,
+            );
             if let Err(error) = metadata_result {
                 let rollback = self.rollback_failed_join(&network_name).await;
                 return Err(join_rollback_error(
@@ -6747,10 +6458,9 @@ impl NetworkRuntimeActor {
             let spec = super::NodeNetworkSpec {
                 name: network_name.clone(),
                 network_id: command
-                    .discovery_record
+                    .signed_join_preview
                     .as_ref()
-                    .map(|record| record.document.network_id.to_string())
-                    .or_else(|| command.network_id.clone()),
+                    .map(|preview| preview.network_id.to_string()),
                 config_path: config_file,
                 config,
             };
@@ -6797,35 +6507,21 @@ impl NetworkRuntimeActor {
             )));
         }
 
-        let Some(expected_id) = command.network_id.as_deref() else {
+        let Some(preview) = command.signed_join_preview.as_ref() else {
             return Ok(());
         };
+        let expected_id = preview.network_id.to_string();
         match existing.network_id.as_deref() {
             Some(existing_id) if existing_id == expected_id => Ok(()),
             Some(existing_id) => Err(RuntimeControlError::Conflict(format!(
                 "网络 [{network_name}] 已绑定稳定网络 ID [{existing_id}]，与加入记录 [{expected_id}] 不一致"
             ))),
             None => {
-                let network_public_key = command
-                    .discovery_record
-                    .as_ref()
-                    .map(|record| record.document.public_key.to_string())
-                    .or_else(|| {
-                        command
-                            .signed_join_preview
-                            .as_ref()
-                            .map(|preview| preview.public_key.to_string())
-                    });
-                let metadata_result = match network_public_key.as_deref() {
-                    Some(public_key) => self.configs.set_network_identity_metadata(
-                        network_name,
-                        expected_id,
-                        public_key,
-                    ),
-                    None => self
-                        .configs
-                        .set_network_id_metadata(network_name, expected_id),
-                };
+                let metadata_result = self.configs.set_network_identity_metadata(
+                    network_name,
+                    &expected_id,
+                    &preview.public_key.to_string(),
+                );
                 metadata_result.map_err(|error| {
                     RuntimeControlError::Persistence(format!(
                         "网络 [{network_name}] 的稳定身份元数据写入失败: {error:#}"
@@ -7116,12 +6812,6 @@ impl NetworkRuntimeActor {
                 return Err(RuntimeControlError::Conflict(
                     "成员角色是节点网络内的基线能力，不能单独启用或禁用".into(),
                 ));
-            }
-            NodeNetworkRole::Discovery => {
-                return Err(RuntimeControlError::Unavailable(format!(
-                    "{:?} 角色目前只能随内嵌协调服务整体创建/停止；尚未提供不重启网络即可独立切换该能力的后端，未修改任何状态",
-                    command.role
-                )));
             }
             NodeNetworkRole::Relay => return self.set_relay_role(command).await,
             NodeNetworkRole::ExitNode => {}
@@ -9472,11 +9162,11 @@ fn local_exit_error_with_network(
         RuntimeControlError::Timeout(message) => {
             RuntimeControlError::Timeout(format!("{context}：{message}"))
         }
-        RuntimeControlError::JoinRequest {
+        RuntimeControlError::MemberGovernance {
             code,
             message_key,
             message,
-        } => RuntimeControlError::JoinRequest {
+        } => RuntimeControlError::MemberGovernance {
             code,
             message_key,
             message: format!("{context}：{message}"),
@@ -9674,8 +9364,7 @@ fn set_role_enabled(roles: &mut Vec<NodeNetworkRole>, role: NodeNetworkRole, ena
     }
     roles.sort_by_key(|role| match role {
         NodeNetworkRole::Member => 0,
-        NodeNetworkRole::Discovery => 1,
-        NodeNetworkRole::Relay => 2,
-        NodeNetworkRole::ExitNode => 3,
+        NodeNetworkRole::Relay => 1,
+        NodeNetworkRole::ExitNode => 2,
     });
 }

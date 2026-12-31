@@ -77,17 +77,32 @@ fun PeersContent(
                         Text(peer.peerId, style = MaterialTheme.typography.bodyLarge)
                         Text(
                             text = buildString {
-                                append(if (peer.online) "online" else "offline")
+                                append(
+                                    contracts.i18n.translate(
+                                        locale,
+                                        if (peer.online) "android.peers.status.online" else "android.peers.status.offline",
+                                    ),
+                                )
                                 append(" · ")
                                 append(
                                     when {
-                                        peer.p2pHealthy -> "p2p healthy"
-                                        peer.p2pActive -> "p2p active"
-                                        else -> "p2p idle"
+                                        peer.p2pHealthy ->
+                                            contracts.i18n.translate(locale, "android.peers.p2p.healthy")
+                                        peer.p2pActive ->
+                                            contracts.i18n.translate(locale, "android.peers.p2p.active")
+                                        else -> contracts.i18n.translate(locale, "android.peers.p2p.idle")
                                     },
                                 )
                                 peer.virtualIpv6?.let { append(" · $it") }
-                                peer.rttUs?.let { append(" · ${it / 1000} ms") }
+                                peer.rttUs?.let {
+                                    append(
+                                        contracts.i18n.translate(
+                                            locale,
+                                            "android.peers.rtt",
+                                            mapOf("ms" to (it / 1000).toString()),
+                                        ),
+                                    )
+                                }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

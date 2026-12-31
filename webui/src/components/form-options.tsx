@@ -1,14 +1,11 @@
 import { useId, useState, type ReactNode } from "react";
 import { Select } from "./select";
 import { i18n, label } from "../contract/invariants";
-import { tr } from "../i18n";
 
 export type FormOption = { value: string; text: string };
 
 const reasonKeys = {
-  join: ["connect_devices", "join_team", "access_resources"],
   membership: ["user_request", "device_retired", "maintenance"],
-  review: ["explain_purpose", "identify_device", "confirm_rules"],
 } as const;
 
 export function ReasonSelect({ name, locale, kind, value, onChange, disabled, required }: {
@@ -20,24 +17,19 @@ export function ReasonSelect({ name, locale, kind, value, onChange, disabled, re
   disabled?: boolean;
   required?: boolean;
 }) {
-  const helpId = useId();
-  const maxLength = kind === "join" ? 1000 : kind === "review" ? 500 : 512;
+  const maxLength = 512;
   return (
     <div className="preset-field form-field">
       <span>{name}</span>
-      <ValueSelect name={name} value={value} disabled={disabled} onChange={onChange} describedBy={kind === "join" ? helpId : undefined} options={[
+      <ValueSelect name={name} value={value} disabled={disabled} onChange={onChange} options={[
         { value: "", text: label(locale, required ? "form.choose" : "common.none") },
         ...reasonKeys[kind].map((key) => label(locale, `form.reason.${key}`)).map((text) => ({ text, value: text })),
       ]} />
       <AdvancedFields locale={locale} title={label(locale, "form.custom_text")}>
         <input aria-label={`${name} (${label(locale, "form.custom_text")})`} value={value}
-          maxLength={maxLength} aria-describedby={kind === "join" ? helpId : undefined}
+          maxLength={maxLength}
           disabled={disabled} autoComplete="off" onChange={(event) => onChange(event.currentTarget.value)} />
       </AdvancedFields>
-      {kind === "join" ? <small id={helpId} className="field-help" data-character-count={[...value].length}>
-        {label(locale, "join_requests.reason_input_help")} ·{" "}
-        {tr(locale, "join_requests.reason_input_counter", { count: [...value].length, max: maxLength })}
-      </small> : null}
     </div>
   );
 }

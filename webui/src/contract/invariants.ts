@@ -1,6 +1,5 @@
 import type {
   CapabilityKind,
-  MemberLifecycleAction,
   NodeApiCommandResponse,
   NodeApiManifestResponse,
   NodeApiOperationResponse,
@@ -15,9 +14,6 @@ import type {
   CoordinatorEmergencyState,
   NodeNetworkSelection,
   ExitSelectionPolicy,
-  NetworkGroupEdit,
-  NetworkGroupPreview,
-  NetworkGroupState,
   NetworkProfileApplyResult,
   NetworkProfilePreview,
   NodeOperationSnapshot,
@@ -52,8 +48,6 @@ import type {
   NodeUiActionBlockReason,
   NodeUiActionGroup,
   NodeUiField,
-  NodeJoinRequestReviewItem,
-  NodeMemberLifecycleBatchTarget,
   AdminRecoveryRequest,
   AdminRecoveryStatusView,
   NodeUiManifest,
@@ -72,7 +66,6 @@ import {
   MEMBER_LIFECYCLE_ACTION_VALUES,
   MEMBER_LIFECYCLE_STATUS_VALUES,
   NETWORK_JOIN_MODE_VALUES,
-  NETWORK_MEMBER_GROUP_VALUES,
   NETWORK_MEMBER_OBSERVATION_SOURCE_VALUES,
   NETWORK_MEMBER_ONLINE_STATE_VALUES,
   NETWORK_MEMBER_STATUS_VALUES,
@@ -141,7 +134,6 @@ const PAGE_STATES = [
 const ACTION_GROUPS = [
   "create_and_join",
   "members_and_invitations",
-  "discovery",
   "runtime",
   "routing",
   "security",
@@ -193,25 +185,10 @@ const EXPECTED_ACTIONS: Record<string, string> = {
   create_network: "create_network",
   preview_network_profile: "preview_network_profile",
   update_network_profile: "update_network_profile",
-  publish_network_discovery: "publish_network_discovery",
-  update_network_discovery: "update_network_discovery",
-  unpublish_network_discovery: "unpublish_network_discovery",
-  refresh_discovery_index: "refresh_discovery_index",
-  retry_discovery_index: "retry_discovery_index",
-  preview_join_network: "preview_join_network",
   join_network: "join_network",
-  submit_join_request: "submit_join_request",
-  list_join_requests: "list_join_requests",
   list_network_members: "list_network_members",
-  list_network_groups: "list_network_groups",
-  preview_network_groups: "preview_network_groups",
-  apply_network_groups: "apply_network_groups",
   preview_member_removal: "preview_member_removal",
   change_member_lifecycle: "change_member_lifecycle",
-  review_join_request: "review_join_request",
-  batch_review_join_requests: "batch_review_join_requests",
-  withdraw_join_request: "withdraw_join_request",
-  resubmit_join_request: "resubmit_join_request",
   create_invitation: "create_invitation",
   list_invitations: "list_invitations",
   get_invitation_status: "get_invitation_status",
@@ -229,7 +206,6 @@ const EXPECTED_ACTIONS: Record<string, string> = {
   ban_client: "ban_client",
   unban_client: "unban_client",
   update_routing: "update_routing",
-  set_exit_node_role: "set_network_role",
   set_local_exit_capability: "set_local_exit_capability",
   // 代理上网页的一键开关：同一条命令，入口不同 (crates/client/src/node/ui_manifest.rs)
   toggle_local_exit: "set_local_exit_capability",
@@ -292,18 +268,11 @@ const OUTCOME_STATUSES = new Set([
   "network_created",
   "network_profile_preview",
   "network_profile_updated",
-  "network_join_preview",
   "network_joined",
-  "join_request_submitted",
-  "join_requests",
   "network_members",
-  "network_groups",
-  "network_group_preview",
   "member_removal_preview",
   "member_lifecycle_changed",
   "member_lifecycle_batch",
-  "join_requests_reviewed",
-  "join_request_updated",
   "invitation_created",
   "invitations",
   "invitation_status",
@@ -860,15 +829,7 @@ export type CoordinatorGovernanceFreezeReason =
 const coordinatorGovernanceWriteCommands = new Set<NodeUiAction["command"]>([
   "create_network",
   "update_network_profile",
-  "publish_network_discovery",
-  "update_network_discovery",
-  "unpublish_network_discovery",
   "join_network",
-  "submit_join_request",
-  "review_join_request",
-  "batch_review_join_requests",
-  "withdraw_join_request",
-  "resubmit_join_request",
   "change_member_lifecycle",
   "create_invitation",
   "revoke_invitation",
@@ -1094,7 +1055,7 @@ export function executionBlockReason(
 ): BlockReason | null {
   if (!snapshot.permissions?.permissions.includes(action.permission))
     return "permission_denied";
-  if (action.id === "set_exit_node_role" || action.id === "toggle_local_exit") {
+  if (action.id === "toggle_local_exit") {
     const exitCapability = snapshot.capabilities?.capabilities.find(
       (capability) => capability.kind === "exit",
     );
@@ -1180,7 +1141,6 @@ export function defaultFieldValue(
 ): string | boolean {
   const network = defaultNetworkName(snapshot, selectedNetwork);
   if (action.id === "create_invitation") {
-    // Invitations default to the narrowest grant: one redemption, one day.
     if (field.id === "max_uses") return "1";
     if (field.id === "expires_in_ms") return String(24 * 60 * 60 * 1000);
     if (field.id === "network_id") {
@@ -1218,8 +1178,6 @@ export function defaultFieldValue(
   if (field.id === "region") return "ZZ";
   if (field.id === "tags") return "";
   if (field.id === "capability_declarations") return "";
-  if (field.id === "index_url")
-    return snapshot.discovery_index?.index_url ?? "";
   if (field.id === "visibility") return "unlisted";
   if (field.id === "join_mode") return "invite_only";
   if (field.id === "exit_contribution_mode") return "disabled";
@@ -1497,27 +1455,6 @@ export function parseInvitationLink(value: string): InvitationLinkPayload | null
   }
 }
 
-function validJoinRequestId(value: string): boolean {
-  if (!/^join_[A-Za-z0-9_-]{43}$/.test(value)) return false;
-  try {
-    const decoded = atob(
-      value.slice("join_".length).replace(/-/g, "+").replace(/_/g, "/") + "=",
-    );
-    return decoded.length === 32;
-  } catch {
-    return false;
-  }
-}
-
-function validJoinRequestText(value: string, maxLength: number): boolean {
-  return (
-    value.trim() !== "" &&
-    value.trim() === value &&
-    !/\p{Cc}/u.test(value) &&
-    [...value].length <= maxLength
-  );
-}
-
 function validAdminRecoveryRequestId(value: string): boolean {
   if (!/^recovery_[A-Za-z0-9_-]{43}$/.test(value)) return false;
   try {
@@ -1568,80 +1505,6 @@ function parseAdminRecoveryRequest(
     );
   }
   return parsed as AdminRecoveryRequest;
-}
-
-function parseJoinRequestReviews(
-  value: string | boolean | undefined,
-  locale: Locale,
-): NodeJoinRequestReviewItem[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(String(value ?? ""));
-  } catch {
-    throw new Error(label(locale, "join_request.error.invalid_request"));
-  }
-  if (!Array.isArray(parsed)) {
-    throw new Error(label(locale, "join_request.error.invalid_request"));
-  }
-  if (parsed.length === 0) {
-    throw new Error(label(locale, "join_request.error.batch_empty"));
-  }
-  if (parsed.length > 100) {
-    throw new Error(label(locale, "join_request.error.batch_too_large"));
-  }
-
-  const seen = new Set<string>();
-  const reviews: NodeJoinRequestReviewItem[] = [];
-  for (const item of parsed) {
-    if (!record(item)) {
-      throw new Error(label(locale, "join_request.error.invalid_request"));
-    }
-    const requestId =
-      typeof item.request_id === "string" ? item.request_id : "";
-    if (!validJoinRequestId(requestId)) {
-      throw new Error(label(locale, "join_request.error.invalid_request_id"));
-    }
-    if (seen.has(requestId)) {
-      throw new Error(label(locale, "join_request.error.batch_duplicate"));
-    }
-    seen.add(requestId);
-    if (
-      !Number.isSafeInteger(item.expected_revision) ||
-      Number(item.expected_revision) <= 0
-    ) {
-      throw new Error(label(locale, "join_request.error.invalid_revision"));
-    }
-    if (
-      item.action !== "approve" &&
-      item.action !== "reject" &&
-      item.action !== "request_information"
-    ) {
-      throw new Error(label(locale, "join_request.error.invalid_request"));
-    }
-    const note = item.note;
-    if (note !== undefined && note !== null && typeof note !== "string") {
-      throw new Error(label(locale, "join_request.error.invalid_action_note"));
-    }
-    if (item.action === "approve" && note !== undefined && note !== null) {
-      throw new Error(label(locale, "join_request.error.invalid_action_note"));
-    }
-    if (
-      item.action === "request_information" &&
-      (note === undefined || note === null)
-    ) {
-      throw new Error(label(locale, "join_request.error.information_required"));
-    }
-    if (typeof note === "string" && !validJoinRequestText(note, 500)) {
-      throw new Error(label(locale, "join_request.error.invalid_action_note"));
-    }
-    reviews.push({
-      request_id: requestId,
-      expected_revision: Number(item.expected_revision),
-      action: item.action,
-      ...(typeof note === "string" ? { note } : {}),
-    });
-  }
-  return reviews;
 }
 
 function splitNames(value: string | boolean | undefined): string[] {
@@ -2542,159 +2405,6 @@ function stringArray(value: unknown, message: string): string[] {
   return items as string[];
 }
 
-function networkGroupIdArray(value: unknown, message: string): string[] {
-  const ids = stringArray(value, message);
-  unique(ids, message);
-  return ids;
-}
-
-const GROUP_KINDS = new Set(["manual", "dynamic", "nested"]);
-
-function networkGroupCatalog(value: unknown): string[] {
-  if (!record(value)) fail("network group catalog invalid");
-  const catalogNetworkId = stringValue(value.network_id, "network group catalog network id invalid", true);
-  const revision = nonNegativeInteger(value.revision, "network group catalog revision invalid");
-  if (revision <= 0) fail("network group catalog revision invalid");
-  const groups = arrayValue(value.groups ?? [], "network group definitions invalid");
-  const groupIds: string[] = [];
-  const names = new Set<string>();
-  for (const [index, group] of groups.entries()) {
-    if (!record(group)) fail(`network group ${index} invalid`);
-    const groupId = stringValue(group.group_id, `network group ${index} id invalid`, true);
-    const groupScope = stringValue(group.network_id, `network group ${index} network id invalid`, true);
-    if (groupScope !== catalogNetworkId) fail(`network group ${index} scope invalid`);
-    groupIds.push(groupId);
-    const normalizedName = stringValue(group.name, `network group ${index} name invalid`, true).trim().toLowerCase();
-    if (names.has(normalizedName)) fail(`network group ${index} name duplicated`);
-    names.add(normalizedName);
-    const definition = group.definition;
-    if (!record(definition)) fail(`network group ${index} definition invalid`);
-    const kind = stringValue(definition.kind, `network group ${index} kind invalid`, true);
-    if (!GROUP_KINDS.has(kind)) fail(`network group ${index} kind invalid`);
-    const data = definition.data;
-    if (!record(data)) fail(`network group ${index} data invalid`);
-    if (kind === "dynamic") {
-      if (!record(data.selector)) fail(`network group ${index} selector invalid`);
-      const roles = stringArray(data.selector.roles ?? [], `network group ${index} roles invalid`);
-      roles.forEach((role) => { if (!MEMBERSHIP_ROLES.has(role)) fail(`network group ${index} role invalid`); });
-      unique(roles, `network group ${index} role`);
-      networkGroupIdArray(data.selector.nodes ?? [], `network group ${index} nodes invalid`);
-      const capabilities = stringArray(data.selector.capabilities ?? [], `network group ${index} capabilities invalid`);
-      capabilities.forEach((capability) => { if (!CAPABILITY_KINDS.has(capability as CapabilityKind)) fail(`network group ${index} capability invalid`); });
-      unique(capabilities, `network group ${index} capability`);
-    } else {
-      networkGroupIdArray(data.members, `network group ${index} members invalid`);
-    }
-  }
-  unique(groupIds, "network group id");
-  const groupIdSet = new Set(groupIds);
-  for (const [index, group] of groups.entries()) {
-    const groupRecord = group as Record<string, unknown>;
-    const definition = groupRecord.definition as Record<string, unknown>;
-    if (definition.kind === "nested") {
-      const data = definition.data as Record<string, unknown>;
-      for (const child of data.members as string[]) {
-        if (!groupIdSet.has(child)) fail(`network group ${index} references unknown group`);
-      }
-    }
-  }
-  return groupIds;
-}
-
-function networkGroupEvaluation(value: unknown, index: number): string {
-  if (!record(value)) fail(`network group evaluation ${index} invalid`);
-  const groupId = stringValue(value.group_id, `network group evaluation ${index} id invalid`, true);
-  const kind = stringValue(value.kind, `network group evaluation ${index} kind invalid`, true);
-  if (!GROUP_KINDS.has(kind)) fail(`network group evaluation ${index} kind invalid`);
-  networkGroupIdArray(value.direct_members, `network group evaluation ${index} direct members invalid`);
-  networkGroupIdArray(value.resolved_members, `network group evaluation ${index} resolved members invalid`);
-  if (!record(value.via)) fail(`network group evaluation ${index} provenance invalid`);
-  for (const [nodeId, groups] of Object.entries(value.via)) {
-    stringValue(nodeId, `network group evaluation ${index} provenance node invalid`, true);
-    networkGroupIdArray(groups, `network group evaluation ${index} provenance groups invalid`);
-  }
-  return groupId;
-}
-
-function networkGroupState(value: unknown): NetworkGroupState {
-  if (!record(value)) fail("network group state invalid");
-  const groupIds = networkGroupCatalog(value.catalog);
-  const evaluations = arrayValue(value.evaluations, "network group evaluations invalid").map(networkGroupEvaluation);
-  const evaluatedIds = new Set(evaluations);
-  if (evaluations.length !== groupIds.length || groupIds.some((id) => !evaluatedIds.has(id)))
-    fail("network group evaluations do not match the catalog");
-  const available = arrayValue(value.available_members, "network group roster invalid");
-  const seen = new Set<string>();
-  for (const [index, member] of available.entries()) {
-    if (!record(member)) fail(`network group roster entry ${index} invalid`);
-    const nodeId = stringValue(member.node_id, `network group roster entry ${index} id invalid`, true);
-    if (seen.has(nodeId)) fail("network group roster contains duplicate node");
-    seen.add(nodeId);
-    if (member.display_name !== undefined && member.display_name !== null)
-      stringValue(member.display_name, `network group roster entry ${index} name invalid`, true);
-  }
-  booleanValueRaw(value.can_rollback, "network group rollback flag invalid");
-  return value as NetworkGroupState;
-}
-
-function networkGroupPreview(value: unknown): NetworkGroupPreview {
-  if (!record(value)) fail("network group preview invalid");
-  stringValue(value.network_id, "network group preview network id invalid", true);
-  if (!record(value.changes)) fail("network group change preview invalid");
-  const changes = value.changes;
-  const base = nonNegativeInteger(changes.base_revision, "network group preview base revision invalid");
-  const candidate = nonNegativeInteger(changes.candidate_revision, "network group preview candidate revision invalid");
-  if (base <= 0 || candidate !== base + 1) fail("network group preview revision invalid");
-  for (const key of ["added_group_ids", "removed_group_ids", "updated_group_ids"] as const)
-    networkGroupIdArray(changes[key], `network group preview ${key} invalid`);
-  const memberChanges = arrayValue(changes.member_changes, "network group member changes invalid");
-  for (const [index, change] of memberChanges.entries()) {
-    if (!record(change)) fail(`network group member change ${index} invalid`);
-    stringValue(change.group_id, `network group member change ${index} group invalid`, true);
-    networkGroupIdArray(change.added_nodes, `network group member change ${index} additions invalid`);
-    networkGroupIdArray(change.removed_nodes, `network group member change ${index} removals invalid`);
-  }
-  const impactIds: string[] = [];
-  const impacts = arrayValue(changes.permission_impact, "network group permission impact invalid");
-  const aclImpacts = arrayValue(value.acl_impact, "network group ACL impact invalid");
-  for (const [index, impact] of [...impacts, ...aclImpacts].entries()) {
-    if (!record(impact)) fail(`network group permission impact ${index} invalid`);
-    stringValue(impact.node_id, `network group permission impact ${index} node invalid`, true);
-    if (index >= impacts.length) {
-      stringValue(impact.resource, `network group ACL impact ${index} resource invalid`, true);
-      stringValue(impact.action, `network group ACL impact ${index} action invalid`, true);
-      impactIds.push(JSON.stringify([impact.node_id, impact.resource, impact.action]));
-    }
-    for (const side of ["before", "after"] as const) {
-      if (!record(impact[side]) || typeof impact[side].allowed !== "boolean") fail(`network group permission impact ${index} ${side} invalid`);
-      if (impact[side].code !== undefined && impact[side].code !== null) stringValue(impact[side].code, `network group permission impact ${index} code invalid`, true);
-    }
-  }
-  unique(impactIds, "network group ACL impact");
-  nonNegativeInteger(changes.identity_changes, "network group identity change count invalid");
-  if (changes.identity_changes !== 0) fail("network group preview changes member identity");
-  const refs = arrayValue(changes.blocking_references, "network group references invalid");
-  for (const [index, reference] of refs.entries()) {
-    if (!record(reference)) fail(`network group reference ${index} invalid`);
-    stringValue(reference.group_id, `network group reference ${index} group invalid`, true);
-    if (!record(reference.source)) fail(`network group reference ${index} source invalid`);
-    const source = reference.source;
-    if (source.nested_group !== undefined) {
-      if (!record(source.nested_group)) fail(`network group reference ${index} nested source invalid`);
-      stringValue(source.nested_group.group_id, `network group reference ${index} nested group invalid`, true);
-    } else if (source.permission_rule !== undefined) {
-      if (!record(source.permission_rule)) fail(`network group reference ${index} permission source invalid`);
-      stringValue(source.permission_rule.rule_id, `network group reference ${index} rule invalid`, true);
-    } else fail(`network group reference ${index} source invalid`);
-  }
-  const applicable = booleanValueRaw(changes.applicable, "network group preview applicability invalid");
-  if (applicable !== (refs.length === 0)) fail("network group preview references are not blocking");
-  const affected = arrayValue(value.affected_rule_ids, "network group affected rules invalid");
-  affected.forEach((id) => stringValue(id, "network group affected rule invalid", true));
-  unique(affected as string[], "network group affected rule");
-  return value as NetworkGroupPreview;
-}
-
 function networkProfileDocument(value: unknown): void {
   if (!record(value)) fail("network profile document invalid");
   stringValue(value.network_id, "network profile id invalid", true);
@@ -2913,16 +2623,6 @@ function isExitSelectionPolicyShape(
       return false;
     }
   }
-  if (value.groups !== undefined) {
-    if (!Array.isArray(value.groups)) return false;
-    for (const group of value.groups) {
-      if (!record(group) || !isNodeIdValue(group.group_id)) return false;
-      for (const key of ["allow", "deny", "members"] as const) {
-        if (group[key] !== undefined && !isNodeIdArray(group[key]))
-          return false;
-      }
-    }
-  }
   if (value.members !== undefined) {
     if (!Array.isArray(value.members)) return false;
     for (const member of value.members) {
@@ -3000,13 +2700,6 @@ function canonicalExitSelectionPolicy(
       : {}),
     available_exits: policy.available_exits ?? [],
     denied_exits: policy.denied_exits ?? [],
-    groups:
-      policy.groups?.map((group) => ({
-        group_id: group.group_id,
-        members: group.members ?? [],
-        allow: group.allow ?? [],
-        deny: group.deny ?? [],
-      })) ?? [],
     members:
       policy.members?.map((member) => ({
         node_id: member.node_id,
@@ -3169,32 +2862,6 @@ export function validateActionValues(
     } else if (field.validation === "exit_selection_policy_json") {
       try {
         parseExitSelectionPolicyJson(value, locale);
-      } catch (error) {
-        errors.push(error instanceof Error ? error.message : String(error));
-      }
-    } else if (
-      field.validation === "join_request_id" &&
-      !validJoinRequestId(String(value))
-    ) {
-      errors.push(label(locale, "join_request.error.invalid_request_id"));
-    } else if (
-      field.validation === "join_request_reason" &&
-      !validJoinRequestText(String(value), 1000)
-    ) {
-      errors.push(label(locale, "join_request.error.invalid_reason"));
-    } else if (
-      field.validation === "join_request_note" &&
-      !validJoinRequestText(String(value), 500)
-    ) {
-      errors.push(label(locale, "join_request.error.invalid_action_note"));
-    } else if (
-      field.validation === "join_request_review_action" &&
-      !["approve", "reject", "request_information"].includes(String(value))
-    ) {
-      errors.push(label(locale, "join_request.error.invalid_request"));
-    } else if (field.validation === "join_request_reviews") {
-      try {
-        parseJoinRequestReviews(value, locale);
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
       }
@@ -3410,16 +3077,6 @@ export function validateActionValues(
   ) {
     errors.push(label(locale, "validation.port_distinct"));
   }
-  if (action.id === "review_join_request") {
-    const reviewAction = String(values.action ?? "");
-    const noteError = label(locale, "join_request.error.invalid_action_note");
-    if (reviewAction === "approve" && !blank(values.note)) {
-      if (!errors.includes(noteError)) errors.push(noteError);
-    }
-    if (reviewAction === "request_information" && blank(values.note)) {
-      errors.push(label(locale, "join_request.error.information_required"));
-    }
-  }
   if (action.id === "update_network_allocation") {
     const mode = String(values.mode ?? "");
     if (["ipv4_only", "dual_stack"].includes(mode) && blank(values.ipv4_pool)) {
@@ -3514,9 +3171,6 @@ export function buildCommand(
   values: ActionValues,
   locale: Locale,
 ): NodeCommand {
-  if (values.member_lifecycle_batch_targets !== undefined) {
-    return buildMemberLifecycleBatchCommand(action, values, locale);
-  }
   const errors = validateActionValues(action, values, locale);
   if (errors.length)
     throw new Error(errors.join(label(locale, "common.list_separator")));
@@ -3693,31 +3347,6 @@ export function buildCommand(
         ? { command: "preview_network_profile", payload: command }
         : { command: "update_network_profile", payload: command };
     }
-    case "publish_network_discovery":
-    case "update_network_discovery":
-    case "unpublish_network_discovery": {
-      const command = {
-        network_name: requiredString("network_name"),
-        index_url: requiredString("index_url"),
-      };
-      if (action.id === "publish_network_discovery")
-        return { command: "publish_network_discovery", payload: command };
-      if (action.id === "update_network_discovery")
-        return { command: "update_network_discovery", payload: command };
-      return { command: "unpublish_network_discovery", payload: command };
-    }
-    case "refresh_discovery_index":
-      return {
-        command: "refresh_discovery_index",
-        payload: { index_url: optional(values, "index_url") },
-      };
-    case "retry_discovery_index":
-      return { command: "retry_discovery_index" };
-    case "preview_join_network":
-      return {
-        command: "preview_join_network",
-        payload: { network_id: requiredString("network_id") },
-      };
     case "join_network": {
       const invitationLink = parseInvitationLink(
         optional(values, "target") ?? "",
@@ -3728,75 +3357,20 @@ export function buildCommand(
           payload: invitationLink,
         };
       }
-      const networkId = optional(values, "network_id");
-      const payload = {
-        target: optional(values, "target") ?? "",
-        network_name: optional(values, "network_name"),
-        start: booleanValue(values.start, locale),
-      };
-      if (!networkId) {
-        return { command: "join_network", payload };
-      }
       return {
         command: "join_network",
         payload: {
-          ...payload,
-          network_id: networkId,
-          preview_digest: requiredString("preview_digest"),
-          network_policy_revision: Number(
-            requireValue("network_policy_revision"),
-          ),
-          privacy_policy_revision: Number(
-            requireValue("privacy_policy_revision"),
-          ),
-          terms_hash: requiredString("terms_hash"),
-          acknowledged_at_unix_ms: Number(
-            requireValue("acknowledged_at_unix_ms"),
-          ),
-          ...(optional(values, "exit_contribution_acknowledged") === "true"
-            ? { exit_contribution_acknowledged: true }
-            : {}),
+          target: optional(values, "target") ?? "",
+          network_name: optional(values, "network_name"),
+          start: booleanValue(values.start, locale),
         },
       };
     }
-    case "submit_join_request":
-      return {
-        command: "submit_join_request",
-        payload: {
-          network_id: requiredString("network_id"),
-          reason: requiredString("reason"),
-        },
-      };
-    case "list_join_requests":
-      return {
-        command: "list_join_requests",
-        payload: { network_id: requiredString("network_id") },
-      };
     case "list_network_members":
       return {
         command: "list_network_members",
         payload: { network_id: requiredString("network_id") },
       };
-    case "list_network_groups":
-      return { command: "list_network_groups", payload: { network_id: requiredString("network_id") } };
-    case "preview_network_groups":
-    case "apply_network_groups": {
-      let edit: NetworkGroupEdit;
-      try {
-        edit = JSON.parse(requiredString("edit_json")) as NetworkGroupEdit;
-        if (edit.kind !== "rollback" && (edit.kind !== "change" || !Array.isArray(edit.upserts) || !Array.isArray(edit.deletes))) {
-          throw new Error();
-        }
-      } catch {
-        throw new Error(label(locale, "groups.error.invalid"));
-      }
-      const expectedRevision = revisionValue(requireValue("expected_revision"), "expected_revision", locale);
-      if (!expectedRevision) throw new Error(label(locale, "groups.error.invalid"));
-      return {
-        command: action.id,
-        payload: { network_id: requiredString("network_id"), expected_revision: expectedRevision, edit },
-      };
-    }
     case "preview_member_removal":
       return {
         command: "preview_member_removal",
@@ -3836,56 +3410,6 @@ export function buildCommand(
         },
       };
     }
-    case "review_join_request": {
-      const note = optional(values, "note");
-      return {
-        command: "review_join_request",
-        payload: {
-          network_id: requiredString("network_id"),
-          review: {
-            request_id: requiredString("request_id"),
-            expected_revision: revisionValue(
-              requireValue("expected_revision"),
-              label(locale, "field.expected_revision"),
-              locale,
-            ),
-            action: requiredString("action") as
-              "approve" | "reject" | "request_information",
-            ...(note ? { note } : {}),
-          },
-        },
-      };
-    }
-    case "batch_review_join_requests":
-      return {
-        command: "batch_review_join_requests",
-        payload: {
-          network_id: requiredString("network_id"),
-          reviews: parseJoinRequestReviews(values.reviews, locale),
-        },
-      };
-    case "withdraw_join_request":
-      return {
-        command: "withdraw_join_request",
-        payload: {
-          network_id: requiredString("network_id"),
-          request_id: requiredString("request_id"),
-        },
-      };
-    case "resubmit_join_request":
-      return {
-        command: "resubmit_join_request",
-        payload: {
-          network_id: requiredString("network_id"),
-          request_id: requiredString("request_id"),
-          expected_revision: revisionValue(
-            requireValue("expected_revision"),
-            label(locale, "field.expected_revision"),
-            locale,
-          ),
-          reason: requiredString("reason"),
-        },
-      };
     case "create_invitation":
       return {
         command: "create_invitation",
@@ -4066,14 +3590,13 @@ export function buildCommand(
         command: "set_local_exit_capability",
         payload: { enabled: booleanValue(requireValue("enabled"), locale) },
       };
-    case "set_exit_node_role":
     case "set_relay_role":
       return {
         command: "set_network_role",
         payload: {
           network_name: requiredString("network_name"),
           role: requiredString("role") as
-            "member" | "discovery" | "relay" | "exit_node",
+            "member" | "relay" | "exit_node",
           enabled: booleanValue(requireValue("enabled"), locale),
         },
       };
@@ -4383,42 +3906,6 @@ export function buildCommand(
   }
 }
 
-function buildMemberLifecycleBatchCommand(
-  action: NodeUiAction,
-  values: ActionValues,
-  locale: Locale,
-): Extract<NodeCommand, { command: "change_member_lifecycle_batch" }> {
-  const invalid = () => { throw new Error(label(locale, "member_lifecycle.error.invalid_batch")); };
-  const limit = action.member_lifecycle_batch_limit;
-  if (action.command !== "change_member_lifecycle" || !limit || limit > 16) return invalid();
-  const networkId = values.network_id;
-  const memberAction = values.action;
-  if (typeof networkId !== "string" || !NETWORK_ID_PATTERN.test(networkId) ||
-      typeof memberAction !== "string" || !MEMBER_LIFECYCLE_ACTIONS.has(memberAction) || memberAction === "exit") return invalid();
-  const encoded = values.member_lifecycle_batch_targets;
-  if (typeof encoded !== "string" || encoded.length > 4096) return invalid();
-  let raw: unknown;
-  try { raw = JSON.parse(encoded); } catch { return invalid(); }
-  if (!Array.isArray(raw) || !raw.length || raw.length > limit) return invalid();
-  const seen = new Set<string>();
-  const targets = raw.map((target: unknown): NodeMemberLifecycleBatchTarget => {
-    if (!record(target) || typeof target.target_node_id !== "string" ||
-        !NODE_ID_PATTERN.test(target.target_node_id) || seen.has(target.target_node_id)) return invalid();
-    const revision = target.expected_revision;
-    if (revision !== undefined && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)) return invalid();
-    seen.add(target.target_node_id);
-    return { target_node_id: target.target_node_id, ...(revision === undefined ? {} : { expected_revision: revision }) };
-  });
-  const reason = optional(values, "reason")?.trim();
-  if (reason && (Array.from(reason).length > 512 || /\p{Cc}/u.test(reason))) {
-    throw new Error(label(locale, "validation.member_lifecycle_reason"));
-  }
-  return {
-    command: "change_member_lifecycle_batch",
-    payload: { network_id: networkId, action: memberAction as Exclude<MemberLifecycleAction, "exit">, targets, ...(reason ? { reason } : {}) },
-  };
-}
-
 export function commandEnvelope(
   requestId: number,
   action: NodeUiAction,
@@ -4439,7 +3926,6 @@ export function commandEnvelope(
 }
 
 const MEMBER_STATUSES = new Set<string>(NETWORK_MEMBER_STATUS_VALUES);
-const MEMBER_GROUPS = new Set<string>(NETWORK_MEMBER_GROUP_VALUES);
 const MEMBER_PRESENCE_STATES = new Set<string>(NETWORK_MEMBER_ONLINE_STATE_VALUES);
 const MEMBER_OBSERVATION_SOURCES = new Set<string>(NETWORK_MEMBER_OBSERVATION_SOURCE_VALUES);
 
@@ -4679,15 +4165,6 @@ function memberDirectory(value: unknown): NetworkMemberDirectory {
     }
     const role = stringValue(entry.role, `member ${index} role invalid`, true);
     if (!MEMBERSHIP_ROLES.has(role)) fail(`member ${index} role invalid`);
-    const groups = arrayValue(
-      entry.groups,
-      `member ${index} groups invalid`,
-    ).map((group) => {
-      const value = stringValue(group, `member ${index} group invalid`, true);
-      if (!MEMBER_GROUPS.has(value)) fail(`member ${index} group invalid`);
-      return value;
-    });
-    unique(groups, `member ${index} group`);
     if (entry.capabilities !== undefined && entry.capabilities !== null) {
       const capabilities = arrayValue(
         entry.capabilities,
@@ -4915,8 +4392,6 @@ export function validateCommandOutcome(value: unknown): NodeCommandOutcome {
   const outcome = value as NodeCommandOutcome;
   if (outcome.status === "snapshot") validateSnapshot(outcome.data);
   if (outcome.status === "network_members") memberDirectory(outcome.data);
-  if (outcome.status === "network_groups") networkGroupState(outcome.data);
-  if (outcome.status === "network_group_preview") networkGroupPreview(outcome.data);
   if (outcome.status === "admin_recovery_status")
     adminRecoveryStatus(outcome.data);
   if (outcome.status === "admin_recoveries") {
@@ -5286,12 +4761,6 @@ export function outcomeSummary(
       previous: i18n().formatInteger(locale, outcome.data.previous_revision),
       revision: i18n().formatInteger(locale, outcome.data.revision),
       warnings: i18n().formatInteger(locale, outcome.data.warnings.length),
-    });
-  }
-  if (outcome.status === "network_join_preview") {
-    return i18n().tr(locale, "outcome.network_join_previewed", {
-      network: outcome.data.network_name,
-      members: i18n().formatInteger(locale, outcome.data.member_count),
     });
   }
   if (outcome.status === "network_members") {

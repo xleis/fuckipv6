@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fuckipv6_common::domain::{
-    evaluate_effective_access, permission_group_references, resolve_field_privacy_policy,
-    role_baseline_policy, AccessContext, CoordinatorEmergencyLeaderState, FieldPrivacyPolicy,
-    FieldPrivacyPolicyError, GroupId, MembershipRole, MembershipState, NetworkAcl, NetworkId,
+    evaluate_effective_access, resolve_field_privacy_policy, role_baseline_policy, AccessContext,
+    CoordinatorEmergencyLeaderState, FieldPrivacyPolicy, FieldPrivacyPolicyError, MembershipRole,
+    MembershipState, NetworkAcl, NetworkId,
     NetworkRole, NodeLocalAccessPolicy, OperationId, PermissionDenialCode, PermissionIntent,
     PermissionRequest, PermissionRule, PolicyAction, PrivacyViewer, ResourceKind, ResourceRef,
     TrafficAction,
@@ -42,14 +42,13 @@ pub struct NodeCommandContext {
 
 /// One network membership resolved by the authenticated transport.
 ///
-/// The policy rules and group memberships are copied from server-side state.
-/// They are never accepted from a command payload or a UI capability hint.
+/// The policy rules are copied from server-side state and are never accepted
+/// from a command payload or a UI capability hint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkCommandScope {
     network_id: NetworkId,
     role: NetworkRole,
     membership_state: MembershipState,
-    groups: Option<BTreeSet<GroupId>>,
     policy: Vec<PermissionRule>,
     network_acl: Option<NetworkAcl>,
 }
@@ -65,15 +64,9 @@ impl NetworkCommandScope {
             network_id,
             role,
             membership_state,
-            groups: None,
             policy,
             network_acl: None,
         }
-    }
-
-    pub fn with_groups(mut self, groups: impl IntoIterator<Item = GroupId>) -> Self {
-        self.groups = Some(groups.into_iter().collect());
-        self
     }
 
     pub fn network_id(&self) -> &NetworkId {
@@ -193,20 +186,6 @@ impl NodeCommandContext {
             insert_network_scope(&mut self.network_scopes, label, scope);
         }
         self
-    }
-
-    pub(crate) fn attach_verified_groups(
-        &mut self,
-        network_id: &NetworkId,
-        groups: BTreeSet<GroupId>,
-    ) {
-        for scope in self
-            .network_scopes
-            .values_mut()
-            .filter(|scope| &scope.network_id == network_id)
-        {
-            scope.groups = Some(groups.clone());
-        }
     }
 
     /// Attach the Coordinator control-plane observations used by the command
@@ -425,7 +404,6 @@ impl NodeCommandContext {
 pub(crate) struct CommandDenial {
     pub(crate) code: String,
     pub(crate) reason: String,
-    pub(crate) unresolved_groups: Option<(NetworkId, BTreeSet<GroupId>)>,
 }
 
 impl CommandDenial {
@@ -433,7 +411,6 @@ impl CommandDenial {
         Self {
             code: code.into(),
             reason: reason.into(),
-            unresolved_groups: None,
         }
     }
 }
@@ -567,7 +544,6 @@ pub(crate) fn authorize_command(
             network_id: scope.network_id.clone(),
             actor: context.actor.clone(),
             role: scope.role,
-            groups: scope.groups.clone().unwrap_or_default(),
             membership_active: true,
             recent_reauthentication: context.recent_reauthentication,
             emergency_coordinator: scope.role == NetworkRole::TemporaryCoordinator,
@@ -614,16 +590,8 @@ fn is_network_governance(kind: NodeCommandKind) -> bool {
     matches!(
         kind,
         NodeCommandKind::UpdateNetworkProfile
-            | NodeCommandKind::PublishNetworkDiscovery
-            | NodeCommandKind::UpdateNetworkDiscovery
-            | NodeCommandKind::UnpublishNetworkDiscovery
-            | NodeCommandKind::ReviewJoinRequest
-            | NodeCommandKind::BatchReviewJoinRequests
             | NodeCommandKind::ChangeMemberLifecycle
             | NodeCommandKind::ChangeMemberLifecycleBatch
-            | NodeCommandKind::ListNetworkGroups
-            | NodeCommandKind::PreviewNetworkGroups
-            | NodeCommandKind::ApplyNetworkGroups
             | NodeCommandKind::CreateInvitation
             | NodeCommandKind::RevokeInvitation
             | NodeCommandKind::SetNetworkRole
@@ -816,16 +784,10 @@ fn required_permission(kind: NodeCommandKind) -> NodePermission {
         | NodeCommandKind::GetConfiguration
         | NodeCommandKind::PreviewConfiguration
         | NodeCommandKind::PreviewNetworkProfile
-        | NodeCommandKind::PreviewJoinNetwork
-        | NodeCommandKind::ListJoinRequests
         | NodeCommandKind::ListNetworkMembers
-        | NodeCommandKind::ListNetworkGroups
-        | NodeCommandKind::PreviewNetworkGroups
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ListInvitations
         | NodeCommandKind::GetInvitationStatus
-        | NodeCommandKind::RefreshDiscoveryIndex
-        | NodeCommandKind::RetryDiscoveryIndex
         | NodeCommandKind::GetConfigurationHistory
         | NodeCommandKind::GetPolicy
         | NodeCommandKind::PreviewPolicy
@@ -843,7 +805,6 @@ fn required_permission(kind: NodeCommandKind) -> NodePermission {
         | NodeCommandKind::TestTrafficPolicy => NodePermission::ChangeRouting,
         NodeCommandKind::UpdateRouting => NodePermission::ChangeRouting,
         NodeCommandKind::SetNetworkRole => NodePermission::ManageRoles,
-        NodeCommandKind::ApplyNetworkGroups => NodePermission::ManageNetworks,
         NodeCommandKind::ProbePeer => NodePermission::ProbePeers,
         NodeCommandKind::StopNode | NodeCommandKind::Shutdown => NodePermission::StopNode,
         NodeCommandKind::StartNetworks
@@ -852,17 +813,9 @@ fn required_permission(kind: NodeCommandKind) -> NodePermission {
         | NodeCommandKind::RebuildTun
         | NodeCommandKind::CreateNetwork
         | NodeCommandKind::UpdateNetworkProfile
-        | NodeCommandKind::PublishNetworkDiscovery
-        | NodeCommandKind::UpdateNetworkDiscovery
-        | NodeCommandKind::UnpublishNetworkDiscovery
         | NodeCommandKind::JoinNetwork
-        | NodeCommandKind::SubmitJoinRequest
-        | NodeCommandKind::ReviewJoinRequest
-        | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::ChangeMemberLifecycle
         | NodeCommandKind::ChangeMemberLifecycleBatch
-        | NodeCommandKind::WithdrawJoinRequest
-        | NodeCommandKind::ResubmitJoinRequest
         | NodeCommandKind::CreateInvitation
         | NodeCommandKind::RevokeInvitation
         | NodeCommandKind::PreviewInvitation
@@ -902,16 +855,7 @@ fn is_local_owner_only(kind: NodeCommandKind) -> bool {
             | NodeCommandKind::CreateNetwork
             | NodeCommandKind::PreviewNetworkProfile
             | NodeCommandKind::UpdateNetworkProfile
-            | NodeCommandKind::PublishNetworkDiscovery
-            | NodeCommandKind::UpdateNetworkDiscovery
-            | NodeCommandKind::UnpublishNetworkDiscovery
-            | NodeCommandKind::RefreshDiscoveryIndex
-            | NodeCommandKind::RetryDiscoveryIndex
-            | NodeCommandKind::PreviewJoinNetwork
             | NodeCommandKind::JoinNetwork
-            | NodeCommandKind::SubmitJoinRequest
-            | NodeCommandKind::WithdrawJoinRequest
-            | NodeCommandKind::ResubmitJoinRequest
             | NodeCommandKind::PreviewInvitation
             | NodeCommandKind::RedeemInvitation
             | NodeCommandKind::LeaveNetwork
@@ -949,22 +893,14 @@ fn is_local_owner_only(kind: NodeCommandKind) -> bool {
 
 fn policy_target_kind(kind: NodeCommandKind) -> (PolicyAction, ResourceKind) {
     match kind {
-        NodeCommandKind::ListNetworkGroups => (PolicyAction::Read, ResourceKind::Group),
-        NodeCommandKind::PreviewNetworkGroups | NodeCommandKind::ApplyNetworkGroups => {
-            (PolicyAction::Update, ResourceKind::Group)
-        }
         NodeCommandKind::GetSnapshot
         | NodeCommandKind::GetUiManifest
         | NodeCommandKind::GetDiagnostics
         | NodeCommandKind::GetBlacklist
         | NodeCommandKind::GetNetworkAllocation
         | NodeCommandKind::PreviewNetworkProfile
-        | NodeCommandKind::PreviewJoinNetwork
-        | NodeCommandKind::ListJoinRequests
         | NodeCommandKind::ListNetworkMembers
         | NodeCommandKind::PreviewMemberRemoval
-        | NodeCommandKind::RefreshDiscoveryIndex
-        | NodeCommandKind::RetryDiscoveryIndex
         | NodeCommandKind::GetCoordinatorCandidates
         | NodeCommandKind::GetAdminRecoveryStatus
         | NodeCommandKind::ListAdminRecoveries => (PolicyAction::Read, ResourceKind::Network),
@@ -998,9 +934,6 @@ fn policy_target_kind(kind: NodeCommandKind) -> (PolicyAction, ResourceKind) {
         | NodeCommandKind::RebuildTun
         | NodeCommandKind::UpdateNetworkAllocation
         | NodeCommandKind::UpdateNetworkProfile
-        | NodeCommandKind::PublishNetworkDiscovery
-        | NodeCommandKind::UpdateNetworkDiscovery
-        | NodeCommandKind::UnpublishNetworkDiscovery
         | NodeCommandKind::UpdateCoordinatorCandidates
         | NodeCommandKind::PublishCoordinatorCandidateDeclaration
         | NodeCommandKind::RestartNode => (PolicyAction::Update, ResourceKind::Network),
@@ -1011,19 +944,14 @@ fn policy_target_kind(kind: NodeCommandKind) -> (PolicyAction, ResourceKind) {
             (PolicyAction::Create, ResourceKind::Network)
         }
         NodeCommandKind::JoinNetwork
-        | NodeCommandKind::SubmitJoinRequest
         | NodeCommandKind::CreateInvitation
         | NodeCommandKind::RedeemInvitation => (PolicyAction::Create, ResourceKind::Membership),
         NodeCommandKind::ListInvitations
         | NodeCommandKind::GetInvitationStatus
         | NodeCommandKind::PreviewInvitation => (PolicyAction::Read, ResourceKind::Membership),
         NodeCommandKind::RevokeInvitation => (PolicyAction::Remove, ResourceKind::Membership),
-        NodeCommandKind::ReviewJoinRequest
-        | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::ChangeMemberLifecycle
-        | NodeCommandKind::ChangeMemberLifecycleBatch
-        | NodeCommandKind::WithdrawJoinRequest
-        | NodeCommandKind::ResubmitJoinRequest => (PolicyAction::Update, ResourceKind::Membership),
+        | NodeCommandKind::ChangeMemberLifecycleBatch => (PolicyAction::Update, ResourceKind::Membership),
         NodeCommandKind::LeaveNetwork => (PolicyAction::Remove, ResourceKind::Membership),
         NodeCommandKind::AcknowledgeMembershipPolicy => {
             (PolicyAction::Update, ResourceKind::Membership)
@@ -1057,7 +985,6 @@ fn command_network_targets(command: &NodeCommand) -> NetworkTargets {
         | NodeCommand::GetUiManifest
         | NodeCommand::GetDiagnostics
         | NodeCommand::CreateNetwork(_)
-        | NodeCommand::PreviewJoinNetwork(_)
         | NodeCommand::JoinNetwork(_)
         | NodeCommand::SetLocalExitCapability(_)
         | NodeCommand::SetNodeDisplayName(_)
@@ -1070,8 +997,6 @@ fn command_network_targets(command: &NodeCommand) -> NetworkTargets {
         | NodeCommand::PreviewConfiguration(_)
         | NodeCommand::ApplyConfiguration(_)
         | NodeCommand::RollbackConfiguration(_)
-        | NodeCommand::RefreshDiscoveryIndex { .. }
-        | NodeCommand::RetryDiscoveryIndex
         | NodeCommand::GetConfigurationHistory
         | NodeCommand::GetPolicy
         | NodeCommand::PreviewPolicy(_)
@@ -1128,15 +1053,6 @@ fn command_network_targets(command: &NodeCommand) -> NetworkTargets {
         NodeCommand::ExecuteAdminRecovery(command) => {
             NetworkTargets::Named(vec![command.network_name.clone()])
         }
-        NodeCommand::ListJoinRequests(command) => {
-            NetworkTargets::Named(vec![command.network_id.clone()])
-        }
-        NodeCommand::ListNetworkGroups { network_id } => {
-            NetworkTargets::Named(vec![network_id.to_string()])
-        }
-        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => {
-            NetworkTargets::Named(vec![command.network_id.to_string()])
-        }
         NodeCommand::ListNetworkMembers(command) => {
             NetworkTargets::Named(vec![command.network_id.clone()])
         }
@@ -1148,21 +1064,6 @@ fn command_network_targets(command: &NodeCommand) -> NetworkTargets {
         }
         NodeCommand::ChangeMemberLifecycleBatch(command) => {
             NetworkTargets::Named(vec![command.network_id.to_string()])
-        }
-        NodeCommand::SubmitJoinRequest(command) => {
-            NetworkTargets::Named(vec![command.network_id.clone()])
-        }
-        NodeCommand::ReviewJoinRequest(command) => {
-            NetworkTargets::Named(vec![command.network_id.clone()])
-        }
-        NodeCommand::BatchReviewJoinRequests(command) => {
-            NetworkTargets::Named(vec![command.network_id.clone()])
-        }
-        NodeCommand::WithdrawJoinRequest(command) => {
-            NetworkTargets::Named(vec![command.network_id.clone()])
-        }
-        NodeCommand::ResubmitJoinRequest(command) => {
-            NetworkTargets::Named(vec![command.network_id.clone()])
         }
         NodeCommand::TestPolicy(command) => {
             NetworkTargets::Named(vec![command.network_id.to_string()])
@@ -1203,11 +1104,6 @@ fn command_network_targets(command: &NodeCommand) -> NetworkTargets {
         }
         NodeCommand::PreviewNetworkProfile(command)
         | NodeCommand::UpdateNetworkProfile(command) => {
-            NetworkTargets::Named(vec![command.network_name.clone()])
-        }
-        NodeCommand::PublishNetworkDiscovery(command)
-        | NodeCommand::UpdateNetworkDiscovery(command)
-        | NodeCommand::UnpublishNetworkDiscovery(command) => {
             NetworkTargets::Named(vec![command.network_name.clone()])
         }
         NodeCommand::BanClient(command) | NodeCommand::UnbanClient(command) => {

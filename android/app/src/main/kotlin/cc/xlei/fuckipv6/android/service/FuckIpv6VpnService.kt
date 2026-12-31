@@ -103,7 +103,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             if (prefs.getBoolean(KEY_WAS_RUNNING, false) && vpnAuthorized()) {
                 promoteToForeground(
                     title = getString(R.string.app_name),
-                    detail = "正在恢复节点与隧道 / restoring node & tunnel",
+                    detail = getString(R.string.vpn_notification_restoring),
                 )
                 startEmbeddedControlAsync(autoStartNetworks = true)
                 return START_STICKY
@@ -117,7 +117,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
                 val restore = intent.getBooleanExtra(EXTRA_AUTO_RESTORE, true)
                 promoteToForeground(
                     title = getString(R.string.app_name),
-                    detail = "节点控制服务运行中 / control service active",
+                    detail = getString(R.string.vpn_notification_control_running),
                 )
                 startEmbeddedControlAsync(autoStartNetworks = restore)
                 return START_STICKY
@@ -169,7 +169,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
 
     private fun startTunnel(intent: Intent) {
         if (!vpnAuthorized()) {
-            promoteToForeground(getString(R.string.app_name), "VPN permission required")
+            promoteToForeground(getString(R.string.app_name), getString(R.string.vpn_notification_need_permission))
             TunnelStateStore.apply(TunnelState.Failed("state.permission_denied.detail"))
             finish(TunnelStateStore.state)
             return
@@ -179,7 +179,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             preparedNetwork = config?.networkName ?: getString(R.string.app_name)
             promoteToForeground(
                 title = preparedNetwork ?: getString(R.string.app_name),
-                detail = "正在建立隧道 / preparing tunnel",
+                detail = getString(R.string.vpn_notification_establishing),
             )
             TunnelStateStore.apply(TunnelState.Preparing)
             val storageRoot = File(filesDir, "fuckipv6-node").absolutePath
@@ -218,7 +218,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             return
         }
         preparedNetwork = config.networkName
-        promoteToForeground(config.networkName, "正在建立隧道 / preparing tunnel")
+        promoteToForeground(config.networkName, getString(R.string.vpn_notification_establishing))
         finish(engine.start(config))
     }
 
@@ -245,7 +245,7 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             TunnelStateStore.apply(TunnelState.Stopped)
             promoteToForeground(
                 title = getString(R.string.app_name),
-                detail = "数据面已停止，控制服务在线 / data plane stopped, control online",
+                detail = getString(R.string.vpn_notification_data_plane_stopped),
             )
         }
     }
@@ -462,7 +462,11 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "FuckIPv6 tunnel", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.vpn_notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
         )
     }
 
@@ -491,10 +495,18 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             .setSmallIcon(R.drawable.ic_brand_mark)
             .setContentIntent(openApp)
             .addAction(
-                android.app.Notification.Action.Builder(null, "暂停节点 / Pause", stopData).build(),
+                android.app.Notification.Action.Builder(
+                    null,
+                    getString(R.string.vpn_notification_action_pause),
+                    stopData,
+                ).build(),
             )
             .addAction(
-                android.app.Notification.Action.Builder(null, "停止 / Stop", stopAll).build(),
+                android.app.Notification.Action.Builder(
+                    null,
+                    getString(R.string.vpn_notification_action_stop),
+                    stopAll,
+                ).build(),
             )
             .setOngoing(true)
             .build()
@@ -528,13 +540,21 @@ class FuckIpv6VpnService : VpnService(), NativeNodeBridge.HostVpnCallback {
             EmbeddedNodeHost.telemetry.value
         }
         val trafficSuffix = telemetry?.let {
-            " · RX ${formatBytes(it.rxBytes)} / TX ${formatBytes(it.txBytes)}"
+            getString(
+                R.string.vpn_notification_traffic_suffix,
+                formatBytes(it.rxBytes),
+                formatBytes(it.txBytes),
+            )
         }.orEmpty()
         val text = when {
-            lastAlert != null -> "告警 / Alert: $lastAlert"
-            activeNetworks.isNotEmpty() -> "隧道运行中 (${activeNetworks.size} 网络)$trafficSuffix"
-            EmbeddedNodeHost.isRunning -> "控制服务在线 / control ready$trafficSuffix"
-            else -> "已停止 / stopped"
+            lastAlert != null -> getString(R.string.vpn_notification_alert, lastAlert)
+            activeNetworks.isNotEmpty() -> getString(
+                R.string.vpn_notification_running,
+                activeNetworks.size,
+                trafficSuffix,
+            )
+            EmbeddedNodeHost.isRunning -> getString(R.string.vpn_notification_online, trafficSuffix)
+            else -> getString(R.string.vpn_notification_stopped)
         }
         runCatching { manager.notify(NOTIFICATION_ID, buildNotification(title, text)) }
     }

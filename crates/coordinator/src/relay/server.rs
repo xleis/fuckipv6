@@ -2337,7 +2337,6 @@ fn relay_member_authorization_changed(
     current: &fuckipv6_common::domain::RelayMemberPolicyContext,
 ) -> bool {
     previous.role != current.role
-        || previous.groups != current.groups
         || previous.membership_active != current.membership_active
         || previous.recent_reauthentication != current.recent_reauthentication
         || previous.local_rules != current.local_rules

@@ -10,16 +10,16 @@
 //! file in memory.
 
 use fuckipv6_common::codec::{decode, encode};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::net::Ipv6Addr;
 use std::sync::Arc;
 
 use fuckipv6_common::domain::{
-    referenced_groups, AccessContext, ActivityEntry, AuditEntry, AuditId, AuditOutcome,
-    CapabilityKind, ContentHash, FileAccessRequest, FileAction, FileShareId, FileTransferError,
-    FileVersion, GroupId, MembershipRole, NetworkId, NetworkMemberDirectory, NetworkRole, NodeId,
-    OperationId, ResumeRequest, SharedPath, TransferBinding, TransferDirection, TransferId,
-    TransferManifest, TransferSession, TransferState,
+    AccessContext, ActivityEntry, AuditEntry, AuditId, AuditOutcome, CapabilityKind, ContentHash,
+    FileAccessRequest, FileAction, FileShareId, FileTransferError, FileVersion, MembershipRole,
+    NetworkId, NetworkMemberDirectory, NetworkRole, NodeId, OperationId, ResumeRequest, SharedPath,
+    TransferBinding, TransferDirection, TransferId, TransferManifest, TransferSession,
+    TransferState,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -476,7 +476,6 @@ pub(crate) fn trusted_file_member(
             network_id: directory.network_id.clone(),
             actor: authenticated_actor.clone(),
             role,
-            groups: Default::default(),
             membership_active: member.lifecycle_state.grants_network_access(),
             recent_reauthentication: false,
             emergency_coordinator: false,
@@ -695,37 +694,11 @@ impl FileNetworkDataPlane {
         })
     }
 
-    pub(crate) fn groups_for_access(
-        &self,
-        requests: &[FileAccessRequest],
-    ) -> (u64, BTreeSet<GroupId>) {
-        let epoch = *self.subscribe_capability_epoch().borrow();
-        let required = self
-            .runtime
-            .capability()
-            .with_current_share(|share| {
-                let mut required = BTreeSet::new();
-                for request in requests {
-                    let rules = share
-                        .network_acl
-                        .rules
-                        .iter()
-                        .chain(&share.local_acl.rules)
-                        .filter(|rule| rule.actions.contains(&request.action))
-                        .filter(|rule| {
-                            request.path.is_same_or_descendant_of(&rule.path_prefix)
-                                || (request.action == FileAction::List
-                                    && rule.path_prefix.is_same_or_descendant_of(&request.path))
-                        });
-                    required.extend(referenced_groups(rules.flat_map(|rule| &rule.subjects)));
-                }
-                required
-            })
-            .unwrap_or_default();
-        (epoch, required)
+    pub(crate) fn access_epoch(&self) -> u64 {
+        *self.subscribe_capability_epoch().borrow()
     }
 
-    pub(crate) fn recheck_group_access(
+    pub(crate) fn recheck_access(
         &self,
         epoch: u64,
         requests: &[FileAccessRequest],

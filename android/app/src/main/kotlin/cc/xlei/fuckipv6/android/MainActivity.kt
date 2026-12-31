@@ -65,9 +65,6 @@ import cc.xlei.fuckipv6.android.bridge.MemberDirectoryView
 import cc.xlei.fuckipv6.android.bridge.CreateInvitationRequest
 import cc.xlei.fuckipv6.android.bridge.InvitationSurface
 import cc.xlei.fuckipv6.android.bridge.InvitationView
-import cc.xlei.fuckipv6.android.bridge.JoinRequestSurface
-import cc.xlei.fuckipv6.android.bridge.JoinRequestView
-import cc.xlei.fuckipv6.android.bridge.JoinReviewRequest
 import cc.xlei.fuckipv6.android.bridge.MemberLifecycleRequest
 import cc.xlei.fuckipv6.android.bridge.MemberLifecycleSurface
 import cc.xlei.fuckipv6.android.bridge.MemberSurface
@@ -98,7 +95,6 @@ import cc.xlei.fuckipv6.android.ui.DownloadSaver
 import cc.xlei.fuckipv6.android.ui.FileBrowseActions
 import cc.xlei.fuckipv6.android.ui.FileBrowseController
 import cc.xlei.fuckipv6.android.ui.InvitationListContent
-import cc.xlei.fuckipv6.android.ui.JoinRequestListContent
 import cc.xlei.fuckipv6.android.ui.MemberListContent
 import cc.xlei.fuckipv6.android.ui.NetworkSelection
 import cc.xlei.fuckipv6.android.ui.FileTransferController
@@ -139,7 +135,6 @@ class MainActivity : ComponentActivity() {
     private var pendingDownloadName: String? = null
     private var memberBridge: NodeCommandBridge? = null
     private val members = MutableStateFlow<MemberDirectoryView?>(null)
-    private val joinRequests = MutableStateFlow<List<JoinRequestView>?>(null)
     private val invitations = MutableStateFlow<List<InvitationView>?>(null)
     private val issuedInvitationCode = MutableStateFlow<String?>(null)
     private val blacklist = MutableStateFlow<BlacklistView?>(null)
@@ -247,12 +242,6 @@ class MainActivity : ComponentActivity() {
                             "member_lifecycle_changed" -> {
                                 // The change is authoritative; re-read the roster
                                 // instead of patching it locally.
-                                memberNetworkId?.let(::refreshMembers)
-                            }
-                            "join_requests" ->
-                                joinRequests.value = JoinRequestSurface.parseList(outcome.data)
-                            "join_requests_reviewed" -> {
-                                memberNetworkId?.let(::refreshJoinRequests)
                                 memberNetworkId?.let(::refreshMembers)
                             }
                             "invitations" ->
@@ -459,7 +448,6 @@ class MainActivity : ComponentActivity() {
                         memberNetworkId = networkId
                         refreshBlacklist(selectedNetwork.value)
                         refreshMembers(networkId)
-                        refreshJoinRequests(networkId)
                         refreshInvitations(networkId)
                     }
                 }
@@ -516,7 +504,6 @@ class MainActivity : ComponentActivity() {
                 ?.let(CoordinatorPageData::fromBridge)
             val admin = adminPage.collectAsState().value
             val membersState = members.collectAsState().value
-            val joinRequestsState = joinRequests.collectAsState().value
             val invitationsState = invitations.collectAsState().value
             val issuedCodeState = issuedInvitationCode.collectAsState().value
             val blacklistState = blacklist.collectAsState().value
@@ -628,7 +615,6 @@ class MainActivity : ComponentActivity() {
                             onRollbackTrafficPolicy = ::rollbackTrafficPolicy,
                             onCreateNetwork = ::createNetwork,
                             onJoinNetwork = ::joinNetwork,
-                            onRefreshDiscovery = ::refreshDiscoveryIndex,
                             safShares = safSharesState,
                             safRevokedNotice = safRevokedState,
                             onPickSafFolder = { safTreePicker.launch(null) },
@@ -653,9 +639,6 @@ class MainActivity : ComponentActivity() {
                             members = membersState,
                             onRefreshMembers = { memberNetworkId?.let(::refreshMembers) },
                             onMemberLifecycleAction = ::changeMemberLifecycle,
-                            joinRequests = joinRequestsState,
-                            onJoinReview = ::reviewJoinRequest,
-                            onBatchApprove = ::batchApproveJoinRequests,
                             invitations = invitationsState,
                             issuedInvitationCode = issuedCodeState,
                             onCreateInvitation = ::createInvitation,
@@ -954,15 +937,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun refreshDiscoveryIndex() {
-        val bridge = workflowBridge ?: return
-        val cmd = NetworkWorkflowSurface.refreshDiscoveryIndexCommand()
-        bridge.submit(
-            bridgeScope,
-            CommandJson.envelope(cmd, nextRequestId(), "discovery-refresh-${UUID.randomUUID()}"),
-        )
-    }
-
     private fun verifyPasskey() {
         bridgeScope.launch {
             val challenge = UUID.randomUUID().toString().replace("-", "")
@@ -1066,33 +1040,6 @@ class MainActivity : ComponentActivity() {
         bridge.submit(bridgeScope, body)
     }
 
-    /**
-     * Approves several pending applications in one revision-checked batch. Any
-     * request whose revision is missing is dropped before submission; a partial
-     * batch would otherwise be refused wholesale by the Coordinator.
-     */
-    private fun batchApproveJoinRequests(requests: List<JoinRequestView>) {
-        val bridge = memberBridge ?: return
-        val networkId = memberNetworkId ?: return
-        val reviews = requests.mapNotNull { request ->
-            val revision = request.revision ?: return@mapNotNull null
-            JoinReviewRequest(
-                networkId = networkId,
-                requestId = request.requestId,
-                action = "approve",
-                expectedRevision = revision,
-            )
-        }
-        if (reviews.isEmpty()) return
-        val command = JoinRequestSurface.batchReviewCommand(networkId, reviews) ?: return
-        val body = CommandJson.envelope(
-            command = command,
-            requestId = nextRequestId(),
-            idempotencyKey = "join-batch-${networkId}-${UUID.randomUUID()}",
-        )
-        bridge.submit(bridgeScope, body)
-    }
-
     private fun refreshInvitations(networkId: String) {
         val bridge = memberBridge ?: return
         val command = InvitationSurface.listCommand(networkId) ?: return
@@ -1130,41 +1077,6 @@ class MainActivity : ComponentActivity() {
             command = command,
             requestId = nextRequestId(),
             idempotencyKey = "invitation-revoke-${invitation.invitationId}-${UUID.randomUUID()}",
-        )
-        bridge.submit(bridgeScope, body)
-    }
-
-    private fun refreshJoinRequests(networkId: String) {
-        val bridge = memberBridge ?: return
-        val body = CommandJson.envelope(
-            command = JoinRequestSurface.listCommand(networkId),
-            requestId = nextRequestId(),
-            idempotencyKey = "join-list-$networkId-${UUID.randomUUID()}",
-        )
-        bridge.submit(bridgeScope, body)
-    }
-
-    /**
-     * Reviews one application with the revision the reviewer was shown. A stale
-     * revision is refused by the Coordinator; the UI never re-sends with a
-     * guessed value.
-     */
-    private fun reviewJoinRequest(action: String, request: JoinRequestView) {
-        val bridge = memberBridge ?: return
-        val networkId = memberNetworkId ?: return
-        val revision = request.revision ?: return
-        val command = JoinRequestSurface.reviewCommand(
-            JoinReviewRequest(
-                networkId = networkId,
-                requestId = request.requestId,
-                action = action,
-                expectedRevision = revision,
-            ),
-        ) ?: return
-        val body = CommandJson.envelope(
-            command = command,
-            requestId = nextRequestId(),
-            idempotencyKey = "join-$action-${request.requestId}-${UUID.randomUUID()}",
         )
         bridge.submit(bridgeScope, body)
     }

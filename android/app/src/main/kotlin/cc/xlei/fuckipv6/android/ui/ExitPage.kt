@@ -62,14 +62,22 @@ fun ExitContent(
                 )
             } else {
                 Text(
-                    text = buildString {
-                        append("owner=")
-                        append(if (local.ownerExitEnabled) "on" else "off")
-                        append(" · network=")
-                        append(if (local.networkAllowed) "on" else "off")
-                        append(" · ")
-                        append(local.stage ?: "unknown")
-                    },
+                    text = contracts.i18n.translate(
+                        locale,
+                        "android.exit.local_summary",
+                        mapOf(
+                            "owner" to contracts.i18n.translate(
+                                locale,
+                                if (local.ownerExitEnabled) "common.enabled" else "common.disabled",
+                            ),
+                            "network" to contracts.i18n.translate(
+                                locale,
+                                if (local.networkAllowed) "common.enabled" else "common.disabled",
+                            ),
+                            "stage" to (local.stage
+                                ?: contracts.i18n.translate(locale, "common.unknown")),
+                        ),
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -103,11 +111,36 @@ fun ExitContent(
                         text = buildString {
                             append(selection.networkId)
                             append(" · ")
-                            append(selection.mode ?: "unknown")
-                            selection.fixedExit?.let { append(" · fixed $it") }
-                            selection.selectedDefault?.let { append(" · default $it") }
-                            append(" · rev ")
-                            append(selection.policyRevision)
+                            append(
+                                selection.mode
+                                    ?: contracts.i18n.translate(locale, "common.unknown"),
+                            )
+                            selection.fixedExit?.let {
+                                append(
+                                    contracts.i18n.translate(
+                                        locale,
+                                        "android.exit.selection_fixed",
+                                        mapOf("peer" to it),
+                                    ),
+                                )
+                            }
+                            selection.selectedDefault?.let {
+                                append(
+                                    contracts.i18n.translate(
+                                        locale,
+                                        "android.exit.selection_default",
+                                        mapOf("peer" to it),
+                                    ),
+                                )
+                            }
+                            append(" · ")
+                            append(
+                                contracts.i18n.translate(
+                                    locale,
+                                    "routing.policy.revision",
+                                    mapOf("revision" to selection.policyRevision.toString()),
+                                ),
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

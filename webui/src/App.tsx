@@ -115,10 +115,6 @@ import {
 import { PageContent } from "./components/page-content";
 import { StateNotice } from "./components/state-notice";
 import {
-  TRAFFIC_POLICY_ACTION_IDS,
-  type TrafficPolicyDraftMemo,
-} from "./components/traffic-routing-workflow";
-import {
   commandEnvelope,
   defaultNetworkName,
   label,
@@ -175,11 +171,7 @@ const NETWORK_LIFECYCLE = new Set([
 ]);
 
 function actionIsReadOnly(id: string): boolean {
-  return (
-    id !== "refresh_discovery_index" &&
-    id !== "retry_discovery_index" &&
-    /^(get|list|probe|refresh|test|preview|export)_/.test(id)
-  );
+  return /^(get|list|probe|refresh|test|preview|export)_/.test(id);
 }
 
 function operationResourceKey(
@@ -190,7 +182,7 @@ function operationResourceKey(
   if (actionIsReadOnly(id)) {
     return `read:${id}:${network ?? "local"}`;
   }
-  if (TRAFFIC_POLICY_ACTION_IDS.has(id) || id === "update_routing")
+  if (id === "update_routing")
     return "traffic";
   if (["rotate_node_identity", "set_node_display_name"].includes(id))
     return "identity";
@@ -239,7 +231,6 @@ type UiSessionMemo = {
   searchQuery: string;
   requestedAction: RequestedActionMemo | null;
   configurationDraft: ConfigurationDraftMemo | null;
-  trafficPolicyDraft: TrafficPolicyDraftMemo | null;
 };
 
 const EMPTY_UI_SESSION: UiSessionMemo = {
@@ -248,7 +239,6 @@ const EMPTY_UI_SESSION: UiSessionMemo = {
   searchQuery: "",
   requestedAction: null,
   configurationDraft: null,
-  trafficPolicyDraft: null,
 };
 
 function errorMessage(locale: Locale): string {
@@ -1647,8 +1637,7 @@ function AppShell({
     });
   }
 
-  const navigationPageId =
-    activePage?.id === "network_discovery" ? "networks" : activePage?.id;
+  const navigationPageId = activePage?.id;
   const navigationFooter = (
     <>
       <span
@@ -1864,7 +1853,6 @@ function AppShell({
                       actions={activeActions.filter(
                         (action) =>
                           !CONFIGURATION_ACTION_IDS.has(action.id) &&
-                          !TRAFFIC_POLICY_ACTION_IDS.has(action.id) &&
                           action.id !== "update_routing" &&
                           !(
                             activePage.id === "mesh_dns" &&
@@ -1916,14 +1904,6 @@ function AppShell({
                       : null
                   }
                   overviewUnavailable={overviewUnavailable}
-                  topologySignals={{
-                    refreshing: controlRefreshing,
-                    stale,
-                    offline: !browserOnline,
-                    error: maintenance ? null : pageErrorMessage,
-                    permissionDenied:
-                      !snapshot.permissions?.permissions.includes("view_state"),
-                  }}
                   activitySignals={{
                     refreshing: controlRefreshing,
                     stale,

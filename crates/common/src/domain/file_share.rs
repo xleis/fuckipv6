@@ -339,7 +339,6 @@ fn subject_matches(subject: &SubjectSelector, context: &AccessContext) -> bool {
         SubjectSelector::AnyMember => context.membership_active,
         SubjectSelector::Role(role) => context.role == *role,
         SubjectSelector::Node(node_id) => context.actor == *node_id,
-        SubjectSelector::Group(group_id) => context.groups.contains(group_id),
     }
 }
 

@@ -758,7 +758,7 @@ function NetworkTopologyCanvas({
             <dt>{label(locale, "topology.detail.role")}</dt>
             <dd>
               {boundary.viewer_role
-                ? label(locale, `join_request.role.${boundary.viewer_role}`)
+                ? label(locale, `activity.role.${boundary.viewer_role}`)
                 : "—"}
             </dd>
             <dt>{label(locale, "topology.detail.capabilities")}</dt>
@@ -879,7 +879,7 @@ function NetworkTopologyCanvas({
     const caps = CAPABILITY_ORDER.filter((kind) => capabilitySet.has(kind));
     const networkNames = entries.map(
       (entry) =>
-        `${lookups.boundaries.get(entry.network_id)?.boundary.name ?? entry.network_id}（${label(locale, `join_request.role.${entry.role}`)}）`,
+        `${lookups.boundaries.get(entry.network_id)?.boundary.name ?? entry.network_id}（${label(locale, `activity.role.${entry.role}`)}）`,
     );
     const relatedConnections = (topology.connections ?? []).filter(
       (connection) =>
@@ -930,7 +930,7 @@ function NetworkTopologyCanvas({
             {label(locale, `topology.health.${health}`)}
           </dd>
           <dt>{label(locale, "topology.detail.role")}</dt>
-          <dd>{label(locale, `join_request.role.${role}`)}</dd>
+          <dd>{label(locale, `activity.role.${role}`)}</dd>
           <dt>{label(locale, "topology.detail.presence")}</dt>
           <dd>{label(locale, `member_directory.presence.${presence}`)}</dd>
           {status ? (

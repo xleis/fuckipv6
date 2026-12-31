@@ -2624,7 +2624,6 @@ async fn connect_quic_relay(
     let grants = match (network_id, node_snapshot) {
         (Some(network_id), Some(snapshot)) => {
             issue_relay_member_grants(
-                signaling,
                 &endpoints,
                 identity,
                 network_id,
@@ -2805,7 +2804,6 @@ struct RelayGrantAuthorization {
 }
 
 async fn relay_grant_authorization(
-    _signaling: &SignalingClient,
     snapshot: &NodeSnapshot,
     identity: &Identity,
     network_id: &NetworkId,
@@ -2839,7 +2837,6 @@ async fn relay_grant_authorization(
 }
 
 async fn issue_relay_member_grants(
-    signaling: &SignalingClient,
     endpoints: &[RelayEndpoint],
     identity: &Identity,
     network_id: &NetworkId,
@@ -2847,7 +2844,7 @@ async fn issue_relay_member_grants(
     now_unix_ms: u64,
 ) -> Vec<RelayMemberGrant> {
     let Some(authorization) =
-        relay_grant_authorization(signaling, snapshot, identity, network_id, now_unix_ms).await
+        relay_grant_authorization(snapshot, identity, network_id, now_unix_ms).await
     else {
         return Vec::new();
     };
@@ -6395,7 +6392,17 @@ async fn exit_readiness_request_authorized(
         tracing::warn!("Exit Node 拒绝未授权客户端的 readiness 探测");
         return false;
     }
-    let _ = now_unix_ms;
+    if let Err(denial) = runtime
+        .exit_contribution_gate
+        .authorize(&peer.node_id, now_unix_ms)
+    {
+        tracing::warn!(
+            client = %peer.node_id,
+            reason_code = denial.reason_code(),
+            "Exit Node 拒绝未通过贡献治理授权的 readiness 探测"
+        );
+        return false;
+    }
     true
 }
 
@@ -6902,11 +6909,13 @@ async fn trusted_file_owner_request_member(
 ) -> Result<(crate::file_share::TrustedFileMember, bool, Option<u64>), FileNetworkResponse> {
     let (member, network_enabled) =
         trusted_file_request_member(runtime, actor, now_unix_ms).await?;
-    let epoch = runtime
-        .file_network
-        .as_ref()
-        .and_then(|file| access.map(|acc| file.groups_for_access(acc).0));
-    let _ = recheck;
+    let epoch = if let (Some(file), Some(access)) = (runtime.file_network.as_ref(), access) {
+        let epoch = file.access_epoch();
+        file.recheck_access(epoch, access, &member.context, recheck)?;
+        Some(epoch)
+    } else {
+        None
+    };
     Ok((member, network_enabled, epoch))
 }
 
@@ -7280,7 +7289,17 @@ async fn admit_inbound_packet(
             tracing::warn!("Exit Node 拒绝未授权客户端 {}", peer.client_id);
             return None;
         }
-        let _ = now_unix_ms;
+        if let Err(denial) = runtime
+            .exit_contribution_gate
+            .authorize(&peer.node_id, now_unix_ms)
+        {
+            tracing::warn!(
+                client = %peer.node_id,
+                reason_code = denial.reason_code(),
+                "Exit Node 拒绝未通过贡献治理授权的数据包"
+            );
+            return None;
+        }
 
         #[cfg(target_os = "linux")]
         {
@@ -9642,7 +9661,6 @@ fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
 
         let endpoints = signaling.relay_endpoints().await;
         let grants = issue_relay_member_grants(
-            &signaling,
             &endpoints,
             &identity,
             network_id,
@@ -9816,41 +9834,6 @@ async fn handle_signaling_event(
             return SignalingAction::SecureControlPacket { src_ip, payload };
         }
 
-        SignalingEvent::JoinRequestStatus {
-            request_id,
-            state,
-            revision,
-            ..
-        } => {
-            tracing::debug!(
-                "审批请求状态更新: request={}, state={:?}, revision={}",
-                request_id,
-                state,
-                revision
-            );
-        }
-
-        SignalingEvent::JoinRequestListResponse { requests } => {
-            tracing::debug!("收到 {} 条审批请求", requests.len());
-        }
-
-        SignalingEvent::JoinRequestReviewAck { reviews, .. } => {
-            tracing::debug!("审批请求确认 {} 条", reviews.len());
-        }
-
-        SignalingEvent::JoinRequestChanged {
-            request_id,
-            state,
-            revision,
-        } => {
-            tracing::debug!(
-                "审批请求变更通知: request={}, state={:?}, revision={}",
-                request_id,
-                state,
-                revision
-            );
-        }
-
         SignalingEvent::InvitationChanged {
             invitation_id,
             state,
@@ -10018,7 +10001,6 @@ fn node_network_roles(network: &NodeNetworkSnapshot) -> String {
         .iter()
         .map(|role| match role {
             crate::node::NodeNetworkRole::Member => "Member",
-            crate::node::NodeNetworkRole::Discovery => "Discovery",
             crate::node::NodeNetworkRole::Relay => "Relay",
             crate::node::NodeNetworkRole::ExitNode => "ExitNode",
         })

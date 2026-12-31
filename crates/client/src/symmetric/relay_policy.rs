@@ -6,18 +6,15 @@
 //! subsystem has been removed: referencing a network's members is enough to
 //! authorize Relay use, bounded by the provider's default limits.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use fuckipv6_common::domain::{
-    GroupId, NetworkRecord, NetworkRole, NodeId, RelayAccessPolicy, RelayAuthorizationDecision,
+    NetworkRecord, NetworkRole, NodeId, RelayAccessPolicy, RelayAuthorizationDecision,
     RelayLimitPolicy, RelayLimitSource, RelayMemberGrant, RelayMemberPolicyContext,
 };
-use fuckipv6_coordinator::{
-    relay::server::{RelayAuthorizationUnavailable, RelayPolicyAuthority},
-    signaling::GroupRosterSource,
-};
+use fuckipv6_coordinator::relay::server::{RelayAuthorizationUnavailable, RelayPolicyAuthority};
 
 use crate::config_manager::ConfigManager;
 use crate::policy_transaction::PolicySnapshot;
@@ -43,7 +40,6 @@ fn default_provider_limits() -> RelayLimitPolicy {
 pub(crate) struct DurableRelayPolicyAuthority {
     configs: ConfigManager,
     network_name: String,
-    group_roster: Option<GroupRosterSource>,
 }
 
 impl DurableRelayPolicyAuthority {
@@ -55,23 +51,7 @@ impl DurableRelayPolicyAuthority {
         Self {
             configs,
             network_name: network_name.into(),
-            group_roster: None,
         }
-    }
-
-    pub(crate) fn with_group_roster(mut self, group_roster: GroupRosterSource) -> Self {
-        self.group_roster = Some(group_roster);
-        self
-    }
-
-    fn resolve_policy_groups(
-        &self,
-        _policy: &mut RelayAccessPolicy,
-        _consumer: &NodeId,
-        _now: u64,
-    ) -> Result<Option<(BTreeSet<GroupId>, NetworkRole)>> {
-        // ACL / Policy subsystem has been removed.
-        Ok(None)
     }
 
     fn load_record(&self) -> Result<NetworkRecord> {
@@ -90,9 +70,7 @@ impl DurableRelayPolicyAuthority {
 impl RelayPolicyAuthority for DurableRelayPolicyAuthority {
     fn current_policy(&self) -> Result<RelayAccessPolicy> {
         let now = now_unix_ms()?;
-        let (_, mut policy) = self.load_policy_at(now)?;
-        let provider = policy.provider_node_id.clone();
-        self.resolve_policy_groups(&mut policy, &provider, now)?;
+        let (_, policy) = self.load_policy_at(now)?;
         Ok(policy)
     }
 
@@ -108,17 +86,10 @@ impl RelayPolicyAuthority for DurableRelayPolicyAuthority {
             &grant.consumer_node_id,
             now,
         )?;
-        let (groups, role, membership_active) =
-            match self.resolve_policy_groups(&mut policy, &grant.consumer_node_id, now)? {
-                Some((groups, role)) => (groups, role, true),
-                None => (
-                    BTreeSet::new(),
-                    network_role(&record, &grant.consumer_node_id),
-                    record.members.contains(&grant.consumer_node_id),
-                ),
-            };
+        let role = network_role(&record, &grant.consumer_node_id);
+        let membership_active = record.members.contains(&grant.consumer_node_id);
         let decision = policy
-            .authorize_signed_grant(grant, role, groups, membership_active, false, now)
+            .authorize_signed_grant(grant, role, membership_active, false, now)
             .context("Relay 使用方签名授权无效")?;
         Ok((policy, decision))
     }
@@ -141,7 +112,6 @@ fn policy_from_record(
     let limits = default_provider_limits();
     let provider = RelayMemberPolicyContext {
         role: provider_role,
-        groups: Default::default(),
         membership_active: true,
         recent_reauthentication: false,
         local_rules: Vec::new(),

@@ -5,7 +5,6 @@ import type {
   ExitContributionAvailability,
   MembershipRole,
   NetworkMember,
-  NetworkMemberGroup,
   NetworkMemberOnlineState,
   NetworkMemberStatus,
   NodeNetworkMembershipSnapshot,
@@ -20,14 +19,12 @@ export type MemberHealthFilter =
 
 export type MemberFilters = {
   role: MembershipRole | "all";
-  group: NetworkMemberGroup | "all";
   capability: CapabilityKind | "unknown" | "all";
   health: MemberHealthFilter;
 };
 
 export const EMPTY_MEMBER_FILTERS: MemberFilters = {
   role: "all",
-  group: "all",
   capability: "all",
   health: "all",
 };
@@ -273,8 +270,6 @@ export function filterMembers(
   return sortMembers(
     members.filter((member) => {
       if (filters.role !== "all" && member.role !== filters.role) return false;
-      if (filters.group !== "all" && !member.groups.includes(filters.group))
-        return false;
       if (filters.capability === "unknown") {
         if (member.capabilities != null) return false;
       } else if (
@@ -310,7 +305,6 @@ export function resolveNetworkMembershipId(
 
 const NETWORK_MANAGER_ACTIONS = new Set([
   "create_invitation", "list_invitations", "get_invitation_status", "revoke_invitation",
-  "list_join_requests", "review_join_request", "batch_review_join_requests",
   "update_network_profile", "preview_network_profile_update",
 ]);
 
@@ -323,14 +317,7 @@ export function memberDisplayName(member: NetworkMember): string {
 }
 
 export function memberRoleText(locale: Locale, member: NetworkMember): string {
-  return label(locale, `join_request.role.${member.role}`);
-}
-
-export function memberGroupsText(locale: Locale, member: NetworkMember): string {
-  if (member.groups.length === 0) return label(locale, "common.none");
-  return member.groups
-    .map((group) => label(locale, `member_directory.group.${group}`))
-    .join(label(locale, "common.list_separator"));
+  return label(locale, `activity.role.${member.role}`);
 }
 
 export function memberCapabilitiesText(
@@ -428,7 +415,6 @@ export function exportMemberDirectory(
     "member_directory.node_id",
     "member_directory.fingerprint",
     "member_directory.role",
-    "member_directory.groups",
     "member_directory.capabilities",
     "member_directory.status",
     "member_directory.presence",
@@ -448,7 +434,6 @@ export function exportMemberDirectory(
     tsvCell(member.node_id),
     tsvCell(memberFingerprintText(locale, member)),
     tsvCell(memberRoleText(locale, member)),
-    tsvCell(memberGroupsText(locale, member)),
     tsvCell(memberCapabilitiesText(locale, member)),
     tsvCell(memberStatusText(locale, member)),
     tsvCell(memberPresenceText(locale, member)),

@@ -78,6 +78,7 @@ class I18nCatalog internal constructor(
     fun has(locale: Locale, key: String): Boolean {
         val localeKey = when {
             locale.language.equals("zh", ignoreCase = true) -> "zh-CN"
+            locale.language.equals("en", ignoreCase = true) -> "en"
             else -> defaultLocale
         }
         return messages[localeKey]?.containsKey(key) == true
@@ -90,6 +91,7 @@ class I18nCatalog internal constructor(
     fun translate(locale: Locale, key: String, params: Map<String, String> = emptyMap()): String {
         val localeKey = when {
             locale.language.equals("zh", ignoreCase = true) -> "zh-CN"
+            locale.language.equals("en", ignoreCase = true) -> "en"
             else -> defaultLocale
         }
         val catalog = messages[localeKey] ?: messages[defaultLocale] ?: emptyMap()

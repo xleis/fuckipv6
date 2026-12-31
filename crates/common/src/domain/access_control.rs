@@ -339,7 +339,7 @@ impl NetworkAclGrant {
 }
 
 /// Revisioned network ACL. Explicit deny rules live in `rules`; direct
-/// role/group/node grants live in `grants` and are subject to expiry,
+/// role/node grants live in `grants` and are subject to expiry,
 /// revocation and reauthentication freshness.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NetworkAcl {

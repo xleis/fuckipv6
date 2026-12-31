@@ -9,8 +9,7 @@
     ],
     "secondary_page_ids": [
       "mesh_network",
-      "mesh_dns",
-      "network_discovery"
+      "mesh_dns"
     ]
   },
   {

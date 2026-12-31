@@ -9,7 +9,7 @@ import java.util.Map;
 public final class NodeContractV1 {
     public static final int SCHEMA_VERSION = 1;
     public static final String[] DTO_CLASS_NAMES = {
-        "AccessDecisionView", "ActivityEntry", "AdminRecoveryApproval", "AdminRecoveryImpact", "AdminRecoveryProposal", "AdminRecoveryRequest", "AdminRecoveryRevocationPlan", "AdminRecoverySnapshot", "AdminRecoveryStatusView", "AdminRecoveryTarget", "ConfigurationApplyResult", "ConfigurationDiffEntry", "ConfigurationDocument", "ConfigurationHistoryEntry", "ConfigurationPreview", "ConfigurationValidationIssue", "ConfirmedTrafficDirectFallback", "CoordinatorCandidate", "CoordinatorCandidateConfig", "CoordinatorCandidateDeclaration", "CoordinatorCandidateResources", "CoordinatorCandidateStatus", "CoordinatorCandidateStatusEntry", "CoordinatorControlPlaneStatus", "CoordinatorElectionProposal", "CoordinatorElectionSession", "CoordinatorElectionVote", "CoordinatorEmergencyLeaderStatus", "CoordinatorLeaseStatus", "CoordinatorPublicReachability", "CoordinatorQuorumStatus", "CoordinatorTerm", "CoordinatorWriteCredential", "DomainActorRef", "DomainObjectRef", "DynamicGroupSelector", "EffectiveAccess", "ExitContributionAvailability", "ExitContributionRestrictions", "ExitContributionTimeWindow", "ExitContributionTrafficQuota", "ExitHealthAssessment", "ExitHealthEvidence", "ExitHealthRetest", "ExitHealthSnapshot", "ExitNodeCapabilities", "ExitSelectionCandidate", "ExitSelectionGroupRule", "ExitSelectionMemberRule", "ExitSelectionPolicy", "ExitSelectionResolution", "FieldPrivacyPolicy", "FieldVisibilityRule", "GroupCatalog", "GroupChangePreview", "GroupDelete", "GroupEvaluation", "GroupMemberChange", "GroupReference", "GroupRosterEntry", "InvitationPreview", "InvitationRecord", "InvitationRedeemRequest", "InvitationRedemption", "InvitationStatusView", "IssuedInvitation", "JoinApplicantProfile", "JoinRequest", "JoinRequestGrantPreview", "LeakDetectionAssessment", "LeakDetectionEnvironment", "LeakDetectionEvidence", "LeakDetectionSnapshot", "LocalExitCapabilitySnapshot", "MemberAccessChange", "MemberLifecycleChange", "MemberRemovalPreview", "MembershipTerms", "NetworkAcl", "NetworkAclGrant", "NetworkAdminProfileProjection", "NetworkDiscoveryDocument", "NetworkDiscoveryRecord", "NetworkEndpoint", "NetworkGroup", "NetworkGroupAclImpact", "NetworkGroupChange", "NetworkGroupPreview", "NetworkGroupState", "NetworkJoinPreview", "NetworkJoinTerms", "NetworkLocalSecretProjection", "NetworkMember", "NetworkMemberDirectory", "NetworkMemberPresence", "NetworkMemberProfileProjection", "NetworkProfileApplyResult", "NetworkProfileDiffEntry", "NetworkProfilePreview", "NetworkProfileProjections", "NetworkProfileUpdate", "NetworkProfileWarning", "NetworkPublicProfileDocument", "NetworkPublicProfileProjection", "NetworkPublicProfileRecord", "NodeAccessControlSnapshot", "NodeAcknowledgeMembershipPolicyCommand", "NodeAdminRecoveryListCommand", "NodeAdminRecoveryStatusCommand", "NodeApiCommandResponse", "NodeApiErrorResponse", "NodeApiManifestResponse", "NodeApiObjectResponse", "NodeApiOperationResponse", "NodeApiSnapshotResponse", "NodeApplyConfigurationCommand", "NodeApplyPolicyCommand", "NodeApplyTrafficPolicyCommand", "NodeBatchReviewJoinRequestsCommand", "NodeBlacklistSnapshot", "NodeCapabilityRegistrySnapshot", "NodeCapabilitySnapshot", "NodeChangeMemberLifecycleBatchCommand", "NodeChangeMemberLifecycleCommand", "NodeCleanupFailureSnapshot", "NodeCleanupStepSnapshot", "NodeClientBlacklistCommand", "NodeCommandHttpRequest", "NodeCommandHttpResponse", "NodeCommandRequest", "NodeCommandResult", "NodeConfigurationSnapshot", "NodeContributionVeto", "NodeCoordinatorCandidateStatusCommand", "NodeCreateInvitationCommand", "NodeCreateNetworkCommand", "NodeCreatedNetwork", "NodeDiagnosticCheck", "NodeDiagnosticRecoveryAction", "NodeDiagnosticsSnapshot", "NodeDiscoveryIndexError", "NodeDiscoveryIndexMetrics", "NodeDiscoveryIndexRecordSnapshot", "NodeDiscoveryIndexSnapshot", "NodeEmbeddedServiceSnapshot", "NodeEvent", "NodeEventCursor", "NodeExecuteAdminRecoveryCommand", "NodeExitRegionSnapshot", "NodeExitSelectionSnapshot", "NodeFileCapabilitySnapshot", "NodeGetInvitationStatusCommand", "NodeHttpContract", "NodeHttpErrorResponse", "NodeIdentityRotationSnapshot", "NodeIdentitySnapshot", "NodeInterfaceAddress", "NodeInterfaceSnapshot", "NodeJoinNetworkCommand", "NodeJoinRequestListResult", "NodeJoinRequestReviewAck", "NodeJoinRequestReviewItem", "NodeJoinRequestReviewOutcome", "NodeLeaveNetworkCommand", "NodeLifecycleSnapshot", "NodeListInvitationsCommand", "NodeListJoinRequestsCommand", "NodeLocalAccessPolicy", "NodeLogEntry", "NodeManifestResponse", "NodeMemberLifecycleBatchItem", "NodeMemberLifecycleBatchResult", "NodeMemberLifecycleBatchTarget", "NodeMemberRemovalPreviewCommand", "NodeNatFamilySnapshot", "NodeNatSnapshot", "NodeNetworkAllocation", "NodeNetworkAllocationSnapshot", "NodeNetworkConfigSnapshot", "NodeNetworkDeviceCounts", "NodeNetworkDiscoveryCommand", "NodeNetworkJoinPreview", "NodeNetworkJoinResult", "NodeNetworkLeaveResult", "NodeNetworkMembersCommand", "NodeNetworkMembershipSnapshot", "NodeNetworkProfileCommand", "NodeNetworkProfileSnapshot", "NodeNetworkSnapshot", "NodeOperationSnapshot", "NodePeerProbeSnapshot", "NodePeerSnapshot", "NodePermissionSnapshot", "NodePreviewConfigurationCommand", "NodePreviewInvitationCommand", "NodePreviewJoinNetworkCommand", "NodePreviewPolicyCommand", "NodePreviewPolicyRollbackCommand", "NodePreviewTrafficPolicyCommand", "NodePreviewTrafficPolicyRollbackCommand", "NodeProbePeerCommand", "NodeProblem", "NodeProblemDetails", "NodePublishCoordinatorCandidateDeclarationCommand", "NodeRedeemInvitationCommand", "NodeRelayTrafficConnection", "NodeResidualCleanupResult", "NodeResubmitJoinRequestCommand", "NodeReviewJoinRequestCommand", "NodeRevokeAdminRecoveryCommand", "NodeRevokeInvitationCommand", "NodeRollbackConfigurationCommand", "NodeRollbackPolicyCommand", "NodeRollbackTrafficPolicyCommand", "NodeRotateNodeIdentityCommand", "NodeRoutingSummarySnapshot", "NodeRuntimeResidueSnapshot", "NodeSetLocalExitCapabilityCommand", "NodeSetNetworkRoleCommand", "NodeSetNodeDisplayNameCommand", "NodeSignedNetworkProfileSnapshot", "NodeSnapshot", "NodeSnapshotResponse", "NodeSourceReadFailure", "NodeSubmitAdminRecoveryCommand", "NodeSubmitJoinRequestCommand", "NodeTestTrafficPolicyCommand", "NodeTrafficConnection", "NodeTrafficSnapshot", "NodeUiAction", "NodeUiAudit", "NodeUiConfirmation", "NodeUiField", "NodeUiManifest", "NodeUiPage", "NodeUpdateCoordinatorCandidatesCommand", "NodeUpdateNetworkAllocationCommand", "NodeUpdateRoutingCommand", "NodeValidationIssue", "NodeWithdrawJoinRequestCommand", "OperationError", "OperationRecovery", "PermissionRule", "PolicyAffectedObject", "PolicyApplyResult", "PolicyCurrent", "PolicyDiffEntry", "PolicyHistoryEntry", "PolicyHistorySnapshot", "PolicyPrecedenceExplanation", "PolicyPreview", "PolicyRiskSummary", "PolicyRollbackResult", "PolicyRuleExplanation", "PolicySnapshot", "PolicyTestInput", "PolicyTestRequest", "PolicyTestResult", "PolicyValidationIssue", "PortRange", "ProjectedActivityEntry", "ProjectedNodeCommandResult", "ProjectedNodeEmbeddedServiceSnapshot", "ProjectedNodeEvent", "ProjectedNodeIdentitySnapshot", "ProjectedNodeInterfaceSnapshot", "ProjectedNodeNetworkJoinResult", "ProjectedNodeNetworkLeaveResult", "ProjectedNodeNetworkSnapshot", "ProjectedNodePeerSnapshot", "ProjectedNodeSnapshot", "RelayAuthorizationAuditSnapshot", "RelayAuthorizationDiagnostic", "RelayAuthorizationSourceDiagnostic", "RelayGovernanceAuditSnapshot", "RelayGovernanceEvent", "RelayHealthSnapshot", "RelayLimitPolicy", "RelayUsageSnapshot", "TopologyBoundary", "TopologyCluster", "TopologyConnection", "TopologyNode", "TopologyNodeNetwork", "TopologySnapshot", "TrafficDefaultPolicy", "TrafficFailureDecision", "TrafficFailurePolicy", "TrafficFlow", "TrafficMatch", "TrafficPolicy", "TrafficPolicyAffectedObject", "TrafficPolicyApplyResult", "TrafficPolicyCurrent", "TrafficPolicyDiffEntry", "TrafficPolicyDraft", "TrafficPolicyHistoryEntry", "TrafficPolicyHistorySnapshot", "TrafficPolicyPreview", "TrafficPolicyRollbackResult", "TrafficPolicyTestComparison", "TrafficPolicyTestDelta", "TrafficPolicyTestInput", "TrafficRoutingDefaultPolicyView", "TrafficRoutingHardConstraints", "TrafficRoutingHitSample", "TrafficRoutingMoveAction", "TrafficRoutingNavigation", "TrafficRoutingObservedHit", "TrafficRoutingPageModel", "TrafficRoutingRuleImpact", "TrafficRoutingRuleView", "TrafficRoutingTarget", "TrafficRoutingTargetRef", "TrafficRule", "TrafficRuleRisk", "TrafficSessionEvent", "TrafficSessionSnapshot", "TrafficSessionValidation", "TunCapabilities", "UiModeResolution", "ApplicationIdentity", "ExitContributionMemberScope", "ExitHealthTarget", "ExitSelectionMode", "ExitSelectionSource", "GroupDefinition", "GroupReferenceSource", "NetworkGroupEdit", "NodeApiEvent", "NodeApiObject", "NodeCommand", "NodeCommandOutcome", "NodeEventKind", "NodeMemberLifecycleBatchOutcome", "NodeNetworkScope", "NodeNetworkSelection", "NodeRoutingDefaultAction", "NodeRoutingTargetSnapshot", "NodeWsMessage", "PermissionCondition", "ProjectedNodeCommandOutcome", "ProjectedNodeEventKind", "SubjectSelector", "TrafficAction", "TrafficMatchRisk", "TrafficPolicyTestContextSource", "TrafficPolicyTestDecision", "TrafficRoutingObservation", "TrafficRoutingRuleActivityEffect", "TrafficRoutingRuleImpactView", "TrafficRoutingWorkflowState"
+        "ActivityEntry", "AdminRecoveryApproval", "AdminRecoveryImpact", "AdminRecoveryProposal", "AdminRecoveryRequest", "AdminRecoveryRevocationPlan", "AdminRecoverySnapshot", "AdminRecoveryStatusView", "AdminRecoveryTarget", "ConfigurationApplyResult", "ConfigurationDiffEntry", "ConfigurationDocument", "ConfigurationHistoryEntry", "ConfigurationPreview", "ConfigurationValidationIssue", "ConfirmedTrafficDirectFallback", "CoordinatorCandidate", "CoordinatorCandidateConfig", "CoordinatorCandidateDeclaration", "CoordinatorCandidateResources", "CoordinatorCandidateStatus", "CoordinatorCandidateStatusEntry", "CoordinatorControlPlaneStatus", "CoordinatorElectionProposal", "CoordinatorElectionSession", "CoordinatorElectionVote", "CoordinatorEmergencyLeaderStatus", "CoordinatorLeaseStatus", "CoordinatorPublicReachability", "CoordinatorQuorumStatus", "CoordinatorTerm", "CoordinatorWriteCredential", "DomainActorRef", "DomainObjectRef", "EffectiveAccess", "ExitContributionAvailability", "ExitContributionRestrictions", "ExitContributionTimeWindow", "ExitContributionTrafficQuota", "ExitHealthAssessment", "ExitHealthEvidence", "ExitHealthRetest", "ExitHealthSnapshot", "ExitNodeCapabilities", "ExitSelectionCandidate", "ExitSelectionMemberRule", "ExitSelectionPolicy", "ExitSelectionResolution", "FieldPrivacyPolicy", "FieldVisibilityRule", "InvitationPreview", "InvitationRecord", "InvitationRedeemRequest", "InvitationRedemption", "InvitationStatusView", "IssuedInvitation", "LeakDetectionAssessment", "LeakDetectionEnvironment", "LeakDetectionEvidence", "LeakDetectionSnapshot", "LocalExitCapabilitySnapshot", "MemberLifecycleChange", "MemberRemovalPreview", "MembershipTerms", "NetworkAcl", "NetworkAclGrant", "NetworkAdminProfileProjection", "NetworkJoinPreview", "NetworkJoinTerms", "NetworkLocalSecretProjection", "NetworkMember", "NetworkMemberDirectory", "NetworkMemberPresence", "NetworkMemberProfileProjection", "NetworkProfileApplyResult", "NetworkProfileDiffEntry", "NetworkProfilePreview", "NetworkProfileProjections", "NetworkProfileUpdate", "NetworkProfileWarning", "NetworkPublicProfileDocument", "NetworkPublicProfileProjection", "NetworkPublicProfileRecord", "NodeAccessControlSnapshot", "NodeAcknowledgeMembershipPolicyCommand", "NodeAdminRecoveryListCommand", "NodeAdminRecoveryStatusCommand", "NodeApiCommandResponse", "NodeApiErrorResponse", "NodeApiManifestResponse", "NodeApiObjectResponse", "NodeApiOperationResponse", "NodeApiSnapshotResponse", "NodeApplyConfigurationCommand", "NodeApplyPolicyCommand", "NodeApplyTrafficPolicyCommand", "NodeBlacklistSnapshot", "NodeCapabilityRegistrySnapshot", "NodeCapabilitySnapshot", "NodeChangeMemberLifecycleBatchCommand", "NodeChangeMemberLifecycleCommand", "NodeCleanupFailureSnapshot", "NodeCleanupStepSnapshot", "NodeClientBlacklistCommand", "NodeCommandHttpRequest", "NodeCommandHttpResponse", "NodeCommandRequest", "NodeCommandResult", "NodeConfigurationSnapshot", "NodeContributionVeto", "NodeCoordinatorCandidateStatusCommand", "NodeCreateInvitationCommand", "NodeCreateNetworkCommand", "NodeCreatedNetwork", "NodeDiagnosticCheck", "NodeDiagnosticRecoveryAction", "NodeDiagnosticsSnapshot", "NodeEmbeddedServiceSnapshot", "NodeEvent", "NodeEventCursor", "NodeExecuteAdminRecoveryCommand", "NodeExitRegionSnapshot", "NodeExitSelectionSnapshot", "NodeFileCapabilitySnapshot", "NodeGetInvitationStatusCommand", "NodeHttpContract", "NodeHttpErrorResponse", "NodeIdentityRotationSnapshot", "NodeIdentitySnapshot", "NodeInterfaceAddress", "NodeInterfaceSnapshot", "NodeJoinNetworkCommand", "NodeLeaveNetworkCommand", "NodeLifecycleSnapshot", "NodeListInvitationsCommand", "NodeLocalAccessPolicy", "NodeLogEntry", "NodeManifestResponse", "NodeMemberLifecycleBatchItem", "NodeMemberLifecycleBatchResult", "NodeMemberLifecycleBatchTarget", "NodeMemberRemovalPreviewCommand", "NodeNatFamilySnapshot", "NodeNatSnapshot", "NodeNetworkAllocation", "NodeNetworkAllocationSnapshot", "NodeNetworkConfigSnapshot", "NodeNetworkDeviceCounts", "NodeNetworkJoinResult", "NodeNetworkLeaveResult", "NodeNetworkMembersCommand", "NodeNetworkMembershipSnapshot", "NodeNetworkProfileCommand", "NodeNetworkProfileSnapshot", "NodeNetworkSnapshot", "NodeOperationSnapshot", "NodePeerProbeSnapshot", "NodePeerSnapshot", "NodePermissionSnapshot", "NodePreviewConfigurationCommand", "NodePreviewInvitationCommand", "NodePreviewPolicyCommand", "NodePreviewPolicyRollbackCommand", "NodePreviewTrafficPolicyCommand", "NodePreviewTrafficPolicyRollbackCommand", "NodeProbePeerCommand", "NodeProblem", "NodeProblemDetails", "NodePublishCoordinatorCandidateDeclarationCommand", "NodeRedeemInvitationCommand", "NodeRelayTrafficConnection", "NodeResidualCleanupResult", "NodeRevokeAdminRecoveryCommand", "NodeRevokeInvitationCommand", "NodeRollbackConfigurationCommand", "NodeRollbackPolicyCommand", "NodeRollbackTrafficPolicyCommand", "NodeRotateNodeIdentityCommand", "NodeRoutingSummarySnapshot", "NodeRuntimeResidueSnapshot", "NodeSetLocalExitCapabilityCommand", "NodeSetNetworkRoleCommand", "NodeSetNodeDisplayNameCommand", "NodeSignedNetworkProfileSnapshot", "NodeSnapshot", "NodeSnapshotResponse", "NodeSourceReadFailure", "NodeSubmitAdminRecoveryCommand", "NodeTestTrafficPolicyCommand", "NodeTrafficConnection", "NodeTrafficSnapshot", "NodeUiAction", "NodeUiAudit", "NodeUiConfirmation", "NodeUiField", "NodeUiManifest", "NodeUiPage", "NodeUpdateCoordinatorCandidatesCommand", "NodeUpdateNetworkAllocationCommand", "NodeUpdateRoutingCommand", "NodeValidationIssue", "OperationError", "OperationRecovery", "PermissionRule", "PolicyAffectedObject", "PolicyApplyResult", "PolicyCurrent", "PolicyDiffEntry", "PolicyHistoryEntry", "PolicyHistorySnapshot", "PolicyPrecedenceExplanation", "PolicyPreview", "PolicyRiskSummary", "PolicyRollbackResult", "PolicyRuleExplanation", "PolicySnapshot", "PolicyTestInput", "PolicyTestRequest", "PolicyTestResult", "PolicyValidationIssue", "PortRange", "ProjectedActivityEntry", "ProjectedNodeCommandResult", "ProjectedNodeEmbeddedServiceSnapshot", "ProjectedNodeEvent", "ProjectedNodeIdentitySnapshot", "ProjectedNodeInterfaceSnapshot", "ProjectedNodeNetworkJoinResult", "ProjectedNodeNetworkLeaveResult", "ProjectedNodeNetworkSnapshot", "ProjectedNodePeerSnapshot", "ProjectedNodeSnapshot", "RelayAuthorizationAuditSnapshot", "RelayAuthorizationDiagnostic", "RelayAuthorizationSourceDiagnostic", "RelayGovernanceAuditSnapshot", "RelayGovernanceEvent", "RelayHealthSnapshot", "RelayLimitPolicy", "RelayUsageSnapshot", "TopologyBoundary", "TopologyCluster", "TopologyConnection", "TopologyNode", "TopologyNodeNetwork", "TopologySnapshot", "TrafficDefaultPolicy", "TrafficFailureDecision", "TrafficFailurePolicy", "TrafficFlow", "TrafficMatch", "TrafficPolicy", "TrafficPolicyAffectedObject", "TrafficPolicyApplyResult", "TrafficPolicyCurrent", "TrafficPolicyDiffEntry", "TrafficPolicyDraft", "TrafficPolicyHistoryEntry", "TrafficPolicyHistorySnapshot", "TrafficPolicyPreview", "TrafficPolicyRollbackResult", "TrafficPolicyTestComparison", "TrafficPolicyTestDelta", "TrafficPolicyTestInput", "TrafficRoutingDefaultPolicyView", "TrafficRoutingHardConstraints", "TrafficRoutingHitSample", "TrafficRoutingMoveAction", "TrafficRoutingNavigation", "TrafficRoutingObservedHit", "TrafficRoutingPageModel", "TrafficRoutingRuleImpact", "TrafficRoutingRuleView", "TrafficRoutingTarget", "TrafficRoutingTargetRef", "TrafficRule", "TrafficRuleRisk", "TrafficSessionEvent", "TrafficSessionSnapshot", "TrafficSessionValidation", "TunCapabilities", "UiModeResolution", "ApplicationIdentity", "ExitContributionMemberScope", "ExitHealthTarget", "ExitSelectionMode", "ExitSelectionSource", "NodeApiEvent", "NodeApiObject", "NodeCommand", "NodeCommandOutcome", "NodeEventKind", "NodeMemberLifecycleBatchOutcome", "NodeNetworkScope", "NodeNetworkSelection", "NodeRoutingDefaultAction", "NodeRoutingTargetSnapshot", "NodeWsMessage", "PermissionCondition", "ProjectedNodeCommandOutcome", "ProjectedNodeEventKind", "SubjectSelector", "TrafficAction", "TrafficMatchRisk", "TrafficPolicyTestContextSource", "TrafficPolicyTestDecision", "TrafficRoutingObservation", "TrafficRoutingRuleActivityEffect", "TrafficRoutingRuleImpactView", "TrafficRoutingWorkflowState"
     };
 
     public enum AclAction {
@@ -620,32 +620,6 @@ public final class NodeContractV1 {
         }
     }
 
-    public enum DiscoveryTransport {
-        QUIC("quic"),
-        TCP("tcp"),
-        WEBSOCKET("websocket"),
-        LOCAL("local");
-
-        private final String wireName;
-
-        DiscoveryTransport(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static DiscoveryTransport fromWireName(String value) {
-            for (DiscoveryTransport candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown DiscoveryTransport wire value: " + value);
-        }
-    }
-
     public enum DisplayEnvironment {
         LINUX_X11("linux_x11"),
         LINUX_WAYLAND("linux_wayland"),
@@ -1154,31 +1128,6 @@ public final class NodeContractV1 {
         }
     }
 
-    public enum GroupKind {
-        MANUAL("manual"),
-        DYNAMIC("dynamic"),
-        NESTED("nested");
-
-        private final String wireName;
-
-        GroupKind(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static GroupKind fromWireName(String value) {
-            for (GroupKind candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown GroupKind wire value: " + value);
-        }
-    }
-
     public enum InvitationState {
         ACTIVE("active"),
         EXHAUSTED("exhausted"),
@@ -1202,82 +1151,6 @@ public final class NodeContractV1 {
                 }
             }
             throw new IllegalArgumentException("unknown InvitationState wire value: " + value);
-        }
-    }
-
-    public enum JoinRequestReasonVisibility {
-        OWNERS_AND_ADMINISTRATORS("owners_and_administrators");
-
-        private final String wireName;
-
-        JoinRequestReasonVisibility(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static JoinRequestReasonVisibility fromWireName(String value) {
-            for (JoinRequestReasonVisibility candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown JoinRequestReasonVisibility wire value: " + value);
-        }
-    }
-
-    public enum JoinRequestReviewAction {
-        APPROVE("approve"),
-        REJECT("reject"),
-        REQUEST_INFORMATION("request_information");
-
-        private final String wireName;
-
-        JoinRequestReviewAction(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static JoinRequestReviewAction fromWireName(String value) {
-            for (JoinRequestReviewAction candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown JoinRequestReviewAction wire value: " + value);
-        }
-    }
-
-    public enum JoinRequestState {
-        PENDING("pending"),
-        NEEDS_INFORMATION("needs_information"),
-        APPROVED("approved"),
-        REJECTED("rejected"),
-        WITHDRAWN("withdrawn"),
-        EXPIRED("expired");
-
-        private final String wireName;
-
-        JoinRequestState(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static JoinRequestState fromWireName(String value) {
-            for (JoinRequestState candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown JoinRequestState wire value: " + value);
         }
     }
 
@@ -1538,7 +1411,9 @@ public final class NodeContractV1 {
         RESUME("resume"),
         EXIT("exit"),
         REMOVE("remove"),
-        UNDO_REMOVE("undo_remove");
+        UNDO_REMOVE("undo_remove"),
+        PROMOTE_ADMIN("promote_admin"),
+        DEMOTE_ADMIN("demote_admin");
 
         private final String wireName;
 
@@ -1674,31 +1549,6 @@ public final class NodeContractV1 {
                 }
             }
             throw new IllegalArgumentException("unknown NetworkJoinMode wire value: " + value);
-        }
-    }
-
-    public enum NetworkMemberGroup {
-        OWNER("owner"),
-        ADMINISTRATOR("administrator"),
-        MEMBER("member");
-
-        private final String wireName;
-
-        NetworkMemberGroup(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static NetworkMemberGroup fromWireName(String value) {
-            for (NetworkMemberGroup candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown NetworkMemberGroup wire value: " + value);
         }
     }
 
@@ -1965,11 +1815,9 @@ public final class NodeContractV1 {
     public enum NodeCommandKind {
         ACKNOWLEDGE_MEMBERSHIP_POLICY("acknowledge_membership_policy"),
         APPLY_CONFIGURATION("apply_configuration"),
-        APPLY_NETWORK_GROUPS("apply_network_groups"),
         APPLY_POLICY("apply_policy"),
         APPLY_TRAFFIC_POLICY("apply_traffic_policy"),
         BAN_CLIENT("ban_client"),
-        BATCH_REVIEW_JOIN_REQUESTS("batch_review_join_requests"),
         CHANGE_MEMBER_LIFECYCLE("change_member_lifecycle"),
         CHANGE_MEMBER_LIFECYCLE_BATCH("change_member_lifecycle_batch"),
         CLEANUP_NODE_RESIDUALS("cleanup_node_residuals"),
@@ -1994,14 +1842,10 @@ public final class NodeContractV1 {
         LEAVE_NETWORK("leave_network"),
         LIST_ADMIN_RECOVERIES("list_admin_recoveries"),
         LIST_INVITATIONS("list_invitations"),
-        LIST_JOIN_REQUESTS("list_join_requests"),
-        LIST_NETWORK_GROUPS("list_network_groups"),
         LIST_NETWORK_MEMBERS("list_network_members"),
         PREVIEW_CONFIGURATION("preview_configuration"),
         PREVIEW_INVITATION("preview_invitation"),
-        PREVIEW_JOIN_NETWORK("preview_join_network"),
         PREVIEW_MEMBER_REMOVAL("preview_member_removal"),
-        PREVIEW_NETWORK_GROUPS("preview_network_groups"),
         PREVIEW_NETWORK_PROFILE("preview_network_profile"),
         PREVIEW_POLICY("preview_policy"),
         PREVIEW_POLICY_ROLLBACK("preview_policy_rollback"),
@@ -2009,15 +1853,10 @@ public final class NodeContractV1 {
         PREVIEW_TRAFFIC_POLICY_ROLLBACK("preview_traffic_policy_rollback"),
         PROBE_PEER("probe_peer"),
         PUBLISH_COORDINATOR_CANDIDATE_DECLARATION("publish_coordinator_candidate_declaration"),
-        PUBLISH_NETWORK_DISCOVERY("publish_network_discovery"),
         REBUILD_TUN("rebuild_tun"),
         REDEEM_INVITATION("redeem_invitation"),
-        REFRESH_DISCOVERY_INDEX("refresh_discovery_index"),
         RESTART_NETWORKS("restart_networks"),
         RESTART_NODE("restart_node"),
-        RESUBMIT_JOIN_REQUEST("resubmit_join_request"),
-        RETRY_DISCOVERY_INDEX("retry_discovery_index"),
-        REVIEW_JOIN_REQUEST("review_join_request"),
         REVOKE_ADMIN_RECOVERY("revoke_admin_recovery"),
         REVOKE_INVITATION("revoke_invitation"),
         ROLLBACK_CONFIGURATION("rollback_configuration"),
@@ -2033,17 +1872,13 @@ public final class NodeContractV1 {
         STOP_NETWORKS("stop_networks"),
         STOP_NODE("stop_node"),
         SUBMIT_ADMIN_RECOVERY("submit_admin_recovery"),
-        SUBMIT_JOIN_REQUEST("submit_join_request"),
         TEST_POLICY("test_policy"),
         TEST_TRAFFIC_POLICY("test_traffic_policy"),
         UNBAN_CLIENT("unban_client"),
-        UNPUBLISH_NETWORK_DISCOVERY("unpublish_network_discovery"),
         UPDATE_COORDINATOR_CANDIDATES("update_coordinator_candidates"),
         UPDATE_NETWORK_ALLOCATION("update_network_allocation"),
-        UPDATE_NETWORK_DISCOVERY("update_network_discovery"),
         UPDATE_NETWORK_PROFILE("update_network_profile"),
-        UPDATE_ROUTING("update_routing"),
-        WITHDRAW_JOIN_REQUEST("withdraw_join_request");
+        UPDATE_ROUTING("update_routing");
 
         private final String wireName;
 
@@ -2165,94 +2000,6 @@ public final class NodeContractV1 {
                 }
             }
             throw new IllegalArgumentException("unknown NodeDiagnosticState wire value: " + value);
-        }
-    }
-
-    public enum NodeDiscoveryIndexErrorCategory {
-        OFFLINE("offline"),
-        TIMEOUT("timeout"),
-        TLS("tls"),
-        SIGNATURE("signature"),
-        PARTIAL_CORRUPTION("partial_corruption"),
-        INCOMPATIBLE_VERSION("incompatible_version"),
-        UNSUPPORTED("unsupported"),
-        REJECTED("rejected"),
-        INVALID_RESPONSE("invalid_response"),
-        STORAGE("storage"),
-        SERVER("server"),
-        CANCELLED("cancelled");
-
-        private final String wireName;
-
-        NodeDiscoveryIndexErrorCategory(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static NodeDiscoveryIndexErrorCategory fromWireName(String value) {
-            for (NodeDiscoveryIndexErrorCategory candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown NodeDiscoveryIndexErrorCategory wire value: " + value);
-        }
-    }
-
-    public enum NodeDiscoveryIndexSource {
-        NONE("none"),
-        CACHE("cache"),
-        NETWORK("network"),
-        JOIN("join");
-
-        private final String wireName;
-
-        NodeDiscoveryIndexSource(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static NodeDiscoveryIndexSource fromWireName(String value) {
-            for (NodeDiscoveryIndexSource candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown NodeDiscoveryIndexSource wire value: " + value);
-        }
-    }
-
-    public enum NodeDiscoveryIndexState {
-        IDLE("idle"),
-        PENDING("pending"),
-        READY("ready"),
-        DEGRADED("degraded"),
-        FAILED("failed"),
-        UNSUPPORTED("unsupported");
-
-        private final String wireName;
-
-        NodeDiscoveryIndexState(String wireName) {
-            this.wireName = wireName;
-        }
-
-        public String wireName() {
-            return wireName;
-        }
-
-        public static NodeDiscoveryIndexState fromWireName(String value) {
-            for (NodeDiscoveryIndexState candidate : values()) {
-                if (candidate.wireName.equals(value)) {
-                    return candidate;
-                }
-            }
-            throw new IllegalArgumentException("unknown NodeDiscoveryIndexState wire value: " + value);
         }
     }
 
@@ -2537,7 +2284,6 @@ public final class NodeContractV1 {
 
     public enum NodeNetworkRole {
         MEMBER("member"),
-        DISCOVERY("discovery"),
         RELAY("relay"),
         EXIT_NODE("exit_node");
 
@@ -2794,7 +2540,6 @@ public final class NodeContractV1 {
     public enum NodeUiActionGroup {
         CREATE_AND_JOIN("create_and_join"),
         MEMBERS_AND_INVITATIONS("members_and_invitations"),
-        DISCOVERY("discovery"),
         RUNTIME("runtime"),
         ROUTING("routing"),
         SECURITY("security"),
@@ -2925,11 +2670,6 @@ public final class NodeContractV1 {
         EXIT_CONTRIBUTION("exit_contribution"),
         EXIT_CONTRIBUTION_SCOPE("exit_contribution_scope"),
         EXIT_SELECTION_POLICY_JSON("exit_selection_policy_json"),
-        JOIN_REQUEST_ID("join_request_id"),
-        JOIN_REQUEST_NOTE("join_request_note"),
-        JOIN_REQUEST_REASON("join_request_reason"),
-        JOIN_REQUEST_REVIEW_ACTION("join_request_review_action"),
-        JOIN_REQUEST_REVIEWS("join_request_reviews"),
         NODE_ID("node_id"),
         MEMBER_LIFECYCLE_ACTION("member_lifecycle_action"),
         MEMBER_LIFECYCLE_REASON("member_lifecycle_reason"),
@@ -2942,7 +2682,6 @@ public final class NodeContractV1 {
         ROLE("role"),
         ROUTING_MODE("routing_mode"),
         URL_OR_TICKET("url_or_ticket"),
-        DISCOVERY_INDEX_URL("discovery_index_url"),
         TIMEOUT_MS("timeout_ms"),
         ADMIN_RECOVERY_REQUEST_JSON("admin_recovery_request_json"),
         ADMIN_RECOVERY_REQUEST_ID("admin_recovery_request_id"),
@@ -3036,11 +2775,6 @@ public final class NodeContractV1 {
         EXIT_CONTRIBUTION("exit_contribution"),
         EXIT_CONTRIBUTION_SCOPE("exit_contribution_scope"),
         EXIT_SELECTION_POLICY_JSON("exit_selection_policy_json"),
-        JOIN_REQUEST_ID("join_request_id"),
-        JOIN_REQUEST_NOTE("join_request_note"),
-        JOIN_REQUEST_REASON("join_request_reason"),
-        JOIN_REQUEST_REVIEW_ACTION("join_request_review_action"),
-        JOIN_REQUEST_REVIEWS("join_request_reviews"),
         NODE_ID("node_id"),
         MEMBER_LIFECYCLE_ACTION("member_lifecycle_action"),
         MEMBER_LIFECYCLE_REASON("member_lifecycle_reason"),
@@ -3100,7 +2834,6 @@ public final class NodeContractV1 {
         NODE("node"),
         NETWORK("network"),
         MEMBERSHIP("membership"),
-        GROUP("group"),
         SECURITY_POLICY("security_policy"),
         TRAFFIC_POLICY("traffic_policy"),
         CAPABILITY("capability"),
@@ -3138,7 +2871,6 @@ public final class NodeContractV1 {
         DIAGNOSTICS("diagnostics"),
         NETWORK_CREATE("network_create"),
         NETWORK_PROFILE_UPDATE("network_profile_update"),
-        DISCOVERY_INDEX_UPDATE("discovery_index_update"),
         NETWORK_APPLY("network_apply"),
         TUN_REBUILD("tun_rebuild"),
         NETWORK_LEAVE("network_leave"),
@@ -3574,7 +3306,6 @@ public final class NodeContractV1 {
         MEMBER_DISPLAY_NAME("member_display_name"),
         MEMBER_IDENTITY_FINGERPRINT("member_identity_fingerprint"),
         MEMBER_ROLE("member_role"),
-        MEMBER_GROUPS("member_groups"),
         MEMBER_CAPABILITIES("member_capabilities"),
         MEMBER_STATUS("member_status"),
         MEMBER_LIFECYCLE_STATE("member_lifecycle_state"),
@@ -4491,17 +4222,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for AccessDecisionView. */
-    public static final class AccessDecisionView {
-        public final Boolean allowed;
-        public final String code;
-
-        public AccessDecisionView(Boolean allowed, String code) {
-            this.allowed = allowed;
-            this.code = code;
-        }
-    }
-
     /** DTO for ActivityEntry. */
     public static final class ActivityEntry {
         public final String action;
@@ -5196,19 +4916,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for DynamicGroupSelector. */
-    public static final class DynamicGroupSelector {
-        public final List<CapabilityKind> capabilities;
-        public final List<String> nodes;
-        public final List<NetworkRole> roles;
-
-        public DynamicGroupSelector(List<CapabilityKind> capabilities, List<String> nodes, List<NetworkRole> roles) {
-            this.capabilities = capabilities;
-            this.nodes = nodes;
-            this.roles = roles;
-        }
-    }
-
     /** DTO for EffectiveAccess. */
     public static final class EffectiveAccess {
         public final Boolean allowed;
@@ -5418,21 +5125,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for ExitSelectionGroupRule. */
-    public static final class ExitSelectionGroupRule {
-        public final List<String> allow;
-        public final List<String> deny;
-        public final String group_id;
-        public final List<String> members;
-
-        public ExitSelectionGroupRule(List<String> allow, List<String> deny, String group_id, List<String> members) {
-            this.allow = allow;
-            this.deny = deny;
-            this.group_id = group_id;
-            this.members = members;
-        }
-    }
-
     /** DTO for ExitSelectionMemberRule. */
     public static final class ExitSelectionMemberRule {
         public final List<String> allow;
@@ -5451,16 +5143,14 @@ public final class NodeContractV1 {
         public final List<String> available_exits;
         public final String default_exit;
         public final List<String> denied_exits;
-        public final List<ExitSelectionGroupRule> groups;
         public final List<ExitSelectionMemberRule> members;
         public final ExitSelectionMode mode;
         public final ExitSessionTransitionPolicy session_transition;
 
-        public ExitSelectionPolicy(List<String> available_exits, String default_exit, List<String> denied_exits, List<ExitSelectionGroupRule> groups, List<ExitSelectionMemberRule> members, ExitSelectionMode mode, ExitSessionTransitionPolicy session_transition) {
+        public ExitSelectionPolicy(List<String> available_exits, String default_exit, List<String> denied_exits, List<ExitSelectionMemberRule> members, ExitSelectionMode mode, ExitSessionTransitionPolicy session_transition) {
             this.available_exits = available_exits;
             this.default_exit = default_exit;
             this.denied_exits = denied_exits;
-            this.groups = groups;
             this.members = members;
             this.mode = mode;
             this.session_transition = session_transition;
@@ -5517,109 +5207,6 @@ public final class NodeContractV1 {
         public FieldVisibilityRule(PrivacyField field, FieldVisibility visibility) {
             this.field = field;
             this.visibility = visibility;
-        }
-    }
-
-    /** DTO for GroupCatalog. */
-    public static final class GroupCatalog {
-        public final List<NetworkGroup> groups;
-        public final String network_id;
-        public final Long revision;
-
-        public GroupCatalog(List<NetworkGroup> groups, String network_id, Long revision) {
-            this.groups = groups;
-            this.network_id = network_id;
-            this.revision = revision;
-        }
-    }
-
-    /** DTO for GroupChangePreview. */
-    public static final class GroupChangePreview {
-        public final List<String> added_group_ids;
-        public final Boolean applicable;
-        public final Long base_revision;
-        public final List<GroupReference> blocking_references;
-        public final Long candidate_revision;
-        public final Long identity_changes;
-        public final List<GroupMemberChange> member_changes;
-        public final List<MemberAccessChange> permission_impact;
-        public final List<String> removed_group_ids;
-        public final List<String> updated_group_ids;
-
-        public GroupChangePreview(List<String> added_group_ids, Boolean applicable, Long base_revision, List<GroupReference> blocking_references, Long candidate_revision, Long identity_changes, List<GroupMemberChange> member_changes, List<MemberAccessChange> permission_impact, List<String> removed_group_ids, List<String> updated_group_ids) {
-            this.added_group_ids = added_group_ids;
-            this.applicable = applicable;
-            this.base_revision = base_revision;
-            this.blocking_references = blocking_references;
-            this.candidate_revision = candidate_revision;
-            this.identity_changes = identity_changes;
-            this.member_changes = member_changes;
-            this.permission_impact = permission_impact;
-            this.removed_group_ids = removed_group_ids;
-            this.updated_group_ids = updated_group_ids;
-        }
-    }
-
-    /** DTO for GroupDelete. */
-    public static final class GroupDelete {
-        public final String group_id;
-        public final String replacement;
-
-        public GroupDelete(String group_id, String replacement) {
-            this.group_id = group_id;
-            this.replacement = replacement;
-        }
-    }
-
-    /** DTO for GroupEvaluation. */
-    public static final class GroupEvaluation {
-        public final List<String> direct_members;
-        public final String group_id;
-        public final GroupKind kind;
-        public final List<String> resolved_members;
-        public final Map<String, Object> via;
-
-        public GroupEvaluation(List<String> direct_members, String group_id, GroupKind kind, List<String> resolved_members, Map<String, Object> via) {
-            this.direct_members = direct_members;
-            this.group_id = group_id;
-            this.kind = kind;
-            this.resolved_members = resolved_members;
-            this.via = via;
-        }
-    }
-
-    /** DTO for GroupMemberChange. */
-    public static final class GroupMemberChange {
-        public final List<String> added_nodes;
-        public final String group_id;
-        public final List<String> removed_nodes;
-
-        public GroupMemberChange(List<String> added_nodes, String group_id, List<String> removed_nodes) {
-            this.added_nodes = added_nodes;
-            this.group_id = group_id;
-            this.removed_nodes = removed_nodes;
-        }
-    }
-
-    /** DTO for GroupReference. */
-    public static final class GroupReference {
-        public final String group_id;
-        public final GroupReferenceSource source;
-
-        public GroupReference(String group_id, GroupReferenceSource source) {
-            this.group_id = group_id;
-            this.source = source;
-        }
-    }
-
-    /** DTO for GroupRosterEntry. */
-    public static final class GroupRosterEntry {
-        public final String display_name;
-        public final String node_id;
-
-        public GroupRosterEntry(String display_name, String node_id) {
-            this.display_name = display_name;
-            this.node_id = node_id;
         }
     }
 
@@ -5773,83 +5360,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for JoinApplicantProfile. */
-    public static final class JoinApplicantProfile {
-        public final String display_name;
-        public final String node_id;
-        public final String public_key_fingerprint;
-
-        public JoinApplicantProfile(String display_name, String node_id, String public_key_fingerprint) {
-            this.display_name = display_name;
-            this.node_id = node_id;
-            this.public_key_fingerprint = public_key_fingerprint;
-        }
-    }
-
-    /** DTO for JoinRequest. */
-    public static final class JoinRequest {
-        public final JoinApplicantProfile applicant;
-        public final Long approved_at_unix_ms;
-        public final Long created_at_unix_ms;
-        public final Long decided_at_unix_ms;
-        public final Long expires_at_unix_ms;
-        public final JoinRequestGrantPreview grant_preview;
-        public final String information_request;
-        public final String network_id;
-        public final String reason;
-        public final Long reason_retention_until_unix_ms;
-        public final JoinRequestReasonVisibility reason_visibility;
-        public final String request_id;
-        public final String reviewer_node_id;
-        public final Long revision;
-        public final Integer schema_version;
-        public final JoinRequestState state;
-        public final MembershipTerms terms;
-        public final Long updated_at_unix_ms;
-
-        public JoinRequest(JoinApplicantProfile applicant, Long approved_at_unix_ms, Long created_at_unix_ms, Long decided_at_unix_ms, Long expires_at_unix_ms, JoinRequestGrantPreview grant_preview, String information_request, String network_id, String reason, Long reason_retention_until_unix_ms, JoinRequestReasonVisibility reason_visibility, String request_id, String reviewer_node_id, Long revision, Integer schema_version, JoinRequestState state, MembershipTerms terms, Long updated_at_unix_ms) {
-            this.applicant = applicant;
-            this.approved_at_unix_ms = approved_at_unix_ms;
-            this.created_at_unix_ms = created_at_unix_ms;
-            this.decided_at_unix_ms = decided_at_unix_ms;
-            this.expires_at_unix_ms = expires_at_unix_ms;
-            this.grant_preview = grant_preview;
-            this.information_request = information_request;
-            this.network_id = network_id;
-            this.reason = reason;
-            this.reason_retention_until_unix_ms = reason_retention_until_unix_ms;
-            this.reason_visibility = reason_visibility;
-            this.request_id = request_id;
-            this.reviewer_node_id = reviewer_node_id;
-            this.revision = revision;
-            this.schema_version = schema_version;
-            this.state = state;
-            this.terms = terms;
-            this.updated_at_unix_ms = updated_at_unix_ms;
-        }
-    }
-
-    /** DTO for JoinRequestGrantPreview. */
-    public static final class JoinRequestGrantPreview {
-        public final List<CapabilityKind> capabilities;
-        public final ExitContributionObligation exit_contribution;
-        public final String exit_contribution_mode;
-        public final String exit_contribution_scope;
-        public final Boolean file_access;
-        public final Boolean grants_data_plane_access;
-        public final MembershipRole role;
-
-        public JoinRequestGrantPreview(List<CapabilityKind> capabilities, ExitContributionObligation exit_contribution, String exit_contribution_mode, String exit_contribution_scope, Boolean file_access, Boolean grants_data_plane_access, MembershipRole role) {
-            this.capabilities = capabilities;
-            this.exit_contribution = exit_contribution;
-            this.exit_contribution_mode = exit_contribution_mode;
-            this.exit_contribution_scope = exit_contribution_scope;
-            this.file_access = file_access;
-            this.grants_data_plane_access = grants_data_plane_access;
-            this.role = role;
-        }
-    }
-
     /** DTO for LeakDetectionAssessment. */
     public static final class LeakDetectionAssessment {
         public final List<LeakDetectionProtocol> affected_protocols;
@@ -5940,19 +5450,6 @@ public final class NodeContractV1 {
             this.problem = problem;
             this.stage = stage;
             this.total_clients = total_clients;
-        }
-    }
-
-    /** DTO for MemberAccessChange. */
-    public static final class MemberAccessChange {
-        public final AccessDecisionView after;
-        public final AccessDecisionView before;
-        public final String node_id;
-
-        public MemberAccessChange(AccessDecisionView after, AccessDecisionView before, String node_id) {
-            this.after = after;
-            this.before = before;
-            this.node_id = node_id;
         }
     }
 
@@ -6118,166 +5615,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for NetworkDiscoveryDocument. */
-    public static final class NetworkDiscoveryDocument {
-        public final List<String> administrators;
-        public final List<CapabilityKind> capability_summary;
-        public final List<NetworkEndpoint> endpoints;
-        public final ExitContributionObligation exit_contribution;
-        public final String exit_contribution_mode;
-        public final String exit_contribution_scope;
-        public final Long expires_at_unix_ms;
-        public final Long issued_at_unix_ms;
-        public final String join_mode;
-        public final String language;
-        public final Long member_count;
-        public final Long member_limit;
-        public final String name;
-        public final String network_id;
-        public final String owner;
-        public final Long policy_revision;
-        public final List<String> privacy_changes;
-        public final Long privacy_policy_revision;
-        public final String public_key;
-        public final String publisher;
-        public final String purpose;
-        public final String region;
-        public final Long revision;
-        public final Long revoked_at_unix_ms;
-        public final Integer schema_version;
-        public final List<String> tags;
-        public final NetworkVisibility visibility;
-
-        public NetworkDiscoveryDocument(List<String> administrators, List<CapabilityKind> capability_summary, List<NetworkEndpoint> endpoints, ExitContributionObligation exit_contribution, String exit_contribution_mode, String exit_contribution_scope, Long expires_at_unix_ms, Long issued_at_unix_ms, String join_mode, String language, Long member_count, Long member_limit, String name, String network_id, String owner, Long policy_revision, List<String> privacy_changes, Long privacy_policy_revision, String public_key, String publisher, String purpose, String region, Long revision, Long revoked_at_unix_ms, Integer schema_version, List<String> tags, NetworkVisibility visibility) {
-            this.administrators = administrators;
-            this.capability_summary = capability_summary;
-            this.endpoints = endpoints;
-            this.exit_contribution = exit_contribution;
-            this.exit_contribution_mode = exit_contribution_mode;
-            this.exit_contribution_scope = exit_contribution_scope;
-            this.expires_at_unix_ms = expires_at_unix_ms;
-            this.issued_at_unix_ms = issued_at_unix_ms;
-            this.join_mode = join_mode;
-            this.language = language;
-            this.member_count = member_count;
-            this.member_limit = member_limit;
-            this.name = name;
-            this.network_id = network_id;
-            this.owner = owner;
-            this.policy_revision = policy_revision;
-            this.privacy_changes = privacy_changes;
-            this.privacy_policy_revision = privacy_policy_revision;
-            this.public_key = public_key;
-            this.publisher = publisher;
-            this.purpose = purpose;
-            this.region = region;
-            this.revision = revision;
-            this.revoked_at_unix_ms = revoked_at_unix_ms;
-            this.schema_version = schema_version;
-            this.tags = tags;
-            this.visibility = visibility;
-        }
-    }
-
-    /** DTO for NetworkDiscoveryRecord. */
-    public static final class NetworkDiscoveryRecord {
-        public final NetworkDiscoveryDocument document;
-        public final String signature;
-
-        public NetworkDiscoveryRecord(NetworkDiscoveryDocument document, String signature) {
-            this.document = document;
-            this.signature = signature;
-        }
-    }
-
-    /** DTO for NetworkEndpoint. */
-    public static final class NetworkEndpoint {
-        public final String host;
-        public final Integer port;
-        public final DiscoveryTransport transport;
-
-        public NetworkEndpoint(String host, Integer port, DiscoveryTransport transport) {
-            this.host = host;
-            this.port = port;
-            this.transport = transport;
-        }
-    }
-
-    /** DTO for NetworkGroup. */
-    public static final class NetworkGroup {
-        public final GroupDefinition definition;
-        public final String group_id;
-        public final String name;
-        public final String network_id;
-
-        public NetworkGroup(GroupDefinition definition, String group_id, String name, String network_id) {
-            this.definition = definition;
-            this.group_id = group_id;
-            this.name = name;
-            this.network_id = network_id;
-        }
-    }
-
-    /** DTO for NetworkGroupAclImpact. */
-    public static final class NetworkGroupAclImpact {
-        public final PolicyAction action;
-        public final AccessDecisionView after;
-        public final AccessDecisionView before;
-        public final String node_id;
-        public final ResourceKind resource;
-
-        public NetworkGroupAclImpact(PolicyAction action, AccessDecisionView after, AccessDecisionView before, String node_id, ResourceKind resource) {
-            this.action = action;
-            this.after = after;
-            this.before = before;
-            this.node_id = node_id;
-            this.resource = resource;
-        }
-    }
-
-    /** DTO for NetworkGroupChange. */
-    public static final class NetworkGroupChange {
-        public final NetworkGroupEdit edit;
-        public final Long expected_revision;
-        public final String network_id;
-
-        public NetworkGroupChange(NetworkGroupEdit edit, Long expected_revision, String network_id) {
-            this.edit = edit;
-            this.expected_revision = expected_revision;
-            this.network_id = network_id;
-        }
-    }
-
-    /** DTO for NetworkGroupPreview. */
-    public static final class NetworkGroupPreview {
-        public final List<NetworkGroupAclImpact> acl_impact;
-        public final List<String> affected_rule_ids;
-        public final GroupChangePreview changes;
-        public final String network_id;
-
-        public NetworkGroupPreview(List<NetworkGroupAclImpact> acl_impact, List<String> affected_rule_ids, GroupChangePreview changes, String network_id) {
-            this.acl_impact = acl_impact;
-            this.affected_rule_ids = affected_rule_ids;
-            this.changes = changes;
-            this.network_id = network_id;
-        }
-    }
-
-    /** DTO for NetworkGroupState. */
-    public static final class NetworkGroupState {
-        public final List<GroupRosterEntry> available_members;
-        public final Boolean can_rollback;
-        public final GroupCatalog catalog;
-        public final List<GroupEvaluation> evaluations;
-
-        public NetworkGroupState(List<GroupRosterEntry> available_members, Boolean can_rollback, GroupCatalog catalog, List<GroupEvaluation> evaluations) {
-            this.available_members = available_members;
-            this.can_rollback = can_rollback;
-            this.catalog = catalog;
-            this.evaluations = evaluations;
-        }
-    }
-
     /** DTO for NetworkJoinPreview. */
     public static final class NetworkJoinPreview {
         public final Long expires_at_unix_ms;
@@ -6351,10 +5688,10 @@ public final class NodeContractV1 {
     public static final class NetworkMember {
         public final Long access_epoch;
         public final List<MemberLifecycleAction> available_actions;
+        public final String avatar;
         public final List<CapabilityKind> capabilities;
         public final String display_name;
         public final ExitContributionAvailability exit_availability;
-        public final List<NetworkMemberGroup> groups;
         public final String identity_fingerprint;
         public final Long joined_at_unix_ms;
         public final MemberLifecycleStatus lifecycle_state;
@@ -6364,13 +5701,13 @@ public final class NodeContractV1 {
         public final MembershipRole role;
         public final NetworkMemberStatus status;
 
-        public NetworkMember(Long access_epoch, List<MemberLifecycleAction> available_actions, List<CapabilityKind> capabilities, String display_name, ExitContributionAvailability exit_availability, List<NetworkMemberGroup> groups, String identity_fingerprint, Long joined_at_unix_ms, MemberLifecycleStatus lifecycle_state, String node_id, NetworkMemberPresence presence, Long revision, MembershipRole role, NetworkMemberStatus status) {
+        public NetworkMember(Long access_epoch, List<MemberLifecycleAction> available_actions, String avatar, List<CapabilityKind> capabilities, String display_name, ExitContributionAvailability exit_availability, String identity_fingerprint, Long joined_at_unix_ms, MemberLifecycleStatus lifecycle_state, String node_id, NetworkMemberPresence presence, Long revision, MembershipRole role, NetworkMemberStatus status) {
             this.access_epoch = access_epoch;
             this.available_actions = available_actions;
+            this.avatar = avatar;
             this.capabilities = capabilities;
             this.display_name = display_name;
             this.exit_availability = exit_availability;
-            this.groups = groups;
             this.identity_fingerprint = identity_fingerprint;
             this.joined_at_unix_ms = joined_at_unix_ms;
             this.lifecycle_state = lifecycle_state;
@@ -6827,17 +6164,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for NodeBatchReviewJoinRequestsCommand. */
-    public static final class NodeBatchReviewJoinRequestsCommand {
-        public final String network_id;
-        public final List<NodeJoinRequestReviewItem> reviews;
-
-        public NodeBatchReviewJoinRequestsCommand(String network_id, List<NodeJoinRequestReviewItem> reviews) {
-            this.network_id = network_id;
-            this.reviews = reviews;
-        }
-    }
-
     /** DTO for NodeBlacklistSnapshot. */
     public static final class NodeBlacklistSnapshot {
         public final Boolean changed;
@@ -7173,88 +6499,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for NodeDiscoveryIndexError. */
-    public static final class NodeDiscoveryIndexError {
-        public final NodeDiscoveryIndexErrorCategory category;
-        public final Boolean retryable;
-
-        public NodeDiscoveryIndexError(NodeDiscoveryIndexErrorCategory category, Boolean retryable) {
-            this.category = category;
-            this.retryable = retryable;
-        }
-    }
-
-    /** DTO for NodeDiscoveryIndexMetrics. */
-    public static final class NodeDiscoveryIndexMetrics {
-        public final Long cancellations;
-        public final Long last_request_duration_ms;
-        public final Long records_accepted;
-        public final Long records_rejected;
-        public final Long request_attempts;
-        public final Long requests_failed;
-        public final Long requests_succeeded;
-        public final Long retries_scheduled;
-
-        public NodeDiscoveryIndexMetrics(Long cancellations, Long last_request_duration_ms, Long records_accepted, Long records_rejected, Long request_attempts, Long requests_failed, Long requests_succeeded, Long retries_scheduled) {
-            this.cancellations = cancellations;
-            this.last_request_duration_ms = last_request_duration_ms;
-            this.records_accepted = records_accepted;
-            this.records_rejected = records_rejected;
-            this.request_attempts = request_attempts;
-            this.requests_failed = requests_failed;
-            this.requests_succeeded = requests_succeeded;
-            this.retries_scheduled = retries_scheduled;
-        }
-    }
-
-    /** DTO for NodeDiscoveryIndexRecordSnapshot. */
-    public static final class NodeDiscoveryIndexRecordSnapshot {
-        public final Long accepted_at_unix_ms;
-        public final String digest;
-        public final Boolean discoverable;
-        public final String invalid_reason;
-        public final NetworkDiscoveryRecord record;
-        public final NodeDiscoveryIndexSource source;
-
-        public NodeDiscoveryIndexRecordSnapshot(Long accepted_at_unix_ms, String digest, Boolean discoverable, String invalid_reason, NetworkDiscoveryRecord record, NodeDiscoveryIndexSource source) {
-            this.accepted_at_unix_ms = accepted_at_unix_ms;
-            this.digest = digest;
-            this.discoverable = discoverable;
-            this.invalid_reason = invalid_reason;
-            this.record = record;
-            this.source = source;
-        }
-    }
-
-    /** DTO for NodeDiscoveryIndexSnapshot. */
-    public static final class NodeDiscoveryIndexSnapshot {
-        public final Boolean data_plane_affected;
-        public final String index_url;
-        public final Long last_attempt_unix_ms;
-        public final NodeDiscoveryIndexError last_error;
-        public final Long last_success_unix_ms;
-        public final NodeDiscoveryIndexMetrics metrics;
-        public final List<NodeDiscoveryIndexRecordSnapshot> records;
-        public final Long rejected_record_count;
-        public final Boolean search_history_stored;
-        public final NodeDiscoveryIndexSource source;
-        public final NodeDiscoveryIndexState state;
-
-        public NodeDiscoveryIndexSnapshot(Boolean data_plane_affected, String index_url, Long last_attempt_unix_ms, NodeDiscoveryIndexError last_error, Long last_success_unix_ms, NodeDiscoveryIndexMetrics metrics, List<NodeDiscoveryIndexRecordSnapshot> records, Long rejected_record_count, Boolean search_history_stored, NodeDiscoveryIndexSource source, NodeDiscoveryIndexState state) {
-            this.data_plane_affected = data_plane_affected;
-            this.index_url = index_url;
-            this.last_attempt_unix_ms = last_attempt_unix_ms;
-            this.last_error = last_error;
-            this.last_success_unix_ms = last_success_unix_ms;
-            this.metrics = metrics;
-            this.records = records;
-            this.rejected_record_count = rejected_record_count;
-            this.search_history_stored = search_history_stored;
-            this.source = source;
-            this.state = state;
-        }
-    }
-
     /** DTO for NodeEmbeddedServiceSnapshot. */
     public static final class NodeEmbeddedServiceSnapshot {
         public final CoordinatorCandidateStatus coordinator_candidates;
@@ -7529,82 +6773,18 @@ public final class NodeContractV1 {
 
     /** DTO for NodeJoinNetworkCommand. */
     public static final class NodeJoinNetworkCommand {
-        public final Long acknowledged_at_unix_ms;
-        public final NetworkDiscoveryRecord discovery_record;
         public final Boolean exit_contribution_acknowledged;
-        public final String network_id;
         public final String network_name;
-        public final Long network_policy_revision;
-        public final String preview_digest;
-        public final Long privacy_policy_revision;
         public final NetworkJoinPreview signed_join_preview;
         public final Boolean start;
         public final String target;
-        public final String terms_hash;
 
-        public NodeJoinNetworkCommand(Long acknowledged_at_unix_ms, NetworkDiscoveryRecord discovery_record, Boolean exit_contribution_acknowledged, String network_id, String network_name, Long network_policy_revision, String preview_digest, Long privacy_policy_revision, NetworkJoinPreview signed_join_preview, Boolean start, String target, String terms_hash) {
-            this.acknowledged_at_unix_ms = acknowledged_at_unix_ms;
-            this.discovery_record = discovery_record;
+        public NodeJoinNetworkCommand(Boolean exit_contribution_acknowledged, String network_name, NetworkJoinPreview signed_join_preview, Boolean start, String target) {
             this.exit_contribution_acknowledged = exit_contribution_acknowledged;
-            this.network_id = network_id;
             this.network_name = network_name;
-            this.network_policy_revision = network_policy_revision;
-            this.preview_digest = preview_digest;
-            this.privacy_policy_revision = privacy_policy_revision;
             this.signed_join_preview = signed_join_preview;
             this.start = start;
             this.target = target;
-            this.terms_hash = terms_hash;
-        }
-    }
-
-    /** DTO for NodeJoinRequestListResult. */
-    public static final class NodeJoinRequestListResult {
-        public final String network_id;
-        public final List<JoinRequest> requests;
-
-        public NodeJoinRequestListResult(String network_id, List<JoinRequest> requests) {
-            this.network_id = network_id;
-            this.requests = requests;
-        }
-    }
-
-    /** DTO for NodeJoinRequestReviewAck. */
-    public static final class NodeJoinRequestReviewAck {
-        public final String network_id;
-        public final List<NodeJoinRequestReviewOutcome> reviews;
-
-        public NodeJoinRequestReviewAck(String network_id, List<NodeJoinRequestReviewOutcome> reviews) {
-            this.network_id = network_id;
-            this.reviews = reviews;
-        }
-    }
-
-    /** DTO for NodeJoinRequestReviewItem. */
-    public static final class NodeJoinRequestReviewItem {
-        public final JoinRequestReviewAction action;
-        public final Long expected_revision;
-        public final String note;
-        public final String request_id;
-
-        public NodeJoinRequestReviewItem(JoinRequestReviewAction action, Long expected_revision, String note, String request_id) {
-            this.action = action;
-            this.expected_revision = expected_revision;
-            this.note = note;
-            this.request_id = request_id;
-        }
-    }
-
-    /** DTO for NodeJoinRequestReviewOutcome. */
-    public static final class NodeJoinRequestReviewOutcome {
-        public final String request_id;
-        public final Long revision;
-        public final JoinRequestState state;
-
-        public NodeJoinRequestReviewOutcome(String request_id, Long revision, JoinRequestState state) {
-            this.request_id = request_id;
-            this.revision = revision;
-            this.state = state;
         }
     }
 
@@ -7637,15 +6817,6 @@ public final class NodeContractV1 {
         public final String network_id;
 
         public NodeListInvitationsCommand(String network_id) {
-            this.network_id = network_id;
-        }
-    }
-
-    /** DTO for NodeListJoinRequestsCommand. */
-    public static final class NodeListJoinRequestsCommand {
-        public final String network_id;
-
-        public NodeListJoinRequestsCommand(String network_id) {
             this.network_id = network_id;
         }
     }
@@ -7870,98 +7041,6 @@ public final class NodeContractV1 {
             this.online = online;
             this.total = total;
             this.unknown = unknown;
-        }
-    }
-
-    /** DTO for NodeNetworkDiscoveryCommand. */
-    public static final class NodeNetworkDiscoveryCommand {
-        public final String index_url;
-        public final String network_name;
-
-        public NodeNetworkDiscoveryCommand(String index_url, String network_name) {
-            this.index_url = index_url;
-            this.network_name = network_name;
-        }
-    }
-
-    /** DTO for NodeNetworkJoinPreview. */
-    public static final class NodeNetworkJoinPreview {
-        public final List<String> administrators;
-        public final Boolean already_member;
-        public final String blocked_reason_key;
-        public final Boolean can_join;
-        public final Boolean can_join_without_local_exit;
-        public final List<CapabilityKind> capability_summary;
-        public final String contribution_policy_key;
-        public final Long discovery_revision;
-        public final List<NetworkEndpoint> endpoints;
-        public final ExitContributionObligation exit_contribution;
-        public final String exit_contribution_bandwidth_impact_key;
-        public final String exit_contribution_disable_key;
-        public final String exit_contribution_logging_boundary_key;
-        public final String exit_contribution_mode;
-        public final String exit_contribution_operational_impact_key;
-        public final String exit_contribution_purpose_key;
-        public final String exit_contribution_scope;
-        public final String exit_contribution_traffic_impact_key;
-        public final Long expires_at_unix_ms;
-        public final Long issued_at_unix_ms;
-        public final String join_mode;
-        public final Boolean join_requires_exit_consent;
-        public final Boolean local_exit_available;
-        public final Boolean local_exit_enabled;
-        public final List<CapabilityKind> locally_contributed_capabilities;
-        public final Long member_count;
-        public final Long member_limit;
-        public final String network_id;
-        public final String network_name;
-        public final Long network_policy_revision;
-        public final String owner;
-        public final String preview_digest;
-        public final List<String> privacy_changes;
-        public final Long privacy_policy_revision;
-        public final String public_key;
-        public final String terms_hash;
-        public final NetworkVisibility visibility;
-
-        public NodeNetworkJoinPreview(List<String> administrators, Boolean already_member, String blocked_reason_key, Boolean can_join, Boolean can_join_without_local_exit, List<CapabilityKind> capability_summary, String contribution_policy_key, Long discovery_revision, List<NetworkEndpoint> endpoints, ExitContributionObligation exit_contribution, String exit_contribution_bandwidth_impact_key, String exit_contribution_disable_key, String exit_contribution_logging_boundary_key, String exit_contribution_mode, String exit_contribution_operational_impact_key, String exit_contribution_purpose_key, String exit_contribution_scope, String exit_contribution_traffic_impact_key, Long expires_at_unix_ms, Long issued_at_unix_ms, String join_mode, Boolean join_requires_exit_consent, Boolean local_exit_available, Boolean local_exit_enabled, List<CapabilityKind> locally_contributed_capabilities, Long member_count, Long member_limit, String network_id, String network_name, Long network_policy_revision, String owner, String preview_digest, List<String> privacy_changes, Long privacy_policy_revision, String public_key, String terms_hash, NetworkVisibility visibility) {
-            this.administrators = administrators;
-            this.already_member = already_member;
-            this.blocked_reason_key = blocked_reason_key;
-            this.can_join = can_join;
-            this.can_join_without_local_exit = can_join_without_local_exit;
-            this.capability_summary = capability_summary;
-            this.contribution_policy_key = contribution_policy_key;
-            this.discovery_revision = discovery_revision;
-            this.endpoints = endpoints;
-            this.exit_contribution = exit_contribution;
-            this.exit_contribution_bandwidth_impact_key = exit_contribution_bandwidth_impact_key;
-            this.exit_contribution_disable_key = exit_contribution_disable_key;
-            this.exit_contribution_logging_boundary_key = exit_contribution_logging_boundary_key;
-            this.exit_contribution_mode = exit_contribution_mode;
-            this.exit_contribution_operational_impact_key = exit_contribution_operational_impact_key;
-            this.exit_contribution_purpose_key = exit_contribution_purpose_key;
-            this.exit_contribution_scope = exit_contribution_scope;
-            this.exit_contribution_traffic_impact_key = exit_contribution_traffic_impact_key;
-            this.expires_at_unix_ms = expires_at_unix_ms;
-            this.issued_at_unix_ms = issued_at_unix_ms;
-            this.join_mode = join_mode;
-            this.join_requires_exit_consent = join_requires_exit_consent;
-            this.local_exit_available = local_exit_available;
-            this.local_exit_enabled = local_exit_enabled;
-            this.locally_contributed_capabilities = locally_contributed_capabilities;
-            this.member_count = member_count;
-            this.member_limit = member_limit;
-            this.network_id = network_id;
-            this.network_name = network_name;
-            this.network_policy_revision = network_policy_revision;
-            this.owner = owner;
-            this.preview_digest = preview_digest;
-            this.privacy_changes = privacy_changes;
-            this.privacy_policy_revision = privacy_policy_revision;
-            this.public_key = public_key;
-            this.terms_hash = terms_hash;
-            this.visibility = visibility;
         }
     }
 
@@ -8270,15 +7349,6 @@ public final class NodeContractV1 {
         }
     }
 
-    /** DTO for NodePreviewJoinNetworkCommand. */
-    public static final class NodePreviewJoinNetworkCommand {
-        public final String network_id;
-
-        public NodePreviewJoinNetworkCommand(String network_id) {
-            this.network_id = network_id;
-        }
-    }
-
     /** DTO for NodePreviewPolicyCommand. */
     public static final class NodePreviewPolicyCommand {
         public final PolicySnapshot candidate;
@@ -8429,32 +7499,6 @@ public final class NodeContractV1 {
             this.cleaned_networks = cleaned_networks;
             this.failed_networks = failed_networks;
             this.residue = residue;
-        }
-    }
-
-    /** DTO for NodeResubmitJoinRequestCommand. */
-    public static final class NodeResubmitJoinRequestCommand {
-        public final Long expected_revision;
-        public final String network_id;
-        public final String reason;
-        public final String request_id;
-
-        public NodeResubmitJoinRequestCommand(Long expected_revision, String network_id, String reason, String request_id) {
-            this.expected_revision = expected_revision;
-            this.network_id = network_id;
-            this.reason = reason;
-            this.request_id = request_id;
-        }
-    }
-
-    /** DTO for NodeReviewJoinRequestCommand. */
-    public static final class NodeReviewJoinRequestCommand {
-        public final String network_id;
-        public final NodeJoinRequestReviewItem review;
-
-        public NodeReviewJoinRequestCommand(String network_id, NodeJoinRequestReviewItem review) {
-            this.network_id = network_id;
-            this.review = review;
         }
     }
 
@@ -8633,7 +7677,6 @@ public final class NodeContractV1 {
         public final NodeConfigurationSnapshot configuration;
         public final List<NodeTrafficConnection> connections;
         public final NodeControlHealth control_health;
-        public final NodeDiscoveryIndexSnapshot discovery_index;
         public final List<NodeEmbeddedServiceSnapshot> embedded_services;
         public final ExitNodeCapabilities exit_node_capabilities;
         public final List<NodeExitRegionSnapshot> exit_node_regions;
@@ -8663,13 +7706,12 @@ public final class NodeContractV1 {
         public final TunCapabilities tun_capabilities;
         public final UiModeResolution ui_mode;
 
-        public NodeSnapshot(NodeAccessControlSnapshot access_control, NodeCapabilityRegistrySnapshot capabilities, NodeConfigurationSnapshot configuration, List<NodeTrafficConnection> connections, NodeControlHealth control_health, NodeDiscoveryIndexSnapshot discovery_index, List<NodeEmbeddedServiceSnapshot> embedded_services, ExitNodeCapabilities exit_node_capabilities, List<NodeExitRegionSnapshot> exit_node_regions, List<NodeExitSelectionSnapshot> exit_selections, NodeFileCapabilitySnapshot file_capability, NodeIdentitySnapshot identity, List<NodeProblem> interface_problems, List<NodeInterfaceSnapshot> interfaces, NodeProblem last_error, NodeLifecycleSnapshot lifecycle, LocalExitCapabilitySnapshot local_exit, List<NodeLogEntry> logs, List<NodeNetworkMembershipSnapshot> memberships, List<NodeNetworkProfileSnapshot> network_profiles, List<NodeNetworkSnapshot> networks, List<NodePeerSnapshot> peers, NodePermissionSnapshot permissions, List<ActivityEntry> recent_activity, List<NodeRelayTrafficConnection> relay_connections, Long revision, List<NodeRoutingSummarySnapshot> routing_summaries, List<NodeSourceReadFailure> source_read_failures, TopologySnapshot topology, String traffic_exit_name, TrafficRoutingPageModel traffic_routing_page, TrafficSessionSnapshot traffic_session, TunCapabilities tun_capabilities, UiModeResolution ui_mode) {
+        public NodeSnapshot(NodeAccessControlSnapshot access_control, NodeCapabilityRegistrySnapshot capabilities, NodeConfigurationSnapshot configuration, List<NodeTrafficConnection> connections, NodeControlHealth control_health, List<NodeEmbeddedServiceSnapshot> embedded_services, ExitNodeCapabilities exit_node_capabilities, List<NodeExitRegionSnapshot> exit_node_regions, List<NodeExitSelectionSnapshot> exit_selections, NodeFileCapabilitySnapshot file_capability, NodeIdentitySnapshot identity, List<NodeProblem> interface_problems, List<NodeInterfaceSnapshot> interfaces, NodeProblem last_error, NodeLifecycleSnapshot lifecycle, LocalExitCapabilitySnapshot local_exit, List<NodeLogEntry> logs, List<NodeNetworkMembershipSnapshot> memberships, List<NodeNetworkProfileSnapshot> network_profiles, List<NodeNetworkSnapshot> networks, List<NodePeerSnapshot> peers, NodePermissionSnapshot permissions, List<ActivityEntry> recent_activity, List<NodeRelayTrafficConnection> relay_connections, Long revision, List<NodeRoutingSummarySnapshot> routing_summaries, List<NodeSourceReadFailure> source_read_failures, TopologySnapshot topology, String traffic_exit_name, TrafficRoutingPageModel traffic_routing_page, TrafficSessionSnapshot traffic_session, TunCapabilities tun_capabilities, UiModeResolution ui_mode) {
             this.access_control = access_control;
             this.capabilities = capabilities;
             this.configuration = configuration;
             this.connections = connections;
             this.control_health = control_health;
-            this.discovery_index = discovery_index;
             this.embedded_services = embedded_services;
             this.exit_node_capabilities = exit_node_capabilities;
             this.exit_node_regions = exit_node_regions;
@@ -8731,17 +7773,6 @@ public final class NodeContractV1 {
         public NodeSubmitAdminRecoveryCommand(String network_name, AdminRecoveryRequest request) {
             this.network_name = network_name;
             this.request = request;
-        }
-    }
-
-    /** DTO for NodeSubmitJoinRequestCommand. */
-    public static final class NodeSubmitJoinRequestCommand {
-        public final String network_id;
-        public final String reason;
-
-        public NodeSubmitJoinRequestCommand(String network_id, String reason) {
-            this.network_id = network_id;
-            this.reason = reason;
         }
     }
 
@@ -8940,16 +7971,20 @@ public final class NodeContractV1 {
 
     /** DTO for NodeUpdateRoutingCommand. */
     public static final class NodeUpdateRoutingCommand {
+        public final List<String> direct_cidrs;
         public final String exit_node;
         public final Boolean is_exit_node;
         public final NodeRoutingMode mode;
         public final String network_name;
+        public final List<String> proxy_cidrs;
 
-        public NodeUpdateRoutingCommand(String exit_node, Boolean is_exit_node, NodeRoutingMode mode, String network_name) {
+        public NodeUpdateRoutingCommand(List<String> direct_cidrs, String exit_node, Boolean is_exit_node, NodeRoutingMode mode, String network_name, List<String> proxy_cidrs) {
+            this.direct_cidrs = direct_cidrs;
             this.exit_node = exit_node;
             this.is_exit_node = is_exit_node;
             this.mode = mode;
             this.network_name = network_name;
+            this.proxy_cidrs = proxy_cidrs;
         }
     }
 
@@ -8963,17 +7998,6 @@ public final class NodeContractV1 {
             this.code = code;
             this.message = message;
             this.path = path;
-        }
-    }
-
-    /** DTO for NodeWithdrawJoinRequestCommand. */
-    public static final class NodeWithdrawJoinRequestCommand {
-        public final String network_id;
-        public final String request_id;
-
-        public NodeWithdrawJoinRequestCommand(String network_id, String request_id) {
-            this.network_id = network_id;
-            this.request_id = request_id;
         }
     }
 
@@ -9266,7 +8290,6 @@ public final class NodeContractV1 {
     public static final class PolicyTestInput {
         public final String actor;
         public final Boolean emergency_coordinator;
-        public final List<String> groups;
         public final NodeLocalAccessPolicy local_policy;
         public final Boolean membership_active;
         public final NetworkAcl network_acl;
@@ -9276,10 +8299,9 @@ public final class NodeContractV1 {
         public final PolicyTestRequest request;
         public final NetworkRole role;
 
-        public PolicyTestInput(String actor, Boolean emergency_coordinator, List<String> groups, NodeLocalAccessPolicy local_policy, Boolean membership_active, NetworkAcl network_acl, String network_id, Long now_unix_ms, Boolean recent_reauthentication, PolicyTestRequest request, NetworkRole role) {
+        public PolicyTestInput(String actor, Boolean emergency_coordinator, NodeLocalAccessPolicy local_policy, Boolean membership_active, NetworkAcl network_acl, String network_id, Long now_unix_ms, Boolean recent_reauthentication, PolicyTestRequest request, NetworkRole role) {
             this.actor = actor;
             this.emergency_coordinator = emergency_coordinator;
-            this.groups = groups;
             this.local_policy = local_policy;
             this.membership_active = membership_active;
             this.network_acl = network_acl;
@@ -9598,10 +8620,11 @@ public final class NodeContractV1 {
         public final NodeConfigurationSnapshot configuration;
         public final List<NodeTrafficConnection> connections;
         public final NodeControlHealth control_health;
-        public final NodeDiscoveryIndexSnapshot discovery_index;
         public final List<ProjectedNodeEmbeddedServiceSnapshot> embedded_services;
         public final ExitNodeCapabilities exit_node_capabilities;
+        public final List<NodeExitRegionSnapshot> exit_node_regions;
         public final List<NodeExitSelectionSnapshot> exit_selections;
+        public final NodeFileCapabilitySnapshot file_capability;
         public final ProjectedNodeIdentitySnapshot identity;
         public final List<NodeProblem> interface_problems;
         public final List<ProjectedNodeInterfaceSnapshot> interfaces;
@@ -9626,16 +8649,17 @@ public final class NodeContractV1 {
         public final TunCapabilities tun_capabilities;
         public final UiModeResolution ui_mode;
 
-        public ProjectedNodeSnapshot(NodeAccessControlSnapshot access_control, NodeCapabilityRegistrySnapshot capabilities, NodeConfigurationSnapshot configuration, List<NodeTrafficConnection> connections, NodeControlHealth control_health, NodeDiscoveryIndexSnapshot discovery_index, List<ProjectedNodeEmbeddedServiceSnapshot> embedded_services, ExitNodeCapabilities exit_node_capabilities, List<NodeExitSelectionSnapshot> exit_selections, ProjectedNodeIdentitySnapshot identity, List<NodeProblem> interface_problems, List<ProjectedNodeInterfaceSnapshot> interfaces, NodeProblem last_error, NodeLifecycleSnapshot lifecycle, LocalExitCapabilitySnapshot local_exit, List<NodeLogEntry> logs, List<NodeNetworkMembershipSnapshot> memberships, List<NodeNetworkProfileSnapshot> network_profiles, List<ProjectedNodeNetworkSnapshot> networks, List<ProjectedNodePeerSnapshot> peers, NodePermissionSnapshot permissions, List<ProjectedActivityEntry> recent_activity, List<NodeRelayTrafficConnection> relay_connections, Long revision, List<NodeRoutingSummarySnapshot> routing_summaries, List<NodeSourceReadFailure> source_read_failures, TopologySnapshot topology, String traffic_exit_name, TrafficRoutingPageModel traffic_routing_page, TrafficSessionSnapshot traffic_session, TunCapabilities tun_capabilities, UiModeResolution ui_mode) {
+        public ProjectedNodeSnapshot(NodeAccessControlSnapshot access_control, NodeCapabilityRegistrySnapshot capabilities, NodeConfigurationSnapshot configuration, List<NodeTrafficConnection> connections, NodeControlHealth control_health, List<ProjectedNodeEmbeddedServiceSnapshot> embedded_services, ExitNodeCapabilities exit_node_capabilities, List<NodeExitRegionSnapshot> exit_node_regions, List<NodeExitSelectionSnapshot> exit_selections, NodeFileCapabilitySnapshot file_capability, ProjectedNodeIdentitySnapshot identity, List<NodeProblem> interface_problems, List<ProjectedNodeInterfaceSnapshot> interfaces, NodeProblem last_error, NodeLifecycleSnapshot lifecycle, LocalExitCapabilitySnapshot local_exit, List<NodeLogEntry> logs, List<NodeNetworkMembershipSnapshot> memberships, List<NodeNetworkProfileSnapshot> network_profiles, List<ProjectedNodeNetworkSnapshot> networks, List<ProjectedNodePeerSnapshot> peers, NodePermissionSnapshot permissions, List<ProjectedActivityEntry> recent_activity, List<NodeRelayTrafficConnection> relay_connections, Long revision, List<NodeRoutingSummarySnapshot> routing_summaries, List<NodeSourceReadFailure> source_read_failures, TopologySnapshot topology, String traffic_exit_name, TrafficRoutingPageModel traffic_routing_page, TrafficSessionSnapshot traffic_session, TunCapabilities tun_capabilities, UiModeResolution ui_mode) {
             this.access_control = access_control;
             this.capabilities = capabilities;
             this.configuration = configuration;
             this.connections = connections;
             this.control_health = control_health;
-            this.discovery_index = discovery_index;
             this.embedded_services = embedded_services;
             this.exit_node_capabilities = exit_node_capabilities;
+            this.exit_node_regions = exit_node_regions;
             this.exit_selections = exit_selections;
+            this.file_capability = file_capability;
             this.identity = identity;
             this.interface_problems = interface_problems;
             this.interfaces = interfaces;
@@ -9911,6 +8935,7 @@ public final class NodeContractV1 {
 
     /** DTO for TopologyNode. */
     public static final class TopologyNode {
+        public final String avatar;
         public final List<CapabilityKind> capabilities;
         public final String display_name;
         public final TopologyNodeHealth health;
@@ -9918,7 +8943,8 @@ public final class NodeContractV1 {
         public final List<TopologyNodeNetwork> networks;
         public final String node_id;
 
-        public TopologyNode(List<CapabilityKind> capabilities, String display_name, TopologyNodeHealth health, Boolean is_self, List<TopologyNodeNetwork> networks, String node_id) {
+        public TopologyNode(String avatar, List<CapabilityKind> capabilities, String display_name, TopologyNodeHealth health, Boolean is_self, List<TopologyNodeNetwork> networks, String node_id) {
+            this.avatar = avatar;
             this.capabilities = capabilities;
             this.display_name = display_name;
             this.health = health;
@@ -10664,13 +9690,11 @@ public final class NodeContractV1 {
         }
 
         public static final class Selected extends ExitContributionMemberScope {
-            public final List<String> groups;
             public final List<String> nodes;
             public final List<MembershipRole> roles;
 
-            public Selected(List<String> groups, List<String> nodes, List<MembershipRole> roles) {
+            public Selected(List<String> nodes, List<MembershipRole> roles) {
                 super("selected");
-                this.groups = groups;
                 this.nodes = nodes;
                 this.roles = roles;
             }
@@ -10769,15 +9793,6 @@ public final class NodeContractV1 {
             }
         }
 
-        public static final class Group extends ExitSelectionSource {
-            public final String group_id;
-
-            public Group(String group_id) {
-                super("group");
-                this.group_id = group_id;
-            }
-        }
-
         public static final class Member extends ExitSelectionSource {
             public Member() {
                 super("member");
@@ -10793,135 +9808,6 @@ public final class NodeContractV1 {
         public static final class Availability extends ExitSelectionSource {
             public Availability() {
                 super("availability");
-            }
-        }
-    }
-
-    /** Tagged union DTO for GroupDefinition. */
-    public abstract static class GroupDefinition {
-        public final String kind;
-
-        private GroupDefinition(String kind) {
-            this.kind = kind;
-        }
-
-        public static final class Manual extends GroupDefinition {
-            public final ManualData data;
-
-            public Manual(ManualData data) {
-                super("manual");
-                this.data = data;
-            }
-            /** DTO for ManualData. */
-            public static final class ManualData {
-                public final List<String> members;
-
-                public ManualData(List<String> members) {
-                    this.members = members;
-                }
-            }
-        }
-
-        public static final class Dynamic extends GroupDefinition {
-            public final DynamicData data;
-
-            public Dynamic(DynamicData data) {
-                super("dynamic");
-                this.data = data;
-            }
-            /** DTO for DynamicData. */
-            public static final class DynamicData {
-                public final DynamicGroupSelector selector;
-
-                public DynamicData(DynamicGroupSelector selector) {
-                    this.selector = selector;
-                }
-            }
-        }
-
-        public static final class Nested extends GroupDefinition {
-            public final NestedData data;
-
-            public Nested(NestedData data) {
-                super("nested");
-                this.data = data;
-            }
-            /** DTO for NestedData. */
-            public static final class NestedData {
-                public final List<String> members;
-
-                public NestedData(List<String> members) {
-                    this.members = members;
-                }
-            }
-        }
-    }
-
-    /** Tagged union DTO for GroupReferenceSource. */
-    public abstract static class GroupReferenceSource {
-        public final String kind;
-
-        private GroupReferenceSource(String kind) {
-            this.kind = kind;
-        }
-
-        public static final class NestedGroup extends GroupReferenceSource {
-            public final NestedGroupNestedGroup nested_group;
-
-            public NestedGroup(NestedGroupNestedGroup nested_group) {
-                super("nested_group");
-                this.nested_group = nested_group;
-            }
-            /** DTO for NestedGroupNestedGroup. */
-            public static final class NestedGroupNestedGroup {
-                public final String group_id;
-
-                public NestedGroupNestedGroup(String group_id) {
-                    this.group_id = group_id;
-                }
-            }
-        }
-
-        public static final class PermissionRule extends GroupReferenceSource {
-            public final PermissionRulePermissionRule permission_rule;
-
-            public PermissionRule(PermissionRulePermissionRule permission_rule) {
-                super("permission_rule");
-                this.permission_rule = permission_rule;
-            }
-            /** DTO for PermissionRulePermissionRule. */
-            public static final class PermissionRulePermissionRule {
-                public final String rule_id;
-
-                public PermissionRulePermissionRule(String rule_id) {
-                    this.rule_id = rule_id;
-                }
-            }
-        }
-    }
-
-    /** Tagged union DTO for NetworkGroupEdit. */
-    public abstract static class NetworkGroupEdit {
-        public final String kind;
-
-        private NetworkGroupEdit(String kind) {
-            this.kind = kind;
-        }
-
-        public static final class Change extends NetworkGroupEdit {
-            public final List<GroupDelete> deletes;
-            public final List<NetworkGroup> upserts;
-
-            public Change(List<GroupDelete> deletes, List<NetworkGroup> upserts) {
-                super("change");
-                this.deletes = deletes;
-                this.upserts = upserts;
-            }
-        }
-
-        public static final class Rollback extends NetworkGroupEdit {
-            public Rollback() {
-                super("rollback");
             }
         }
     }
@@ -11175,65 +10061,6 @@ public final class NodeContractV1 {
             }
         }
 
-        public static final class PublishNetworkDiscovery extends NodeCommand {
-            public final NodeNetworkDiscoveryCommand payload;
-
-            public PublishNetworkDiscovery(NodeNetworkDiscoveryCommand payload) {
-                super(NodeCommandKind.PUBLISH_NETWORK_DISCOVERY);
-                this.payload = payload;
-            }
-        }
-
-        public static final class UpdateNetworkDiscovery extends NodeCommand {
-            public final NodeNetworkDiscoveryCommand payload;
-
-            public UpdateNetworkDiscovery(NodeNetworkDiscoveryCommand payload) {
-                super(NodeCommandKind.UPDATE_NETWORK_DISCOVERY);
-                this.payload = payload;
-            }
-        }
-
-        public static final class UnpublishNetworkDiscovery extends NodeCommand {
-            public final NodeNetworkDiscoveryCommand payload;
-
-            public UnpublishNetworkDiscovery(NodeNetworkDiscoveryCommand payload) {
-                super(NodeCommandKind.UNPUBLISH_NETWORK_DISCOVERY);
-                this.payload = payload;
-            }
-        }
-
-        public static final class RefreshDiscoveryIndex extends NodeCommand {
-            public final RefreshDiscoveryIndexPayload payload;
-
-            public RefreshDiscoveryIndex(RefreshDiscoveryIndexPayload payload) {
-                super(NodeCommandKind.REFRESH_DISCOVERY_INDEX);
-                this.payload = payload;
-            }
-            /** DTO for RefreshDiscoveryIndexPayload. */
-            public static final class RefreshDiscoveryIndexPayload {
-                public final String index_url;
-
-                public RefreshDiscoveryIndexPayload(String index_url) {
-                    this.index_url = index_url;
-                }
-            }
-        }
-
-        public static final class RetryDiscoveryIndex extends NodeCommand {
-            public RetryDiscoveryIndex() {
-                super(NodeCommandKind.RETRY_DISCOVERY_INDEX);
-            }
-        }
-
-        public static final class PreviewJoinNetwork extends NodeCommand {
-            public final NodePreviewJoinNetworkCommand payload;
-
-            public PreviewJoinNetwork(NodePreviewJoinNetworkCommand payload) {
-                super(NodeCommandKind.PREVIEW_JOIN_NETWORK);
-                this.payload = payload;
-            }
-        }
-
         public static final class JoinNetwork extends NodeCommand {
             public final NodeJoinNetworkCommand payload;
 
@@ -11243,64 +10070,11 @@ public final class NodeContractV1 {
             }
         }
 
-        public static final class SubmitJoinRequest extends NodeCommand {
-            public final NodeSubmitJoinRequestCommand payload;
-
-            public SubmitJoinRequest(NodeSubmitJoinRequestCommand payload) {
-                super(NodeCommandKind.SUBMIT_JOIN_REQUEST);
-                this.payload = payload;
-            }
-        }
-
-        public static final class ListJoinRequests extends NodeCommand {
-            public final NodeListJoinRequestsCommand payload;
-
-            public ListJoinRequests(NodeListJoinRequestsCommand payload) {
-                super(NodeCommandKind.LIST_JOIN_REQUESTS);
-                this.payload = payload;
-            }
-        }
-
         public static final class ListNetworkMembers extends NodeCommand {
             public final NodeNetworkMembersCommand payload;
 
             public ListNetworkMembers(NodeNetworkMembersCommand payload) {
                 super(NodeCommandKind.LIST_NETWORK_MEMBERS);
-                this.payload = payload;
-            }
-        }
-
-        public static final class ListNetworkGroups extends NodeCommand {
-            public final ListNetworkGroupsPayload payload;
-
-            public ListNetworkGroups(ListNetworkGroupsPayload payload) {
-                super(NodeCommandKind.LIST_NETWORK_GROUPS);
-                this.payload = payload;
-            }
-            /** DTO for ListNetworkGroupsPayload. */
-            public static final class ListNetworkGroupsPayload {
-                public final String network_id;
-
-                public ListNetworkGroupsPayload(String network_id) {
-                    this.network_id = network_id;
-                }
-            }
-        }
-
-        public static final class PreviewNetworkGroups extends NodeCommand {
-            public final NetworkGroupChange payload;
-
-            public PreviewNetworkGroups(NetworkGroupChange payload) {
-                super(NodeCommandKind.PREVIEW_NETWORK_GROUPS);
-                this.payload = payload;
-            }
-        }
-
-        public static final class ApplyNetworkGroups extends NodeCommand {
-            public final NetworkGroupChange payload;
-
-            public ApplyNetworkGroups(NetworkGroupChange payload) {
-                super(NodeCommandKind.APPLY_NETWORK_GROUPS);
                 this.payload = payload;
             }
         }
@@ -11328,42 +10102,6 @@ public final class NodeContractV1 {
 
             public ChangeMemberLifecycleBatch(NodeChangeMemberLifecycleBatchCommand payload) {
                 super(NodeCommandKind.CHANGE_MEMBER_LIFECYCLE_BATCH);
-                this.payload = payload;
-            }
-        }
-
-        public static final class ReviewJoinRequest extends NodeCommand {
-            public final NodeReviewJoinRequestCommand payload;
-
-            public ReviewJoinRequest(NodeReviewJoinRequestCommand payload) {
-                super(NodeCommandKind.REVIEW_JOIN_REQUEST);
-                this.payload = payload;
-            }
-        }
-
-        public static final class BatchReviewJoinRequests extends NodeCommand {
-            public final NodeBatchReviewJoinRequestsCommand payload;
-
-            public BatchReviewJoinRequests(NodeBatchReviewJoinRequestsCommand payload) {
-                super(NodeCommandKind.BATCH_REVIEW_JOIN_REQUESTS);
-                this.payload = payload;
-            }
-        }
-
-        public static final class WithdrawJoinRequest extends NodeCommand {
-            public final NodeWithdrawJoinRequestCommand payload;
-
-            public WithdrawJoinRequest(NodeWithdrawJoinRequestCommand payload) {
-                super(NodeCommandKind.WITHDRAW_JOIN_REQUEST);
-                this.payload = payload;
-            }
-        }
-
-        public static final class ResubmitJoinRequest extends NodeCommand {
-            public final NodeResubmitJoinRequestCommand payload;
-
-            public ResubmitJoinRequest(NodeResubmitJoinRequestCommand payload) {
-                super(NodeCommandKind.RESUBMIT_JOIN_REQUEST);
                 this.payload = payload;
             }
         }
@@ -11922,15 +10660,6 @@ public final class NodeContractV1 {
             }
         }
 
-        public static final class NetworkJoinPreview extends NodeCommandOutcome {
-            public final NodeNetworkJoinPreview data;
-
-            public NetworkJoinPreview(NodeNetworkJoinPreview data) {
-                super("network_join_preview");
-                this.data = data;
-            }
-        }
-
         public static final class NetworkJoined extends NodeCommandOutcome {
             public final NodeNetworkJoinResult data;
 
@@ -11940,47 +10669,11 @@ public final class NodeContractV1 {
             }
         }
 
-        public static final class JoinRequestSubmitted extends NodeCommandOutcome {
-            public final JoinRequest data;
-
-            public JoinRequestSubmitted(JoinRequest data) {
-                super("join_request_submitted");
-                this.data = data;
-            }
-        }
-
-        public static final class JoinRequests extends NodeCommandOutcome {
-            public final NodeJoinRequestListResult data;
-
-            public JoinRequests(NodeJoinRequestListResult data) {
-                super("join_requests");
-                this.data = data;
-            }
-        }
-
         public static final class NetworkMembers extends NodeCommandOutcome {
             public final NetworkMemberDirectory data;
 
             public NetworkMembers(NetworkMemberDirectory data) {
                 super("network_members");
-                this.data = data;
-            }
-        }
-
-        public static final class NetworkGroups extends NodeCommandOutcome {
-            public final NetworkGroupState data;
-
-            public NetworkGroups(NetworkGroupState data) {
-                super("network_groups");
-                this.data = data;
-            }
-        }
-
-        public static final class NetworkGroupPreview extends NodeCommandOutcome {
-            public final NetworkGroupPreview data;
-
-            public NetworkGroupPreview(NetworkGroupPreview data) {
-                super("network_group_preview");
                 this.data = data;
             }
         }
@@ -12008,24 +10701,6 @@ public final class NodeContractV1 {
 
             public MemberLifecycleBatch(NodeMemberLifecycleBatchResult data) {
                 super("member_lifecycle_batch");
-                this.data = data;
-            }
-        }
-
-        public static final class JoinRequestsReviewed extends NodeCommandOutcome {
-            public final NodeJoinRequestReviewAck data;
-
-            public JoinRequestsReviewed(NodeJoinRequestReviewAck data) {
-                super("join_requests_reviewed");
-                this.data = data;
-            }
-        }
-
-        public static final class JoinRequestUpdated extends NodeCommandOutcome {
-            public final JoinRequest data;
-
-            public JoinRequestUpdated(JoinRequest data) {
-                super("join_request_updated");
                 this.data = data;
             }
         }
@@ -12893,15 +11568,6 @@ public final class NodeContractV1 {
             }
         }
 
-        public static final class NetworkJoinPreview extends ProjectedNodeCommandOutcome {
-            public final NodeNetworkJoinPreview data;
-
-            public NetworkJoinPreview(NodeNetworkJoinPreview data) {
-                super("network_join_preview");
-                this.data = data;
-            }
-        }
-
         public static final class NetworkJoined extends ProjectedNodeCommandOutcome {
             public final ProjectedNodeNetworkJoinResult data;
 
@@ -12911,47 +11577,11 @@ public final class NodeContractV1 {
             }
         }
 
-        public static final class JoinRequestSubmitted extends ProjectedNodeCommandOutcome {
-            public final JoinRequest data;
-
-            public JoinRequestSubmitted(JoinRequest data) {
-                super("join_request_submitted");
-                this.data = data;
-            }
-        }
-
-        public static final class JoinRequests extends ProjectedNodeCommandOutcome {
-            public final NodeJoinRequestListResult data;
-
-            public JoinRequests(NodeJoinRequestListResult data) {
-                super("join_requests");
-                this.data = data;
-            }
-        }
-
         public static final class NetworkMembers extends ProjectedNodeCommandOutcome {
             public final NetworkMemberDirectory data;
 
             public NetworkMembers(NetworkMemberDirectory data) {
                 super("network_members");
-                this.data = data;
-            }
-        }
-
-        public static final class NetworkGroups extends ProjectedNodeCommandOutcome {
-            public final NetworkGroupState data;
-
-            public NetworkGroups(NetworkGroupState data) {
-                super("network_groups");
-                this.data = data;
-            }
-        }
-
-        public static final class NetworkGroupPreview extends ProjectedNodeCommandOutcome {
-            public final NetworkGroupPreview data;
-
-            public NetworkGroupPreview(NetworkGroupPreview data) {
-                super("network_group_preview");
                 this.data = data;
             }
         }
@@ -12979,24 +11609,6 @@ public final class NodeContractV1 {
 
             public MemberLifecycleBatch(NodeMemberLifecycleBatchResult data) {
                 super("member_lifecycle_batch");
-                this.data = data;
-            }
-        }
-
-        public static final class JoinRequestsReviewed extends ProjectedNodeCommandOutcome {
-            public final NodeJoinRequestReviewAck data;
-
-            public JoinRequestsReviewed(NodeJoinRequestReviewAck data) {
-                super("join_requests_reviewed");
-                this.data = data;
-            }
-        }
-
-        public static final class JoinRequestUpdated extends ProjectedNodeCommandOutcome {
-            public final JoinRequest data;
-
-            public JoinRequestUpdated(JoinRequest data) {
-                super("join_request_updated");
                 this.data = data;
             }
         }
@@ -13525,15 +12137,6 @@ public final class NodeContractV1 {
                 this.value = value;
             }
         }
-
-        public static final class Group extends SubjectSelector {
-            public final String value;
-
-            public Group(String value) {
-                super("group");
-                this.value = value;
-            }
-        }
     }
 
     /** Tagged union DTO for TrafficAction. */
@@ -13893,11 +12496,9 @@ public final class NodeContractV1 {
     public static boolean isManifestAction(NodeCommandKind command) {
         return             command == NodeCommandKind.ACKNOWLEDGE_MEMBERSHIP_POLICY ||
             command == NodeCommandKind.APPLY_CONFIGURATION ||
-            command == NodeCommandKind.APPLY_NETWORK_GROUPS ||
             command == NodeCommandKind.APPLY_POLICY ||
             command == NodeCommandKind.APPLY_TRAFFIC_POLICY ||
             command == NodeCommandKind.BAN_CLIENT ||
-            command == NodeCommandKind.BATCH_REVIEW_JOIN_REQUESTS ||
             command == NodeCommandKind.CHANGE_MEMBER_LIFECYCLE ||
             command == NodeCommandKind.CLEANUP_NODE_RESIDUALS ||
             command == NodeCommandKind.CREATE_INVITATION ||
@@ -13920,14 +12521,10 @@ public final class NodeContractV1 {
             command == NodeCommandKind.LEAVE_NETWORK ||
             command == NodeCommandKind.LIST_ADMIN_RECOVERIES ||
             command == NodeCommandKind.LIST_INVITATIONS ||
-            command == NodeCommandKind.LIST_JOIN_REQUESTS ||
-            command == NodeCommandKind.LIST_NETWORK_GROUPS ||
             command == NodeCommandKind.LIST_NETWORK_MEMBERS ||
             command == NodeCommandKind.PREVIEW_CONFIGURATION ||
             command == NodeCommandKind.PREVIEW_INVITATION ||
-            command == NodeCommandKind.PREVIEW_JOIN_NETWORK ||
             command == NodeCommandKind.PREVIEW_MEMBER_REMOVAL ||
-            command == NodeCommandKind.PREVIEW_NETWORK_GROUPS ||
             command == NodeCommandKind.PREVIEW_NETWORK_PROFILE ||
             command == NodeCommandKind.PREVIEW_POLICY ||
             command == NodeCommandKind.PREVIEW_POLICY_ROLLBACK ||
@@ -13935,15 +12532,10 @@ public final class NodeContractV1 {
             command == NodeCommandKind.PREVIEW_TRAFFIC_POLICY_ROLLBACK ||
             command == NodeCommandKind.PROBE_PEER ||
             command == NodeCommandKind.PUBLISH_COORDINATOR_CANDIDATE_DECLARATION ||
-            command == NodeCommandKind.PUBLISH_NETWORK_DISCOVERY ||
             command == NodeCommandKind.REBUILD_TUN ||
             command == NodeCommandKind.REDEEM_INVITATION ||
-            command == NodeCommandKind.REFRESH_DISCOVERY_INDEX ||
             command == NodeCommandKind.RESTART_NETWORKS ||
             command == NodeCommandKind.RESTART_NODE ||
-            command == NodeCommandKind.RESUBMIT_JOIN_REQUEST ||
-            command == NodeCommandKind.RETRY_DISCOVERY_INDEX ||
-            command == NodeCommandKind.REVIEW_JOIN_REQUEST ||
             command == NodeCommandKind.REVOKE_ADMIN_RECOVERY ||
             command == NodeCommandKind.REVOKE_INVITATION ||
             command == NodeCommandKind.ROLLBACK_CONFIGURATION ||
@@ -13959,16 +12551,12 @@ public final class NodeContractV1 {
             command == NodeCommandKind.STOP_NETWORKS ||
             command == NodeCommandKind.STOP_NODE ||
             command == NodeCommandKind.SUBMIT_ADMIN_RECOVERY ||
-            command == NodeCommandKind.SUBMIT_JOIN_REQUEST ||
             command == NodeCommandKind.TEST_POLICY ||
             command == NodeCommandKind.TEST_TRAFFIC_POLICY ||
             command == NodeCommandKind.UNBAN_CLIENT ||
-            command == NodeCommandKind.UNPUBLISH_NETWORK_DISCOVERY ||
             command == NodeCommandKind.UPDATE_COORDINATOR_CANDIDATES ||
             command == NodeCommandKind.UPDATE_NETWORK_ALLOCATION ||
-            command == NodeCommandKind.UPDATE_NETWORK_DISCOVERY ||
             command == NodeCommandKind.UPDATE_NETWORK_PROFILE ||
-            command == NodeCommandKind.UPDATE_ROUTING ||
-            command == NodeCommandKind.WITHDRAW_JOIN_REQUEST;
+            command == NodeCommandKind.UPDATE_ROUTING;
     }
 }

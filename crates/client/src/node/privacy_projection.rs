@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use fuckipv6_common::domain::{
     field_is_visible, project_activity_entry, project_member_directory, project_topology_snapshot,
     ActivityEntry, AdminRecoveryStatusView, CoordinatorCandidateStatus, FieldPrivacyPolicy,
-    GroupDefinition, InvitationPreview, InvitationRedemption, InvitationStatusView,
-    IssuedInvitation, JoinRequest, MemberLifecycleChange, MemberRemovalPreview, MembershipState,
+    InvitationPreview, InvitationRedemption, InvitationStatusView,
+    IssuedInvitation, MemberLifecycleChange, MemberRemovalPreview, MembershipState,
     NetworkId, NetworkMemberDirectory, NetworkProfileApplyResult, NetworkProfilePreview, NodeId,
     PolicyTestResult, PrivacyField, PrivacyObjectState, PrivacyViewer, ProjectedActivityEntry,
     RelayAuthorizationAuditSnapshot, RelayGovernanceAuditSnapshot, RelayHealthSnapshot,
@@ -28,8 +28,7 @@ use super::authorization::NodeCommandContext;
 use super::command::{
     NodeBlacklistSnapshot, NodeCommandOutcome, NodeCommandResult, NodeCommandWarning,
     NodeCreatedNetwork, NodeDiagnosticsSnapshot, NodeIdentityRotationSnapshot,
-    NodeJoinRequestListResult, NodeJoinRequestReviewAck, NodeMemberLifecycleBatchResult,
-    NodeNetworkAllocationSnapshot, NodeNetworkJoinPreview, NodePeerProbeSnapshot,
+    NodeMemberLifecycleBatchResult, NodeNetworkAllocationSnapshot, NodePeerProbeSnapshot,
     NodeResidualCleanupResult,
 };
 use super::event::{NodeEvent, NodeEventKind};
@@ -48,7 +47,6 @@ use crate::config_transaction::{
     ConfigurationApplyResult, ConfigurationDocument, ConfigurationHistoryEntry,
     ConfigurationPreview,
 };
-use crate::discovery_index::NodeDiscoveryIndexSnapshot;
 use crate::policy_transaction::{
     PolicyApplyResult, PolicyCurrent, PolicyHistorySnapshot, PolicyPreview, PolicyRollbackResult,
 };
@@ -121,8 +119,6 @@ pub struct ProjectedNodeSnapshot {
     pub exit_node_regions: Vec<NodeExitRegionSnapshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memberships: Vec<NodeNetworkMembershipSnapshot>,
-    #[serde(default)]
-    pub discovery_index: NodeDiscoveryIndexSnapshot,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub networks: Vec<ProjectedNodeNetworkSnapshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -303,18 +299,11 @@ pub enum ProjectedNodeCommandOutcome {
     NetworkCreated(NodeCreatedNetwork),
     NetworkProfilePreview(Box<NetworkProfilePreview>),
     NetworkProfileUpdated(Box<NetworkProfileApplyResult>),
-    NetworkJoinPreview(Box<NodeNetworkJoinPreview>),
     NetworkJoined(Box<ProjectedNodeNetworkJoinResult>),
-    JoinRequestSubmitted(Box<JoinRequest>),
-    JoinRequests(Box<NodeJoinRequestListResult>),
     NetworkMembers(Box<ProjectedNetworkMemberDirectory>),
-    NetworkGroups(Box<fuckipv6_common::domain::NetworkGroupState>),
-    NetworkGroupPreview(Box<fuckipv6_common::domain::NetworkGroupPreview>),
     MemberRemovalPreview(Box<MemberRemovalPreview>),
     MemberLifecycleChanged(Box<MemberLifecycleChange>),
     MemberLifecycleBatch(Box<NodeMemberLifecycleBatchResult>),
-    JoinRequestsReviewed(Box<NodeJoinRequestReviewAck>),
-    JoinRequestUpdated(Box<JoinRequest>),
     InvitationCreated(Box<IssuedInvitation>),
     Invitations(Vec<InvitationStatusView>),
     InvitationStatus(Box<InvitationStatusView>),
@@ -421,28 +410,6 @@ pub enum ProjectedNodeEventKind {
     },
 }
 
-fn group_member_visible(
-    policy: Option<&FieldPrivacyPolicy>,
-    viewer: &PrivacyViewer,
-    state: PrivacyObjectState,
-    node: &NodeId,
-    now: u64,
-) -> bool {
-    [PrivacyField::MemberNodeId, PrivacyField::MemberGroups]
-        .into_iter()
-        .all(|field| field_is_visible(policy, field, viewer, state, Some(node), now))
-}
-
-fn hidden_group_result() -> ProjectedNodeCommandOutcome {
-    ProjectedNodeCommandOutcome::Rejected(
-        NodeProblem::new(
-            super::state::NodeProblemCode::PermissionDenied,
-            "Group definitions are restricted by member privacy policy",
-        )
-        .with_message_key("groups.error.private"),
-    )
-}
-
 /// Project a command result immediately before it crosses a transport
 /// boundary. The canonical result remains unchanged for local execution and
 /// audit code.
@@ -480,9 +447,6 @@ pub fn project_node_command_result(
         NodeCommandOutcome::NetworkProfileUpdated(updated) => {
             ProjectedNodeCommandOutcome::NetworkProfileUpdated(updated.clone())
         }
-        NodeCommandOutcome::NetworkJoinPreview(preview) => {
-            ProjectedNodeCommandOutcome::NetworkJoinPreview(preview.clone())
-        }
         NodeCommandOutcome::NetworkJoined(joined) => {
             ProjectedNodeCommandOutcome::NetworkJoined(Box::new(ProjectedNodeNetworkJoinResult {
                 membership: joined.membership.clone(),
@@ -491,102 +455,6 @@ pub fn project_node_command_result(
                 config_saved: joined.config_saved,
                 started: joined.started,
             }))
-        }
-        NodeCommandOutcome::JoinRequestSubmitted(request) => {
-            ProjectedNodeCommandOutcome::JoinRequestSubmitted(request.clone())
-        }
-        NodeCommandOutcome::JoinRequests(requests) => {
-            ProjectedNodeCommandOutcome::JoinRequests(requests.clone())
-        }
-        NodeCommandOutcome::NetworkGroups(groups) if !context.is_local_owner() => {
-            let network_id = &groups.catalog.network_id;
-            let viewer = context.privacy_viewer_for(Some(network_id));
-            let policy = context
-                .field_privacy_policy_for(Some(network_id))
-                .map_err(|_| NodeSnapshotProjectionError::InvalidFieldPolicy)?;
-            let active: BTreeSet<_> = groups
-                .available_members
-                .iter()
-                .map(|entry| &entry.node_id)
-                .collect();
-            let accessible = |id: &NodeId| {
-                let state = if active.contains(id) {
-                    PrivacyObjectState::Active
-                } else {
-                    PrivacyObjectState::Removed
-                };
-                group_member_visible(policy, &viewer, state, id, now_unix_ms)
-            };
-            let restricted_definition = groups.catalog.groups.iter().any(|group| {
-                let nodes = match &group.definition {
-                    GroupDefinition::Manual { members } => members,
-                    GroupDefinition::Dynamic { selector } => &selector.nodes,
-                    GroupDefinition::Nested { .. } => return false,
-                };
-                nodes.iter().any(|id| !accessible(id))
-            });
-            if !viewer.principal.is_network_manager() || restricted_definition {
-                hidden_group_result()
-            } else {
-                let mut projected = groups.clone();
-                projected
-                    .available_members
-                    .retain(|entry| accessible(&entry.node_id));
-                for entry in &mut projected.available_members {
-                    if !field_is_visible(
-                        policy,
-                        PrivacyField::MemberDisplayName,
-                        &viewer,
-                        PrivacyObjectState::Active,
-                        Some(&entry.node_id),
-                        now_unix_ms,
-                    ) {
-                        entry.display_name = None;
-                    }
-                }
-                for evaluation in &mut projected.evaluations {
-                    evaluation.direct_members.retain(|id| accessible(id));
-                    evaluation.resolved_members.retain(|id| accessible(id));
-                    evaluation.via.retain(|id, _| accessible(id));
-                }
-                ProjectedNodeCommandOutcome::NetworkGroups(projected)
-            }
-        }
-        NodeCommandOutcome::NetworkGroups(groups) => {
-            ProjectedNodeCommandOutcome::NetworkGroups(groups.clone())
-        }
-        NodeCommandOutcome::NetworkGroupPreview(preview) if !context.is_local_owner() => {
-            let viewer = context.privacy_viewer_for(Some(&preview.network_id));
-            let policy = context
-                .field_privacy_policy_for(Some(&preview.network_id))
-                .map_err(|_| NodeSnapshotProjectionError::InvalidFieldPolicy)?;
-            if viewer.principal.is_network_manager() {
-                let visible = |id: &NodeId| {
-                    group_member_visible(
-                        policy,
-                        &viewer,
-                        PrivacyObjectState::Active,
-                        id,
-                        now_unix_ms,
-                    )
-                };
-                let mut projected = preview.clone();
-                for change in &mut projected.changes.member_changes {
-                    change.added_nodes.retain(&visible);
-                    change.removed_nodes.retain(&visible);
-                }
-                projected
-                    .changes
-                    .permission_impact
-                    .retain(|entry| visible(&entry.node_id));
-                projected.acl_impact.retain(|entry| visible(&entry.node_id));
-                ProjectedNodeCommandOutcome::NetworkGroupPreview(projected)
-            } else {
-                hidden_group_result()
-            }
-        }
-        NodeCommandOutcome::NetworkGroupPreview(preview) => {
-            ProjectedNodeCommandOutcome::NetworkGroupPreview(preview.clone())
         }
         NodeCommandOutcome::NetworkMembers(directory) => {
             if context.privacy_viewer_for(None).local_owner {
@@ -614,12 +482,6 @@ pub fn project_node_command_result(
         }
         NodeCommandOutcome::MemberLifecycleBatch(batch) => {
             ProjectedNodeCommandOutcome::MemberLifecycleBatch(batch.clone())
-        }
-        NodeCommandOutcome::JoinRequestsReviewed(reviewed) => {
-            ProjectedNodeCommandOutcome::JoinRequestsReviewed(reviewed.clone())
-        }
-        NodeCommandOutcome::JoinRequestUpdated(request) => {
-            ProjectedNodeCommandOutcome::JoinRequestUpdated(request.clone())
         }
         NodeCommandOutcome::InvitationCreated(invitation) => {
             ProjectedNodeCommandOutcome::InvitationCreated(invitation.clone())
@@ -1292,8 +1154,8 @@ impl<'a> SnapshotProjector<'a> {
             return None;
         }
 
-        // Ordinary members get only their own final decision. Group and member
-        // policy rows remain hidden, and no member can inspect another node's
+        // Ordinary members get only their own final decision. Member policy
+        // rows remain hidden, and no member can inspect another node's
         // candidate explanation.
         if selection
             .resolution
@@ -1411,7 +1273,6 @@ pub fn project_node_snapshot(
         } else {
             Vec::new()
         },
-        discovery_index: snapshot.discovery_index.clone(),
         networks,
         peers,
         connections: if owner {

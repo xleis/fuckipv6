@@ -2,16 +2,11 @@
 // Regenerate with scripts/generate-contracts.sh.
 
 export const NODE_CONTRACT_SCHEMA_VERSION = 1 as const;
-export const NODE_COMMAND_KINDS = ["acknowledge_membership_policy", "apply_configuration", "apply_network_groups", "apply_policy", "apply_traffic_policy", "ban_client", "batch_review_join_requests", "change_member_lifecycle", "change_member_lifecycle_batch", "cleanup_node_residuals", "create_invitation", "create_network", "execute_admin_recovery", "get_admin_recovery_status", "get_blacklist", "get_configuration", "get_configuration_history", "get_coordinator_candidates", "get_invitation_status", "get_network_allocation", "get_node_diagnostics", "get_policy", "get_policy_history", "get_snapshot", "get_traffic_policy", "get_traffic_policy_history", "get_ui_manifest", "join_network", "leave_network", "list_admin_recoveries", "list_invitations", "list_join_requests", "list_network_groups", "list_network_members", "preview_configuration", "preview_invitation", "preview_join_network", "preview_member_removal", "preview_network_groups", "preview_network_profile", "preview_policy", "preview_policy_rollback", "preview_traffic_policy", "preview_traffic_policy_rollback", "probe_peer", "publish_coordinator_candidate_declaration", "publish_network_discovery", "rebuild_tun", "redeem_invitation", "refresh_discovery_index", "restart_networks", "restart_node", "resubmit_join_request", "retry_discovery_index", "review_join_request", "revoke_admin_recovery", "revoke_invitation", "rollback_configuration", "rollback_policy", "rollback_traffic_policy", "rotate_node_identity", "set_local_exit_capability", "set_network_role", "set_node_display_name", "shutdown", "start_networks", "start_node", "stop_networks", "stop_node", "submit_admin_recovery", "submit_join_request", "test_policy", "test_traffic_policy", "unban_client", "unpublish_network_discovery", "update_coordinator_candidates", "update_network_allocation", "update_network_discovery", "update_network_profile", "update_routing", "withdraw_join_request"] as const;
+export const NODE_COMMAND_KINDS = ["acknowledge_membership_policy", "apply_configuration", "apply_policy", "apply_traffic_policy", "ban_client", "change_member_lifecycle", "change_member_lifecycle_batch", "cleanup_node_residuals", "create_invitation", "create_network", "execute_admin_recovery", "get_admin_recovery_status", "get_blacklist", "get_configuration", "get_configuration_history", "get_coordinator_candidates", "get_invitation_status", "get_network_allocation", "get_node_diagnostics", "get_policy", "get_policy_history", "get_snapshot", "get_traffic_policy", "get_traffic_policy_history", "get_ui_manifest", "join_network", "leave_network", "list_admin_recoveries", "list_invitations", "list_network_members", "preview_configuration", "preview_invitation", "preview_member_removal", "preview_network_profile", "preview_policy", "preview_policy_rollback", "preview_traffic_policy", "preview_traffic_policy_rollback", "probe_peer", "publish_coordinator_candidate_declaration", "rebuild_tun", "redeem_invitation", "restart_networks", "restart_node", "revoke_admin_recovery", "revoke_invitation", "rollback_configuration", "rollback_policy", "rollback_traffic_policy", "rotate_node_identity", "set_local_exit_capability", "set_network_role", "set_node_display_name", "shutdown", "start_networks", "start_node", "stop_networks", "stop_node", "submit_admin_recovery", "test_policy", "test_traffic_policy", "unban_client", "update_coordinator_candidates", "update_network_allocation", "update_network_profile", "update_routing"] as const;
 export type NodeCommandKindWire = (typeof NODE_COMMAND_KINDS)[number];
-export const NODE_MANIFEST_ACTION_COMMAND_KINDS = ["acknowledge_membership_policy", "apply_configuration", "apply_network_groups", "apply_policy", "apply_traffic_policy", "ban_client", "batch_review_join_requests", "change_member_lifecycle", "cleanup_node_residuals", "create_invitation", "create_network", "execute_admin_recovery", "get_admin_recovery_status", "get_blacklist", "get_configuration", "get_configuration_history", "get_coordinator_candidates", "get_invitation_status", "get_network_allocation", "get_node_diagnostics", "get_policy", "get_policy_history", "get_snapshot", "get_traffic_policy", "get_traffic_policy_history", "join_network", "leave_network", "list_admin_recoveries", "list_invitations", "list_join_requests", "list_network_groups", "list_network_members", "preview_configuration", "preview_invitation", "preview_join_network", "preview_member_removal", "preview_network_groups", "preview_network_profile", "preview_policy", "preview_policy_rollback", "preview_traffic_policy", "preview_traffic_policy_rollback", "probe_peer", "publish_coordinator_candidate_declaration", "publish_network_discovery", "rebuild_tun", "redeem_invitation", "refresh_discovery_index", "restart_networks", "restart_node", "resubmit_join_request", "retry_discovery_index", "review_join_request", "revoke_admin_recovery", "revoke_invitation", "rollback_configuration", "rollback_policy", "rollback_traffic_policy", "rotate_node_identity", "set_local_exit_capability", "set_network_role", "set_node_display_name", "shutdown", "start_networks", "start_node", "stop_networks", "stop_node", "submit_admin_recovery", "submit_join_request", "test_policy", "test_traffic_policy", "unban_client", "unpublish_network_discovery", "update_coordinator_candidates", "update_network_allocation", "update_network_discovery", "update_network_profile", "update_routing", "withdraw_join_request"] as const;
+export const NODE_MANIFEST_ACTION_COMMAND_KINDS = ["acknowledge_membership_policy", "apply_configuration", "apply_policy", "apply_traffic_policy", "ban_client", "change_member_lifecycle", "cleanup_node_residuals", "create_invitation", "create_network", "execute_admin_recovery", "get_admin_recovery_status", "get_blacklist", "get_configuration", "get_configuration_history", "get_coordinator_candidates", "get_invitation_status", "get_network_allocation", "get_node_diagnostics", "get_policy", "get_policy_history", "get_snapshot", "get_traffic_policy", "get_traffic_policy_history", "join_network", "leave_network", "list_admin_recoveries", "list_invitations", "list_network_members", "preview_configuration", "preview_invitation", "preview_member_removal", "preview_network_profile", "preview_policy", "preview_policy_rollback", "preview_traffic_policy", "preview_traffic_policy_rollback", "probe_peer", "publish_coordinator_candidate_declaration", "rebuild_tun", "redeem_invitation", "restart_networks", "restart_node", "revoke_admin_recovery", "revoke_invitation", "rollback_configuration", "rollback_policy", "rollback_traffic_policy", "rotate_node_identity", "set_local_exit_capability", "set_network_role", "set_node_display_name", "shutdown", "start_networks", "start_node", "stop_networks", "stop_node", "submit_admin_recovery", "test_policy", "test_traffic_policy", "unban_client", "update_coordinator_candidates", "update_network_allocation", "update_network_profile", "update_routing"] as const;
 export type NodeManifestActionCommandKind =
   (typeof NODE_MANIFEST_ACTION_COMMAND_KINDS)[number];
-
-export type AccessDecisionView = {
-  "allowed": boolean;
-  "code"?: string | null;
-};
 
 export type AclAction = "allow" | "deny";
 
@@ -395,8 +390,6 @@ export type CoordinatorWriteCredential = {
 
 export type CoordinatorWriteKind = "publish_own_term" | "sync_last_policy" | "connection_coordination" | "health_check" | "reject_stale_state" | "membership" | "ownership" | "security_policy" | "traffic_policy" | "keys" | "candidate_set" | "audit_deletion" | "self_promotion";
 
-export type DiscoveryTransport = "quic" | "tcp" | "websocket" | "local";
-
 export type DisplayEnvironment = "linux_x11" | "linux_wayland" | "windows_desktop" | "macos_desktop" | "headless";
 
 export type DomainActorRef = {
@@ -412,12 +405,6 @@ export type DomainObjectRef = {
 };
 
 export type DomainSuffix = string;
-
-export type DynamicGroupSelector = {
-  "capabilities"?: Array<CapabilityKind>;
-  "nodes"?: Array<NodeId>;
-  "roles"?: Array<NetworkRole>;
-};
 
 export type EffectiveAccess = {
   "allowed": boolean;
@@ -455,7 +442,6 @@ export type ExitContributionAvailability = {
 export type ExitContributionMemberScope = {
   "kind": "all_members";
 } | {
-  "groups"?: Array<GroupId>;
   "kind": "selected";
   "nodes"?: Array<NodeId>;
   "roles"?: Array<MembershipRole>;
@@ -576,13 +562,6 @@ export type ExitSelectionCandidate = {
   "source": ExitSelectionSource;
 };
 
-export type ExitSelectionGroupRule = {
-  "allow"?: Array<NodeId>;
-  "deny"?: Array<NodeId>;
-  "group_id": GroupId;
-  "members"?: Array<NodeId>;
-};
-
 export type ExitSelectionMemberRule = {
   "allow"?: Array<NodeId>;
   "deny"?: Array<NodeId>;
@@ -600,7 +579,6 @@ export type ExitSelectionPolicy = {
   "available_exits"?: Array<NodeId>;
   "default_exit"?: NodeId | null;
   "denied_exits"?: Array<NodeId>;
-  "groups"?: Array<ExitSelectionGroupRule>;
   "members"?: Array<ExitSelectionMemberRule>;
   "mode"?: ExitSelectionMode;
   "session_transition"?: ExitSessionTransitionPolicy;
@@ -619,9 +597,6 @@ export type ExitSelectionResolution = {
 
 export type ExitSelectionSource = {
   "scope": "network";
-} | {
-  "group_id": GroupId;
-  "scope": "group";
 } | {
   "scope": "member";
 } | {
@@ -648,85 +623,6 @@ export type FieldVisibility = "public" | "network" | "administrators" | "owner_o
 export type FieldVisibilityRule = {
   "field": PrivacyField;
   "visibility": FieldVisibility;
-};
-
-export type GroupCatalog = {
-  "groups"?: Array<NetworkGroup>;
-  "network_id": NetworkId;
-  "revision": number;
-};
-
-export type GroupChangePreview = {
-  "added_group_ids": Array<GroupId>;
-  "applicable": boolean;
-  "base_revision": number;
-  "blocking_references": Array<GroupReference>;
-  "candidate_revision": number;
-  "identity_changes": number;
-  "member_changes": Array<GroupMemberChange>;
-  "permission_impact": Array<MemberAccessChange>;
-  "removed_group_ids": Array<GroupId>;
-  "updated_group_ids": Array<GroupId>;
-};
-
-export type GroupDefinition = {
-  "data": {
-  "members": Array<NodeId>;
-};
-  "kind": "manual";
-} | {
-  "data": {
-  "selector": DynamicGroupSelector;
-};
-  "kind": "dynamic";
-} | {
-  "data": {
-  "members": Array<GroupId>;
-};
-  "kind": "nested";
-};
-
-export type GroupDelete = {
-  "group_id": GroupId;
-  "replacement"?: GroupId | null;
-};
-
-export type GroupEvaluation = {
-  "direct_members": Array<NodeId>;
-  "group_id": GroupId;
-  "kind": GroupKind;
-  "resolved_members": Array<NodeId>;
-  "via": Record<string, Array<GroupId>>;
-};
-
-export type GroupId = string;
-
-export type GroupKind = "manual" | "dynamic" | "nested";
-
-export type GroupMemberChange = {
-  "added_nodes": Array<NodeId>;
-  "group_id": GroupId;
-  "removed_nodes": Array<NodeId>;
-};
-
-export type GroupReference = {
-  "group_id": GroupId;
-  "source": GroupReferenceSource;
-};
-
-export type GroupReferenceSource = {
-  "nested_group": {
-  "group_id": GroupId;
-};
-} | {
-  "permission_rule": {
-  "rule_id": SecurityRuleId;
-};
-};
-
-export type GroupRosterEntry = {
-  "display_name"?: string | null;
-  "node_id": NodeId;
 };
 
 export type IdempotencyKey = string;
@@ -811,51 +707,6 @@ export type IssuedInvitation = {
   "status": InvitationStatusView;
 };
 
-export type JoinApplicantProfile = {
-  "display_name"?: string | null;
-  "node_id": NodeId;
-  "public_key_fingerprint": string;
-};
-
-export type JoinRequest = {
-  "applicant": JoinApplicantProfile;
-  "approved_at_unix_ms"?: number | null;
-  "created_at_unix_ms": number;
-  "decided_at_unix_ms"?: number | null;
-  "expires_at_unix_ms": number;
-  "grant_preview": JoinRequestGrantPreview;
-  "information_request"?: string | null;
-  "network_id": NetworkId;
-  "reason"?: string | null;
-  "reason_retention_until_unix_ms"?: number | null;
-  "reason_visibility"?: JoinRequestReasonVisibility;
-  "request_id": JoinRequestId;
-  "reviewer_node_id"?: NodeId | null;
-  "revision": number;
-  "schema_version": number;
-  "state": JoinRequestState;
-  "terms": MembershipTerms;
-  "updated_at_unix_ms": number;
-};
-
-export type JoinRequestGrantPreview = {
-  "capabilities"?: Array<CapabilityKind>;
-  "exit_contribution"?: ExitContributionObligation;
-  "exit_contribution_mode"?: ExitContributionMode;
-  "exit_contribution_scope"?: ExitContributionScope;
-  "file_access"?: boolean;
-  "grants_data_plane_access"?: boolean;
-  "role": MembershipRole;
-};
-
-export type JoinRequestId = string;
-
-export type JoinRequestReasonVisibility = "owners_and_administrators";
-
-export type JoinRequestReviewAction = "approve" | "reject" | "request_information";
-
-export type JoinRequestState = "pending" | "needs_information" | "approved" | "rejected" | "withdrawn" | "expired";
-
 export type LeakDetectionAssessment = {
   "affected_protocols": Array<LeakDetectionProtocol>;
   "affected_targets": Array<LeakDetectionTarget>;
@@ -917,12 +768,6 @@ export type LocalExitCapabilitySnapshot = {
 };
 
 export type LocalExitCapabilityStage = "disabled" | "waiting_for_network_authorization" | "listening" | "health_checking" | "enabled" | "draining" | "cleaning" | "failed";
-
-export type MemberAccessChange = {
-  "after": AccessDecisionView;
-  "before": AccessDecisionView;
-  "node_id": NodeId;
-};
 
 export type MemberLifecycleAction = "invite" | "approve" | "reject" | "suspend" | "resume" | "exit" | "remove" | "undo_remove" | "promote_admin" | "demote_admin";
 
@@ -1010,90 +855,6 @@ export type NetworkAdminProfileProjection = {
   "revision": number;
 };
 
-export type NetworkDiscoveryDocument = {
-  "administrators"?: Array<NodeId>;
-  "capability_summary": Array<CapabilityKind>;
-  "endpoints"?: Array<NetworkEndpoint>;
-  "exit_contribution"?: ExitContributionObligation;
-  "exit_contribution_mode"?: ExitContributionMode;
-  "exit_contribution_scope"?: ExitContributionScope;
-  "expires_at_unix_ms": number;
-  "issued_at_unix_ms": number;
-  "join_mode": NetworkJoinMode;
-  "language"?: string;
-  "member_count"?: number;
-  "member_limit"?: number | null;
-  "name": string;
-  "network_id": NetworkId;
-  "owner": NodeId;
-  "policy_revision": number;
-  "privacy_changes"?: Array<string>;
-  "privacy_policy_revision": number;
-  "public_key": PublicKey;
-  "publisher": NodeId;
-  "purpose": string;
-  "region"?: string;
-  "revision": number;
-  "revoked_at_unix_ms"?: number | null;
-  "schema_version": number;
-  "tags"?: Array<string>;
-  "visibility": NetworkVisibility;
-};
-
-export type NetworkDiscoveryRecord = {
-  "document": NetworkDiscoveryDocument;
-  "signature": Signature;
-};
-
-export type NetworkEndpoint = {
-  "host": string;
-  "port": number;
-  "transport": DiscoveryTransport;
-};
-
-export type NetworkGroup = {
-  "definition": GroupDefinition;
-  "group_id": GroupId;
-  "name": string;
-  "network_id": NetworkId;
-};
-
-export type NetworkGroupAclImpact = {
-  "action": PolicyAction;
-  "after": AccessDecisionView;
-  "before": AccessDecisionView;
-  "node_id": NodeId;
-  "resource": ResourceKind;
-};
-
-export type NetworkGroupChange = {
-  "edit": NetworkGroupEdit;
-  "expected_revision": number;
-  "network_id": NetworkId;
-};
-
-export type NetworkGroupEdit = {
-  "deletes": Array<GroupDelete>;
-  "kind": "change";
-  "upserts": Array<NetworkGroup>;
-} | {
-  "kind": "rollback";
-};
-
-export type NetworkGroupPreview = {
-  "acl_impact": Array<NetworkGroupAclImpact>;
-  "affected_rule_ids": Array<SecurityRuleId>;
-  "changes": GroupChangePreview;
-  "network_id": NetworkId;
-};
-
-export type NetworkGroupState = {
-  "available_members": Array<GroupRosterEntry>;
-  "can_rollback": boolean;
-  "catalog": GroupCatalog;
-  "evaluations": Array<GroupEvaluation>;
-};
-
 export type NetworkId = string;
 
 export type NetworkJoinMode = "open" | "approval_required" | "invite_only";
@@ -1134,10 +895,10 @@ export type NetworkLocalSecretProjection = {
 export type NetworkMember = {
   "access_epoch": number;
   "available_actions"?: Array<MemberLifecycleAction>;
+  "avatar"?: string | null;
   "capabilities"?: Array<CapabilityKind> | null;
   "display_name"?: string | null;
   "exit_availability"?: ExitContributionAvailability;
-  "groups": Array<NetworkMemberGroup>;
   "identity_fingerprint"?: string | null;
   "joined_at_unix_ms"?: number | null;
   "lifecycle_state": MemberLifecycleStatus;
@@ -1159,8 +920,6 @@ export type NetworkMemberDirectory = {
   "network_revision"?: number;
   "viewer_role": MembershipRole;
 };
-
-export type NetworkMemberGroup = "owner" | "administrator" | "member";
 
 export type NetworkMemberObservationSource = "live_session" | "disconnect_observed" | "not_observed";
 
@@ -1421,11 +1180,6 @@ export type NodeApplyTrafficPolicyCommand = {
   "expected_revision": number;
 };
 
-export type NodeBatchReviewJoinRequestsCommand = {
-  "network_id": string;
-  "reviews": Array<NodeJoinRequestReviewItem>;
-};
-
 export type NodeBlacklistSnapshot = {
   "changed": boolean;
   "clients": Array<string>;
@@ -1516,47 +1270,11 @@ export type NodeCommand = {
   "command": "update_network_profile";
   "payload": NodeNetworkProfileCommand;
 } | {
-  "command": "publish_network_discovery";
-  "payload": NodeNetworkDiscoveryCommand;
-} | {
-  "command": "update_network_discovery";
-  "payload": NodeNetworkDiscoveryCommand;
-} | {
-  "command": "unpublish_network_discovery";
-  "payload": NodeNetworkDiscoveryCommand;
-} | {
-  "command": "refresh_discovery_index";
-  "payload": {
-  "index_url"?: string | null;
-};
-} | {
-  "command": "retry_discovery_index";
-} | {
-  "command": "preview_join_network";
-  "payload": NodePreviewJoinNetworkCommand;
-} | {
   "command": "join_network";
   "payload": NodeJoinNetworkCommand;
 } | {
-  "command": "submit_join_request";
-  "payload": NodeSubmitJoinRequestCommand;
-} | {
-  "command": "list_join_requests";
-  "payload": NodeListJoinRequestsCommand;
-} | {
   "command": "list_network_members";
   "payload": NodeNetworkMembersCommand;
-} | {
-  "command": "list_network_groups";
-  "payload": {
-  "network_id": NetworkId;
-};
-} | {
-  "command": "preview_network_groups";
-  "payload": NetworkGroupChange;
-} | {
-  "command": "apply_network_groups";
-  "payload": NetworkGroupChange;
 } | {
   "command": "preview_member_removal";
   "payload": NodeMemberRemovalPreviewCommand;
@@ -1566,18 +1284,6 @@ export type NodeCommand = {
 } | {
   "command": "change_member_lifecycle_batch";
   "payload": NodeChangeMemberLifecycleBatchCommand;
-} | {
-  "command": "review_join_request";
-  "payload": NodeReviewJoinRequestCommand;
-} | {
-  "command": "batch_review_join_requests";
-  "payload": NodeBatchReviewJoinRequestsCommand;
-} | {
-  "command": "withdraw_join_request";
-  "payload": NodeWithdrawJoinRequestCommand;
-} | {
-  "command": "resubmit_join_request";
-  "payload": NodeResubmitJoinRequestCommand;
 } | {
   "command": "create_invitation";
   "payload": NodeCreateInvitationCommand;
@@ -1772,26 +1478,11 @@ export type NodeCommandOutcome = {
   "data": NetworkProfileApplyResult;
   "status": "network_profile_updated";
 } | {
-  "data": NodeNetworkJoinPreview;
-  "status": "network_join_preview";
-} | {
   "data": NodeNetworkJoinResult;
   "status": "network_joined";
 } | {
-  "data": JoinRequest;
-  "status": "join_request_submitted";
-} | {
-  "data": NodeJoinRequestListResult;
-  "status": "join_requests";
-} | {
   "data": NetworkMemberDirectory;
   "status": "network_members";
-} | {
-  "data": NetworkGroupState;
-  "status": "network_groups";
-} | {
-  "data": NetworkGroupPreview;
-  "status": "network_group_preview";
 } | {
   "data": MemberRemovalPreview;
   "status": "member_removal_preview";
@@ -1801,12 +1492,6 @@ export type NodeCommandOutcome = {
 } | {
   "data": NodeMemberLifecycleBatchResult;
   "status": "member_lifecycle_batch";
-} | {
-  "data": NodeJoinRequestReviewAck;
-  "status": "join_requests_reviewed";
-} | {
-  "data": JoinRequest;
-  "status": "join_request_updated";
 } | {
   "data": IssuedInvitation;
   "status": "invitation_created";
@@ -2015,51 +1700,6 @@ export type NodeDiagnosticsSnapshot = {
   "timed_out": boolean;
 };
 
-export type NodeDiscoveryIndexError = {
-  "category": NodeDiscoveryIndexErrorCategory;
-  "retryable": boolean;
-};
-
-export type NodeDiscoveryIndexErrorCategory = "offline" | "timeout" | "tls" | "signature" | "partial_corruption" | "incompatible_version" | "unsupported" | "rejected" | "invalid_response" | "storage" | "server" | "cancelled";
-
-export type NodeDiscoveryIndexMetrics = {
-  "cancellations": number;
-  "last_request_duration_ms"?: number | null;
-  "records_accepted": number;
-  "records_rejected": number;
-  "request_attempts": number;
-  "requests_failed": number;
-  "requests_succeeded": number;
-  "retries_scheduled": number;
-};
-
-export type NodeDiscoveryIndexRecordSnapshot = {
-  "accepted_at_unix_ms": number;
-  "digest": string;
-  "discoverable": boolean;
-  "invalid_reason"?: string | null;
-  "record": NetworkDiscoveryRecord;
-  "source": NodeDiscoveryIndexSource;
-};
-
-export type NodeDiscoveryIndexSnapshot = {
-  "data_plane_affected": boolean;
-  "index_url"?: string | null;
-  "last_attempt_unix_ms"?: number | null;
-  "last_error"?: NodeDiscoveryIndexError | null;
-  "last_success_unix_ms"?: number | null;
-  "metrics": NodeDiscoveryIndexMetrics;
-  "records": Array<NodeDiscoveryIndexRecordSnapshot>;
-  "rejected_record_count": number;
-  "search_history_stored": boolean;
-  "source": NodeDiscoveryIndexSource;
-  "state": NodeDiscoveryIndexState;
-};
-
-export type NodeDiscoveryIndexSource = "none" | "cache" | "network" | "join";
-
-export type NodeDiscoveryIndexState = "idle" | "pending" | "ready" | "degraded" | "failed" | "unsupported";
-
 export type NodeEmbeddedServiceSnapshot = {
   "coordinator_candidates"?: CoordinatorCandidateStatus | null;
   "network_name": string;
@@ -2266,41 +1906,11 @@ export type NodeInterfaceSnapshot = {
 export type NodeInterfaceStatus = "up" | "down" | "unknown";
 
 export type NodeJoinNetworkCommand = {
-  "acknowledged_at_unix_ms"?: number | null;
-  "discovery_record"?: NetworkDiscoveryRecord | null;
   "exit_contribution_acknowledged"?: boolean | null;
-  "network_id"?: string | null;
   "network_name"?: string | null;
-  "network_policy_revision"?: number | null;
-  "preview_digest"?: string | null;
-  "privacy_policy_revision"?: number | null;
   "signed_join_preview"?: NetworkJoinPreview | null;
   "start": boolean;
   "target": string;
-  "terms_hash"?: ContentHash | null;
-};
-
-export type NodeJoinRequestListResult = {
-  "network_id": string;
-  "requests": Array<JoinRequest>;
-};
-
-export type NodeJoinRequestReviewAck = {
-  "network_id": string;
-  "reviews": Array<NodeJoinRequestReviewOutcome>;
-};
-
-export type NodeJoinRequestReviewItem = {
-  "action": JoinRequestReviewAction;
-  "expected_revision": number;
-  "note"?: string | null;
-  "request_id": string;
-};
-
-export type NodeJoinRequestReviewOutcome = {
-  "request_id": string;
-  "revision": number;
-  "state": JoinRequestState;
 };
 
 export type NodeLeaveNetworkCommand = {
@@ -2316,10 +1926,6 @@ export type NodeLifecycleSnapshot = {
 
 export type NodeListInvitationsCommand = {
   "network_id": NetworkId;
-};
-
-export type NodeListJoinRequestsCommand = {
-  "network_id": string;
 };
 
 export type NodeLocalAccessPolicy = {
@@ -2446,51 +2052,6 @@ export type NodeNetworkDeviceCounts = {
   "unknown": number;
 };
 
-export type NodeNetworkDiscoveryCommand = {
-  "index_url": string;
-  "network_name": string;
-};
-
-export type NodeNetworkJoinPreview = {
-  "administrators": Array<string>;
-  "already_member": boolean;
-  "blocked_reason_key"?: string | null;
-  "can_join": boolean;
-  "can_join_without_local_exit": boolean;
-  "capability_summary": Array<CapabilityKind>;
-  "contribution_policy_key": string;
-  "discovery_revision": number;
-  "endpoints": Array<NetworkEndpoint>;
-  "exit_contribution": ExitContributionObligation;
-  "exit_contribution_bandwidth_impact_key": string;
-  "exit_contribution_disable_key": string;
-  "exit_contribution_logging_boundary_key": string;
-  "exit_contribution_mode": ExitContributionMode;
-  "exit_contribution_operational_impact_key": string;
-  "exit_contribution_purpose_key": string;
-  "exit_contribution_scope": ExitContributionScope;
-  "exit_contribution_traffic_impact_key": string;
-  "expires_at_unix_ms": number;
-  "issued_at_unix_ms": number;
-  "join_mode": NetworkJoinMode;
-  "join_requires_exit_consent": boolean;
-  "local_exit_available": boolean;
-  "local_exit_enabled": boolean;
-  "locally_contributed_capabilities": Array<CapabilityKind>;
-  "member_count": number;
-  "member_limit"?: number | null;
-  "network_id": string;
-  "network_name": string;
-  "network_policy_revision": number;
-  "owner": string;
-  "preview_digest": string;
-  "privacy_changes": Array<string>;
-  "privacy_policy_revision": number;
-  "public_key": string;
-  "terms_hash": ContentHash;
-  "visibility": NetworkVisibility;
-};
-
 export type NodeNetworkJoinResult = {
   "config_saved": boolean;
   "idempotent": boolean;
@@ -2558,7 +2119,7 @@ export type NodeNetworkProfileSnapshot = {
   "visibility": NetworkVisibility;
 };
 
-export type NodeNetworkRole = "member" | "discovery" | "relay" | "exit_node";
+export type NodeNetworkRole = "member" | "relay" | "exit_node";
 
 export type NodeNetworkScope = {
   "kind": "all";
@@ -2656,10 +2217,6 @@ export type NodePreviewInvitationCommand = {
   "network_id": NetworkId;
 };
 
-export type NodePreviewJoinNetworkCommand = {
-  "network_id": string;
-};
-
 export type NodePreviewPolicyCommand = {
   "candidate": PolicySnapshot;
   "expected_revision": number;
@@ -2733,18 +2290,6 @@ export type NodeResidualCleanupResult = {
   "cleaned_networks": Array<string>;
   "failed_networks": Array<NodeCleanupFailureSnapshot>;
   "residue": NodeRuntimeResidueSnapshot;
-};
-
-export type NodeResubmitJoinRequestCommand = {
-  "expected_revision": number;
-  "network_id": string;
-  "reason": string;
-  "request_id": string;
-};
-
-export type NodeReviewJoinRequestCommand = {
-  "network_id": string;
-  "review": NodeJoinRequestReviewItem;
 };
 
 export type NodeRevokeAdminRecoveryCommand = {
@@ -2854,7 +2399,6 @@ export type NodeSnapshot = {
   "configuration"?: NodeConfigurationSnapshot;
   "connections"?: Array<NodeTrafficConnection>;
   "control_health"?: NodeControlHealth;
-  "discovery_index"?: NodeDiscoveryIndexSnapshot;
   "embedded_services"?: Array<NodeEmbeddedServiceSnapshot>;
   "exit_node_capabilities"?: ExitNodeCapabilities;
   "exit_node_regions"?: Array<NodeExitRegionSnapshot>;
@@ -2900,11 +2444,6 @@ export type NodeSubmitAdminRecoveryCommand = {
   "request": AdminRecoveryRequest;
 };
 
-export type NodeSubmitJoinRequestCommand = {
-  "network_id": string;
-  "reason": string;
-};
-
 export type NodeTestTrafficPolicyCommand = {
   "candidate": TrafficPolicy;
   "current": TrafficPolicy;
@@ -2936,7 +2475,7 @@ export type NodeUiAction = {
   "audit": NodeUiAudit;
   "availability": NodeUiAvailability;
   "backend_status": NodeUiBackendStatus;
-  "command": "get_snapshot" | "get_node_diagnostics" | "start_networks" | "stop_networks" | "restart_networks" | "rebuild_tun" | "create_network" | "preview_network_profile" | "update_network_profile" | "publish_network_discovery" | "update_network_discovery" | "unpublish_network_discovery" | "refresh_discovery_index" | "retry_discovery_index" | "preview_join_network" | "join_network" | "submit_join_request" | "list_join_requests" | "list_network_members" | "list_network_groups" | "preview_network_groups" | "apply_network_groups" | "preview_member_removal" | "change_member_lifecycle" | "review_join_request" | "batch_review_join_requests" | "withdraw_join_request" | "resubmit_join_request" | "create_invitation" | "list_invitations" | "get_invitation_status" | "revoke_invitation" | "preview_invitation" | "redeem_invitation" | "leave_network" | "acknowledge_membership_policy" | "update_routing" | "set_network_role" | "set_local_exit_capability" | "set_node_display_name" | "rotate_node_identity" | "get_blacklist" | "ban_client" | "unban_client" | "get_network_allocation" | "update_network_allocation" | "probe_peer" | "start_node" | "stop_node" | "restart_node" | "cleanup_node_residuals" | "get_configuration" | "preview_configuration" | "apply_configuration" | "rollback_configuration" | "get_configuration_history" | "get_policy" | "preview_policy" | "preview_policy_rollback" | "apply_policy" | "rollback_policy" | "get_policy_history" | "test_policy" | "get_traffic_policy" | "preview_traffic_policy" | "preview_traffic_policy_rollback" | "apply_traffic_policy" | "rollback_traffic_policy" | "get_traffic_policy_history" | "test_traffic_policy" | "get_coordinator_candidates" | "update_coordinator_candidates" | "publish_coordinator_candidate_declaration" | "submit_admin_recovery" | "get_admin_recovery_status" | "list_admin_recoveries" | "revoke_admin_recovery" | "execute_admin_recovery" | "shutdown";
+  "command": "get_snapshot" | "get_node_diagnostics" | "start_networks" | "stop_networks" | "restart_networks" | "rebuild_tun" | "create_network" | "preview_network_profile" | "update_network_profile" | "join_network" | "list_network_members" | "preview_member_removal" | "change_member_lifecycle" | "create_invitation" | "list_invitations" | "get_invitation_status" | "revoke_invitation" | "preview_invitation" | "redeem_invitation" | "leave_network" | "acknowledge_membership_policy" | "update_routing" | "set_network_role" | "set_local_exit_capability" | "set_node_display_name" | "rotate_node_identity" | "get_blacklist" | "ban_client" | "unban_client" | "get_network_allocation" | "update_network_allocation" | "probe_peer" | "start_node" | "stop_node" | "restart_node" | "cleanup_node_residuals" | "get_configuration" | "preview_configuration" | "apply_configuration" | "rollback_configuration" | "get_configuration_history" | "get_policy" | "preview_policy" | "preview_policy_rollback" | "apply_policy" | "rollback_policy" | "get_policy_history" | "test_policy" | "get_traffic_policy" | "preview_traffic_policy" | "preview_traffic_policy_rollback" | "apply_traffic_policy" | "rollback_traffic_policy" | "get_traffic_policy_history" | "test_traffic_policy" | "get_coordinator_candidates" | "update_coordinator_candidates" | "publish_coordinator_candidate_declaration" | "submit_admin_recovery" | "get_admin_recovery_status" | "list_admin_recoveries" | "revoke_admin_recovery" | "execute_admin_recovery" | "shutdown";
   "confirmation"?: NodeUiConfirmation | null;
   "fields": Array<NodeUiField>;
   "group": NodeUiActionGroup;
@@ -2949,7 +2488,7 @@ export type NodeUiAction = {
 
 export type NodeUiActionBlockReason = "node_not_running" | "node_not_stopped" | "no_online_network" | "no_network_selected" | "permission_denied" | "platform_unsupported" | "exit_node_unsupported" | "relay_not_hosted" | "tun_platform_unsupported" | "tun_permission_denied" | "tun_device_unavailable" | "tun_tool_unavailable" | "tun_unavailable" | "backend_unavailable";
 
-export type NodeUiActionGroup = "create_and_join" | "members_and_invitations" | "discovery" | "runtime" | "routing" | "security" | "configuration" | "inspect";
+export type NodeUiActionGroup = "create_and_join" | "members_and_invitations" | "runtime" | "routing" | "security" | "configuration" | "inspect";
 
 export type NodeUiAudit = {
   "action"?: string | null;
@@ -2977,7 +2516,7 @@ export type NodeUiField = {
   "validation": NodeUiValidation;
 };
 
-export type NodeUiInputKind = "avatar" | "boolean" | "client_id" | "configuration_json" | "policy_json" | "policy_snapshot_json" | "traffic_policy_json" | "traffic_policy_test_json" | "policy_network_ids" | "display_name" | "external_host" | "fingerprint" | "network_mode" | "network_name" | "network_selection" | "peer_target" | "purpose" | "icon" | "language" | "region" | "tags" | "capability_declarations" | "visibility" | "join_mode" | "exit_contribution_mode" | "exit_contribution" | "exit_contribution_scope" | "exit_selection_policy_json" | "join_request_id" | "join_request_note" | "join_request_reason" | "join_request_review_action" | "join_request_reviews" | "node_id" | "member_lifecycle_action" | "member_lifecycle_reason" | "invitation_code" | "coordinator_url" | "coordinator_candidates_json" | "coordinator_willingness" | "port" | "revision" | "role" | "routing_mode" | "url_or_ticket" | "discovery_index_url" | "timeout_ms" | "admin_recovery_request_json" | "admin_recovery_request_id" | "admin_recovery_reason";
+export type NodeUiInputKind = "avatar" | "boolean" | "client_id" | "configuration_json" | "policy_json" | "policy_snapshot_json" | "traffic_policy_json" | "traffic_policy_test_json" | "policy_network_ids" | "display_name" | "external_host" | "fingerprint" | "network_mode" | "network_name" | "network_selection" | "peer_target" | "purpose" | "icon" | "language" | "region" | "tags" | "capability_declarations" | "visibility" | "join_mode" | "exit_contribution_mode" | "exit_contribution" | "exit_contribution_scope" | "exit_selection_policy_json" | "node_id" | "member_lifecycle_action" | "member_lifecycle_reason" | "invitation_code" | "coordinator_url" | "coordinator_candidates_json" | "coordinator_willingness" | "port" | "revision" | "role" | "routing_mode" | "url_or_ticket" | "timeout_ms" | "admin_recovery_request_json" | "admin_recovery_request_id" | "admin_recovery_reason";
 
 export type NodeUiManifest = {
   "action_block_reasons": Array<NodeUiActionBlockReason>;
@@ -2996,7 +2535,7 @@ export type NodeUiPage = {
 
 export type NodeUiPageState = "initial_loading" | "error" | "maintenance" | "permission_denied" | "unsupported" | "offline" | "control_unavailable" | "node_failed" | "degraded" | "stale" | "refreshing" | "empty" | "ready";
 
-export type NodeUiValidation = "none" | "non_empty" | "node_avatar" | "network_name" | "port" | "distinct_ports" | "network_mode" | "network_selection" | "role" | "routing_mode" | "positive_timeout" | "revision" | "configuration_json" | "policy_json" | "policy_snapshot_json" | "traffic_policy_json" | "traffic_policy_test_json" | "policy_network_ids" | "display_name" | "fingerprint" | "network_purpose" | "network_icon" | "network_language" | "region" | "tags" | "capability_declarations" | "visibility" | "join_mode" | "exit_contribution_mode" | "exit_contribution" | "exit_contribution_scope" | "exit_selection_policy_json" | "join_request_id" | "join_request_note" | "join_request_reason" | "join_request_review_action" | "join_request_reviews" | "node_id" | "member_lifecycle_action" | "member_lifecycle_reason" | "invitation_code" | "coordinator_url" | "coordinator_candidates_json" | "coordinator_willingness" | "admin_recovery_request_json" | "admin_recovery_request_id" | "admin_recovery_reason";
+export type NodeUiValidation = "none" | "non_empty" | "node_avatar" | "network_name" | "port" | "distinct_ports" | "network_mode" | "network_selection" | "role" | "routing_mode" | "positive_timeout" | "revision" | "configuration_json" | "policy_json" | "policy_snapshot_json" | "traffic_policy_json" | "traffic_policy_test_json" | "policy_network_ids" | "display_name" | "fingerprint" | "network_purpose" | "network_icon" | "network_language" | "region" | "tags" | "capability_declarations" | "visibility" | "join_mode" | "exit_contribution_mode" | "exit_contribution" | "exit_contribution_scope" | "exit_selection_policy_json" | "node_id" | "member_lifecycle_action" | "member_lifecycle_reason" | "invitation_code" | "coordinator_url" | "coordinator_candidates_json" | "coordinator_willingness" | "admin_recovery_request_json" | "admin_recovery_request_id" | "admin_recovery_reason";
 
 export type NodeUpdateCoordinatorCandidatesCommand = {
   "candidates": Array<CoordinatorCandidate>;
@@ -3013,21 +2552,18 @@ export type NodeUpdateNetworkAllocationCommand = {
 };
 
 export type NodeUpdateRoutingCommand = {
+  "direct_cidrs"?: Array<string> | null;
   "exit_node"?: string | null;
   "is_exit_node": boolean;
   "mode": NodeRoutingMode;
   "network_name": string;
+  "proxy_cidrs"?: Array<string> | null;
 };
 
 export type NodeValidationIssue = {
   "code": string;
   "message": string;
   "path": string;
-};
-
-export type NodeWithdrawJoinRequestCommand = {
-  "network_id": string;
-  "request_id": string;
 };
 
 export type NodeWsMessage = {
@@ -3058,7 +2594,7 @@ export type NodeWsMessage = {
 
 export type NodeWsResyncReason = "lagged" | "revision_gap";
 
-export type ObjectKind = "node" | "network" | "membership" | "group" | "security_policy" | "traffic_policy" | "capability" | "exit_grant" | "coordinator_term" | "file_share" | "operation" | "audit";
+export type ObjectKind = "node" | "network" | "membership" | "security_policy" | "traffic_policy" | "capability" | "exit_grant" | "coordinator_term" | "file_share" | "operation" | "audit";
 
 export type OperationError = {
   "code": string;
@@ -3072,7 +2608,7 @@ export type OperationError = {
 
 export type OperationId = string;
 
-export type OperationKind = "node_start" | "node_stop" | "node_restart" | "node_cleanup" | "diagnostics" | "network_create" | "network_profile_update" | "discovery_index_update" | "network_apply" | "tun_rebuild" | "network_leave" | "membership_approve" | "membership_reject" | "membership_remove" | "membership_invite" | "membership_suspend" | "membership_resume" | "membership_exit" | "membership_undo_remove" | "configuration_history" | "policy_test" | "policy_apply" | "policy_rollback" | "traffic_rules_apply" | "network_role_update" | "identity_update" | "client_blacklist_update" | "network_allocation_update" | "capability_enable" | "capability_disable" | "exit_select" | "exit_revoke" | "coordinator_candidates_update" | "coordinator_recover" | "file_share_update" | "file_upload_start" | "file_download_start" | "owner_passkey_register" | "owner_passkey_revoke" | "certificate_reload";
+export type OperationKind = "node_start" | "node_stop" | "node_restart" | "node_cleanup" | "diagnostics" | "network_create" | "network_profile_update" | "network_apply" | "tun_rebuild" | "network_leave" | "membership_approve" | "membership_reject" | "membership_remove" | "membership_invite" | "membership_suspend" | "membership_resume" | "membership_exit" | "membership_undo_remove" | "configuration_history" | "policy_test" | "policy_apply" | "policy_rollback" | "traffic_rules_apply" | "network_role_update" | "identity_update" | "client_blacklist_update" | "network_allocation_update" | "capability_enable" | "capability_disable" | "exit_select" | "exit_revoke" | "coordinator_candidates_update" | "coordinator_recover" | "file_share_update" | "file_upload_start" | "file_download_start" | "owner_passkey_register" | "owner_passkey_revoke" | "certificate_reload";
 
 export type OperationRecovery = {
   "hint_key": string;
@@ -3237,7 +2773,6 @@ export type PolicySnapshot = {
 export type PolicyTestInput = {
   "actor": NodeId;
   "emergency_coordinator": boolean;
-  "groups"?: Array<GroupId>;
   "local_policy"?: NodeLocalAccessPolicy | null;
   "membership_active": boolean;
   "network_acl"?: NetworkAcl | null;
@@ -3278,7 +2813,7 @@ export type PortRange = {
   "start": number;
 };
 
-export type PrivacyField = "member_node_id" | "member_display_name" | "member_identity_fingerprint" | "member_role" | "member_groups" | "member_capabilities" | "member_status" | "member_lifecycle_state" | "member_revision" | "member_access_epoch" | "member_available_actions" | "member_presence" | "member_joined_at" | "node_display_name" | "node_public_key" | "node_platform_and_version" | "node_online_state" | "node_endpoints" | "node_real_network_addresses" | "node_traffic_statistics" | "node_local_processes" | "node_local_paths" | "node_detailed_logs" | "topology_node_id" | "topology_display_name" | "topology_role" | "topology_status" | "topology_presence" | "topology_health" | "topology_capabilities" | "topology_network_membership" | "topology_connections" | "activity_actor" | "activity_action" | "activity_resource" | "activity_outcome" | "activity_occurred_at" | "activity_summary" | "activity_details" | "file_id" | "file_network_id" | "file_display_name" | "file_owner" | "file_mode" | "file_revision" | "file_network_acl" | "file_local_acl" | "file_quota" | "file_path_policy" | "file_timestamps" | "file_audit_settings";
+export type PrivacyField = "member_node_id" | "member_display_name" | "member_identity_fingerprint" | "member_role" | "member_capabilities" | "member_status" | "member_lifecycle_state" | "member_revision" | "member_access_epoch" | "member_available_actions" | "member_presence" | "member_joined_at" | "node_display_name" | "node_public_key" | "node_platform_and_version" | "node_online_state" | "node_endpoints" | "node_real_network_addresses" | "node_traffic_statistics" | "node_local_processes" | "node_local_paths" | "node_detailed_logs" | "topology_node_id" | "topology_display_name" | "topology_role" | "topology_status" | "topology_presence" | "topology_health" | "topology_capabilities" | "topology_network_membership" | "topology_connections" | "activity_actor" | "activity_action" | "activity_resource" | "activity_outcome" | "activity_occurred_at" | "activity_summary" | "activity_details" | "file_id" | "file_network_id" | "file_display_name" | "file_owner" | "file_mode" | "file_revision" | "file_network_acl" | "file_local_acl" | "file_quota" | "file_path_policy" | "file_timestamps" | "file_audit_settings";
 
 export type ProjectedActivityEntry = {
   "action"?: string | null;
@@ -3333,26 +2868,11 @@ export type ProjectedNodeCommandOutcome = {
   "data": NetworkProfileApplyResult;
   "status": "network_profile_updated";
 } | {
-  "data": NodeNetworkJoinPreview;
-  "status": "network_join_preview";
-} | {
   "data": ProjectedNodeNetworkJoinResult;
   "status": "network_joined";
 } | {
-  "data": JoinRequest;
-  "status": "join_request_submitted";
-} | {
-  "data": NodeJoinRequestListResult;
-  "status": "join_requests";
-} | {
   "data": ProjectedNetworkMemberDirectory;
   "status": "network_members";
-} | {
-  "data": NetworkGroupState;
-  "status": "network_groups";
-} | {
-  "data": NetworkGroupPreview;
-  "status": "network_group_preview";
 } | {
   "data": MemberRemovalPreview;
   "status": "member_removal_preview";
@@ -3362,12 +2882,6 @@ export type ProjectedNodeCommandOutcome = {
 } | {
   "data": NodeMemberLifecycleBatchResult;
   "status": "member_lifecycle_batch";
-} | {
-  "data": NodeJoinRequestReviewAck;
-  "status": "join_requests_reviewed";
-} | {
-  "data": JoinRequest;
-  "status": "join_request_updated";
 } | {
   "data": IssuedInvitation;
   "status": "invitation_created";
@@ -3631,10 +3145,11 @@ export type ProjectedNodeSnapshot = {
   "configuration"?: NodeConfigurationSnapshot | null;
   "connections"?: Array<NodeTrafficConnection>;
   "control_health": NodeControlHealth;
-  "discovery_index"?: NodeDiscoveryIndexSnapshot;
   "embedded_services"?: Array<ProjectedNodeEmbeddedServiceSnapshot>;
   "exit_node_capabilities"?: ExitNodeCapabilities;
+  "exit_node_regions"?: Array<NodeExitRegionSnapshot>;
   "exit_selections"?: Array<NodeExitSelectionSnapshot>;
+  "file_capability"?: NodeFileCapabilitySnapshot;
   "identity"?: ProjectedNodeIdentitySnapshot | null;
   "interface_problems"?: Array<NodeProblem>;
   "interfaces"?: Array<ProjectedNodeInterfaceSnapshot>;
@@ -3783,9 +3298,6 @@ export type SubjectSelector = {
 } | {
   "kind": "node";
   "value": NodeId;
-} | {
-  "kind": "group";
-  "value": GroupId;
 };
 
 export type TopologyBoundary = {
@@ -4326,7 +3838,6 @@ export const COORDINATOR_EMERGENCY_STATE_VALUES = ["none", "no_candidates_config
 export const COORDINATOR_LEASE_STATE_VALUES = ["active", "no_term", "renewal_due", "read_only"] as const;
 export const COORDINATOR_PHASE_VALUES = ["stable", "election", "leader_ack", "partition", "emergency_proposal", "emergency_leader", "handoff", "recovery_required"] as const;
 export const COORDINATOR_WRITE_KIND_VALUES = ["publish_own_term", "sync_last_policy", "connection_coordination", "health_check", "reject_stale_state", "membership", "ownership", "security_policy", "traffic_policy", "keys", "candidate_set", "audit_deletion", "self_promotion"] as const;
-export const DISCOVERY_TRANSPORT_VALUES = ["quic", "tcp", "websocket", "local"] as const;
 export const DISPLAY_ENVIRONMENT_VALUES = ["linux_x11", "linux_wayland", "windows_desktop", "macos_desktop", "headless"] as const;
 export const EFFECTIVE_ACCESS_REASON_VALUES = ["allowed", "cross_network_denied", "network_scope_restricted", "local_contribution_veto", "authorization_expired", "authorization_revoked", "recent_reauthentication_required", "explicit_deny", "role_ceiling_exceeded", "temporary_coordinator_read_only", "temporary_coordinator_governance_frozen", "default_denied", "invalid_policy"] as const;
 export const EFFECTIVE_POLICY_LAYER_VALUES = ["local", "network", "request"] as const;
@@ -4346,11 +3857,7 @@ export const EXIT_NODE_PLATFORM_VALUES = ["linux", "windows", "macos", "other"] 
 export const EXIT_NODE_UNSUPPORTED_REASON_VALUES = ["platform_not_linux", "privileges_required", "routing_tool_unavailable", "iptables_unavailable", "ipv4_forwarding_unavailable"] as const;
 export const EXIT_SESSION_TRANSITION_POLICY_VALUES = ["migrate", "terminate", "fail_closed"] as const;
 export const FIELD_VISIBILITY_VALUES = ["public", "network", "administrators", "owner_only"] as const;
-export const GROUP_KIND_VALUES = ["manual", "dynamic", "nested"] as const;
 export const INVITATION_STATE_VALUES = ["active", "exhausted", "expired", "revoked"] as const;
-export const JOIN_REQUEST_REASON_VISIBILITY_VALUES = ["owners_and_administrators"] as const;
-export const JOIN_REQUEST_REVIEW_ACTION_VALUES = ["approve", "reject", "request_information"] as const;
-export const JOIN_REQUEST_STATE_VALUES = ["pending", "needs_information", "approved", "rejected", "withdrawn", "expired"] as const;
 export const LEAK_DETECTION_DNS_MODE_VALUES = ["system_resolver", "doh", "dot", "network_specified", "unmanaged"] as const;
 export const LEAK_DETECTION_EVIDENCE_STATE_VALUES = ["passed", "failed", "unsupported", "not_tested"] as const;
 export const LEAK_DETECTION_ISOLATION_ACTION_VALUES = ["blocked_unavailable_ipv4", "blocked_unavailable_ipv6", "fail_closed_affected_traffic", "retained_protected_route"] as const;
@@ -4365,7 +3872,6 @@ export const MEMBER_LIFECYCLE_STATUS_VALUES = ["invited", "pending_approval", "a
 export const MEMBERSHIP_ROLE_VALUES = ["owner", "administrator", "member"] as const;
 export const MEMBERSHIP_STATE_VALUES = ["discovered", "applying", "pending_approval", "accepted", "key_ready", "connecting", "active", "degraded", "leaving", "left", "rejected", "suspended", "cancelled"] as const;
 export const NETWORK_JOIN_MODE_VALUES = ["open", "approval_required", "invite_only"] as const;
-export const NETWORK_MEMBER_GROUP_VALUES = ["owner", "administrator", "member"] as const;
 export const NETWORK_MEMBER_OBSERVATION_SOURCE_VALUES = ["live_session", "disconnect_observed", "not_observed"] as const;
 export const NETWORK_MEMBER_ONLINE_STATE_VALUES = ["online", "offline", "unknown"] as const;
 export const NETWORK_MEMBER_STATUS_VALUES = ["pending", "approved", "active", "degraded", "suspended", "exited", "removed", "expired"] as const;
@@ -4380,9 +3886,6 @@ export const NODE_COMMAND_WARNING_VALUES = ["activity_not_saved"] as const;
 export const NODE_CONTROL_HEALTH_VALUES = ["unknown", "available", "unavailable"] as const;
 export const NODE_DIAGNOSTIC_LAYER_VALUES = ["network", "dns", "tun", "coordinator", "relay", "exit"] as const;
 export const NODE_DIAGNOSTIC_STATE_VALUES = ["not_tested", "passed", "failed", "unsupported", "no_permission"] as const;
-export const NODE_DISCOVERY_INDEX_ERROR_CATEGORY_VALUES = ["offline", "timeout", "tls", "signature", "partial_corruption", "incompatible_version", "unsupported", "rejected", "invalid_response", "storage", "server", "cancelled"] as const;
-export const NODE_DISCOVERY_INDEX_SOURCE_VALUES = ["none", "cache", "network", "join"] as const;
-export const NODE_DISCOVERY_INDEX_STATE_VALUES = ["idle", "pending", "ready", "degraded", "failed", "unsupported"] as const;
 export const NODE_EMBEDDED_SERVICE_STATUS_VALUES = ["starting", "running", "stopping", "stopped", "failed"] as const;
 export const NODE_ERROR_CATEGORY_VALUES = ["authentication", "authorization", "validation", "state", "capability", "dependency", "internal"] as const;
 export const NODE_EVENT_REPLAY_REASON_VALUES = ["cursor_ahead", "history_gap", "snapshot_rolled_back", "lagged", "revision_gap"] as const;
@@ -4393,7 +3896,7 @@ export const NODE_INTERFACE_STATUS_VALUES = ["up", "down", "unknown"] as const;
 export const NODE_LOG_LEVEL_VALUES = ["trace", "debug", "info", "warn", "error"] as const;
 export const NODE_NAT_TYPE_VALUES = ["open", "full_cone", "restricted", "port_restricted", "symmetric", "unknown"] as const;
 export const NODE_NETWORK_CREATION_NEXT_STEP_VALUES = ["invite_members", "configure_policy", "contribute_capabilities"] as const;
-export const NODE_NETWORK_ROLE_VALUES = ["member", "discovery", "relay", "exit_node"] as const;
+export const NODE_NETWORK_ROLE_VALUES = ["member", "relay", "exit_node"] as const;
 export const NODE_NETWORK_STATUS_VALUES = ["offline", "connecting", "online", "degraded", "stopping", "failed"] as const;
 export const NODE_PERMISSION_VALUES = ["view_state", "manage_networks", "change_routing", "manage_roles", "probe_peers", "stop_node", "view_logs"] as const;
 export const NODE_PHASE_VALUES = ["stopped", "starting", "running", "stopping", "failed"] as const;
@@ -4402,16 +3905,16 @@ export const NODE_READ_SOURCE_VALUES = ["profiles", "memberships", "services", "
 export const NODE_ROUTING_MODE_VALUES = ["mesh_only", "bypass_mainland", "global_proxy"] as const;
 export const NODE_ROUTING_SUMMARY_STATUS_VALUES = ["current", "stale", "invalid", "apply_failed"] as const;
 export const NODE_UI_ACTION_BLOCK_REASON_VALUES = ["node_not_running", "node_not_stopped", "no_online_network", "no_network_selected", "permission_denied", "platform_unsupported", "exit_node_unsupported", "relay_not_hosted", "tun_platform_unsupported", "tun_permission_denied", "tun_device_unavailable", "tun_tool_unavailable", "tun_unavailable", "backend_unavailable"] as const;
-export const NODE_UI_ACTION_GROUP_VALUES = ["create_and_join", "members_and_invitations", "discovery", "runtime", "routing", "security", "configuration", "inspect"] as const;
+export const NODE_UI_ACTION_GROUP_VALUES = ["create_and_join", "members_and_invitations", "runtime", "routing", "security", "configuration", "inspect"] as const;
 export const NODE_UI_AUDIT_POLICY_VALUES = ["none", "record_outcome"] as const;
 export const NODE_UI_AVAILABILITY_VALUES = ["always", "node_running", "node_stopped", "network_online", "network_selected"] as const;
 export const NODE_UI_BACKEND_STATUS_VALUES = ["implemented", "unavailable"] as const;
-export const NODE_UI_INPUT_KIND_VALUES = ["avatar", "boolean", "client_id", "configuration_json", "policy_json", "policy_snapshot_json", "traffic_policy_json", "traffic_policy_test_json", "policy_network_ids", "display_name", "external_host", "fingerprint", "network_mode", "network_name", "network_selection", "peer_target", "purpose", "icon", "language", "region", "tags", "capability_declarations", "visibility", "join_mode", "exit_contribution_mode", "exit_contribution", "exit_contribution_scope", "exit_selection_policy_json", "join_request_id", "join_request_note", "join_request_reason", "join_request_review_action", "join_request_reviews", "node_id", "member_lifecycle_action", "member_lifecycle_reason", "invitation_code", "coordinator_url", "coordinator_candidates_json", "coordinator_willingness", "port", "revision", "role", "routing_mode", "url_or_ticket", "discovery_index_url", "timeout_ms", "admin_recovery_request_json", "admin_recovery_request_id", "admin_recovery_reason"] as const;
+export const NODE_UI_INPUT_KIND_VALUES = ["avatar", "boolean", "client_id", "configuration_json", "policy_json", "policy_snapshot_json", "traffic_policy_json", "traffic_policy_test_json", "policy_network_ids", "display_name", "external_host", "fingerprint", "network_mode", "network_name", "network_selection", "peer_target", "purpose", "icon", "language", "region", "tags", "capability_declarations", "visibility", "join_mode", "exit_contribution_mode", "exit_contribution", "exit_contribution_scope", "exit_selection_policy_json", "node_id", "member_lifecycle_action", "member_lifecycle_reason", "invitation_code", "coordinator_url", "coordinator_candidates_json", "coordinator_willingness", "port", "revision", "role", "routing_mode", "url_or_ticket", "timeout_ms", "admin_recovery_request_json", "admin_recovery_request_id", "admin_recovery_reason"] as const;
 export const NODE_UI_PAGE_STATE_VALUES = ["initial_loading", "error", "maintenance", "permission_denied", "unsupported", "offline", "control_unavailable", "node_failed", "degraded", "stale", "refreshing", "empty", "ready"] as const;
-export const NODE_UI_VALIDATION_VALUES = ["none", "non_empty", "node_avatar", "network_name", "port", "distinct_ports", "network_mode", "network_selection", "role", "routing_mode", "positive_timeout", "revision", "configuration_json", "policy_json", "policy_snapshot_json", "traffic_policy_json", "traffic_policy_test_json", "policy_network_ids", "display_name", "fingerprint", "network_purpose", "network_icon", "network_language", "region", "tags", "capability_declarations", "visibility", "join_mode", "exit_contribution_mode", "exit_contribution", "exit_contribution_scope", "exit_selection_policy_json", "join_request_id", "join_request_note", "join_request_reason", "join_request_review_action", "join_request_reviews", "node_id", "member_lifecycle_action", "member_lifecycle_reason", "invitation_code", "coordinator_url", "coordinator_candidates_json", "coordinator_willingness", "admin_recovery_request_json", "admin_recovery_request_id", "admin_recovery_reason"] as const;
+export const NODE_UI_VALIDATION_VALUES = ["none", "non_empty", "node_avatar", "network_name", "port", "distinct_ports", "network_mode", "network_selection", "role", "routing_mode", "positive_timeout", "revision", "configuration_json", "policy_json", "policy_snapshot_json", "traffic_policy_json", "traffic_policy_test_json", "policy_network_ids", "display_name", "fingerprint", "network_purpose", "network_icon", "network_language", "region", "tags", "capability_declarations", "visibility", "join_mode", "exit_contribution_mode", "exit_contribution", "exit_contribution_scope", "exit_selection_policy_json", "node_id", "member_lifecycle_action", "member_lifecycle_reason", "invitation_code", "coordinator_url", "coordinator_candidates_json", "coordinator_willingness", "admin_recovery_request_json", "admin_recovery_request_id", "admin_recovery_reason"] as const;
 export const NODE_WS_RESYNC_REASON_VALUES = ["lagged", "revision_gap"] as const;
-export const OBJECT_KIND_VALUES = ["node", "network", "membership", "group", "security_policy", "traffic_policy", "capability", "exit_grant", "coordinator_term", "file_share", "operation", "audit"] as const;
-export const OPERATION_KIND_VALUES = ["node_start", "node_stop", "node_restart", "node_cleanup", "diagnostics", "network_create", "network_profile_update", "discovery_index_update", "network_apply", "tun_rebuild", "network_leave", "membership_approve", "membership_reject", "membership_remove", "membership_invite", "membership_suspend", "membership_resume", "membership_exit", "membership_undo_remove", "configuration_history", "policy_test", "policy_apply", "policy_rollback", "traffic_rules_apply", "network_role_update", "identity_update", "client_blacklist_update", "network_allocation_update", "capability_enable", "capability_disable", "exit_select", "exit_revoke", "coordinator_candidates_update", "coordinator_recover", "file_share_update", "file_upload_start", "file_download_start", "owner_passkey_register", "owner_passkey_revoke", "certificate_reload"] as const;
+export const OBJECT_KIND_VALUES = ["node", "network", "membership", "security_policy", "traffic_policy", "capability", "exit_grant", "coordinator_term", "file_share", "operation", "audit"] as const;
+export const OPERATION_KIND_VALUES = ["node_start", "node_stop", "node_restart", "node_cleanup", "diagnostics", "network_create", "network_profile_update", "network_apply", "tun_rebuild", "network_leave", "membership_approve", "membership_reject", "membership_remove", "membership_invite", "membership_suspend", "membership_resume", "membership_exit", "membership_undo_remove", "configuration_history", "policy_test", "policy_apply", "policy_rollback", "traffic_rules_apply", "network_role_update", "identity_update", "client_blacklist_update", "network_allocation_update", "capability_enable", "capability_disable", "exit_select", "exit_revoke", "coordinator_candidates_update", "coordinator_recover", "file_share_update", "file_upload_start", "file_download_start", "owner_passkey_register", "owner_passkey_revoke", "certificate_reload"] as const;
 export const OPERATION_STATE_VALUES = ["queued", "running", "waiting_for_reauth", "succeeded", "failed", "cancelled", "timed_out"] as const;
 export const PEER_TRAFFIC_PATH_VALUES = ["direct", "relay"] as const;
 export const PERMISSION_EFFECT_VALUES = ["allow", "deny"] as const;
@@ -4425,7 +3928,7 @@ export const POLICY_RISK_LEVEL_VALUES = ["none", "elevated", "high"] as const;
 export const POLICY_RISK_REASON_VALUES = ["allow_rule_added", "deny_rule_removed", "permission_rule_expanded", "network_acl_grant_added", "network_acl_grant_expanded", "grant_reauthentication_removed", "grant_validity_extended", "local_policy_removed", "network_acl_removed", "network_scope_expanded", "contribution_veto_removed", "policy_validity_extended"] as const;
 export const POLICY_RULE_SOURCE_VALUES = ["role_baseline", "local_policy_rule", "local_contribution_veto", "local_network_scope", "network_acl_rule", "network_acl_grant", "request", "access_context"] as const;
 export const POLICY_VALIDATION_SOURCE_VALUES = ["local_policy", "network_acl", "test_input"] as const;
-export const PRIVACY_FIELD_VALUES = ["member_node_id", "member_display_name", "member_identity_fingerprint", "member_role", "member_groups", "member_capabilities", "member_status", "member_lifecycle_state", "member_revision", "member_access_epoch", "member_available_actions", "member_presence", "member_joined_at", "node_display_name", "node_public_key", "node_platform_and_version", "node_online_state", "node_endpoints", "node_real_network_addresses", "node_traffic_statistics", "node_local_processes", "node_local_paths", "node_detailed_logs", "topology_node_id", "topology_display_name", "topology_role", "topology_status", "topology_presence", "topology_health", "topology_capabilities", "topology_network_membership", "topology_connections", "activity_actor", "activity_action", "activity_resource", "activity_outcome", "activity_occurred_at", "activity_summary", "activity_details", "file_id", "file_network_id", "file_display_name", "file_owner", "file_mode", "file_revision", "file_network_acl", "file_local_acl", "file_quota", "file_path_policy", "file_timestamps", "file_audit_settings"] as const;
+export const PRIVACY_FIELD_VALUES = ["member_node_id", "member_display_name", "member_identity_fingerprint", "member_role", "member_capabilities", "member_status", "member_lifecycle_state", "member_revision", "member_access_epoch", "member_available_actions", "member_presence", "member_joined_at", "node_display_name", "node_public_key", "node_platform_and_version", "node_online_state", "node_endpoints", "node_real_network_addresses", "node_traffic_statistics", "node_local_processes", "node_local_paths", "node_detailed_logs", "topology_node_id", "topology_display_name", "topology_role", "topology_status", "topology_presence", "topology_health", "topology_capabilities", "topology_network_membership", "topology_connections", "activity_actor", "activity_action", "activity_resource", "activity_outcome", "activity_occurred_at", "activity_summary", "activity_details", "file_id", "file_network_id", "file_display_name", "file_owner", "file_mode", "file_revision", "file_network_acl", "file_local_acl", "file_quota", "file_path_policy", "file_timestamps", "file_audit_settings"] as const;
 export const RELAY_EXISTING_SESSION_POLICY_VALUES = ["reauthorize", "continue", "migrate", "terminate"] as const;
 export const RELAY_GOVERNANCE_ACTION_VALUES = ["enable", "disable", "authorization_changed", "quota_changed", "session_rejected", "packet_rejected", "failover", "recovered"] as const;
 export const RELAY_HEALTH_ISSUE_VALUES = ["listener_unavailable", "network_reachability_unknown", "network_unreachable", "protocol_error", "quota_exhausted", "resource_pressure", "forwarding_stalled", "forwarding_not_observed", "authorization_expired", "cpu_measurement_unsupported", "memory_measurement_unsupported"] as const;

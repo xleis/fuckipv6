@@ -15,7 +15,7 @@ use super::access_control::{
     evaluate_effective_access, EffectiveAccess, EffectiveAccessReason, EffectivePolicyLayer,
     NetworkAcl, NodeLocalAccessPolicy,
 };
-use super::ids::{GroupId, NetworkId, NodeId, PublicKey, SecurityRuleId, Signature};
+use super::ids::{NetworkId, NodeId, PublicKey, SecurityRuleId, Signature};
 use super::permissions::{
     NetworkRole, PermissionCondition, PermissionEffect, PermissionIntent, PermissionRequest,
     PermissionRule, PolicyAction, ResourceKind, ResourceRef, SubjectSelector,
@@ -654,8 +654,6 @@ impl RelayMemberGrant {
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct RelayMemberPolicyContext {
     pub role: NetworkRole,
-    #[serde(default)]
-    pub groups: BTreeSet<GroupId>,
     pub membership_active: bool,
     pub recent_reauthentication: bool,
     #[serde(default)]
@@ -835,7 +833,6 @@ impl RelayAccessPolicy {
             network_id: self.network_id.clone(),
             actor: self.provider_node_id.clone(),
             role: self.provider.role,
-            groups: self.provider.groups.clone(),
             membership_active: self.provider.membership_active,
             recent_reauthentication: self.provider.recent_reauthentication,
             emergency_coordinator: self.provider.role == NetworkRole::TemporaryCoordinator,
@@ -876,7 +873,6 @@ impl RelayAccessPolicy {
             network_id: self.network_id.clone(),
             actor: node_id.clone(),
             role: member.role,
-            groups: member.groups.clone(),
             membership_active: member.membership_active,
             recent_reauthentication: member.recent_reauthentication,
             emergency_coordinator: member.role == NetworkRole::TemporaryCoordinator,
@@ -923,7 +919,6 @@ impl RelayAccessPolicy {
         &mut self,
         grant: &RelayMemberGrant,
         role: NetworkRole,
-        groups: BTreeSet<GroupId>,
         membership_active: bool,
         recent_reauthentication: bool,
         now_unix_ms: u64,
@@ -938,7 +933,6 @@ impl RelayAccessPolicy {
             grant.consumer_node_id.clone(),
             RelayMemberPolicyContext {
                 role,
-                groups,
                 membership_active,
                 recent_reauthentication,
                 local_rules: grant.local_rules(),

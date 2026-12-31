@@ -13,7 +13,7 @@ use crate::domain::{
     ExitContributionRequest, ExitContributionRequestId, ExitContributionRequestState,
     ExitContributionReviewAction, InvitationCreateRequest, InvitationId, InvitationPreviewRequest,
     InvitationRedeemRequest, InvitationRedemption, InvitationState, InvitationStatusView,
-    IssuedInvitation, JoinRequest, JoinRequestId, JoinRequestReviewAction, JoinRequestState,
+    IssuedInvitation,
     MemberLifecycleChange, MemberLifecycleChangeRequest, MemberRemovalPreview,
     MemberRemovalPreviewRequest, NetworkId, NetworkJoinPreview, NetworkJoinPreviewRequest,
     NetworkMemberDirectory, NodeId,
@@ -161,57 +161,6 @@ pub enum SignalingMessage {
     Error {
         code: u16,
         message: String,
-    },
-
-    // Approval-based joining. These variants are appended so existing postcard
-    // variant numbers remain stable. Request prose is only carried in messages
-    // to the applicant and the network's authenticated owner/administrators.
-    JoinRequestSubmit {
-        request: Box<JoinRequest>,
-    },
-    JoinRequestStatus {
-        request_id: JoinRequestId,
-        state: JoinRequestState,
-        revision: u64,
-        #[serde(default)]
-        information_request: Option<String>,
-    },
-    JoinRequestList {
-        network_id: NetworkId,
-    },
-    JoinRequestListResponse {
-        requests: Vec<JoinRequest>,
-    },
-    JoinRequestReview {
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-        expected_revision: u64,
-        action: JoinRequestReviewAction,
-        #[serde(default)]
-        note: Option<String>,
-    },
-    JoinRequestBatchReview {
-        network_id: NetworkId,
-        reviews: Vec<JoinRequestBatchReviewItem>,
-    },
-    JoinRequestReviewAck {
-        network_id: NetworkId,
-        reviews: Vec<JoinRequestReviewResult>,
-    },
-    JoinRequestWithdraw {
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-    },
-    JoinRequestChanged {
-        request_id: JoinRequestId,
-        state: JoinRequestState,
-        revision: u64,
-    },
-    JoinRequestResubmit {
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-        expected_revision: u64,
-        reason: String,
     },
 
     // Private-network invitations. The plaintext code only appears in create,
@@ -521,17 +470,6 @@ pub enum SignalingMessage {
     AdminRecoveryExecuteAck {
         status: AdminRecoveryStatusView,
     },
-    NetworkGroups {
-        network_id: NetworkId,
-        request_nonce: [u8; 16],
-        payload: Vec<u8>,
-    },
-    NetworkGroupsAck {
-        network_id: NetworkId,
-        request_nonce: [u8; 16],
-        payload: Vec<u8>,
-    },
-
     // Network-wide activity replay. Appended after every earlier variant so
     // postcard tags remain stable. The Coordinator answers with a bounded audit
     // replay for one network; the request never grants governance write
@@ -671,24 +609,6 @@ pub struct ExitNodeRegionEntry {
     pub node_id: NodeId,
     pub region: String,
     pub observed_at_unix_ms: u64,
-}
-
-/// One CAS-protected item in an atomic batch approval transaction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JoinRequestBatchReviewItem {
-    pub request_id: JoinRequestId,
-    pub expected_revision: u64,
-    pub action: JoinRequestReviewAction,
-    #[serde(default)]
-    pub note: Option<String>,
-}
-
-/// Public acknowledgement; it never contains the request prose.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JoinRequestReviewResult {
-    pub request_id: JoinRequestId,
-    pub state: JoinRequestState,
-    pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

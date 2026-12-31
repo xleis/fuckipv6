@@ -2,7 +2,6 @@ pub mod cli;
 pub mod config_manager;
 pub mod config_reload;
 pub mod config_transaction;
-pub mod discovery_index;
 pub mod embedded;
 pub mod file_share;
 mod fs_lock;
@@ -13,7 +12,6 @@ pub mod logging;
 #[cfg(target_os = "linux")]
 pub(crate) mod lxt_rescue;
 pub mod multi_network;
-pub mod network_discovery;
 mod network_setup;
 pub mod node;
 pub mod owner_security;

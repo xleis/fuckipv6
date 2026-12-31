@@ -30,7 +30,6 @@ import type {
 
 const NODE_ID = /^node_[A-Za-z0-9_-]{43}$/;
 const NETWORK_ID = /^net_[A-Za-z0-9_-]{43}$/;
-const GROUP_ID = /^group_[A-Za-z0-9_-]{43}$/;
 const SECURITY_RULE_ID = /^srule_[A-Za-z0-9_-]{43}$/;
 
 const NETWORK_ROLES = new Set<NetworkRole>([
@@ -137,7 +136,6 @@ const ROOT_FIELDS = new Set([
   "network_id",
   "actor",
   "role",
-  "groups",
   "membership_active",
   "recent_reauthentication",
   "emergency_coordinator",
@@ -455,16 +453,6 @@ function policyTestInputAt(value: unknown, path: string): PolicyTestInput {
   idAt(root.network_id, pointer(path, "network_id"), NETWORK_ID, "network id");
   idAt(root.actor, pointer(path, "actor"), NODE_ID, "node id");
   enumAt(root.role, pointer(path, "role"), NETWORK_ROLES, "network role");
-  if (root.groups !== undefined) {
-    arrayAt(root.groups, pointer(path, "groups")).forEach((group, index) =>
-      idAt(
-        group,
-        `${pointer(path, "groups")}/${index}`,
-        GROUP_ID,
-        "group id",
-      ),
-    );
-  }
   boolAt(root.membership_active, pointer(path, "membership_active"));
   boolAt(
     root.recent_reauthentication,
@@ -688,9 +676,8 @@ function subjectAt(value: unknown, path: string): SubjectSelector {
       NETWORK_ROLES,
       "network role",
     );
-  else if (kind === "node")
+  else
     idAt(value.value, pointer(path, "value"), NODE_ID, "node id");
-  else idAt(value.value, pointer(path, "value"), GROUP_ID, "group id");
   return value as SubjectSelector;
 }
 

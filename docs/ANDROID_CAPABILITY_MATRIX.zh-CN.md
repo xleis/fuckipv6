@@ -3,8 +3,8 @@
 > 由 `scripts/android-capability-matrix.py` 从共享 manifest 与 Android 主源码生成并校验。
 > `mounted` 表示 Android 的 bridge/ui 源码里**真的出现**该命令字面量；只有注释或测试提到不算。
 
-- 可见动作：**77**（唯一命令 76）
-- Android 已挂载：**39**；桌面专属：**38**
+- 可见动作：**65**（唯一命令 64）
+- Android 已挂载：**33**；桌面专属：**32**
 - manifest 之外的 Android 能力：**8** 项（黑名单/File/事件流/VpnService）
 - 生成状态：**passed**
 
@@ -13,22 +13,10 @@
 | `networks` | `create_network` | `create_network` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/NetworkWorkflowSurface.kt` |
 | `networks` | `preview_network_profile` | `preview_network_profile` | `available` | `desktop-only` | — |
 | `networks` | `update_network_profile` | `update_network_profile` | `available` | `desktop-only` | — |
-| `networks` | `publish_network_discovery` | `publish_network_discovery` | `available` | `desktop-only` | — |
-| `networks` | `update_network_discovery` | `update_network_discovery` | `available` | `desktop-only` | — |
-| `networks` | `unpublish_network_discovery` | `unpublish_network_discovery` | `available` | `desktop-only` | — |
-| `networks` | `refresh_discovery_index` | `refresh_discovery_index` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/NetworkWorkflowSurface.kt` |
-| `networks` | `retry_discovery_index` | `retry_discovery_index` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/NetworkWorkflowSurface.kt` |
-| `networks` | `preview_join_network` | `preview_join_network` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/NetworkWorkflowSurface.kt` |
 | `networks` | `join_network` | `join_network` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/NetworkWorkflowSurface.kt` |
-| `networks` | `submit_join_request` | `submit_join_request` | `available` | `desktop-only` | — |
-| `networks` | `list_join_requests` | `list_join_requests` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/JoinRequestSurface.kt` |
 | `networks` | `list_network_members` | `list_network_members` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/MemberSurface.kt` |
 | `networks` | `preview_member_removal` | `preview_member_removal` | `available` | `desktop-only` | — |
 | `networks` | `change_member_lifecycle` | `change_member_lifecycle` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/MemberLifecycle.kt` |
-| `networks` | `review_join_request` | `review_join_request` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/JoinRequestSurface.kt` |
-| `networks` | `batch_review_join_requests` | `batch_review_join_requests` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/JoinRequestSurface.kt` |
-| `networks` | `withdraw_join_request` | `withdraw_join_request` | `available` | `desktop-only` | — |
-| `networks` | `resubmit_join_request` | `resubmit_join_request` | `available` | `desktop-only` | — |
 | `networks` | `create_invitation` | `create_invitation` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/InvitationSurface.kt` |
 | `networks` | `list_invitations` | `list_invitations` | `available` | `mounted` | `cc/xlei/fuckipv6/android/bridge/InvitationSurface.kt` |
 | `networks` | `get_invitation_status` | `get_invitation_status` | `available` | `desktop-only` | — |

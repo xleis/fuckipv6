@@ -47,7 +47,7 @@ export function ConnectionSettings({ networks, selectedNetwork, locale, blockedR
   const fieldId = useId();
   const [selected, setSelected] = useState(selectedNetwork);
   const networkName = names.includes(selected) ? selected : names[0];
-  if (!networkName) return <div className="empty-state">{label(locale, "discovery.empty.joined")}</div>;
+  if (!networkName) return <div className="empty-state">{label(locale, "empty.joined_networks")}</div>;
   const config = (networks[networkName] ?? {}) as NetworkConfiguration;
   const disabled = Boolean(blockedReason) || busy;
   const networkPrefix = `/networks/${networkName.replaceAll("~", "~0").replaceAll("/", "~1")}/`;

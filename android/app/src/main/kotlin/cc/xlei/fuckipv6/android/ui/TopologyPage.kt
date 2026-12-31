@@ -63,20 +63,18 @@ fun TopologyContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                val summaryText = buildString {
-                    append("rev ")
-                    append(topology.revision)
-                    append(" · nodes ")
-                    append(topology.nodes.size)
-                    append("/")
-                    append(topology.nodesTotal)
-                    append(" · links ")
-                    append(topology.connections.size)
-                    append("/")
-                    append(topology.connectionsTotal)
-                    append(" · boundaries ")
-                    append(topology.boundaryCount)
-                }
+                val summaryText = contracts.i18n.translate(
+                    locale,
+                    "android.topology.summary",
+                    mapOf(
+                        "revision" to topology.revision.toString(),
+                        "nodes" to topology.nodes.size.toString(),
+                        "nodes_total" to topology.nodesTotal.toString(),
+                        "connections" to topology.connections.size.toString(),
+                        "connections_total" to topology.connectionsTotal.toString(),
+                        "boundaries" to topology.boundaryCount.toString(),
+                    ),
+                )
                 Text(
                     modifier = Modifier
                         .semantics { contentDescription = summaryText },
@@ -164,9 +162,19 @@ fun TopologyContent(
                                 append(if (node.isSelf) "★ " else "")
                                 append(node.displayName ?: node.nodeId)
                                 append(" · ")
-                                append(node.health ?: "unknown")
-                                append(" · nets ")
-                                append(node.networkCount)
+                                append(
+                                    node.health?.let {
+                                        contracts.i18n.translate(locale, "topology.health.$it")
+                                    } ?: contracts.i18n.translate(locale, "common.unknown"),
+                                )
+                                append(" · ")
+                                append(
+                                    contracts.i18n.translate(
+                                        locale,
+                                        "android.topology.networks",
+                                        mapOf("count" to node.networkCount.toString()),
+                                    ),
+                                )
                             }
                             Text(
                                 text = line,
@@ -182,7 +190,10 @@ fun TopologyContent(
                             items = filteredLinks,
                             key = { link -> "l:${link.from}:${link.to}:${link.networkCount}" },
                         ) { link ->
-                            val line = "${link.from} → ${link.to} · ${link.state ?: "unknown"}"
+                            val stateText = link.state?.let {
+                                contracts.i18n.translate(locale, "topology.connection.$it")
+                            } ?: contracts.i18n.translate(locale, "common.unknown")
+                            val line = "${link.from} → ${link.to} · $stateText"
                             Text(
                                 text = line,
                                 modifier = Modifier

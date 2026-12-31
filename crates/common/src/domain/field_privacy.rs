@@ -78,7 +78,6 @@ impl FieldVisibility {
 #[serde(rename_all = "snake_case")]
 pub enum PrivacyPrincipal {
     UnauthenticatedPublic,
-    DiscoveryGuest,
     NetworkMember,
     NetworkAdministrator,
     NetworkOwner,
@@ -187,7 +186,6 @@ pub enum PrivacyField {
     MemberDisplayName,
     MemberIdentityFingerprint,
     MemberRole,
-    MemberGroups,
     MemberCapabilities,
     MemberStatus,
     MemberLifecycleState,
@@ -241,12 +239,11 @@ pub enum PrivacyField {
 }
 
 impl PrivacyField {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 50] = [
         Self::MemberNodeId,
         Self::MemberDisplayName,
         Self::MemberIdentityFingerprint,
         Self::MemberRole,
-        Self::MemberGroups,
         Self::MemberCapabilities,
         Self::MemberStatus,
         Self::MemberLifecycleState,
@@ -301,7 +298,6 @@ impl PrivacyField {
             | Self::MemberDisplayName
             | Self::MemberIdentityFingerprint
             | Self::MemberRole
-            | Self::MemberGroups
             | Self::MemberCapabilities
             | Self::MemberStatus
             | Self::MemberLifecycleState
@@ -358,7 +354,6 @@ impl PrivacyField {
             Self::MemberDisplayName | Self::MemberPresence => FieldVisibility::Network,
             Self::MemberNodeId
             | Self::MemberRole
-            | Self::MemberGroups
             | Self::MemberStatus
             | Self::MemberLifecycleState
             | Self::MemberRevision
@@ -489,16 +484,6 @@ impl PrivacyViewer {
         }
     }
 
-    pub fn guest(node_id: NodeId, network_id: Option<NetworkId>) -> Self {
-        Self {
-            node_id,
-            network_id,
-            principal: PrivacyPrincipal::DiscoveryGuest,
-            local_owner: false,
-            membership_state: None,
-        }
-    }
-
     /// Scope an existing viewer to another network. A verified network role is
     /// never transplanted across networks; a mismatch becomes an unauthenticated
     /// viewer for that boundary.
@@ -530,7 +515,7 @@ impl PrivacyViewer {
             return false;
         }
         match self.principal {
-            PrivacyPrincipal::UnauthenticatedPublic | PrivacyPrincipal::DiscoveryGuest => true,
+            PrivacyPrincipal::UnauthenticatedPublic => true,
             principal => principal.is_network_member() && self.has_active_network_role(),
         }
     }
@@ -547,7 +532,6 @@ impl PrivacyViewer {
             && matches!(
                 self.principal,
                 PrivacyPrincipal::UnauthenticatedPublic
-                    | PrivacyPrincipal::DiscoveryGuest
                     | PrivacyPrincipal::NetworkMember
                     | PrivacyPrincipal::NetworkAdministrator
                     | PrivacyPrincipal::NetworkOwner
@@ -1039,17 +1023,6 @@ pub fn project_member_directory(
                 now_unix_ms,
             ) {
                 return None;
-            }
-            if !field_visible(
-                policy,
-                PrivacyField::MemberGroups,
-                viewer,
-                state,
-                Some(&member.node_id),
-                PrivacyField::MemberGroups.default_visibility(),
-                now_unix_ms,
-            ) {
-                projected.groups.clear();
             }
             if !field_visible(
                 policy,

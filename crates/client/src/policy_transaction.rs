@@ -1403,7 +1403,7 @@ fn selector_set_expanded(before: &[SubjectSelector], after: &[SubjectSelector]) 
     let before = before.iter().collect::<BTreeSet<_>>();
     after.iter().any(|subject| match subject {
         SubjectSelector::AnyMember => !before.contains(subject),
-        SubjectSelector::Role(_) | SubjectSelector::Node(_) | SubjectSelector::Group(_) => {
+        SubjectSelector::Role(_) | SubjectSelector::Node(_) => {
             !before.contains(subject)
         }
     })

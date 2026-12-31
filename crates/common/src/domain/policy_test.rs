@@ -14,7 +14,7 @@ use super::access_control::{
     evaluate_effective_access, EffectiveAccess, EffectiveAccessReason, EffectivePolicyLayer,
     NetworkAcl, NetworkAclGrant, NodeContributionVeto, NodeLocalAccessPolicy, NodeNetworkScope,
 };
-use super::ids::{GroupId, NetworkId, NodeId, SecurityRuleId};
+use super::ids::{NetworkId, NodeId, SecurityRuleId};
 use super::permissions::{
     role_baseline_policy, role_ceiling_allows, AccessContext, PermissionCondition,
     PermissionEffect, PermissionIntent, PermissionRequest, PermissionRule, PolicyAction,
@@ -29,8 +29,6 @@ pub struct PolicyTestInput {
     pub network_id: NetworkId,
     pub actor: NodeId,
     pub role: super::permissions::NetworkRole,
-    #[serde(default)]
-    pub groups: BTreeSet<GroupId>,
     pub membership_active: bool,
     pub recent_reauthentication: bool,
     pub emergency_coordinator: bool,
@@ -482,7 +480,6 @@ impl PolicyTestInput {
             network_id: self.network_id.clone(),
             actor: self.actor.clone(),
             role: self.role,
-            groups: self.groups.clone(),
             membership_active: self.membership_active,
             recent_reauthentication: self.recent_reauthentication,
             emergency_coordinator: self.emergency_coordinator,

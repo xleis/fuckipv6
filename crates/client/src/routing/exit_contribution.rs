@@ -8,13 +8,11 @@ use fuckipv6_common::domain::{
     authorize_exit_contribution, evaluate_exit_contribution_access, ContentHash,
     ExitContributionAccessDecision, ExitContributionAccessReason,
     ExitContributionAuthorizationInput, ExitContributionAuthorizationReason,
-    ExitContributionAuthorizationSnapshot, ExitContributionMemberScope, ExitContributionMode,
-    ExitContributionQuotaPeriod, ExitContributionRestrictions, ExitContributionUsage, GroupId,
-    NetworkId, NetworkMemberDirectory, NodeId, NodeLocalAccessPolicy,
+    ExitContributionAuthorizationSnapshot, ExitContributionMode,
+    ExitContributionQuotaPeriod, ExitContributionRestrictions, ExitContributionUsage, NetworkId,
+    NetworkMemberDirectory, NodeId, NodeLocalAccessPolicy,
 };
-use std::collections::{BTreeMap, BTreeSet};
-
-use crate::signaling::client::SignalingClient;
+use std::collections::BTreeMap;
 
 /// A roster older than this is not safe evidence for an owner restriction.
 pub(crate) const EXIT_MEMBER_DIRECTORY_MAX_AGE_MS: u64 = 90_000;
@@ -200,52 +198,10 @@ impl ExitContributionGate {
     /// Check one authenticated Exit request without consuming quota. Call
     /// [`record_forwarded`](Self::record_forwarded) only after every remaining
     /// forwarding authorization succeeds.
-    pub(crate) async fn authorize_with_signaling(
-        &self,
-        signaling: &SignalingClient,
-        requester: &NodeId,
-        now: u64,
-        fresh: bool,
-    ) -> Result<ExitContributionAccessDecision, ExitContributionRuntimeDenial> {
-        let baseline = self.authorize(requester, now, &[]);
-        if !matches!(
-            &baseline,
-            Err(ExitContributionRuntimeDenial::AccessDenied(
-                ExitContributionAccessReason::MemberNotAllowed,
-            ))
-        ) {
-            return baseline;
-        }
-        let selection = self
-            .policy
-            .as_ref()
-            .and_then(|policy| policy.exit_contribution.as_ref());
-        let group_ids = match selection.map(|selection| &selection.members) {
-            Some(ExitContributionMemberScope::Selected { groups, .. }) if !groups.is_empty() => {
-                groups
-            }
-            _ => return baseline,
-        };
-        let network_id = self
-            .network_id
-            .as_ref()
-            .ok_or(ExitContributionRuntimeDenial::MissingNetworkContext)?;
-        let member = self.authoritative_member(requester, now)?;
-        let required: BTreeSet<_> = group_ids.iter().cloned().collect();
-        let groups = signaling
-            .service_group_memberships(network_id, requester, member.access_epoch, &required, fresh)
-            .await
-            .ok_or(ExitContributionRuntimeDenial::AccessDenied(
-                ExitContributionAccessReason::MemberNotAllowed,
-            ))?;
-        self.authorize(requester, now, &groups.into_iter().collect::<Vec<_>>())
-    }
-
-    fn authorize(
+    pub(crate) fn authorize(
         &self,
         requester_node_id: &NodeId,
         now_unix_ms: u64,
-        groups: &[GroupId],
     ) -> Result<ExitContributionAccessDecision, ExitContributionRuntimeDenial> {
         let network_id = self
             .network_id
@@ -276,7 +232,6 @@ impl ExitContributionGate {
             policy,
             requester_node_id,
             member.role,
-            groups,
             network_id,
             usage,
             now_unix_ms,

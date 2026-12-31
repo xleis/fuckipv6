@@ -342,8 +342,8 @@ impl ConfigManager {
         Ok(())
     }
 
-    /// Read the durable membership projections without consulting runtime or
-    /// discovery state. The file is replaced atomically, so readers never see a
+    /// Read the durable membership projections without consulting runtime
+    /// state. The file is replaced atomically, so readers never see a
     /// partial JSON document.
     pub(crate) fn list_joined_memberships(&self) -> Result<Vec<JoinedNetworkMembership>> {
         let _lock = self.lock_joined_memberships()?;
@@ -1519,7 +1519,7 @@ impl ConfigManager {
         }
     }
 
-    /// Attach the signed discovery identity to an existing local network.
+    /// Attach the signed network identity to an existing local network.
     /// Repeating the same metadata is idempotent; a conflicting stable identity
     /// must never overwrite another network's configuration.
     pub(crate) fn set_network_identity_metadata(
@@ -1550,39 +1550,6 @@ impl ConfigManager {
         }
         network.network_id = Some(network_id.to_string());
         network.public_key = Some(public_key.to_owned());
-        self.save_network_list(&list)
-    }
-
-    /// Bind a stable network ID when an invitation was the authority and no
-    /// signed public-network record was available. The public key remains
-    /// unknown until a signed profile is discovered; the stable ID is still
-    /// sufficient to prevent accidental joins to a different network.
-    pub(crate) fn set_network_id_metadata(
-        &self,
-        network_name: &str,
-        network_id: &str,
-    ) -> Result<()> {
-        Self::validate_network_name(network_name)?;
-        let network_id = NetworkId::parse(network_id.to_owned())
-            .map_err(|error| anyhow::anyhow!("网络 ID 格式无效: {error}"))?;
-        let mut list = self.load_network_list()?;
-        if list.networks.iter().any(|(name, network)| {
-            name != network_name && network.network_id.as_deref() == Some(network_id.as_str())
-        }) {
-            anyhow::bail!("稳定网络 ID [{network_id}] 已绑定到其他本地配置");
-        }
-        let network = list
-            .networks
-            .get_mut(network_name)
-            .with_context(|| format!("无法设置身份元数据：网络 [{network_name}] 不存在"))?;
-        if let Some(existing) = network.network_id.as_deref() {
-            if existing != network_id.as_str() {
-                anyhow::bail!(
-                    "网络 [{network_name}] 已绑定稳定网络 ID [{existing}]，不能覆盖为 [{network_id}]"
-                );
-            }
-        }
-        network.network_id = Some(network_id.to_string());
         self.save_network_list(&list)
     }
 

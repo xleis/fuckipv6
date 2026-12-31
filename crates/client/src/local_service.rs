@@ -842,17 +842,9 @@ fn command_timeout(command: &crate::node::NodeCommand) -> Duration {
         | NodeCommandKind::CreateNetwork
         | NodeCommandKind::PreviewNetworkProfile
         | NodeCommandKind::UpdateNetworkProfile
-        | NodeCommandKind::PublishNetworkDiscovery
-        | NodeCommandKind::UpdateNetworkDiscovery
-        | NodeCommandKind::UnpublishNetworkDiscovery
         | NodeCommandKind::JoinNetwork
-        | NodeCommandKind::SubmitJoinRequest
-        | NodeCommandKind::ReviewJoinRequest
-        | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::ChangeMemberLifecycle
         | NodeCommandKind::ChangeMemberLifecycleBatch
-        | NodeCommandKind::WithdrawJoinRequest
-        | NodeCommandKind::ResubmitJoinRequest
         | NodeCommandKind::CreateInvitation
         | NodeCommandKind::RevokeInvitation
         | NodeCommandKind::RedeemInvitation
@@ -865,14 +857,7 @@ fn command_timeout(command: &crate::node::NodeCommand) -> Duration {
         NodeCommandKind::GetSnapshot
         | NodeCommandKind::GetUiManifest
         | NodeCommandKind::GetDiagnostics
-        | NodeCommandKind::RefreshDiscoveryIndex
-        | NodeCommandKind::RetryDiscoveryIndex
-        | NodeCommandKind::PreviewJoinNetwork
-        | NodeCommandKind::ListJoinRequests
         | NodeCommandKind::ListNetworkMembers
-        | NodeCommandKind::ListNetworkGroups
-        | NodeCommandKind::PreviewNetworkGroups
-        | NodeCommandKind::ApplyNetworkGroups
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ListInvitations
         | NodeCommandKind::GetInvitationStatus

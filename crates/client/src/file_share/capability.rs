@@ -343,7 +343,7 @@ impl FileShareCapability {
         state.as_ref().map(|enabled| read(&enabled.share))
     }
 
-    /// Hold the configuration fixed from the group-evidence epoch check
+    /// Hold the configuration fixed from the configuration epoch check
     /// through an owner request. No capability locks are held on the wire.
     pub(crate) fn at_configuration_epoch<T>(
         &self,

@@ -4,16 +4,13 @@ pub mod coordinator_candidates;
 pub mod exit_availability;
 pub mod exit_region;
 pub mod exit_contribution;
-mod groups;
 pub mod invitations;
-pub mod join_requests;
 pub mod member_lifecycle;
 pub mod members;
 pub mod network_activity;
 pub mod revocation;
 pub mod server;
 pub mod session;
-pub use groups::GroupRosterSource;
 
 use anyhow::{Context, Result};
 use std::path::Path;

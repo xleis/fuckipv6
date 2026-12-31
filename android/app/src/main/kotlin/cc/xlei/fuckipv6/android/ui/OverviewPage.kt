@@ -33,6 +33,22 @@ import cc.xlei.fuckipv6.android.service.TunnelControl
 import cc.xlei.fuckipv6.android.service.TunnelState
 import java.util.Locale
 
+private fun transportKindLabel(
+    contracts: SharedContracts,
+    locale: Locale,
+    kind: String,
+): String = contracts.i18n.translateOr(locale, "android.overview.transport.$kind", kind)
+
+private fun degradationLabel(
+    contracts: SharedContracts,
+    locale: Locale,
+    level: String,
+): String = contracts.i18n.translateOr(
+    locale,
+    "android.overview.degradation.${level.lowercase()}",
+    level,
+)
+
 /**
  * Landing overview with VPN pre-consent disclosure (W16-02 #7), embedded node
  * telemetry, and battery/Doze/metered health card (W16-06).
@@ -78,59 +94,78 @@ fun OverviewContent(
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    text = buildString {
-                        append("networks ")
-                        append(networks?.size?.toString() ?: contracts.i18n.translate(locale, "peers.unobserved.detail"))
-                    },
+                    text = contracts.i18n.translate(
+                        locale,
+                        "android.overview.networks",
+                        mapOf(
+                            "count" to (networks?.size?.toString()
+                                ?: contracts.i18n.translate(locale, "peers.unobserved.detail")),
+                        ),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = buildString {
-                        append("peers ")
-                        append(
-                            peers?.let { "${it.onlineCount}/${it.peers.size}" }
-                                ?: contracts.i18n.translate(locale, "peers.unobserved.detail"),
-                        )
-                    },
+                    text = contracts.i18n.translate(
+                        locale,
+                        "android.overview.peers",
+                        mapOf(
+                            "count" to (peers?.let { "${it.onlineCount}/${it.peers.size}" }
+                                ?: contracts.i18n.translate(locale, "peers.unobserved.detail")),
+                        ),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = buildString {
-                        append("files ")
-                        append(
-                            file?.let { contracts.i18n.translate(locale, it.stateKey) }
-                                ?: contracts.i18n.translate(locale, "peers.unobserved.detail"),
-                        )
-                    },
+                    text = contracts.i18n.translate(
+                        locale,
+                        "android.overview.files",
+                        mapOf(
+                            "status" to (file?.let { contracts.i18n.translate(locale, it.stateKey) }
+                                ?: contracts.i18n.translate(locale, "peers.unobserved.detail")),
+                        ),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (tunnelControl != null) {
                     Text(
-                        text = buildString {
-                            append("tunnel ")
-                            append(
-                                when (val current = tunnelState) {
-                                    null, TunnelState.Stopped -> "stopped"
-                                    TunnelState.Preparing -> "preparing"
-                                    TunnelState.Running -> "running"
-                                    TunnelState.Stopping -> "stopping"
-                                    is TunnelState.Failed -> "failed (${current.reasonKey})"
+                        text = contracts.i18n.translate(
+                            locale,
+                            "android.overview.tunnel",
+                            mapOf(
+                                "state" to when (val current = tunnelState) {
+                                    null, TunnelState.Stopped ->
+                                        contracts.i18n.translate(locale, "android.overview.tunnel.stopped")
+                                    TunnelState.Preparing ->
+                                        contracts.i18n.translate(locale, "android.overview.tunnel.preparing")
+                                    TunnelState.Running ->
+                                        contracts.i18n.translate(locale, "android.overview.tunnel.running")
+                                    TunnelState.Stopping ->
+                                        contracts.i18n.translate(locale, "android.overview.tunnel.stopping")
+                                    is TunnelState.Failed -> contracts.i18n.translate(
+                                        locale,
+                                        "android.overview.tunnel.failed",
+                                        mapOf(
+                                            "reason" to contracts.i18n.translate(locale, current.reasonKey),
+                                        ),
+                                    )
                                 },
-                            )
-                            append(" · ")
-                            append(
-                                when (tunnelControl) {
-                                    TunnelControl.UNAVAILABLE -> "unavailable"
-                                    TunnelControl.REQUEST_CONSENT -> "needs consent"
-                                    TunnelControl.START -> "ready"
-                                    TunnelControl.WAITING -> "waiting"
-                                    TunnelControl.STOP -> "active"
+                                "control" to when (tunnelControl) {
+                                    TunnelControl.UNAVAILABLE ->
+                                        contracts.i18n.translate(locale, "android.overview.control.unavailable")
+                                    TunnelControl.REQUEST_CONSENT ->
+                                        contracts.i18n.translate(locale, "android.overview.control.consent")
+                                    TunnelControl.START ->
+                                        contracts.i18n.translate(locale, "android.overview.control.ready")
+                                    TunnelControl.WAITING ->
+                                        contracts.i18n.translate(locale, "android.overview.control.waiting")
+                                    TunnelControl.STOP ->
+                                        contracts.i18n.translate(locale, "android.overview.control.active")
                                 },
-                            )
-                        },
+                            ),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -210,14 +245,32 @@ fun OverviewContent(
                     )
                     embeddedEndpoint?.let { ep ->
                         Text(
-                            text = "node=${ep.nodeId.take(18)} · ${ep.apiUrl}",
+                            text = contracts.i18n.translate(
+                                locale,
+                                "android.overview.embedded_endpoint",
+                                mapOf(
+                                    "node" to ep.nodeId.take(18),
+                                    "api" to ep.apiUrl,
+                                ),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     nativeTelemetry?.let { t ->
                         Text(
-                            text = "uptime=${t.uptimeSecs}s · tunnels=${t.activeTunnelSessions} · RX ${t.rxPackets}pkts/${t.rxBytes}B · TX ${t.txPackets}pkts/${t.txBytes}B",
+                            text = contracts.i18n.translate(
+                                locale,
+                                "android.overview.telemetry",
+                                mapOf(
+                                    "uptime" to t.uptimeSecs.toString(),
+                                    "tunnels" to t.activeTunnelSessions.toString(),
+                                    "rx_packets" to t.rxPackets.toString(),
+                                    "rx_bytes" to t.rxBytes.toString(),
+                                    "tx_packets" to t.txPackets.toString(),
+                                    "tx_bytes" to t.txBytes.toString(),
+                                ),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -267,7 +320,22 @@ fun OverviewContent(
                         },
                     )
                     Text(
-                        text = "${deviceEnv.manufacturer} API ${deviceEnv.androidSdk} · net=${deviceEnv.transportKind}${if (deviceEnv.isMetered) " (metered)" else ""} · bat=${deviceEnv.batteryPercent}% · mode=${devicePolicy.degradation.name}",
+                        text = contracts.i18n.translate(
+                            locale,
+                            "android.overview.device",
+                            mapOf(
+                                "manufacturer" to deviceEnv.manufacturer,
+                                "sdk" to deviceEnv.androidSdk.toString(),
+                                "transport" to transportKindLabel(contracts, locale, deviceEnv.transportKind),
+                                "metered" to if (deviceEnv.isMetered) {
+                                    contracts.i18n.translate(locale, "android.overview.metered_suffix")
+                                } else {
+                                    ""
+                                },
+                                "battery" to deviceEnv.batteryPercent.toString(),
+                                "mode" to degradationLabel(contracts, locale, devicePolicy.degradation.name),
+                            ),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

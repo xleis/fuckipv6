@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::invitations::InvitationStore;
-use super::join_requests::JoinRequestStore;
 use super::session::SessionManager;
 use super::{
     combine_rollback_results, read_optional_file, restore_file_if_current, rollback_error,
@@ -603,7 +602,6 @@ impl AdminRecoveryStore {
         now_unix_ms: u64,
         disconnected_sessions: usize,
         revoked_invitations: usize,
-        cancelled_join_requests: usize,
     ) -> Result<()> {
         let _process_guard = self.lock_process()?;
         let _file_lock = self.lock_file()?;
@@ -633,7 +631,7 @@ impl AdminRecoveryStore {
             &stored.request.proposal.request_digest(),
             Some(&execution.new_owner),
             "admin_recovery.invalidations_applied",
-            "old recovery-era sessions, invitations and join requests invalidated",
+            "old recovery-era sessions and invitations invalidated",
             AuditOutcome::Succeeded,
             now_unix_ms,
             BTreeMap::from([
@@ -644,10 +642,6 @@ impl AdminRecoveryStore {
                 (
                     "revoked_invitations".into(),
                     revoked_invitations.to_string(),
-                ),
-                (
-                    "cancelled_join_requests".into(),
-                    cancelled_join_requests.to_string(),
                 ),
                 ("new_revision".into(), execution.new_revision.to_string()),
             ]),
@@ -760,7 +754,6 @@ pub struct AdminRecoveryCompletion {
     pub execution: AdminRecoveryExecution,
     pub disconnected_sessions: usize,
     pub revoked_invitations: usize,
-    pub cancelled_join_requests: usize,
 }
 
 /// Coordinates the durable roster transaction with the stores and in-memory
@@ -769,7 +762,6 @@ pub struct AdminRecoveryCompletion {
 pub struct AdminRecoveryService {
     store: Arc<AdminRecoveryStore>,
     invitation_store: Arc<InvitationStore>,
-    join_request_store: Arc<JoinRequestStore>,
     session_manager: Arc<SessionManager>,
     execution_lock: AsyncMutex<()>,
 }
@@ -778,13 +770,11 @@ impl AdminRecoveryService {
     pub fn new(
         store: Arc<AdminRecoveryStore>,
         invitation_store: Arc<InvitationStore>,
-        join_request_store: Arc<JoinRequestStore>,
         session_manager: Arc<SessionManager>,
     ) -> Self {
         Self {
             store,
             invitation_store,
-            join_request_store,
             session_manager,
             execution_lock: AsyncMutex::new(()),
         }
@@ -867,11 +857,6 @@ impl AdminRecoveryService {
             &execution.new_owner,
             now_unix_ms,
         )?;
-        let cancelled_join_requests = self.join_request_store.cancel_unconfirmed_for_recovery(
-            &execution.network_id,
-            &execution.new_owner,
-            now_unix_ms,
-        )?;
         let snapshot_members = execution.invalidated_sessions.iter().cloned().collect();
         let preserved_client_id = preserved_session.as_ref().map(|(client_id, _)| *client_id);
         let outcome = self
@@ -887,7 +872,6 @@ impl AdminRecoveryService {
             now_unix_ms,
             disconnected_sessions,
             revoked_invitations,
-            cancelled_join_requests,
         )?;
         if let Some((preserved_client_id, before_disconnect)) = preserved_session {
             let status = self.store.status(request_id, now_unix_ms)?;
@@ -901,7 +885,6 @@ impl AdminRecoveryService {
             execution,
             disconnected_sessions,
             revoked_invitations,
-            cancelled_join_requests,
         })
     }
 }

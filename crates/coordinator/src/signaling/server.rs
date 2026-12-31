@@ -5,15 +5,14 @@ use fuckipv6_common::domain::{
     CoordinatorElectionProposal,
     CoordinatorElectionVote, CoordinatorRecoveryReport, CoordinatorTerm,
     CoordinatorWriteCredential, ExitContributionRequest, ExitContributionRequestId,
-    ExitContributionReviewAction, InvitationId, InvitationState, JoinRequest, JoinRequestId,
-    JoinRequestState, MemberLifecycleChange, MemberLifecycleChangeRequest,
-    MemberRemovalPreviewRequest, MembershipRole, NetworkGroupError, NetworkGroupOperation,
-    NetworkGroupReply,
-    NetworkId, NetworkJoinPreview, NetworkMemberPresence, NetworkRecord, NodeId,
+    ExitContributionReviewAction, InvitationId, InvitationState, MemberLifecycleChange,
+    MemberLifecycleChangeRequest,
+    MemberRemovalPreviewRequest, MembershipRole, NetworkId, NetworkJoinPreview,
+    NetworkMemberPresence, NetworkRecord, NodeId,
 };
 use fuckipv6_common::{
     codec, validate_signaling_message_len, validate_signaling_relay_payload_len, CoordinatorConfig,
-    ErrorCode, Identity, JoinRequestBatchReviewItem, RelayEndpoint, SignalingMessage,
+    ErrorCode, Identity, RelayEndpoint, SignalingMessage,
     MAX_SIGNALING_MESSAGE_SIZE,
 };
 use futures::{SinkExt, StreamExt};
@@ -35,7 +34,6 @@ use super::exit_region::ExitNodeRegionRegistry;
 use super::network_activity::NetworkActivityMirror;
 use super::exit_contribution::ExitContributionRequestStore;
 use super::invitations::{load_trusted_network_record, InvitationStore};
-use super::join_requests::JoinRequestStore;
 use super::member_lifecycle::MemberLifecycleStore;
 use super::members::build_member_directory;
 use super::session::SessionManager;
@@ -109,7 +107,6 @@ pub struct SignalingServer {
     bind_addr: String,
     session_manager: Arc<SessionManager>,
     relay_directory: RelayEndpointDirectory,
-    join_request_store: Option<Arc<JoinRequestStore>>,
     invitation_store: Option<Arc<InvitationStore>>,
     admin_recovery_store: Option<Arc<AdminRecoveryStore>>,
     admin_recovery_service: Option<Arc<AdminRecoveryService>>,
@@ -133,7 +130,6 @@ impl SignalingServer {
             bind_addr,
             session_manager,
             relay_directory: RelayEndpointDirectory::default(),
-            join_request_store: None,
             invitation_store: None,
             admin_recovery_store: None,
             admin_recovery_service: None,
@@ -154,7 +150,6 @@ impl SignalingServer {
             bind_addr,
             session_manager,
             relay_directory: RelayEndpointDirectory::default(),
-            join_request_store: None,
             invitation_store: None,
             admin_recovery_store: None,
             admin_recovery_service: None,
@@ -215,43 +210,6 @@ impl SignalingServer {
     pub fn with_node_identity(mut self, identity: Identity) -> Self {
         self.node_identity = Some(Arc::new(identity));
         self
-    }
-
-    /// Attach the durable approval store. Without one, approval messages fail
-    /// closed while registration and data-plane signaling remain available.
-    pub fn with_join_request_store(mut self, store: Arc<JoinRequestStore>) -> Self {
-        self.join_request_store = Some(store);
-        self.refresh_admin_recovery_service();
-        self
-    }
-
-    /// Build the approval store from the same persisted coordinator config used
-    /// for allocation and revocation.
-    pub fn with_join_request_store_from_config(
-        mut self,
-        state_dir: impl AsRef<std::path::Path>,
-        config: &CoordinatorConfig,
-    ) -> Result<Self> {
-        let network_record_path = config
-            .network_record_path
-            .clone()
-            .context("审批操作需要可信 network_record_path")?;
-        self.network_record_path = Some(network_record_path.clone());
-        let lifecycle = Arc::new(MemberLifecycleStore::new(
-            state_dir.as_ref().join("member_lifecycle.json"),
-            network_record_path.clone(),
-        )?);
-        let store = JoinRequestStore::new(
-            state_dir.as_ref().join("join_requests.json"),
-            Some(network_record_path),
-            config.owner_node_id.clone(),
-            config.administrator_node_ids.clone(),
-        )?
-        .with_member_lifecycle_store(lifecycle.clone());
-        self.join_request_store = Some(Arc::new(store));
-        self.member_lifecycle_store = Some(lifecycle);
-        self.refresh_admin_recovery_service();
-        Ok(self)
     }
 
     /// Attach the durable invitation ledger. Without one, invitation messages
@@ -330,10 +288,9 @@ impl SignalingServer {
     }
 
     fn refresh_admin_recovery_service(&mut self) {
-        let (Some(store), Some(invitation_store), Some(join_request_store)) = (
+        let (Some(store), Some(invitation_store)) = (
             self.admin_recovery_store.as_ref(),
             self.invitation_store.as_ref(),
-            self.join_request_store.as_ref(),
         ) else {
             self.admin_recovery_service = None;
             return;
@@ -341,7 +298,6 @@ impl SignalingServer {
         self.admin_recovery_service = Some(Arc::new(AdminRecoveryService::new(
             store.clone(),
             invitation_store.clone(),
-            join_request_store.clone(),
             self.session_manager.clone(),
         )));
     }
@@ -466,7 +422,6 @@ impl SignalingServer {
                     tracing::info!("新连接来自: {}", addr);
                     let session_manager = self.session_manager.clone();
                     let relay_directory = self.relay_directory.clone();
-                    let join_request_store = self.join_request_store.clone();
                     let invitation_store = self.invitation_store.clone();
                     let admin_recovery_store = self.admin_recovery_store.clone();
                     let admin_recovery_service = self.admin_recovery_service.clone();
@@ -486,7 +441,6 @@ impl SignalingServer {
                             addr,
                             session_manager,
                             relay_directory,
-                            join_request_store,
                             invitation_store,
                             admin_recovery_store,
                             admin_recovery_service,
@@ -580,7 +534,6 @@ async fn handle_connection(
     addr: SocketAddr,
     session_manager: Arc<SessionManager>,
     relay_directory: RelayEndpointDirectory,
-    join_request_store: Option<Arc<JoinRequestStore>>,
     invitation_store: Option<Arc<InvitationStore>>,
     admin_recovery_store: Option<Arc<AdminRecoveryStore>>,
     admin_recovery_service: Option<Arc<AdminRecoveryService>>,
@@ -615,7 +568,6 @@ async fn handle_connection(
                 &mut client_id,
                 local_addr,
                 &relay_directory,
-                join_request_store.as_deref(),
                 invitation_store.as_deref(),
                 admin_recovery_store.as_deref(),
                 admin_recovery_service.as_deref(),
@@ -665,7 +617,6 @@ async fn handle_connection_message(
     client_id: &mut Option<String>,
     local_addr: Option<SocketAddr>,
     relay_directory: &RelayEndpointDirectory,
-    join_request_store: Option<&JoinRequestStore>,
     invitation_store: Option<&InvitationStore>,
     admin_recovery_store: Option<&AdminRecoveryStore>,
     admin_recovery_service: Option<&AdminRecoveryService>,
@@ -688,7 +639,6 @@ async fn handle_connection_message(
                 client_id,
                 local_addr,
                 relay_directory,
-                join_request_store,
                 invitation_store,
                 admin_recovery_store,
                 admin_recovery_service,
@@ -726,7 +676,6 @@ async fn handle_binary_message(
     client_id: &mut Option<String>,
     local_addr: Option<SocketAddr>,
     relay_directory: &RelayEndpointDirectory,
-    join_request_store: Option<&JoinRequestStore>,
     invitation_store: Option<&InvitationStore>,
     admin_recovery_store: Option<&AdminRecoveryStore>,
     admin_recovery_service: Option<&AdminRecoveryService>,
@@ -756,7 +705,6 @@ async fn handle_binary_message(
                 client_id,
                 local_addr,
                 relay_directory,
-                join_request_store,
                 invitation_store,
                 admin_recovery_store,
                 admin_recovery_service,
@@ -827,7 +775,6 @@ async fn handle_signaling_message(
     client_id: &mut Option<String>,
     local_addr: Option<SocketAddr>,
     relay_directory: &RelayEndpointDirectory,
-    join_request_store: Option<&JoinRequestStore>,
     invitation_store: Option<&InvitationStore>,
     admin_recovery_store: Option<&AdminRecoveryStore>,
     admin_recovery_service: Option<&AdminRecoveryService>,
@@ -880,96 +827,6 @@ async fn handle_signaling_message(
         } => {
             handle_secure_control_packet(src_ip, dst_ip, payload, session_manager, tx, client_id)
                 .await?;
-        }
-        SignalingMessage::JoinRequestSubmit { request } => {
-            handle_join_request_submit(
-                *request,
-                session_manager,
-                tx,
-                client_id,
-                join_request_store,
-            )
-            .await?;
-        }
-        SignalingMessage::JoinRequestList { network_id } => {
-            handle_join_request_list(
-                network_id,
-                session_manager,
-                tx,
-                client_id,
-                join_request_store,
-            )
-            .await?;
-        }
-        SignalingMessage::JoinRequestReview {
-            network_id,
-            request_id,
-            expected_revision,
-            action,
-            note,
-        } => {
-            handle_join_request_review(
-                network_id,
-                vec![JoinRequestBatchReviewItem {
-                    request_id,
-                    expected_revision,
-                    action,
-                    note,
-                }],
-                session_manager,
-                tx,
-                client_id,
-                join_request_store,
-                coordinator_candidate_store,
-            )
-            .await?;
-        }
-        SignalingMessage::JoinRequestBatchReview {
-            network_id,
-            reviews,
-        } => {
-            handle_join_request_review(
-                network_id,
-                reviews,
-                session_manager,
-                tx,
-                client_id,
-                join_request_store,
-                coordinator_candidate_store,
-            )
-            .await?;
-        }
-        SignalingMessage::JoinRequestWithdraw {
-            network_id,
-            request_id,
-        } => {
-            handle_join_request_withdraw(
-                network_id,
-                request_id,
-                session_manager,
-                tx,
-                client_id,
-                join_request_store,
-            )
-            .await?;
-        }
-        SignalingMessage::JoinRequestResubmit {
-            network_id,
-            request_id,
-            expected_revision,
-            reason,
-        } => {
-            handle_join_request_resubmit(
-                network_id,
-                request_id,
-                expected_revision,
-                reason,
-                session_manager,
-                tx,
-                client_id,
-                join_request_store,
-            )
-            .await?;
         }
         SignalingMessage::InvitationCreate { request } => {
             handle_invitation_create(
@@ -1049,7 +906,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 exit_availability,
@@ -1063,7 +920,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 member_lifecycle_store,
                 exit_contribution_store,
                 network_activity,
@@ -1077,7 +934,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 admin_recovery_store,
@@ -1087,52 +944,6 @@ async fn handle_signaling_message(
                 network_activity,
             )
             .await?;
-        }
-        SignalingMessage::NetworkGroups {
-            network_id,
-            request_nonce,
-            payload,
-        } => {
-            let Some((actor, _)) = authenticated_join_actor(session_manager, tx, client_id).await?
-            else {
-                return Ok(());
-            };
-            let operation = serde_json::from_slice::<NetworkGroupOperation>(&payload);
-            let reply = match (
-                operation,
-                network_record_path,
-                join_request_store,
-                member_lifecycle_store,
-            ) {
-                (Ok(operation), Some(path), Some(join_requests), Some(lifecycle)) => {
-                    super::groups::execute(
-                        path,
-                        &network_id,
-                        &actor,
-                        operation,
-                        unix_time_ms(),
-                        (join_requests, invitation_store, lifecycle),
-                        coordinator_candidate_store,
-                    )
-                }
-                (Err(_), ..) => NetworkGroupReply::Rejected(NetworkGroupError::Invalid),
-                _ => NetworkGroupReply::Rejected(NetworkGroupError::Unavailable),
-            };
-            let mut payload = serde_json::to_vec(&reply)?;
-            if payload.len() > MAX_SIGNALING_MESSAGE_SIZE - 256 {
-                payload = serde_json::to_vec(&NetworkGroupReply::Rejected(
-                    NetworkGroupError::Unavailable,
-                ))?;
-            }
-            send_binary(
-                tx,
-                session_manager,
-                SignalingMessage::NetworkGroupsAck {
-                    network_id,
-                    request_nonce,
-                    payload,
-                },
-            )?;
         }
         SignalingMessage::MemberRemovalPreview { request } => {
             handle_member_removal_preview(
@@ -1260,7 +1071,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 member_lifecycle_store,
                 exit_contribution_store,
                 exit_availability,
@@ -1274,7 +1085,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 member_lifecycle_store,
                 exit_contribution_store,
                 exit_node_regions,
@@ -1316,7 +1127,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 exit_availability,
@@ -1333,7 +1144,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 exit_availability,
@@ -1347,7 +1158,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 exit_availability,
@@ -1364,7 +1175,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 exit_availability,
@@ -1381,7 +1192,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 exit_availability,
@@ -1398,7 +1209,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
-                join_request_store,
+                network_record_path,
                 invitation_store,
                 member_lifecycle_store,
                 exit_availability,
@@ -1664,10 +1475,6 @@ async fn handle_signaling_message(
 fn is_server_originated_response(message: &SignalingMessage) -> bool {
     matches!(
         message,
-        SignalingMessage::JoinRequestStatus { .. }
-            | SignalingMessage::JoinRequestListResponse { .. }
-            | SignalingMessage::JoinRequestReviewAck { .. }
-            | SignalingMessage::JoinRequestChanged { .. }
             | SignalingMessage::InvitationCreateAck { .. }
             | SignalingMessage::InvitationListAck { .. }
             | SignalingMessage::InvitationStatusAck { .. }
@@ -1676,7 +1483,6 @@ fn is_server_originated_response(message: &SignalingMessage) -> bool {
             | SignalingMessage::InvitationRedeemAck { .. }
             | SignalingMessage::InvitationChanged { .. }
             | SignalingMessage::MemberDirectoryListAck { .. }
-            | SignalingMessage::NetworkGroupsAck { .. }
             | SignalingMessage::MemberRemovalPreviewAck { .. }
             | SignalingMessage::MemberLifecycleChangeAck { .. }
             | SignalingMessage::MemberLifecycleChanged { .. }
@@ -2721,170 +2527,13 @@ fn admin_recovery_protocol_error(error: &anyhow::Error) -> SignalingMessage {
     SignalingMessage::protocol_error(code, message)
 }
 
-fn require_join_request_store<'a>(
-    store: Option<&'a JoinRequestStore>,
-    session_manager: &SessionManager,
-    tx: &mpsc::UnboundedSender<Message>,
-) -> Result<Option<&'a JoinRequestStore>> {
-    if let Some(store) = store {
-        return Ok(Some(store));
-    }
-    send_binary(
-        tx,
-        session_manager,
-        SignalingMessage::protocol_error(
-            ErrorCode::BadRequest,
-            "Approval-based joining is not configured on this Coordinator",
-        ),
-    )?;
-    Ok(None)
-}
-
-fn join_request_error_message(error: &str) -> SignalingMessage {
-    let code = if error.contains(GOVERNANCE_FROZEN_ERROR)
-        || error.contains("join_request.error.permission_denied")
-        || error.contains("join_request.error.reviewer_required")
-        || error.contains("join_request.error.self_review_forbidden")
-    {
-        ErrorCode::Forbidden
-    } else if error.contains("join_request.error.") || error.contains("join request") {
-        ErrorCode::BadRequest
-    } else {
-        ErrorCode::Internal
-    };
-    let message = if code == ErrorCode::Internal {
-        "Join request operation could not be processed"
-    } else {
-        error
-    };
-    SignalingMessage::protocol_error(code, message)
-}
-
-async fn broadcast_join_request_changed(
-    store: &JoinRequestStore,
-    session_manager: &SessionManager,
-    network_id: &NetworkId,
-    applicant: &NodeId,
-    request_id: &JoinRequestId,
-    state: JoinRequestState,
-    revision: u64,
-) -> Result<()> {
-    let recipients = store.notification_recipients(network_id, applicant)?;
-    let message = join_request_changed_message(request_id, state, revision);
-    for peer in session_manager.get_all_peers().await {
-        let node_id = NodeId::from_public_key(&peer.public_key);
-        if recipients.contains(&node_id) {
-            session_manager
-                .send_to_client(&peer.client_id, message.clone())
-                .await?;
-        }
-    }
-    Ok(())
-}
-
-fn join_request_changed_message(
-    request_id: &JoinRequestId,
-    state: JoinRequestState,
-    revision: u64,
-) -> SignalingMessage {
-    SignalingMessage::JoinRequestChanged {
-        request_id: request_id.clone(),
-        state,
-        revision,
-    }
-}
-
-async fn send_join_request_status(
-    store: &JoinRequestStore,
-    session_manager: &SessionManager,
-    tx: &mpsc::UnboundedSender<Message>,
-    network_id: &NetworkId,
-    actor: &NodeId,
-    request_id: &JoinRequestId,
-) -> Result<()> {
-    let request = store
-        .status(network_id, actor, request_id, unix_time_ms())?
-        .context("join request status disappeared after a successful transaction")?;
-    send_binary(
-        tx,
-        session_manager,
-        SignalingMessage::JoinRequestStatus {
-            request_id: request.request_id,
-            state: request.state,
-            revision: request.revision,
-            information_request: request.information_request,
-        },
-    )
-}
-
-async fn handle_join_request_submit(
-    request: JoinRequest,
-    session_manager: &SessionManager,
-    tx: &mpsc::UnboundedSender<Message>,
-    client_id: &Option<String>,
-    store: Option<&JoinRequestStore>,
-) -> Result<()> {
-    let Some((actor, public_key)) =
-        authenticated_join_actor(session_manager, tx, client_id).await?
-    else {
-        return Ok(());
-    };
-    let Some(store) = require_join_request_store(store, session_manager, tx)? else {
-        return Ok(());
-    };
-    let network_id = request.network_id.clone();
-    let result = store.submit(&network_id, &actor, &public_key, request, unix_time_ms())?;
-    send_join_request_status(
-        store,
-        session_manager,
-        tx,
-        &network_id,
-        &actor,
-        &result.request_id,
-    )
-    .await?;
-    broadcast_join_request_changed(
-        store,
-        session_manager,
-        &network_id,
-        &actor,
-        &result.request_id,
-        result.state,
-        result.revision,
-    )
-    .await
-}
-
-async fn handle_join_request_list(
-    network_id: NetworkId,
-    session_manager: &SessionManager,
-    tx: &mpsc::UnboundedSender<Message>,
-    client_id: &Option<String>,
-    store: Option<&JoinRequestStore>,
-) -> Result<()> {
-    let Some((actor, _public_key)) =
-        authenticated_join_actor(session_manager, tx, client_id).await?
-    else {
-        return Ok(());
-    };
-    let Some(store) = require_join_request_store(store, session_manager, tx)? else {
-        return Ok(());
-    };
-    let requests = store.list(&network_id, &actor, unix_time_ms())?;
-    send_binary(
-        tx,
-        session_manager,
-        SignalingMessage::JoinRequestListResponse { requests },
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn handle_member_directory_list(
     network_id: NetworkId,
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     invitation_store: Option<&InvitationStore>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
@@ -2894,14 +2543,16 @@ async fn handle_member_directory_list(
     else {
         return Ok(());
     };
-    let Some(store) = require_join_request_store(join_request_store, session_manager, tx)? else {
+    let Some(network_record_path) =
+        require_network_record_path(network_record_path, session_manager, tx)?
+    else {
         return Ok(());
     };
     let directory = match build_member_directory(
         &network_id,
         &actor,
         unix_time_ms(),
-        store,
+        network_record_path,
         invitation_store,
         member_lifecycle_store,
         session_manager,
@@ -2980,7 +2631,7 @@ async fn handle_network_activity_list(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     invitation_store: Option<&InvitationStore>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     admin_recovery_store: Option<&AdminRecoveryStore>,
@@ -2994,14 +2645,16 @@ async fn handle_network_activity_list(
     else {
         return Ok(());
     };
-    let Some(store) = require_join_request_store(join_request_store, session_manager, tx)? else {
+    let Some(network_record_path) =
+        require_network_record_path(network_record_path, session_manager, tx)?
+    else {
         return Ok(());
     };
     let directory = match build_member_directory(
         &network_id,
         &actor,
         unix_time_ms(),
-        store,
+        network_record_path,
         invitation_store,
         member_lifecycle_store,
         session_manager,
@@ -3075,7 +2728,7 @@ async fn handle_network_activity_publish(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     network_activity: &NetworkActivityMirror,
@@ -3085,7 +2738,7 @@ async fn handle_network_activity_publish(
     else {
         return Ok(());
     };
-    let record = match trusted_exit_network_record(join_request_store, exit_contribution_store, &network_id)
+    let record = match trusted_exit_network_record(network_record_path, exit_contribution_store, &network_id)
     {
         Ok(record) => record,
         Err(error) => {
@@ -3127,6 +2780,25 @@ async fn handle_network_activity_publish(
         tracing::debug!(%network_id, accepted, "已镜像成员上报的网络活动");
     }
     Ok(())
+}
+
+fn require_network_record_path<'a>(
+    path: Option<&'a std::path::Path>,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+) -> Result<Option<&'a std::path::Path>> {
+    if let Some(path) = path {
+        return Ok(Some(path));
+    }
+    send_binary(
+        tx,
+        session_manager,
+        SignalingMessage::protocol_error(
+            ErrorCode::BadRequest,
+            "Trusted network record is not configured on this Coordinator",
+        ),
+    )?;
+    Ok(None)
 }
 
 fn member_directory_error_message(error: &str) -> SignalingMessage {
@@ -3300,15 +2972,15 @@ async fn broadcast_member_lifecycle_changed(
 }
 
 fn trusted_exit_network_record(
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     network_id: &NetworkId,
 ) -> Result<NetworkRecord> {
     if let Some(store) = exit_contribution_store {
         return store.network_record(network_id);
     }
-    if let Some(store) = join_request_store {
-        return store.member_directory_network(network_id);
+    if let Some(path) = network_record_path {
+        return load_trusted_network_record(path, Some(network_id));
     }
     anyhow::bail!("Exit availability requires a trusted network record")
 }
@@ -3337,7 +3009,7 @@ async fn handle_exit_availability_report(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
@@ -3348,7 +3020,7 @@ async fn handle_exit_availability_report(
         return Ok(());
     };
     let record =
-        match trusted_exit_network_record(join_request_store, exit_contribution_store, &network_id)
+        match trusted_exit_network_record(network_record_path, exit_contribution_store, &network_id)
         {
             Ok(record) => record,
             Err(error) => {
@@ -3423,7 +3095,7 @@ async fn handle_exit_node_region_report(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     exit_contribution_store: Option<&ExitContributionRequestStore>,
     exit_node_regions: &ExitNodeRegionRegistry,
@@ -3434,7 +3106,7 @@ async fn handle_exit_node_region_report(
         return Ok(());
     };
     let record =
-        match trusted_exit_network_record(join_request_store, exit_contribution_store, &network_id) {
+        match trusted_exit_network_record(network_record_path, exit_contribution_store, &network_id) {
             Ok(record) => record,
             Err(error) => {
                 tracing::warn!(%error, "读取 Exit 归属地权威成员名单失败");
@@ -3836,155 +3508,6 @@ async fn handle_exit_contribution_authorization_list(
         session_manager,
         SignalingMessage::ExitContributionAuthorizationListAck { authorizations },
     )
-}
-
-async fn handle_join_request_review(
-    network_id: NetworkId,
-    reviews: Vec<JoinRequestBatchReviewItem>,
-    session_manager: &SessionManager,
-    tx: &mpsc::UnboundedSender<Message>,
-    client_id: &Option<String>,
-    store: Option<&JoinRequestStore>,
-    coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
-) -> Result<()> {
-    let Some((actor, _public_key)) =
-        authenticated_join_actor(session_manager, tx, client_id).await?
-    else {
-        return Ok(());
-    };
-    let Some(store) = require_join_request_store(store, session_manager, tx)? else {
-        return Ok(());
-    };
-    if guard_emergency_governance_write(
-        coordinator_candidate_store,
-        &actor,
-        &network_id,
-        "join_request_review",
-        session_manager,
-        tx,
-    )? {
-        return Ok(());
-    }
-
-    // Resolve applicants before the atomic decision so online notifications can
-    // be delivered without another authorization-dependent read afterwards.
-    let mut applicants = Vec::with_capacity(reviews.len());
-    for review in &reviews {
-        let request = store
-            .status(&network_id, &actor, &review.request_id, unix_time_ms())?
-            .with_context(|| format!("join request not found: {}", review.request_id))?;
-        applicants.push((review.request_id.clone(), request.applicant.node_id));
-    }
-
-    let results = match store.review(&network_id, &actor, reviews, unix_time_ms()) {
-        Ok(results) => results,
-        Err(error) => {
-            tracing::warn!(%error, %actor, %network_id, "审批加入请求失败");
-            send_binary(
-                tx,
-                session_manager,
-                join_request_error_message(&error.to_string()),
-            )?;
-            return Ok(());
-        }
-    };
-    send_binary(
-        tx,
-        session_manager,
-        SignalingMessage::JoinRequestReviewAck {
-            network_id: network_id.clone(),
-            reviews: results.clone(),
-        },
-    )?;
-    for result in results {
-        let applicant = applicants
-            .iter()
-            .find_map(|(request_id, applicant)| {
-                (request_id == &result.request_id).then_some(applicant)
-            })
-            .context("review result has no notification target")?;
-        broadcast_join_request_changed(
-            store,
-            session_manager,
-            &network_id,
-            applicant,
-            &result.request_id,
-            result.state,
-            result.revision,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn handle_join_request_resubmit(
-    network_id: NetworkId,
-    request_id: JoinRequestId,
-    expected_revision: u64,
-    reason: String,
-    session_manager: &SessionManager,
-    tx: &mpsc::UnboundedSender<Message>,
-    client_id: &Option<String>,
-    store: Option<&JoinRequestStore>,
-) -> Result<()> {
-    let Some((actor, _public_key)) =
-        authenticated_join_actor(session_manager, tx, client_id).await?
-    else {
-        return Ok(());
-    };
-    let Some(store) = require_join_request_store(store, session_manager, tx)? else {
-        return Ok(());
-    };
-    let result = store.resubmit(
-        &network_id,
-        &actor,
-        &request_id,
-        expected_revision,
-        reason,
-        unix_time_ms(),
-    )?;
-    send_join_request_status(store, session_manager, tx, &network_id, &actor, &request_id).await?;
-    broadcast_join_request_changed(
-        store,
-        session_manager,
-        &network_id,
-        &actor,
-        &result.request_id,
-        result.state,
-        result.revision,
-    )
-    .await
-}
-
-async fn handle_join_request_withdraw(
-    network_id: NetworkId,
-    request_id: JoinRequestId,
-    session_manager: &SessionManager,
-    tx: &mpsc::UnboundedSender<Message>,
-    client_id: &Option<String>,
-    store: Option<&JoinRequestStore>,
-) -> Result<()> {
-    let Some((actor, _public_key)) =
-        authenticated_join_actor(session_manager, tx, client_id).await?
-    else {
-        return Ok(());
-    };
-    let Some(store) = require_join_request_store(store, session_manager, tx)? else {
-        return Ok(());
-    };
-    let result = store.withdraw(&network_id, &actor, &request_id, unix_time_ms())?;
-    send_join_request_status(store, session_manager, tx, &network_id, &actor, &request_id).await?;
-    broadcast_join_request_changed(
-        store,
-        session_manager,
-        &network_id,
-        &actor,
-        &result.request_id,
-        result.state,
-        result.revision,
-    )
-    .await
 }
 
 fn require_invitation_store<'a>(
@@ -4823,7 +4346,7 @@ async fn authorize_remote_network_admin(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     invitation_store: Option<&InvitationStore>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
@@ -4831,14 +4354,16 @@ async fn authorize_remote_network_admin(
     let Some((actor, _)) = authenticated_join_actor(session_manager, tx, client_id).await? else {
         return Ok(false);
     };
-    let Some(store) = require_join_request_store(join_request_store, session_manager, tx)? else {
+    let Some(network_record_path) =
+        require_network_record_path(network_record_path, session_manager, tx)?
+    else {
         return Ok(false);
     };
     let directory = match build_member_directory(
         network_id,
         &actor,
         unix_time_ms(),
-        store,
+        network_record_path,
         invitation_store,
         member_lifecycle_store,
         session_manager,
@@ -4882,7 +4407,7 @@ async fn handle_admin_allocation_request(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     invitation_store: Option<&InvitationStore>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
@@ -4892,7 +4417,7 @@ async fn handle_admin_allocation_request(
         session_manager,
         tx,
         client_id,
-        join_request_store,
+        network_record_path,
         invitation_store,
         member_lifecycle_store,
         exit_availability,
@@ -4933,7 +4458,7 @@ async fn handle_admin_blacklist_request(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
-    join_request_store: Option<&JoinRequestStore>,
+    network_record_path: Option<&std::path::Path>,
     invitation_store: Option<&InvitationStore>,
     member_lifecycle_store: Option<&MemberLifecycleStore>,
     exit_availability: &ExitAvailabilityObservationRegistry,
@@ -4943,7 +4468,7 @@ async fn handle_admin_blacklist_request(
         session_manager,
         tx,
         client_id,
-        join_request_store,
+        network_record_path,
         invitation_store,
         member_lifecycle_store,
         exit_availability,

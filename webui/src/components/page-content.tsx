@@ -25,13 +25,11 @@ import {
   Activity,
   AlertTriangle,
   ArrowDownToLine,
-  ArrowLeft,
   ArrowUp,
   ArrowUpFromLine,
   Check,
   CheckCircle2,
   CircleDot,
-  Compass,
   ChevronRight,
   DoorOpen,
   FileText,
@@ -48,7 +46,6 @@ import {
   Power,
   RadioTower,
   RefreshCw,
-  Search,
   Server,
   ShieldCheck,
   SlidersHorizontal,
@@ -80,9 +77,11 @@ import type {
   EffectiveAccessReason,
   EffectivePolicyLayer,
   ExitSelectionSource,
+  NodeCommandOutcome,
   NodeDiagnosticsSnapshot,
   NodeExitSelectionSnapshot,
   NodeLogEntry,
+  NodeOperationSnapshot,
   NodePeerSnapshot,
   LocalExitCapabilityStage,
   NodeRoutingMode,
@@ -143,15 +142,6 @@ import {
   trafficProtectionStatus,
   type ActionValues,
 } from "../contract/invariants";
-import {
-  EMPTY_DISCOVERY_FILTERS,
-  discoveryFacets,
-  discoveryHasStaleResults,
-  projectDiscovery,
-  type DiscoveryFilters,
-  type DiscoveryProjection,
-  type DiscoveryResult,
-} from "../discovery";
 import { t, tr } from "../i18n";
 import { resolveNetworkMembershipId } from "../members";
 import {
@@ -160,8 +150,6 @@ import {
   networkInventory,
 } from "../network-workspace";
 import { pageStateDefinition, type PageStateKind } from "../state-matrix";
-import type { TopologyActionSubmit } from "../topology-actions";
-import type { TopologyPresentationSignals } from "../topology-presentation";
 import { nodeAvatarEmoji, nodeAvatarImage } from "../node-avatar";
 import { AvatarUpload } from "./avatar-upload";
 import { apiRequest } from "../api/client";
@@ -176,6 +164,17 @@ import {
 } from "../overview-telemetry";
 import { TrafficGraph } from "./overview-metrics";
 import { TrafficAnalyticsPanel } from "./traffic-analytics";
+
+export type ActionSubmission = {
+  outcome?: NodeCommandOutcome;
+  operation?: NodeOperationSnapshot;
+};
+
+export type ActionSubmit = (
+  action: NodeUiAction,
+  values: ActionValues,
+  onOperation: (operation: NodeOperationSnapshot) => void,
+) => Promise<ActionSubmission>;
 
 export type PageContentProps = {
   availablePages: ReadonlySet<string>;
@@ -211,11 +210,10 @@ export type PageContentProps = {
   onRequestAction(actionId: string, initialValues?: ActionValues): void;
   lastSnapshotReceivedAt?: number | null;
   manifestActions?: NodeUiAction[];
-  onSubmitAction?: TopologyActionSubmit;
+  onSubmitAction?: ActionSubmit;
   overviewSampledAt?: number | null;
   overviewUnavailable?: boolean;
   canManageExit?: boolean;
-  topologySignals?: TopologyPresentationSignals;
   activitySignals?: ActivityPresentationSignals;
   onExportRelayAudit?: (
     request: RelayAuditExportRequest,
@@ -238,10 +236,6 @@ function exitSelectionSourceLabel(
   locale: Locale,
   source: ExitSelectionSource,
 ): string {
-  if (source.scope === "group")
-    return tr(locale, "exit_governance.source.group", {
-      group_id: source.group_id,
-    });
   return label(locale, `exit_governance.source.${source.scope}`);
 }
 
@@ -475,7 +469,6 @@ function activityTitle(entry: ActivityEntry, locale: Locale): string {
 
 const OVERVIEW_SHORTCUTS = [
   ["create_network", "action.create_network", Plus],
-  ["network_discovery", "shortcut.discover_networks", Search],
   ["join_network", "action.join_network", UserPlus],
 ] as const;
 
@@ -856,9 +849,7 @@ function Overview({
           className="overview-shortcut"
           type="button"
           key={id}
-          onClick={() =>
-            id === "network_discovery" ? onNavigate(id) : onRequestAction(id)
-          }
+          onClick={() => onRequestAction(id)}
         >
           <Icon size={16} aria-hidden="true" />
           <span>{label(locale, key)}</span>
@@ -1964,439 +1955,6 @@ function NodeRuntime(props: PageContentProps) {
         onRetry={() => void loadFilePickerDirectory(filePickerTarget)}
         onSelect={selectFilePickerFolder}
       />
-    </div>
-  );
-}
-
-function discoveryStateMessage(
-  locale: Locale,
-  projection: DiscoveryProjection,
-): string {
-  return label(locale, `discovery.state.${projection.state}`);
-}
-
-function discoveryJoinLabel(
-  locale: Locale,
-  mode: DiscoveryResult["joinMode"],
-): string {
-  switch (mode) {
-    case "open":
-      return label(locale, "discovery.result.open_join");
-    case "approval_required":
-      return label(locale, "discovery.result.request_join");
-    case "invite_only":
-      return label(locale, "discovery.result.use_invite");
-  }
-}
-
-function DiscoveryResultCard({
-  result,
-  locale,
-  onRequestAction,
-}: {
-  result: DiscoveryResult;
-  locale: Locale;
-  onRequestAction(actionId: string, initialValues?: ActionValues): void;
-}) {
-  return (
-    <article
-      className={`discovery-result-card${result.stale ? " stale" : ""}`}
-      data-discovery-network-id={result.networkId}
-    >
-      <div className="discovery-result-heading">
-        <div className="discovery-result-title">
-          <div className="network-icon">
-            <Network size={18} />
-          </div>
-          <div>
-            <strong>{result.title}</strong>
-            <small>{result.purpose}</small>
-          </div>
-        </div>
-        <div className="discovery-badges">
-          {result.stale ? (
-            <span className="status-pill warn">
-              {label(locale, "discovery.result.stale")}
-            </span>
-          ) : null}
-          <span className="status-pill neutral">
-            {label(locale, `choice.visibility.${result.visibility}`)}
-          </span>
-          <span className="status-pill neutral">
-            {label(locale, `choice.join_mode.${result.joinMode}`)}
-          </span>
-        </div>
-      </div>
-      <div className="discovery-result-meta">
-        <span>
-          {tr(locale, "discovery.result.last_verified", {
-            time: formatTimestamp(locale, result.verifiedAtUnixMs),
-          })}
-        </span>
-        {result.stale ? (
-          <span>{label(locale, "discovery.result.stale_detail")}</span>
-        ) : null}
-      </div>
-      <details className="discovery-result-details">
-        <summary>{label(locale, "discovery.result.details")}</summary>
-        <dl>
-          <div>
-            <dt>{label(locale, "discovery.result.network_id")}</dt>
-            <dd>
-              <code>{result.networkId}</code>
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "discovery.filter.language")}</dt>
-            <dd>{result.language}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "discovery.filter.region")}</dt>
-            <dd>{result.region}</dd>
-          </div>
-          <div>
-            <dt>{label(locale, "discovery.result.capabilities")}</dt>
-            <dd>
-              {result.capabilities.length > 0
-                ? result.capabilities
-                    .map((capability) =>
-                      label(locale, `capability.${capability}`),
-                    )
-                    .join(" · ")
-                : label(locale, "common.none")}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "discovery.result.tags")}</dt>
-            <dd>
-              {result.tags.length > 0
-                ? result.tags.join(" · ")
-                : label(locale, "common.none")}
-            </dd>
-          </div>
-        </dl>
-        <dl>
-          <div>
-            <dt>{label(locale, "network.discovery.members")}</dt>
-            <dd>
-              {result.memberCount == null
-                ? "—"
-                : formatInteger(locale, result.memberCount)}
-            </dd>
-          </div>
-          <div>
-            <dt>{label(locale, "network.discovery.exit_policy")}</dt>
-            <dd>
-              {result.exitMode
-                ? label(
-                    locale,
-                    `choice.exit_contribution_mode.${result.exitMode}`,
-                  )
-                : result.exitObligation
-                  ? label(
-                      locale,
-                      `choice.exit_contribution.${result.exitObligation}`,
-                    )
-                  : "—"}
-            </dd>
-          </div>
-        </dl>
-        <p>{label(locale, "discovery.result.privacy_summary")}</p>
-        {result.privacyChanges.length ? (
-          <ul>
-            {result.privacyChanges.map((change, index) => (
-              <li key={`${index}:${change}`}>{change}</li>
-            ))}
-          </ul>
-        ) : null}
-      </details>
-      <div className="discovery-result-actions">
-        <button
-          className="primary-button"
-          type="button"
-          onClick={() =>
-            onRequestAction("preview_join_network", {
-              network_id: result.networkId,
-            })
-          }
-        >
-          {discoveryJoinLabel(locale, result.joinMode)}
-        </button>
-      </div>
-    </article>
-  );
-}
-
-function NetworkDiscovery({
-  snapshot,
-  locale,
-  onRequestAction,
-}: PageContentProps) {
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filters, setFilters] = useState<DiscoveryFilters>({
-    ...EMPTY_DISCOVERY_FILTERS,
-  });
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSearchQuery(searchInput), 250);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
-
-  const projection = useMemo(
-    () => projectDiscovery(snapshot, searchQuery, filters),
-    [filters, searchQuery, snapshot],
-  );
-  const facets = useMemo(() => discoveryFacets(snapshot), [snapshot]);
-  const staleResults = discoveryHasStaleResults(projection);
-  const discoveryActionPending = projection.state === "pending";
-
-  function updateFilter<Key extends keyof DiscoveryFilters>(
-    key: Key,
-    value: DiscoveryFilters[Key],
-  ): void {
-    setFilters((current) => ({ ...current, [key]: value }));
-  }
-
-  return (
-    <div className="network-page-stack">
-      <section className="surface-card discovery-section">
-        <div className="card-heading discovery-section-heading">
-          <div>
-            <h3>{label(locale, "discovery.section.results")}</h3>
-            <p>{label(locale, "discovery.section.results_detail")}</p>
-          </div>
-          <span>{projection.results.length}</span>
-        </div>
-
-        <div className="discovery-toolbar">
-          <div className="discovery-search">
-            <label htmlFor="discovery-query-input">
-              {label(locale, "discovery.search.label")}
-            </label>
-            <span className="discovery-search-control">
-              <Search size={15} aria-hidden="true" />
-              <input
-                id="discovery-query-input"
-                type="search"
-                value={searchInput}
-                placeholder={label(locale, "discovery.search.placeholder")}
-                aria-describedby="discovery-search-private-note"
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => setSearchInput(event.target.value)}
-              />
-            </span>
-            <small id="discovery-search-private-note">
-              {label(locale, "discovery.search.private_note")}
-            </small>
-          </div>
-
-          <div
-            className="discovery-filters"
-            role="group"
-            aria-label={label(locale, "discovery.section.results")}
-          >
-            <label>
-              <span>{label(locale, "discovery.filter.visibility")}</span>
-              <Select
-                value={filters.visibility}
-                onChange={(event) =>
-                  updateFilter(
-                    "visibility",
-                    event.target.value as DiscoveryFilters["visibility"],
-                  )
-                }
-              >
-                <option value="all">
-                  {label(locale, "discovery.filter.all")}
-                </option>
-                <option value="public">
-                  {label(locale, "discovery.filter.public")}
-                </option>
-                <option value="private">
-                  {label(locale, "discovery.filter.private")}
-                </option>
-              </Select>
-            </label>
-            <label>
-              <span>{label(locale, "discovery.filter.join_mode")}</span>
-              <Select
-                value={filters.join_mode}
-                onChange={(event) =>
-                  updateFilter(
-                    "join_mode",
-                    event.target.value as DiscoveryFilters["join_mode"],
-                  )
-                }
-              >
-                <option value="all">
-                  {label(locale, "discovery.filter.all")}
-                </option>
-                <option value="open">
-                  {label(locale, "choice.join_mode.open")}
-                </option>
-                <option value="approval_required">
-                  {label(locale, "choice.join_mode.approval_required")}
-                </option>
-                <option value="invite_only">
-                  {label(locale, "choice.join_mode.invite_only")}
-                </option>
-              </Select>
-            </label>
-            <label>
-              <span>{label(locale, "discovery.filter.language")}</span>
-              <Select
-                value={filters.language}
-                onChange={(event) =>
-                  updateFilter("language", event.target.value)
-                }
-              >
-                <option value="all">
-                  {label(locale, "discovery.filter.all")}
-                </option>
-                {facets.languages.map((language) => (
-                  <option key={language} value={language}>
-                    {language}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label>
-              <span>{label(locale, "discovery.filter.region")}</span>
-              <Select
-                value={filters.region}
-                onChange={(event) => updateFilter("region", event.target.value)}
-              >
-                <option value="all">
-                  {label(locale, "discovery.filter.all")}
-                </option>
-                {facets.regions.map((region) => (
-                  <option key={region} value={region}>
-                    {region}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          </div>
-        </div>
-
-        <div className="discovery-status-row">
-          <div className="discovery-state-stack" aria-live="polite">
-            {projection.state !== "ready" ? (
-              <div
-                className={`discovery-state-notice ${projection.state}`}
-                role={projection.state === "failed" ? "alert" : "status"}
-              >
-                <span>{discoveryStateMessage(locale, projection)}</span>
-                {projection.errorCategory ? (
-                  <small>
-                    {tr(locale, "discovery.error.detail", {
-                      message: label(
-                        locale,
-                        `discovery.error.${projection.errorCategory}`,
-                      ),
-                    })}
-                  </small>
-                ) : null}
-                {projection.state === "pending" ? (
-                  <small>
-                    {label(locale, "discovery.pending.cancel_hint")}
-                  </small>
-                ) : null}
-              </div>
-            ) : null}
-            {projection.partial ? (
-              <span className="status-pill warn">
-                {projection.rejectedRecordCount > 0
-                  ? tr(locale, "discovery.state.rejected", {
-                      count: String(projection.rejectedRecordCount),
-                    })
-                  : label(locale, "discovery.state.degraded")}
-              </span>
-            ) : null}
-            {staleResults ? (
-              <span className="status-pill warn">
-                {label(locale, "discovery.state.stale")}
-              </span>
-            ) : null}
-            {projection.lastSuccessUnixMs != null ? (
-              <small className="discovery-last-success">
-                {tr(locale, "discovery.last_success", {
-                  time: formatTimestamp(locale, projection.lastSuccessUnixMs),
-                })}
-              </small>
-            ) : null}
-            {projection.lastAttemptUnixMs != null ? (
-              <small>
-                {tr(locale, "discovery.last_attempt", {
-                  time: formatTimestamp(locale, projection.lastAttemptUnixMs),
-                })}
-              </small>
-            ) : null}
-            <small>
-              {tr(locale, "discovery.source.detail", {
-                source: label(locale, `discovery.source.${projection.source}`),
-              })}
-            </small>
-            {projection.metrics.request_attempts > 0 ? (
-              <small>
-                {tr(locale, "discovery.metrics.summary", {
-                  attempts: String(projection.metrics.request_attempts),
-                  succeeded: String(projection.metrics.requests_succeeded),
-                  failed: String(projection.metrics.requests_failed),
-                  retries: String(projection.metrics.retries_scheduled),
-                  cancellations: String(projection.metrics.cancellations),
-                })}
-              </small>
-            ) : null}
-          </div>
-          <div className="discovery-actions">
-            <button
-              className="secondary-button"
-              type="button"
-              disabled={discoveryActionPending}
-              onClick={() => onRequestAction("refresh_discovery_index")}
-            >
-              <RefreshCw
-                size={15}
-                className={discoveryActionPending ? "spin" : undefined}
-              />
-              {label(locale, "discovery.action.refresh")}
-            </button>
-            {projection.state === "failed" ||
-            projection.state === "degraded" ? (
-              <button
-                className="secondary-button"
-                type="button"
-                disabled={discoveryActionPending}
-                onClick={() => onRequestAction("retry_discovery_index")}
-              >
-                {label(locale, "discovery.action.retry")}
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        {projection.results.length > 0 ? (
-          <div className="discovery-result-list">
-            {projection.results.map((result) => (
-              <DiscoveryResultCard
-                key={result.networkId}
-                result={result}
-                locale={locale}
-                onRequestAction={onRequestAction}
-              />
-            ))}
-          </div>
-        ) : null}
-        {projection.noMoreResults ? (
-          <p className="discovery-complete">
-            <CheckCircle2 size={15} />
-            {label(locale, "discovery.result.no_more_results")}
-          </p>
-        ) : null}
-      </section>
     </div>
   );
 }
@@ -4258,7 +3816,7 @@ function MeshNetworkCard({
   ).length;
   const tone = statusTone(status ?? "unknown");
   const role = context.role
-    ? label(locale, `join_request.role.${context.role}`)
+    ? label(locale, `activity.role.${context.role}`)
     : "—";
   const capabilities = [...context.capabilities];
 
@@ -4306,7 +3864,7 @@ function MeshNetworkCard({
           <dd>{config?.mtu || "—"}</dd>
         </div>
         <div className="mesh-network-fact">
-          <dt>{label(locale, "network.discovery.members")}</dt>
+          <dt>{label(locale, "join.members")}</dt>
           <dd>
             {totalMembers == null
               ? "—"
@@ -4324,7 +3882,7 @@ function MeshNetworkCard({
           <dd>{role}</dd>
         </div>
         <div className="mesh-network-fact">
-          <dt>{label(locale, "discovery.result.capabilities")}</dt>
+          <dt>{label(locale, "join.capabilities")}</dt>
           <dd className="mesh-network-capabilities">
             {capabilities.length
               ? capabilities.map((kind) => {
@@ -4653,7 +4211,7 @@ function RoutingDiagnostics({
   snapshot: NodeSnapshot;
   locale: Locale;
   networkName: string;
-  onSubmitAction?: PageContentProps["onSubmitAction"];
+  onSubmitAction?: ActionSubmit;
   manifestActions?: PageContentProps["manifestActions"];
 }) {
   const [routeFilter, setRouteFilter] = useState<
@@ -6668,7 +6226,7 @@ function CapabilityPage({
   recentDiagnostics: NodeDiagnosticsSnapshot | null;
   page: NodeUiPage;
   manifestActions?: NodeUiAction[];
-  onSubmitAction?: TopologyActionSubmit;
+  onSubmitAction?: ActionSubmit;
   onRequestAction(
     actionId: string,
     values?: Record<string, string | number | boolean>,
@@ -7746,7 +7304,6 @@ const MEMBER_WORKSPACE_ACTIONS = [
   ["create_invitation", UserPlus],
   ["list_invitations", KeyRound],
   ["list_network_members", Users],
-  ["list_join_requests", ShieldCheck],
   ["get_blacklist", AlertTriangle],
 ] as const;
 
@@ -7754,13 +7311,9 @@ const GOVERNANCE_CONFIG_ACTIONS = [
   ["update_network_profile", Pencil],
   ["get_network_allocation", Globe2],
   ["update_network_allocation", SettingsIcon],
-  ["publish_network_discovery", Compass],
-  ["update_network_discovery", Compass],
-  ["unpublish_network_discovery", Compass],
 ] as const;
 
 const GOVERNANCE_ACCESS_ACTIONS = [
-  ["list_network_groups", Users],
   ["update_coordinator_candidates", RadioTower],
 ] as const;
 
@@ -7910,6 +7463,19 @@ function NetworksPage(props: PageContentProps) {
         ? coordinatorGovernanceFreezeReason(snapshot, activeNetworkName)
         : null,
     [snapshot, activeNetworkName],
+  );
+  const headingActions = (
+    <>
+      {props.headingActions}
+      <button
+        className="secondary-button"
+        type="button"
+        onClick={() => onRequestAction("join_network")}
+      >
+        <UserPlus size={16} aria-hidden="true" />{" "}
+        {label(locale, "action.join_network")}
+      </button>
+    </>
   );
   const visibleActionMap = useMemo(() => {
     const map = new Map<string, NodeUiAction>();
@@ -8101,6 +7667,16 @@ function NetworksPage(props: PageContentProps) {
                 {tr(locale, "topology.hero.counts", topologyCounts)}
               </span>
             ) : null}
+            {context.exists ? (
+              <span className="network-workbench-focus">
+                <strong>{context.name}</strong>
+                {context.role ? (
+                  <span>
+                    {label(locale, `activity.role.${context.role}`)}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
           </div>
           <div className="network-canvas-actions">
             {visibleActionMap.has("create_network") ? (
@@ -8120,15 +7696,6 @@ function NetworksPage(props: PageContentProps) {
             >
               <UserPlus size={15} aria-hidden="true" />{" "}
               {label(locale, "action.join_network")}
-            </button>
-            <button
-              className="icon-button"
-              type="button"
-              aria-label={label(locale, "nav.network_discovery")}
-              title={label(locale, "nav.network_discovery")}
-              onClick={() => onNavigate("network_discovery")}
-            >
-              <Compass size={17} aria-hidden="true" />
             </button>
             <button
               ref={inspectorToggleRef}
@@ -8229,7 +7796,7 @@ function NetworksPage(props: PageContentProps) {
                     <span className="network-rail-meta">
                       {entryContext.role ? (
                         <span className={roleToneClass(entryContext.role)}>
-                          {label(locale, `join_request.role.${entryContext.role}`)}
+                          {label(locale, `activity.role.${entryContext.role}`)}
                         </span>
                       ) : null}
                       {boundary?.member_count != null ? (
@@ -8292,7 +7859,7 @@ function NetworksPage(props: PageContentProps) {
                   </span>
                   {context.role ? (
                     <span className={`network-role-inline ${roleToneClass(context.role)}`}>
-                      {label(locale, `join_request.role.${context.role}`)}
+                      {label(locale, `activity.role.${context.role}`)}
                     </span>
                   ) : null}
                 </div>
@@ -8541,7 +8108,7 @@ function NetworksPage(props: PageContentProps) {
                             </div>
                             <div className="network-peer-meta">
                               <span className={roleToneClass(membership.role)}>
-                                {label(locale, `join_request.role.${membership.role}`)}
+                                {label(locale, `activity.role.${membership.role}`)}
                               </span>
                             </div>
                           </li>
@@ -8770,9 +8337,6 @@ export function PageContent(props: PageContentProps) {
     case "mesh_network":
       content = <MeshNetworkPage {...props} />;
       break;
-    case "network_discovery":
-      content = <NetworkDiscovery {...props} />;
-      break;
     case "message":
       content = <div className="page-stack" />;
       break;
@@ -8899,19 +8463,8 @@ export function PageContent(props: PageContentProps) {
       <section className="page-content" aria-labelledby="page-title">
         <header className="page-heading">
           <h1 id="page-title">{label(locale, page.title_key)}</h1>
-          {props.headingActions || page.id === "network_discovery" ? (
+          {props.headingActions ? (
             <div className="page-heading-actions">
-              {page.id === "network_discovery" ? (
-                <button
-                  className="icon-button"
-                  type="button"
-                  aria-label={label(locale, "network.back_to_networks")}
-                  title={label(locale, "network.back_to_networks")}
-                  onClick={() => props.onNavigate("networks")}
-                >
-                  <ArrowLeft size={18} aria-hidden="true" />
-                </button>
-              ) : null}
               {props.headingActions}
             </div>
           ) : null}

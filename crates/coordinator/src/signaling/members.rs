@@ -1,16 +1,15 @@
 use anyhow::{bail, Result};
 use fuckipv6_common::domain::{
     authorize_member_lifecycle_action, member_lifecycle_target, CapabilityKind,
-    InvitationRedemption, JoinRequest, JoinRequestState, MemberLifecycleAction,
-    MemberLifecycleActorRole, MemberLifecycleRecord, MemberLifecycleStatus, MembershipRole,
-    NetworkId, NetworkMember, NetworkMemberDirectory, NetworkMemberGroup, NetworkMemberPresence,
-    NetworkRecord, NodeId,
+    InvitationRedemption, MemberLifecycleAction, MemberLifecycleActorRole,
+    MemberLifecycleRecord, MemberLifecycleStatus, MembershipRole, NetworkId, NetworkMember,
+    NetworkMemberDirectory, NetworkMemberPresence, NetworkRecord, NodeId,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::exit_availability::ExitAvailabilityObservationRegistry;
-use super::invitations::InvitationStore;
-use super::join_requests::JoinRequestStore;
+use super::invitations::{load_trusted_network_record, InvitationStore};
 use super::member_lifecycle::MemberLifecycleStore;
 use super::session::SessionManager;
 
@@ -22,19 +21,18 @@ pub(crate) async fn build_member_directory(
     network_id: &NetworkId,
     actor: &NodeId,
     now_unix_ms: u64,
-    join_requests: &JoinRequestStore,
+    network_record_path: &Path,
     invitations: Option<&InvitationStore>,
     lifecycle: Option<&MemberLifecycleStore>,
     sessions: &SessionManager,
     exit_availability: &ExitAvailabilityObservationRegistry,
 ) -> Result<NetworkMemberDirectory> {
-    let record = join_requests.member_directory_network(network_id)?;
+    let record = load_trusted_network_record(network_record_path, Some(network_id))?;
     let is_member = record.members.contains(actor);
     let is_reviewer = record.owner == *actor || record.administrators.contains(actor);
     if !is_member && !is_reviewer {
         bail!("member_directory.error.permission_denied");
     }
-    let requests = join_requests.member_directory_requests(network_id, actor, now_unix_ms)?;
     let redemptions = match invitations {
         Some(store) => store.member_directory_redemptions(network_id, actor)?,
         None => Vec::new(),
@@ -62,7 +60,6 @@ pub(crate) async fn build_member_directory(
         members: project_members(
             &record,
             actor,
-            &requests,
             &redemptions,
             &lifecycle_records,
             &presence,
@@ -80,7 +77,6 @@ pub(crate) async fn build_member_directory(
 fn project_members(
     record: &NetworkRecord,
     actor: &NodeId,
-    requests: &[JoinRequest],
     redemptions: &[InvitationRedemption],
     lifecycle_records: &[MemberLifecycleRecord],
     presence: &BTreeMap<NodeId, NetworkMemberPresence>,
@@ -91,32 +87,6 @@ fn project_members(
     now_unix_ms: u64,
     exit_availability: &ExitAvailabilityObservationRegistry,
 ) -> Vec<NetworkMember> {
-    let approved = requests
-        .iter()
-        .filter(|request| request.state == JoinRequestState::Approved)
-        .fold(BTreeMap::new(), |mut entries, request| {
-            insert_latest_request(&mut entries, request);
-            entries
-        });
-    let pending = requests
-        .iter()
-        .filter(|request| {
-            matches!(
-                request.state,
-                JoinRequestState::Pending | JoinRequestState::NeedsInformation
-            )
-        })
-        .fold(BTreeMap::new(), |mut entries, request| {
-            insert_latest_request(&mut entries, request);
-            entries
-        });
-    let expired = requests
-        .iter()
-        .filter(|request| request.state == JoinRequestState::Expired)
-        .fold(BTreeMap::new(), |mut entries, request| {
-            insert_latest_request(&mut entries, request);
-            entries
-        });
     let redemption_by_node = redemptions
         .iter()
         .fold(BTreeMap::new(), |mut entries, redemption| {
@@ -136,9 +106,6 @@ fn project_members(
 
     let mut node_ids = BTreeSet::new();
     node_ids.extend(record.members.iter().cloned());
-    node_ids.extend(approved.keys().cloned());
-    node_ids.extend(pending.keys().cloned());
-    node_ids.extend(expired.keys().cloned());
     node_ids.extend(redemption_by_node.keys().cloned());
     // A lifecycle ledger may contain tombstones and invitations for nodes that
     // are not in this viewer's roster/request projection. Managers need those
@@ -152,23 +119,11 @@ fn project_members(
     let retained_administrators = record.administrators.len();
     let mut members = Vec::with_capacity(node_ids.len());
     for node_id in node_ids {
-        let approved_request = approved.get(&node_id);
-        let pending_request = pending.get(&node_id);
-        let expired_request = expired.get(&node_id);
         let redemption = redemption_by_node.get(&node_id);
         let lifecycle = lifecycle_by_node.get(&node_id);
-        let role = role_for_member(
-            record,
-            &node_id,
-            lifecycle,
-            approved_request,
-            pending_request.or(expired_request),
-            redemption,
-        );
+        let role = role_for_member(record, &node_id, lifecycle, redemption);
         let lifecycle_state = lifecycle
             .map(|record| record.status)
-            .or_else(|| pending_request.map(|_| MemberLifecycleStatus::PendingApproval))
-            .or_else(|| expired_request.map(|_| MemberLifecycleStatus::Expired))
             .unwrap_or(MemberLifecycleStatus::Approved);
         let member_presence = if lifecycle_state.grants_network_access() {
             presence
@@ -195,14 +150,11 @@ fn project_members(
                 }
                 (!inferred.is_empty()).then(|| inferred.into_iter().collect())
             }
-        } else if lifecycle_state == MemberLifecycleStatus::PendingApproval {
-            pending_request.map(|request| request.grant_preview.capabilities.clone())
         } else {
             None
         };
         let revision = lifecycle.map(|record| record.revision).unwrap_or(1);
         let access_epoch = lifecycle.map(|record| record.access_epoch).unwrap_or(1);
-        let profile = approved_request.or(pending_request).or(expired_request);
         let declared_exit_available = capabilities
             .as_ref()
             .map(|capabilities| capabilities.contains(&CapabilityKind::Exit));
@@ -218,18 +170,9 @@ fn project_members(
         };
         members.push(NetworkMember {
             node_id: node_id.clone(),
-            display_name: display_names
-                .get(&node_id)
-                .cloned()
-                .or_else(|| profile.and_then(|request| request.applicant.display_name.clone())),
-            identity_fingerprint: profile
-                .map(|request| request.applicant.public_key_fingerprint.clone()),
+            display_name: display_names.get(&node_id).cloned(),
+            identity_fingerprint: None,
             role,
-            groups: if record.members.contains(&node_id) {
-                vec![group_for_role(role)]
-            } else {
-                Vec::new()
-            },
             capabilities,
             status: lifecycle_state.to_member_status(member_presence.clone()),
             lifecycle_state,
@@ -250,9 +193,8 @@ fn project_members(
             .collect(),
             presence: member_presence,
             exit_availability: member_exit_availability,
-            joined_at_unix_ms: approved_request
-                .and_then(|request| request.approved_at_unix_ms)
-                .or_else(|| redemption.map(|redemption| redemption.joined_at_unix_ms))
+            joined_at_unix_ms: redemption
+                .map(|redemption| redemption.joined_at_unix_ms)
                 .or_else(|| (role == MembershipRole::Owner).then_some(record.created_at_unix_ms)),
             avatar: avatars.get(&node_id).cloned(),
         });
@@ -288,8 +230,6 @@ fn role_for_member(
     record: &NetworkRecord,
     node_id: &NodeId,
     lifecycle: Option<&MemberLifecycleRecord>,
-    approved: Option<&JoinRequest>,
-    pending_or_expired: Option<&JoinRequest>,
     redemption: Option<&InvitationRedemption>,
 ) -> MembershipRole {
     if *node_id == record.owner {
@@ -298,8 +238,6 @@ fn role_for_member(
         MembershipRole::Administrator
     } else if let Some(record) = lifecycle {
         record.role
-    } else if let Some(request) = approved.or(pending_or_expired) {
-        request.grant_preview.role
     } else if let Some(redemption) = redemption {
         redemption.role
     } else {
@@ -349,22 +287,4 @@ fn available_lifecycle_actions(
         .is_ok()
     })
     .collect()
-}
-
-fn insert_latest_request(entries: &mut BTreeMap<NodeId, JoinRequest>, request: &JoinRequest) {
-    let node_id = request.applicant.node_id.clone();
-    let replace = entries
-        .get(&node_id)
-        .is_none_or(|current| request.updated_at_unix_ms > current.updated_at_unix_ms);
-    if replace {
-        entries.insert(node_id, request.clone());
-    }
-}
-
-fn group_for_role(role: MembershipRole) -> NetworkMemberGroup {
-    match role {
-        MembershipRole::Owner => NetworkMemberGroup::Owner,
-        MembershipRole::Administrator => NetworkMemberGroup::Administrator,
-        MembershipRole::Member => NetworkMemberGroup::Member,
-    }
 }

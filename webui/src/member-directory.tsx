@@ -25,7 +25,6 @@ import type {
   MembershipRole,
   NetworkMember,
   NetworkMemberDirectory,
-  NetworkMemberGroup,
   NetworkMemberOnlineState,
   NetworkMemberStatus,
   NodeCommandOutcome,
@@ -52,7 +51,6 @@ import {
   memberExitStateText,
   memberFingerprintText,
   memberFreshnessText,
-  memberGroupsText,
   memberJoinedAtText,
   memberPresenceSourceText,
   memberPresenceText,
@@ -88,11 +86,6 @@ type GovernanceDialog =
     };
 
 const MEMBERSHIP_ROLES: MembershipRole[] = [
-  "owner",
-  "administrator",
-  "member",
-];
-const MEMBER_GROUPS: NetworkMemberGroup[] = [
   "owner",
   "administrator",
   "member",
@@ -188,10 +181,6 @@ function MemberDetail({
         <div>
           <dt>{label(locale, "member_directory.role")}</dt>
           <dd>{memberRoleText(locale, member)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "member_directory.groups")}</dt>
-          <dd>{memberGroupsText(locale, member)}</dd>
         </div>
         <div>
           <dt>{label(locale, "member_directory.capabilities")}</dt>
@@ -617,25 +606,7 @@ export function MemberDirectoryCard({
             </option>
             {MEMBERSHIP_ROLES.map((role) => (
               <option key={role} value={role}>
-                {label(locale, `join_request.role.${role}`)}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <label>
-          <span>{label(locale, "member_directory.filter.group")}</span>
-          <Select
-            value={filters.group}
-            onChange={(event) =>
-              updateFilter("group", event.target.value as MemberFilters["group"])
-            }
-          >
-            <option value="all">
-              {label(locale, "member_directory.filter.all")}
-            </option>
-            {MEMBER_GROUPS.map((group) => (
-              <option key={group} value={group}>
-                {label(locale, `member_directory.group.${group}`)}
+                {label(locale, `activity.role.${role}`)}
               </option>
             ))}
           </Select>

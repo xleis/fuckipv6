@@ -75,6 +75,7 @@ type SelectProps = Omit<
   children?: ReactNode;
   className?: string;
   menuClassName?: string;
+  menuMinWidth?: number;
 };
 
 export function Select({
@@ -84,6 +85,7 @@ export function Select({
   children,
   className,
   menuClassName,
+  menuMinWidth = 120,
   onClick,
   ...buttonProps
 }: SelectProps) {
@@ -109,7 +111,7 @@ export function Select({
     const rect = trigger.getBoundingClientRect();
     const menuHeight = menuRef.current?.offsetHeight ?? Math.min(options.length * 36 + 10, 300);
     const openAbove = window.innerHeight - rect.bottom < menuHeight + 8 && rect.top > menuHeight + 8;
-    const width = Math.max(rect.width, 120);
+    const width = Math.max(rect.width, menuMinWidth);
     let left = rect.left;
     if (left + width > window.innerWidth - 8) {
       left = Math.max(8, window.innerWidth - width - 8);
@@ -120,7 +122,7 @@ export function Select({
       width,
       openAbove,
     });
-  }, [options.length]);
+  }, [menuMinWidth, options.length]);
 
   const openMenu = useCallback((startIndex?: number) => {
     if (disabled) return;
@@ -236,6 +238,7 @@ export function Select({
     <span
       className={className ? `ui-select ${className}` : "ui-select"}
       data-disabled={disabled ? "true" : undefined}
+      data-open={isOpen ? "true" : undefined}
     >
       <button
         {...buttonProps}
@@ -266,7 +269,11 @@ export function Select({
               ref={menuRef}
               id={menuId}
               role="listbox"
-              className={menuClassName ? `ui-select-menu ${menuClassName}` : "ui-select-menu"}
+              className={
+                menuClassName
+                  ? `ui-select-menu ${menuClassName}`
+                  : "ui-select-menu"
+              }
               aria-label={buttonProps["aria-label"]}
               style={{
                 left: position.left,

@@ -8,7 +8,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::ids::{ContentHash, ExitContributionRequestId, GroupId, NetworkId, NodeId};
+use super::ids::{ContentHash, ExitContributionRequestId, NetworkId, NodeId};
 use super::membership::{ExitContributionMode, MembershipRole};
 use super::{DomainError, DomainResult};
 
@@ -127,8 +127,6 @@ pub enum ExitContributionMemberScope {
         #[serde(default)]
         roles: Vec<MembershipRole>,
         #[serde(default)]
-        groups: Vec<GroupId>,
-        #[serde(default)]
         nodes: Vec<NodeId>,
     },
 }
@@ -137,13 +135,12 @@ impl ExitContributionMemberScope {
     pub fn validate(&self) -> DomainResult<()> {
         let Self::Selected {
             roles,
-            groups,
             nodes,
         } = self
         else {
             return Ok(());
         };
-        if roles.is_empty() && groups.is_empty() && nodes.is_empty() {
+        if roles.is_empty() && nodes.is_empty() {
             return Err(DomainError::invalid_value(
                 "selected exit member scope cannot be empty",
             ));
@@ -152,13 +149,6 @@ impl ExitContributionMemberScope {
             if roles[..index].contains(role) {
                 return Err(DomainError::invariant(
                     "exit member scope contains duplicate roles",
-                ));
-            }
-        }
-        for (index, group) in groups.iter().enumerate() {
-            if groups[..index].contains(group) {
-                return Err(DomainError::invariant(
-                    "exit member scope contains duplicate groups",
                 ));
             }
         }
@@ -172,18 +162,13 @@ impl ExitContributionMemberScope {
         Ok(())
     }
 
-    pub fn allows(&self, actor: &NodeId, role: MembershipRole, groups: &[GroupId]) -> bool {
+    pub fn allows(&self, actor: &NodeId, role: MembershipRole) -> bool {
         match self {
             Self::AllMembers => true,
             Self::Selected {
                 roles: allowed_roles,
-                groups: allowed_groups,
                 nodes: allowed_nodes,
-            } => {
-                allowed_roles.contains(&role)
-                    || allowed_nodes.contains(actor)
-                    || groups.iter().any(|group| allowed_groups.contains(group))
-            }
+            } => allowed_roles.contains(&role) || allowed_nodes.contains(actor),
         }
     }
 }
@@ -330,7 +315,6 @@ pub fn evaluate_exit_contribution_access(
     policy: &super::access_control::NodeLocalAccessPolicy,
     actor: &NodeId,
     role: MembershipRole,
-    groups: &[GroupId],
     network_id: &NetworkId,
     usage: ExitContributionUsage,
     now_unix_ms: u64,
@@ -374,7 +358,7 @@ pub fn evaluate_exit_contribution_access(
     if restrictions.validate().is_err() {
         return denied(ExitContributionAccessReason::InvalidPolicy);
     }
-    if !restrictions.members.allows(actor, role, groups) {
+    if !restrictions.members.allows(actor, role) {
         return denied(ExitContributionAccessReason::MemberNotAllowed);
     }
     if !restrictions.time_windows_utc.is_empty()

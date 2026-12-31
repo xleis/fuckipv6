@@ -3,15 +3,9 @@ import type { ActionValues } from "./contract/invariants";
 
 const NETWORK_GLOBAL_ACTIONS = new Set([
   "create_network",
-  "refresh_discovery_index",
-  "retry_discovery_index",
-  "preview_join_network",
   "join_network",
   "preview_invitation",
   "redeem_invitation",
-  "submit_join_request",
-  "withdraw_join_request",
-  "resubmit_join_request",
 ]);
 
 export function knownNetworkNames(snapshot: NodeSnapshot): string[] {
@@ -65,20 +59,15 @@ export function networkContext(snapshot: NodeSnapshot, name: string) {
 export type NetworkContext = ReturnType<typeof networkContext>;
 
 const MANAGER_ACTIONS = new Set([
-  "list_network_groups", "preview_network_groups", "apply_network_groups",
-  "preview_network_profile", "update_network_profile", "publish_network_discovery", "update_network_discovery", "unpublish_network_discovery",
-  "list_join_requests", "review_join_request", "batch_review_join_requests", "create_invitation", "list_invitations", "get_invitation_status", "revoke_invitation",
+  "preview_network_profile", "update_network_profile",
+  "create_invitation", "list_invitations", "get_invitation_status", "revoke_invitation",
   "preview_member_removal", "change_member_lifecycle", "get_blacklist", "ban_client", "unban_client", "update_network_allocation", "get_network_allocation",
   "update_coordinator_candidates", "revoke_admin_recovery", "execute_admin_recovery",
-  "get_policy", "test_policy", "preview_policy", "preview_policy_rollback", "apply_policy", "rollback_policy", "get_policy_history",
 ]);
 
 const HOST_ONLY_ACTIONS = new Set([
   "preview_network_profile",
   "update_network_profile",
-  "publish_network_discovery",
-  "update_network_discovery",
-  "unpublish_network_discovery",
 ]);
 
 export function networkActionVisible(action: NodeUiAction, context: NetworkContext): boolean {

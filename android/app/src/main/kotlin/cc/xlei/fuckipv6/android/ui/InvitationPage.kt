@@ -90,6 +90,12 @@ fun InvitationListContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 else -> invitations.forEach { invitation ->
+                    val roleText = invitation.role?.let {
+                        contracts.i18n.translate(locale, "choice.role.$it")
+                    } ?: contracts.i18n.translate(locale, "common.unknown")
+                    val stateText = invitation.state?.let {
+                        contracts.i18n.translate(locale, "invitations.state.$it")
+                    } ?: contracts.i18n.translate(locale, "common.unknown")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth(),
@@ -98,7 +104,7 @@ fun InvitationListContent(
                     ) {
                         Column {
                             Text(
-                                text = "${invitation.role ?: "unknown"} · ${invitation.state ?: "unknown"}",
+                                text = "$roleText · $stateText",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(

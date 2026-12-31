@@ -223,7 +223,7 @@ impl NodeUiManifest {
                     ),
                 ) {
                     // SetNetworkRole is role-scoped: Exit Node and Relay hot
-                    // toggles are implemented, while Discovery remains unavailable.
+                    // toggles are implemented.
                     let backend_status_is_role_scoped =
                         action.command == NodeCommandKind::SetNetworkRole;
                     if !backend_status_is_role_scoped && backend_status != action.backend_status {
@@ -352,7 +352,6 @@ pub struct NodeUiPage {
 pub enum NodeUiActionGroup {
     CreateAndJoin,
     MembersAndInvitations,
-    Discovery,
     Runtime,
     Routing,
     Security,
@@ -360,10 +359,9 @@ pub enum NodeUiActionGroup {
     Inspect,
 }
 
-pub const NODE_UI_ACTION_GROUPS: [NodeUiActionGroup; 8] = [
+pub const NODE_UI_ACTION_GROUPS: [NodeUiActionGroup; 7] = [
     NodeUiActionGroup::CreateAndJoin,
     NodeUiActionGroup::MembersAndInvitations,
-    NodeUiActionGroup::Discovery,
     NodeUiActionGroup::Runtime,
     NodeUiActionGroup::Routing,
     NodeUiActionGroup::Security,
@@ -376,7 +374,6 @@ impl NodeUiActionGroup {
         match self {
             Self::CreateAndJoin => "action_group.create_and_join",
             Self::MembersAndInvitations => "action_group.members_and_invitations",
-            Self::Discovery => "action_group.discovery",
             Self::Runtime => "action_group.runtime",
             Self::Routing => "action_group.routing",
             Self::Security => "action_group.security",
@@ -482,11 +479,7 @@ pub fn audit_for_command(command: NodeCommandKind) -> NodeUiAudit {
         | NodeCommandKind::GetConfiguration
         | NodeCommandKind::PreviewConfiguration
         | NodeCommandKind::PreviewNetworkProfile
-        | NodeCommandKind::PreviewJoinNetwork
-        | NodeCommandKind::ListJoinRequests
         | NodeCommandKind::ListNetworkMembers
-        | NodeCommandKind::ListNetworkGroups
-        | NodeCommandKind::PreviewNetworkGroups
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ListInvitations
         | NodeCommandKind::GetInvitationStatus
@@ -507,31 +500,9 @@ pub fn audit_for_command(command: NodeCommandKind) -> NodeUiAudit {
         | NodeCommandKind::ListAdminRecoveries => NodeUiAudit::none(),
         NodeCommandKind::CreateNetwork => NodeUiAudit::record("network.create"),
         NodeCommandKind::UpdateNetworkProfile => NodeUiAudit::record("network.profile.update"),
-        NodeCommandKind::PublishNetworkDiscovery => {
-            NodeUiAudit::record("network.discovery.publish")
-        }
-        NodeCommandKind::UpdateNetworkDiscovery => NodeUiAudit::record("network.discovery.update"),
-        NodeCommandKind::UnpublishNetworkDiscovery => {
-            NodeUiAudit::record("network.discovery.unpublish")
-        }
-        NodeCommandKind::RefreshDiscoveryIndex | NodeCommandKind::RetryDiscoveryIndex => {
-            NodeUiAudit::none()
-        }
         NodeCommandKind::JoinNetwork => NodeUiAudit::record("network.join"),
-        NodeCommandKind::SubmitJoinRequest => NodeUiAudit::record("network.join_request.submit"),
-        NodeCommandKind::ReviewJoinRequest => NodeUiAudit::record("network.join_request.review"),
-        NodeCommandKind::ApplyNetworkGroups => NodeUiAudit::record("group.change"),
         NodeCommandKind::ChangeMemberLifecycle => NodeUiAudit::record("membership.change"),
         NodeCommandKind::ChangeMemberLifecycleBatch => NodeUiAudit::record("membership.change"),
-        NodeCommandKind::BatchReviewJoinRequests => {
-            NodeUiAudit::record("network.join_request.batch_review")
-        }
-        NodeCommandKind::WithdrawJoinRequest => {
-            NodeUiAudit::record("network.join_request.withdraw")
-        }
-        NodeCommandKind::ResubmitJoinRequest => {
-            NodeUiAudit::record("network.join_request.resubmit")
-        }
         NodeCommandKind::CreateInvitation => NodeUiAudit::record("network.invitation.create"),
         NodeCommandKind::RevokeInvitation => NodeUiAudit::record("network.invitation.revoke"),
         NodeCommandKind::RedeemInvitation => NodeUiAudit::record("network.invitation.redeem"),
@@ -635,11 +606,6 @@ pub enum NodeUiInputKind {
     ExitContribution,
     ExitContributionScope,
     ExitSelectionPolicyJson,
-    JoinRequestId,
-    JoinRequestNote,
-    JoinRequestReason,
-    JoinRequestReviewAction,
-    JoinRequestReviews,
     NodeId,
     MemberLifecycleAction,
     MemberLifecycleReason,
@@ -652,7 +618,6 @@ pub enum NodeUiInputKind {
     Role,
     RoutingMode,
     UrlOrTicket,
-    DiscoveryIndexUrl,
     TimeoutMs,
     AdminRecoveryRequestJson,
     AdminRecoveryRequestId,
@@ -694,11 +659,6 @@ pub enum NodeUiValidation {
     ExitContribution,
     ExitContributionScope,
     ExitSelectionPolicyJson,
-    JoinRequestId,
-    JoinRequestNote,
-    JoinRequestReason,
-    JoinRequestReviewAction,
-    JoinRequestReviews,
     NodeId,
     MemberLifecycleAction,
     MemberLifecycleReason,
@@ -1078,138 +1038,6 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                         )),
                     ),
                     action(
-                        "publish_network_discovery",
-                        "action.publish_network_discovery",
-                        NodeCommandKind::PublishNetworkDiscovery,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::Always,
-                        vec![
-                            field(
-                                "network_name",
-                                "field.network_name",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NetworkName,
-                            ),
-                            field(
-                                "index_url",
-                                "field.discovery_index_url",
-                                NodeUiInputKind::DiscoveryIndexUrl,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                        ],
-                        Some(confirmation(
-                            NodeCommandKind::PublishNetworkDiscovery,
-                            "confirm.publish_network_discovery.title",
-                            "confirm.publish_network_discovery.consequence",
-                            false,
-                        )),
-                    ),
-                    action(
-                        "update_network_discovery",
-                        "action.update_network_discovery",
-                        NodeCommandKind::UpdateNetworkDiscovery,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::Always,
-                        vec![
-                            field(
-                                "network_name",
-                                "field.network_name",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NetworkName,
-                            ),
-                            field(
-                                "index_url",
-                                "field.discovery_index_url",
-                                NodeUiInputKind::DiscoveryIndexUrl,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                        ],
-                        Some(confirmation(
-                            NodeCommandKind::UpdateNetworkDiscovery,
-                            "confirm.update_network_discovery.title",
-                            "confirm.update_network_discovery.consequence",
-                            false,
-                        )),
-                    ),
-                    action(
-                        "unpublish_network_discovery",
-                        "action.unpublish_network_discovery",
-                        NodeCommandKind::UnpublishNetworkDiscovery,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::Always,
-                        vec![
-                            field(
-                                "network_name",
-                                "field.network_name",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NetworkName,
-                            ),
-                            field(
-                                "index_url",
-                                "field.discovery_index_url",
-                                NodeUiInputKind::DiscoveryIndexUrl,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                        ],
-                        Some(confirmation(
-                            NodeCommandKind::UnpublishNetworkDiscovery,
-                            "confirm.unpublish_network_discovery.title",
-                            "confirm.unpublish_network_discovery.consequence",
-                            true,
-                        )),
-                    ),
-                    action(
-                        "refresh_discovery_index",
-                        "action.refresh_discovery_index",
-                        NodeCommandKind::RefreshDiscoveryIndex,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ViewState,
-                        NodeUiAvailability::Always,
-                        vec![field(
-                            "index_url",
-                            "field.discovery_index_url",
-                            NodeUiInputKind::DiscoveryIndexUrl,
-                            false,
-                            NodeUiValidation::None,
-                        )],
-                        None,
-                    ),
-                    action(
-                        "retry_discovery_index",
-                        "action.retry_discovery_index",
-                        NodeCommandKind::RetryDiscoveryIndex,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ViewState,
-                        NodeUiAvailability::Always,
-                        vec![],
-                        None,
-                    ),
-                    action(
-                        "preview_join_network",
-                        "action.preview_join_network",
-                        NodeCommandKind::PreviewJoinNetwork,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ViewState,
-                        NodeUiAvailability::NodeRunning,
-                        vec![field(
-                            "network_id",
-                            "field.network_id",
-                            NodeUiInputKind::NetworkName,
-                            true,
-                            NodeUiValidation::NonEmpty,
-                        )],
-                        None,
-                    ),
-                    action(
                         "join_network",
                         "action.join_network",
                         NodeCommandKind::JoinNetwork,
@@ -1240,62 +1068,6 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                             ),
                         ],
                         None,
-                    ),
-                    action(
-                        "submit_join_request",
-                        "action.submit_join_request",
-                        NodeCommandKind::SubmitJoinRequest,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::NodeRunning,
-                        vec![
-                            field(
-                                "network_id",
-                                "field.network_id",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                            field(
-                                "reason",
-                                "field.join_request_reason",
-                                NodeUiInputKind::JoinRequestReason,
-                                true,
-                                NodeUiValidation::JoinRequestReason,
-                            ),
-                        ],
-                        None,
-                    ),
-                    action(
-                        "list_join_requests",
-                        "action.list_join_requests",
-                        NodeCommandKind::ListJoinRequests,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ViewState,
-                        NodeUiAvailability::NodeRunning,
-                        vec![field(
-                            "network_id",
-                            "field.network_id",
-                            NodeUiInputKind::NetworkName,
-                            true,
-                            NodeUiValidation::NonEmpty,
-                        )],
-                        None,
-                    ),
-                    group_action(
-                        NodeCommandKind::ListNetworkGroups,
-                        "action.list_network_groups",
-                        NodePermission::ViewState,
-                    ),
-                    group_action(
-                        NodeCommandKind::PreviewNetworkGroups,
-                        "action.preview_network_groups",
-                        NodePermission::ViewState,
-                    ),
-                    group_action(
-                        NodeCommandKind::ApplyNetworkGroups,
-                        "action.apply_network_groups",
-                        NodePermission::ManageNetworks,
                     ),
                     action(
                         "list_network_members",
@@ -1395,163 +1167,6 @@ pub fn node_ui_manifest() -> NodeUiManifest {
                             "confirm.change_member_lifecycle.consequence",
                             true,
                         )),
-                    ),
-                    action(
-                        "review_join_request",
-                        "action.review_join_request",
-                        NodeCommandKind::ReviewJoinRequest,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::NodeRunning,
-                        vec![
-                            field(
-                                "network_id",
-                                "field.network_id",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                            field(
-                                "request_id",
-                                "field.join_request_id",
-                                NodeUiInputKind::JoinRequestId,
-                                true,
-                                NodeUiValidation::JoinRequestId,
-                            ),
-                            field(
-                                "expected_revision",
-                                "field.expected_revision",
-                                NodeUiInputKind::Revision,
-                                true,
-                                NodeUiValidation::Revision,
-                            ),
-                            field(
-                                "action",
-                                "field.join_request_review_action",
-                                NodeUiInputKind::JoinRequestReviewAction,
-                                true,
-                                NodeUiValidation::JoinRequestReviewAction,
-                            ),
-                            field(
-                                "note",
-                                "field.join_request_note",
-                                NodeUiInputKind::JoinRequestNote,
-                                false,
-                                NodeUiValidation::JoinRequestNote,
-                            ),
-                        ],
-                        Some(confirmation(
-                            NodeCommandKind::ReviewJoinRequest,
-                            "confirm.review_join_request.title",
-                            "confirm.review_join_request.consequence",
-                            true,
-                        )),
-                    ),
-                    action(
-                        "batch_review_join_requests",
-                        "action.batch_review_join_requests",
-                        NodeCommandKind::BatchReviewJoinRequests,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::NodeRunning,
-                        vec![
-                            field(
-                                "network_id",
-                                "field.network_id",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                            field(
-                                "reviews",
-                                "field.join_request_reviews",
-                                NodeUiInputKind::JoinRequestReviews,
-                                true,
-                                NodeUiValidation::JoinRequestReviews,
-                            ),
-                            field(
-                                "note",
-                                "field.join_request_note",
-                                NodeUiInputKind::JoinRequestNote,
-                                false,
-                                NodeUiValidation::JoinRequestNote,
-                            ),
-                        ],
-                        Some(confirmation(
-                            NodeCommandKind::BatchReviewJoinRequests,
-                            "confirm.batch_review_join_requests.title",
-                            "confirm.batch_review_join_requests.consequence",
-                            true,
-                        )),
-                    ),
-                    action(
-                        "withdraw_join_request",
-                        "action.withdraw_join_request",
-                        NodeCommandKind::WithdrawJoinRequest,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::NodeRunning,
-                        vec![
-                            field(
-                                "network_id",
-                                "field.network_id",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                            field(
-                                "request_id",
-                                "field.join_request_id",
-                                NodeUiInputKind::JoinRequestId,
-                                true,
-                                NodeUiValidation::JoinRequestId,
-                            ),
-                        ],
-                        Some(confirmation(
-                            NodeCommandKind::WithdrawJoinRequest,
-                            "confirm.withdraw_join_request.title",
-                            "confirm.withdraw_join_request.consequence",
-                            true,
-                        )),
-                    ),
-                    action(
-                        "resubmit_join_request",
-                        "action.resubmit_join_request",
-                        NodeCommandKind::ResubmitJoinRequest,
-                        NodeUiBackendStatus::Implemented,
-                        NodePermission::ManageNetworks,
-                        NodeUiAvailability::NodeRunning,
-                        vec![
-                            field(
-                                "network_id",
-                                "field.network_id",
-                                NodeUiInputKind::NetworkName,
-                                true,
-                                NodeUiValidation::NonEmpty,
-                            ),
-                            field(
-                                "request_id",
-                                "field.join_request_id",
-                                NodeUiInputKind::JoinRequestId,
-                                true,
-                                NodeUiValidation::JoinRequestId,
-                            ),
-                            field(
-                                "expected_revision",
-                                "field.expected_revision",
-                                NodeUiInputKind::Revision,
-                                true,
-                                NodeUiValidation::Revision,
-                            ),
-                            field(
-                                "reason",
-                                "field.join_request_reason",
-                                NodeUiInputKind::JoinRequestReason,
-                                true,
-                                NodeUiValidation::JoinRequestReason,
-                            ),
-                        ],
-                        None,
                     ),
                     action(
                         "create_invitation",
@@ -3197,50 +2812,6 @@ pub fn node_ui_manifest() -> NodeUiManifest {
     }
 }
 
-fn group_action(command: NodeCommandKind, label: &str, permission: NodePermission) -> NodeUiAction {
-    let mut fields = vec![field(
-        "network_id",
-        "field.network_id",
-        NodeUiInputKind::NetworkName,
-        true,
-        NodeUiValidation::NonEmpty,
-    )];
-    if command != NodeCommandKind::ListNetworkGroups {
-        fields.push(field(
-            "expected_revision",
-            "field.expected_revision",
-            NodeUiInputKind::Revision,
-            true,
-            NodeUiValidation::Revision,
-        ));
-        fields.push(field(
-            "edit_json",
-            "groups.definition",
-            NodeUiInputKind::PolicyJson,
-            true,
-            NodeUiValidation::NonEmpty,
-        ));
-    }
-    let confirmation = (command == NodeCommandKind::ApplyNetworkGroups).then(|| {
-        confirmation(
-            command,
-            "confirm.apply_network_groups.title",
-            "confirm.apply_network_groups.consequence",
-            false,
-        )
-    });
-    action(
-        command.as_str(),
-        label,
-        command,
-        NodeUiBackendStatus::Implemented,
-        permission,
-        NodeUiAvailability::NodeRunning,
-        fields,
-        confirmation,
-    )
-}
-
 fn page(id: &str, nav_label_key: &str, title_key: &str, actions: Vec<NodeUiAction>) -> NodeUiPage {
     NodeUiPage {
         id: id.into(),
@@ -3281,22 +2852,12 @@ fn action(
 const fn action_group_for_command(command: NodeCommandKind) -> NodeUiActionGroup {
     match command {
         NodeCommandKind::CreateNetwork
-        | NodeCommandKind::PreviewJoinNetwork
         | NodeCommandKind::JoinNetwork
-        | NodeCommandKind::SubmitJoinRequest
-        | NodeCommandKind::WithdrawJoinRequest
-        | NodeCommandKind::ResubmitJoinRequest
         | NodeCommandKind::RedeemInvitation => NodeUiActionGroup::CreateAndJoin,
-        NodeCommandKind::ListJoinRequests
-        | NodeCommandKind::ListNetworkMembers
-        | NodeCommandKind::ListNetworkGroups
-        | NodeCommandKind::PreviewNetworkGroups
-        | NodeCommandKind::ApplyNetworkGroups
+        NodeCommandKind::ListNetworkMembers
         | NodeCommandKind::PreviewMemberRemoval
         | NodeCommandKind::ChangeMemberLifecycle
         | NodeCommandKind::ChangeMemberLifecycleBatch
-        | NodeCommandKind::ReviewJoinRequest
-        | NodeCommandKind::BatchReviewJoinRequests
         | NodeCommandKind::CreateInvitation
         | NodeCommandKind::ListInvitations
         | NodeCommandKind::GetInvitationStatus
@@ -3304,11 +2865,6 @@ const fn action_group_for_command(command: NodeCommandKind) -> NodeUiActionGroup
         | NodeCommandKind::PreviewInvitation
         | NodeCommandKind::LeaveNetwork
         | NodeCommandKind::AcknowledgeMembershipPolicy => NodeUiActionGroup::MembersAndInvitations,
-        NodeCommandKind::PublishNetworkDiscovery
-        | NodeCommandKind::UpdateNetworkDiscovery
-        | NodeCommandKind::UnpublishNetworkDiscovery
-        | NodeCommandKind::RefreshDiscoveryIndex
-        | NodeCommandKind::RetryDiscoveryIndex => NodeUiActionGroup::Discovery,
         NodeCommandKind::StartNetworks
         | NodeCommandKind::StopNetworks
         | NodeCommandKind::RestartNetworks

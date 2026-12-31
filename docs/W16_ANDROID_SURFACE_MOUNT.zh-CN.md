@@ -1,7 +1,7 @@
 # W16 Android 页面挂载清单
 
 > 状态：**导航契约里的 14 个页面全部挂载真实数据面**（2026-11-21）。`FuckIpv6App`/`MainActivity` 接收
-> `settings`/`fileBrowse`/`fileBrowseActions`/`transfers`/`members`/`joinRequests`/`invitations` 以及
+> `settings`/`fileBrowse`/`fileBrowseActions`/`transfers`/`members`/`invitations` 以及
 > `peers`/`activity`/`traffic`/`logs`/`identity`/`networks`/`routing`/`localExit`/`exitSelections`/`topology`/`blacklist`，
 > 由 `SurfaceResolver` 与各自的 bridge 切片驱动；首次启动走 `OnboardingProjection` + `OnboardingPage` 引导。
 > 仍未完成的是**真机**项（SAF 选择器交互、真机上传下载、VpnService 包转发与前台服务、进程被杀后恢复），
@@ -15,7 +15,7 @@
 | `bridge/CommandJson`、`NodeCommandClient`、`NodeCommandBridge` | 命令提交与操作终态跟随（只认终态 `succeeded`） | `CommandBridgeTest` |
 | `bridge/EventStream`、`NodeEventStream` | SSE 事件触发权威刷新 | `EventFrameParserTest` |
 | `bridge/AdminRecoverySurface` | 管理员恢复提交/状态/列表/撤销/执行 | `AdminRecoverySurfaceTest` |
-| `bridge/MemberSurface`、`MemberLifecycle`、`JoinRequestSurface`、`InvitationSurface` | 成员目录、生命周期、加入申请（含批量审批）、邀请 | `MemberSurfaceTest`、`MemberLifecycleTest`、`JoinRequestSurfaceTest`、`InvitationSurfaceTest` |
+| `bridge/MemberSurface`、`MemberLifecycle`、`InvitationSurface` | 成员目录、生命周期、邀请 | `MemberSurfaceTest`、`MemberLifecycleTest`、`InvitationSurfaceTest` |
 | `bridge/BlacklistSurface` | 客户端黑名单查询/封禁/解除 | `BlacklistSurfaceTest` |
 | `bridge/RoutingSurface` | 路由摘要与 `update_routing` 热更新 | `RoutingSurfaceTest` |
 | `bridge/ExitSurface` | 本机 Exit 能力（两侧同意分离）与 `set_local_exit_capability`、Exit 选择 | `ExitSurfaceTest` |
@@ -35,7 +35,7 @@
 4. ~~成员页~~：已完成 — 数据来自 `MemberSurface.listCommand(networkId)`；未拿到结果前显示「未观察」。
 5. ~~事件驱动~~：已完成 — `MainActivity` 跑 `NodeEventStream`，刷新走同一套权威读取，没有第二套轮询判定。
 6. ~~只读观察面~~：已完成 — peers/traffic/activity/logs/identity/networks/topology 全部由快照切片投影。
-7. ~~可写治理~~：已完成 — 成员生命周期、加入申请（单个 + 批量）、邀请、黑名单、路由热更新、本机 Exit 开关、
+7. ~~可写治理~~：已完成 — 成员生命周期、邀请、黑名单、路由热更新、本机 Exit 开关、
    管理员恢复全流程；每次写操作都以节点答复为准，必要时重读快照。
 
 ## 3. 挂载时的硬性要求
@@ -92,9 +92,6 @@ x86_64 模拟器可用 `ANDROID_NATIVE_ABI=x86_64 scripts/build-android-native.s
   `e2e_sample_sha`（样本的 SHA-256）。测试从 `/api/v1/file/targets` 选中预期目标后才开始传输。
   宿主侧核对 `PHASE=FILE_UPLOADED` 中的摘要与落盘文件；
   默认文件名为 `w16-e2e-upload.bin`，可用 `e2e_upload_path` 指定未使用的路径。
-- 签名发现索引：将测试网络发布到隔离的索引，再传入 `e2e_discovery_index_url`。本地 HTTP
-  索引可由 `adb reverse` 转发到设备回环地址，不能用普通的 LAN HTTP 地址代替。测试要求索引
-  状态为 `ready` 且预期网络的已验签记录可见；不传此参数时跳过索引检查，不计为通过。
 - Exit 验证：另外传入 `e2e_exit_v6`，不设 `e2e_skip_exit`。等到 `PHASE=PROTECTED_READY`
   后由宿主执行探测，完成后在日志指定位置创建 `w16_e2e_proceed.flag`，测试才会继续停机检查。
 

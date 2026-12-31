@@ -171,7 +171,14 @@ fun FileBrowseContent(
                             text = if (entry.isDirectory) {
                                 "📁 $name"
                             } else {
-                                "$name · ${entry.size} B"
+                                contracts.i18n.translate(
+                                    locale,
+                                    "file.page.directory.entry_size",
+                                    mapOf(
+                                        "name" to name,
+                                        "size" to entry.size.toString(),
+                                    ),
+                                )
                             },
                         )
                     }
@@ -225,14 +232,43 @@ fun FileTransferSummary(
                 )
             }
             state.transfers.forEach { transfer ->
+                val direction = transfer.direction?.let {
+                    contracts.i18n.translate(locale, "file.page.transfer.direction.$it")
+                } ?: contracts.i18n.translate(locale, "file.page.transfer.direction.unknown")
+                val transferState = transfer.state?.let {
+                    contracts.i18n.translate(locale, "file.page.transfer.state.$it")
+                } ?: contracts.i18n.translate(locale, "common.unknown")
+                val progress = contracts.i18n.translate(
+                    locale,
+                    "file.page.transfer.progress_bytes",
+                    mapOf(
+                        "transferred" to transfer.transferredBytes.toString(),
+                        "total" to transfer.totalBytes.toString(),
+                    ),
+                )
                 Text(
                     text = buildString {
-                        append(transfer.direction ?: "transfer")
+                        append(direction)
                         append(" · ")
-                        append(transfer.state ?: "unknown")
+                        append(transferState)
                         append(" · ")
-                        append("${transfer.transferredBytes}/${transfer.totalBytes} B")
-                        transfer.errorCode?.let { append(" · $it") }
+                        append(progress)
+                        transfer.errorCode?.let {
+                            append(" · ")
+                            append(
+                                contracts.i18n.translate(
+                                    locale,
+                                    "file.page.transfer.error_summary",
+                                    mapOf(
+                                        "label" to contracts.i18n.translate(
+                                            locale,
+                                            "file.page.transfer.error_code",
+                                        ),
+                                        "code" to it,
+                                    ),
+                                ),
+                            )
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )

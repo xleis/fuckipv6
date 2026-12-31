@@ -432,13 +432,6 @@ impl AppController {
             target,
             network_name: Some(network_name.clone()),
             start: true,
-            discovery_record: None,
-            network_id: None,
-            preview_digest: None,
-            network_policy_revision: None,
-            privacy_policy_revision: None,
-            terms_hash: None,
-            acknowledged_at_unix_ms: None,
             exit_contribution_acknowledged: None,
             signed_join_preview: None,
         })))

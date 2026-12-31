@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FuckIPv6</string>
+    <string name="vpn_notification_channel_name">FuckIPv6 tunnel</string>
+    <string name="vpn_notification_restoring">Restoring node and tunnels</string>
+    <string name="vpn_notification_control_running">Node control service is running</string>
+    <string name="vpn_notification_need_permission">VPN permission required</string>
+    <string name="vpn_notification_establishing">Establishing tunnel</string>
+    <string name="vpn_notification_data_plane_stopped">Data plane stopped; control service is online</string>
+    <string name="vpn_notification_action_pause">Pause</string>
+    <string name="vpn_notification_action_stop">Stop</string>
+    <string name="vpn_notification_traffic_suffix"> · RX %1$s · TX %2$s</string>
+    <string name="vpn_notification_alert">Alert: %1$s</string>
+    <string name="vpn_notification_running">Tunnel running (%1$d networks)%2$s</string>
+    <string name="vpn_notification_online">Control service online%1$s</string>
+    <string name="vpn_notification_stopped">Stopped</string>
 </resources>

@@ -6,22 +6,20 @@ use fuckipv6_common::domain::{
     CoordinatorCandidateConfig, CoordinatorCandidateDeclaration, CoordinatorCandidateStatus,
     CoordinatorElectionProposal, CoordinatorElectionVote, CoordinatorEmergencyLeaderResponse,
     CoordinatorEmergencyWriteCredential, CoordinatorRecoveryReport, CoordinatorRecoveryResponse,
-    CoordinatorTerm, CoordinatorWriteCredential, GroupId, InvitationCode, InvitationCreateRequest,
+    CoordinatorTerm, CoordinatorWriteCredential, InvitationCode, InvitationCreateRequest,
     InvitationId, InvitationPreview, InvitationRedeemRequest, InvitationRedemption,
-    InvitationState, InvitationStatusView, IssuedInvitation, JoinRequest, JoinRequestId,
-    JoinRequestState, MemberLifecycleChange, MemberLifecycleChangeRequest, MemberRemovalPreview,
-    MemberRemovalPreviewRequest, NetworkGroupOperation, NetworkGroupReply, NetworkId,
+    InvitationState, InvitationStatusView, IssuedInvitation, MemberLifecycleChange,
+    MemberLifecycleChangeRequest, MemberRemovalPreview,
+    MemberRemovalPreviewRequest, NetworkId,
     NetworkJoinPreview, NetworkJoinPreviewRequest, NetworkMemberDirectory, NodeId,
-    ResolvedNetworkGroups,
 };
 use fuckipv6_common::{
-    codec, validate_signaling_message_len, Identity, JoinRequestBatchReviewItem,
-    JoinRequestReviewResult, NatType, PeerInfo, RelayEndpoint, SignalingMessage, VirtualIps,
+    codec, validate_signaling_message_len, Identity, NatType, PeerInfo, RelayEndpoint,
+    SignalingMessage, VirtualIps,
     MAX_SIGNALING_MESSAGE_SIZE,
 };
 use fuckipv6_common::protocol::ExitNodeRegionEntry;
 use futures::{SinkExt, StreamExt};
-use std::collections::{BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -39,9 +37,6 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const SIGNALING_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
 const SIGNALING_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(6);
 const JOIN_REQUEST_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
-const SERVICE_GROUP_CACHE_TTL: Duration = Duration::from_secs(1);
-const SERVICE_GROUP_REQUEST_TIMEOUT: Duration = Duration::from_millis(750);
-const MAX_SERVICE_GROUP_CACHE_ENTRIES: usize = 128;
 const INVITATION_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const NETWORK_JOIN_PREVIEW_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 const COORDINATOR_CANDIDATE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -96,7 +91,6 @@ fn signaling_websocket_config() -> WebSocketConfig {
 /// 信令客户端
 pub struct SignalingClient {
     registered_node_id: NodeId,
-    service_groups: Arc<StdMutex<ServiceGroupCache>>,
     tx: mpsc::UnboundedSender<OutboundMessage>,
     event_rx: Arc<RwLock<mpsc::UnboundedReceiver<SignalingEvent>>>,
     assigned_ip_rx: watch::Receiver<Option<Ipv6Addr>>,
@@ -108,8 +102,8 @@ pub struct SignalingClient {
     reconnect: Arc<tokio::sync::Notify>,
     heartbeat: SignalingHeartbeat,
     task: StdMutex<Option<JoinHandle<()>>>,
-    join_requests: Arc<JoinRequestResponseHub>,
-    join_request_gate: Arc<Mutex<()>>,
+    governance: Arc<MemberGovernanceResponseHub>,
+    member_governance_gate: Arc<Mutex<()>>,
     invitations: Arc<InvitationResponseHub>,
     invitation_gate: Arc<Mutex<()>>,
     network_join_previews: Arc<NetworkJoinPreviewResponseHub>,
@@ -118,30 +112,6 @@ pub struct SignalingClient {
     coordinator_candidate_gate: Arc<Mutex<()>>,
     admin_recoveries: Arc<AdminRecoveryResponseHub>,
     admin_recovery_gate: Arc<Mutex<()>>,
-}
-
-#[derive(Default)]
-struct ServiceGroupCache {
-    registered: bool,
-    generation: u64,
-    entries: VecDeque<ServiceGroupCacheEntry>,
-}
-
-impl ServiceGroupCache {
-    fn disconnect(&mut self) {
-        self.registered = false;
-        self.generation = self.generation.wrapping_add(1);
-        self.entries.clear();
-    }
-}
-
-struct ServiceGroupCacheEntry {
-    network_id: NetworkId,
-    subject: NodeId,
-    access_epoch: u64,
-    required: BTreeSet<GroupId>,
-    groups: Option<BTreeSet<GroupId>>,
-    expires: Instant,
 }
 
 struct OutboundMessage {
@@ -155,24 +125,9 @@ struct ScopedDispatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct JoinRequestStatusSnapshot {
-    pub request_id: JoinRequestId,
-    pub state: JoinRequestState,
-    pub revision: u64,
-    pub information_request: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum JoinRequestResponse {
-    Status(JoinRequestStatusSnapshot),
-    List(Vec<JoinRequest>),
+pub(crate) enum MemberGovernanceResponse {
     Activity(Vec<AuditEntry>),
     MemberDirectory(NetworkMemberDirectory),
-    Groups(Vec<u8>),
-    Review {
-        network_id: NetworkId,
-        reviews: Vec<JoinRequestReviewResult>,
-    },
     RemovalPreview(MemberRemovalPreview),
     LifecycleChanged(MemberLifecycleChange),
     AdminAllocation(fuckipv6_common::NetworkAllocation),
@@ -187,7 +142,7 @@ pub(crate) enum JoinRequestResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum JoinRequestControlError {
+pub(crate) enum MemberGovernanceControlError {
     #[error("审批控制连接已断开")]
     Disconnected,
     #[error("审批控制请求超时")]
@@ -204,44 +159,37 @@ pub(crate) enum JoinRequestControlError {
     Unavailable,
 }
 
-impl JoinRequestControlError {
+impl MemberGovernanceControlError {
     pub(crate) fn message_key(self) -> &'static str {
         match self {
-            Self::Disconnected | Self::Unavailable => "join_request.error.unavailable",
-            Self::TimedOut => "join_request.error.timeout",
+            Self::Disconnected | Self::Unavailable => "membership.error.unavailable",
+            Self::TimedOut => "membership.error.timeout",
             Self::DispatchExpired => "topology.batch.skip.deadline",
             Self::Rejected(401) | Self::RejectedWithDetail(401, _) => {
-                "join_request.error.unauthorized"
+                "membership.error.unauthorized"
             }
             Self::Rejected(403) | Self::RejectedWithDetail(403, _) => {
-                "join_request.error.forbidden"
+                "membership.error.forbidden"
             }
             Self::Rejected(404) | Self::RejectedWithDetail(404, _) => {
-                "join_request.error.not_found"
+                "membership.error.not_found"
             }
             Self::Rejected(429) | Self::RejectedWithDetail(429, _) => {
-                "join_request.error.rate_limited"
+                "membership.error.rate_limited"
             }
             Self::Rejected(503) | Self::RejectedWithDetail(503, _) => {
-                "join_request.error.overloaded"
+                "membership.error.overloaded"
             }
             Self::RejectedWithDetail(_, _) => "error.invalid_request",
-            Self::Rejected(_) | Self::InvalidResponse => "join_request.error.unavailable",
+            Self::Rejected(_) | Self::InvalidResponse => "membership.error.unavailable",
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum PendingJoinRequest {
-    Status(JoinRequestId),
-    List(NetworkId),
+enum PendingMemberGovernance {
     Activity(NetworkId),
     MemberDirectory(NetworkId),
-    Groups(NetworkId, [u8; 16]),
-    Review {
-        network_id: NetworkId,
-        request_ids: Vec<JoinRequestId>,
-    },
     RemovalPreview(MemberRemovalPreviewRequest),
     LifecycleChange(MemberLifecycleChangeRequest),
     AdminAllocation(NetworkId),
@@ -249,25 +197,25 @@ enum PendingJoinRequest {
     AdminRemoteNodeControl(NetworkId, NodeId),
 }
 
-struct PendingJoinRequestResponse {
-    expected: PendingJoinRequest,
-    sender: oneshot::Sender<std::result::Result<JoinRequestResponse, JoinRequestControlError>>,
+struct PendingMemberGovernanceResponse {
+    expected: PendingMemberGovernance,
+    sender: oneshot::Sender<std::result::Result<MemberGovernanceResponse, MemberGovernanceControlError>>,
     dispatch: Option<Arc<ScopedDispatch>>,
 }
 
 #[derive(Default)]
-struct JoinRequestResponseHub {
-    pending: StdMutex<Option<PendingJoinRequestResponse>>,
+struct MemberGovernanceResponseHub {
+    pending: StdMutex<Option<PendingMemberGovernanceResponse>>,
 }
 
-impl JoinRequestResponseHub {
+impl MemberGovernanceResponseHub {
     fn register(
         &self,
-        expected: PendingJoinRequest,
+        expected: PendingMemberGovernance,
         dispatch: Option<Arc<ScopedDispatch>>,
     ) -> std::result::Result<
-        oneshot::Receiver<std::result::Result<JoinRequestResponse, JoinRequestControlError>>,
-        JoinRequestControlError,
+        oneshot::Receiver<std::result::Result<MemberGovernanceResponse, MemberGovernanceControlError>>,
+        MemberGovernanceControlError,
     > {
         let (sender, receiver) = oneshot::channel();
         let mut pending = self
@@ -278,9 +226,9 @@ impl JoinRequestResponseHub {
             .as_ref()
             .is_some_and(|pending| !pending.sender.is_closed())
         {
-            return Err(JoinRequestControlError::Unavailable);
+            return Err(MemberGovernanceControlError::Unavailable);
         }
-        *pending = Some(PendingJoinRequestResponse {
+        *pending = Some(PendingMemberGovernanceResponse {
             expected,
             sender,
             dispatch,
@@ -310,43 +258,20 @@ impl JoinRequestResponseHub {
     fn route(&self, message: &SignalingMessage) -> bool {
         let matches = match message {
             SignalingMessage::Error { .. } => self.has_pending(),
-            SignalingMessage::JoinRequestStatus { request_id, .. } => self.matches(
-                |expected| matches!(expected, PendingJoinRequest::Status(id) if id == request_id),
-            ),
-            SignalingMessage::JoinRequestListResponse { .. } => {
-                self.matches(|expected| matches!(expected, PendingJoinRequest::List(_)))
-            }
             SignalingMessage::NetworkActivityListAck { network_id, .. } => self.matches(|expected| {
-                matches!(expected, PendingJoinRequest::Activity(id) if id == network_id)
+                matches!(expected, PendingMemberGovernance::Activity(id) if id == network_id)
             }),
             SignalingMessage::MemberDirectoryListAck { directory } => self.matches(|expected| {
                 matches!(
                     expected,
-                    PendingJoinRequest::MemberDirectory(network_id)
+                    PendingMemberGovernance::MemberDirectory(network_id)
                         if *network_id == directory.network_id
-                )
-            }),
-            SignalingMessage::NetworkGroupsAck { network_id, request_nonce, .. } => self.matches(|expected| {
-                matches!(expected, PendingJoinRequest::Groups(id, nonce) if id == network_id && nonce == request_nonce)
-            }),
-            SignalingMessage::JoinRequestReviewAck {
-                network_id,
-                reviews,
-            } => self.matches(|expected| {
-                matches!(
-                    expected,
-                    PendingJoinRequest::Review {
-                        network_id: expected_network,
-                        request_ids,
-                    } if expected_network == network_id
-                        && reviews.len() == request_ids.len()
-                        && reviews.iter().all(|review| request_ids.contains(&review.request_id))
                 )
             }),
             SignalingMessage::MemberRemovalPreviewAck { preview } => self.matches(|expected| {
                 matches!(
                     expected,
-                    PendingJoinRequest::RemovalPreview(request)
+                    PendingMemberGovernance::RemovalPreview(request)
                         if request.network_id == preview.network_id
                             && request.target_node_id == preview.target_node_id
                 )
@@ -354,17 +279,17 @@ impl JoinRequestResponseHub {
             SignalingMessage::MemberLifecycleChangeAck { change } => self.matches(|expected| {
                 matches!(
                     expected,
-                    PendingJoinRequest::LifecycleChange(request)
+                    PendingMemberGovernance::LifecycleChange(request)
                         if request.network_id == change.network_id
                             && request.target_node_id == change.target_node_id
                             && request.action == change.action
                 )
             }),
             SignalingMessage::AdminAllocationAck { network_id, .. } => self.matches(|expected| {
-                matches!(expected, PendingJoinRequest::AdminAllocation(id) if id == network_id)
+                matches!(expected, PendingMemberGovernance::AdminAllocation(id) if id == network_id)
             }),
             SignalingMessage::AdminBlacklistAck { network_id, .. } => self.matches(|expected| {
-                matches!(expected, PendingJoinRequest::AdminBlacklist(id) if id == network_id)
+                matches!(expected, PendingMemberGovernance::AdminBlacklist(id) if id == network_id)
             }),
             SignalingMessage::AdminRemoteNodeControlAck {
                 network_id,
@@ -373,7 +298,7 @@ impl JoinRequestResponseHub {
             } => self.matches(|expected| {
                 matches!(
                     expected,
-                    PendingJoinRequest::AdminRemoteNodeControl(id, target)
+                    PendingMemberGovernance::AdminRemoteNodeControl(id, target)
                         if id == network_id && target == target_node_id
                 )
             }),
@@ -382,12 +307,8 @@ impl JoinRequestResponseHub {
 
         let is_approval_response = matches!(
             message,
-            SignalingMessage::JoinRequestStatus { .. }
-                | SignalingMessage::JoinRequestListResponse { .. }
-                | SignalingMessage::NetworkActivityListAck { .. }
+            SignalingMessage::NetworkActivityListAck { .. }
                 | SignalingMessage::MemberDirectoryListAck { .. }
-                | SignalingMessage::NetworkGroupsAck { .. }
-                | SignalingMessage::JoinRequestReviewAck { .. }
                 | SignalingMessage::MemberRemovalPreviewAck { .. }
                 | SignalingMessage::MemberLifecycleChangeAck { .. }
                 | SignalingMessage::AdminAllocationAck { .. }
@@ -399,61 +320,37 @@ impl JoinRequestResponseHub {
         }
 
         let response = match message {
-            SignalingMessage::JoinRequestStatus {
-                request_id,
-                state,
-                revision,
-                information_request,
-            } => JoinRequestResponse::Status(JoinRequestStatusSnapshot {
-                request_id: request_id.clone(),
-                state: *state,
-                revision: *revision,
-                information_request: information_request.clone(),
-            }),
-            SignalingMessage::JoinRequestListResponse { requests } => {
-                JoinRequestResponse::List(requests.clone())
-            }
             SignalingMessage::NetworkActivityListAck { entries, .. } => {
-                JoinRequestResponse::Activity(entries.clone())
+                MemberGovernanceResponse::Activity(entries.clone())
             }
             SignalingMessage::MemberDirectoryListAck { directory } => {
-                JoinRequestResponse::MemberDirectory(directory.clone())
+                MemberGovernanceResponse::MemberDirectory(directory.clone())
             }
-            SignalingMessage::NetworkGroupsAck { payload, .. } => {
-                JoinRequestResponse::Groups(payload.clone())
-            }
-            SignalingMessage::JoinRequestReviewAck {
-                network_id,
-                reviews,
-            } => JoinRequestResponse::Review {
-                network_id: network_id.clone(),
-                reviews: reviews.clone(),
-            },
             SignalingMessage::MemberRemovalPreviewAck { preview } => {
-                JoinRequestResponse::RemovalPreview(preview.clone())
+                MemberGovernanceResponse::RemovalPreview(preview.clone())
             }
             SignalingMessage::AdminAllocationAck { allocation, .. } => {
-                JoinRequestResponse::AdminAllocation(allocation.clone())
+                MemberGovernanceResponse::AdminAllocation(allocation.clone())
             }
             SignalingMessage::AdminBlacklistAck {
                 banned_clients,
                 changed,
                 ..
-            } => JoinRequestResponse::AdminBlacklist {
+            } => MemberGovernanceResponse::AdminBlacklist {
                 clients: banned_clients.clone(),
                 changed: *changed,
             },
             SignalingMessage::AdminRemoteNodeControlAck { ok, message, .. } => {
-                JoinRequestResponse::AdminRemoteNodeControl {
+                MemberGovernanceResponse::AdminRemoteNodeControl {
                     ok: *ok,
                     message: message.clone(),
                 }
             }
             SignalingMessage::MemberLifecycleChangeAck { change } => {
-                JoinRequestResponse::LifecycleChanged(change.clone())
+                MemberGovernanceResponse::LifecycleChanged(change.clone())
             }
             SignalingMessage::Error { code, message } => {
-                return self.finish(Err(JoinRequestControlError::RejectedWithDetail(
+                return self.finish(Err(MemberGovernanceControlError::RejectedWithDetail(
                     *code,
                     message.clone(),
                 )));
@@ -470,7 +367,7 @@ impl JoinRequestResponseHub {
             .is_some()
     }
 
-    fn matches(&self, predicate: impl FnOnce(&PendingJoinRequest) -> bool) -> bool {
+    fn matches(&self, predicate: impl FnOnce(&PendingMemberGovernance) -> bool) -> bool {
         self.pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -480,7 +377,7 @@ impl JoinRequestResponseHub {
 
     fn finish(
         &self,
-        result: std::result::Result<JoinRequestResponse, JoinRequestControlError>,
+        result: std::result::Result<MemberGovernanceResponse, MemberGovernanceControlError>,
     ) -> bool {
         let pending = self
             .pending
@@ -493,7 +390,7 @@ impl JoinRequestResponseHub {
         true
     }
 
-    fn fail_pending(&self, error: JoinRequestControlError) {
+    fn fail_pending(&self, error: MemberGovernanceControlError) {
         let _ = self.finish(Err(error));
     }
 }
@@ -1545,14 +1442,13 @@ struct ConnectionRuntime<'a> {
 
 #[derive(Clone, Copy)]
 struct ConnectionChannels<'a> {
-    service_groups: &'a StdMutex<ServiceGroupCache>,
     event_tx: &'a mpsc::UnboundedSender<SignalingEvent>,
     assigned_ip_tx: &'a watch::Sender<Option<Ipv6Addr>>,
     assigned_virtual_ips_tx: &'a watch::Sender<Option<VirtualIps>>,
     relay_endpoint_tx: &'a watch::Sender<Option<RelayEndpoint>>,
     relay_endpoints_tx: &'a watch::Sender<Vec<RelayEndpoint>>,
     known_peers_tx: &'a watch::Sender<Vec<PeerInfo>>,
-    join_requests: &'a JoinRequestResponseHub,
+    governance: &'a MemberGovernanceResponseHub,
     invitations: &'a InvitationResponseHub,
     network_join_previews: &'a NetworkJoinPreviewResponseHub,
     coordinator_candidates: &'a CoordinatorCandidateResponseHub,
@@ -1603,7 +1499,7 @@ impl SignalingClient {
         let (relay_endpoints_tx, relay_endpoints_rx) = watch::channel(Vec::new());
         let (known_peers_tx, known_peers_rx) = watch::channel(Vec::new());
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let join_requests = Arc::new(JoinRequestResponseHub::default());
+        let governance = Arc::new(MemberGovernanceResponseHub::default());
         let invitations = Arc::new(InvitationResponseHub::default());
         let network_join_previews = Arc::new(NetworkJoinPreviewResponseHub::default());
         let coordinator_candidates = Arc::new(CoordinatorCandidateResponseHub::default());
@@ -1630,18 +1526,16 @@ impl SignalingClient {
         };
 
         let reconnect = connection_config.reconnect.clone();
-        let service_groups = Arc::new(StdMutex::new(ServiceGroupCache::default()));
         let task = tokio::spawn(connection_manager(
             connection_config,
             outbound_rx,
-            service_groups.clone(),
             event_tx,
             assigned_ip_tx,
             assigned_virtual_ips_tx,
             relay_endpoint_tx,
             relay_endpoints_tx,
             known_peers_tx,
-            join_requests.clone(),
+            governance.clone(),
             invitations.clone(),
             network_join_previews.clone(),
             coordinator_candidates.clone(),
@@ -1651,7 +1545,6 @@ impl SignalingClient {
 
         let client = Self {
             registered_node_id,
-            service_groups,
             tx: outbound_tx,
             event_rx: Arc::new(RwLock::new(event_rx)),
             assigned_ip_rx,
@@ -1663,8 +1556,8 @@ impl SignalingClient {
             reconnect,
             heartbeat,
             task: StdMutex::new(Some(task)),
-            join_requests,
-            join_request_gate: Arc::new(Mutex::new(())),
+            governance,
+            member_governance_gate: Arc::new(Mutex::new(())),
             invitations,
             invitation_gate: Arc::new(Mutex::new(())),
             network_join_previews,
@@ -1716,43 +1609,6 @@ impl SignalingClient {
         self.send(SignalingMessage::heartbeat())
     }
 
-    pub(crate) async fn submit_join_request(
-        &self,
-        request: JoinRequest,
-    ) -> std::result::Result<JoinRequestStatusSnapshot, JoinRequestControlError> {
-        let request_id = request.request_id.clone();
-        match self
-            .send_join_request_operation(
-                SignalingMessage::JoinRequestSubmit {
-                    request: Box::new(request),
-                },
-                PendingJoinRequest::Status(request_id),
-            )
-            .await?
-        {
-            JoinRequestResponse::Status(status) => Ok(status),
-            _ => Err(JoinRequestControlError::InvalidResponse),
-        }
-    }
-
-    pub(crate) async fn list_join_requests(
-        &self,
-        network_id: NetworkId,
-    ) -> std::result::Result<Vec<JoinRequest>, JoinRequestControlError> {
-        match self
-            .send_join_request_operation(
-                SignalingMessage::JoinRequestList {
-                    network_id: network_id.clone(),
-                },
-                PendingJoinRequest::List(network_id),
-            )
-            .await?
-        {
-            JoinRequestResponse::List(requests) => Ok(requests),
-            _ => Err(JoinRequestControlError::InvalidResponse),
-        }
-    }
-
     /// Fetch the bounded network-wide audit replay from the Coordinator. A
     /// Coordinator that predates this message never answers, so callers must
     /// handle `TimedOut` as "network activity is not available yet".
@@ -1760,19 +1616,19 @@ impl SignalingClient {
         &self,
         network_id: NetworkId,
         limit: u32,
-    ) -> std::result::Result<Vec<AuditEntry>, JoinRequestControlError> {
+    ) -> std::result::Result<Vec<AuditEntry>, MemberGovernanceControlError> {
         match self
-            .send_join_request_operation(
+            .send_member_governance_operation(
                 SignalingMessage::NetworkActivityList {
                     network_id: network_id.clone(),
                     limit,
                 },
-                PendingJoinRequest::Activity(network_id),
+                PendingMemberGovernance::Activity(network_id),
             )
             .await?
         {
-            JoinRequestResponse::Activity(entries) => Ok(entries),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::Activity(entries) => Ok(entries),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
@@ -1796,7 +1652,7 @@ impl SignalingClient {
     pub(crate) async fn list_network_members(
         &self,
         network_id: NetworkId,
-    ) -> std::result::Result<NetworkMemberDirectory, JoinRequestControlError> {
+    ) -> std::result::Result<NetworkMemberDirectory, MemberGovernanceControlError> {
         self.list_network_members_until(network_id, None).await
     }
 
@@ -1804,109 +1660,22 @@ impl SignalingClient {
         &self.registered_node_id
     }
 
-    pub(crate) async fn network_groups(
-        &self,
-        network_id: NetworkId,
-        operation: NetworkGroupOperation,
-    ) -> std::result::Result<NetworkGroupReply, JoinRequestControlError> {
-        self.network_groups_until(network_id, operation, None).await
-    }
-
-    async fn network_groups_until(
-        &self,
-        network_id: NetworkId,
-        operation: NetworkGroupOperation,
-        deadline: Option<Instant>,
-    ) -> std::result::Result<NetworkGroupReply, JoinRequestControlError> {
-        let mut request_nonce = [0; 16];
-        getrandom::fill(&mut request_nonce).map_err(|_| JoinRequestControlError::Unavailable)?;
-        let payload =
-            serde_json::to_vec(&operation).map_err(|_| JoinRequestControlError::Unavailable)?;
-        if payload.len() > MAX_SIGNALING_MESSAGE_SIZE - 256 {
-            return Err(JoinRequestControlError::Unavailable);
-        }
-        let response = self
-            .send_join_request_operation_until(
-                SignalingMessage::NetworkGroups {
-                    network_id: network_id.clone(),
-                    request_nonce,
-                    payload,
-                },
-                PendingJoinRequest::Groups(network_id.clone(), request_nonce),
-                deadline,
-            )
-            .await?;
-        let JoinRequestResponse::Groups(payload) = response else {
-            return Err(JoinRequestControlError::InvalidResponse);
-        };
-        let reply = serde_json::from_slice::<NetworkGroupReply>(&payload)
-            .map_err(|_| JoinRequestControlError::InvalidResponse)?;
-        let valid = match (&operation, &reply) {
-            (_, NetworkGroupReply::Rejected(_)) => true,
-            (NetworkGroupOperation::Read, NetworkGroupReply::State(state)) => {
-                state.catalog.network_id == network_id && state.catalog.validate().is_ok()
-            }
-            (NetworkGroupOperation::Apply { change, .. }, NetworkGroupReply::State(state)) => {
-                state.catalog.network_id == network_id
-                    && state.catalog.validate().is_ok()
-                    && Some(state.catalog.revision) == change.expected_revision.checked_add(1)
-            }
-            (
-                NetworkGroupOperation::Preview { change, .. },
-                NetworkGroupReply::Preview(preview),
-            ) => {
-                preview.network_id == network_id
-                    && preview.changes.base_revision == change.expected_revision
-                    && Some(preview.changes.candidate_revision)
-                        == change.expected_revision.checked_add(1)
-            }
-            (
-                NetworkGroupOperation::Resolve { subject, group_ids },
-                NetworkGroupReply::Resolved(resolved),
-            ) => {
-                resolved.memberships.len() == group_ids.len()
-                    && resolved
-                        .groups_for(&network_id, subject, group_ids)
-                        .is_some()
-            }
-            _ => false,
-        };
-        if !valid {
-            return Err(JoinRequestControlError::InvalidResponse);
-        }
-        if matches!(
-            (&operation, &reply),
-            (
-                NetworkGroupOperation::Apply { .. },
-                NetworkGroupReply::State(_)
-            )
-        ) {
-            let mut cache = self
-                .service_groups
-                .lock()
-                .expect("service group cache lock");
-            cache.generation = cache.generation.wrapping_add(1);
-            cache.entries.retain(|entry| entry.network_id != network_id);
-        }
-        Ok(reply)
-    }
-
     pub(crate) async fn admin_get_allocation(
         &self,
         network_id: NetworkId,
-    ) -> std::result::Result<fuckipv6_common::NetworkAllocation, JoinRequestControlError> {
+    ) -> std::result::Result<fuckipv6_common::NetworkAllocation, MemberGovernanceControlError> {
         let response = self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::AdminGetAllocation {
                     network_id: network_id.clone(),
                 },
-                PendingJoinRequest::AdminAllocation(network_id),
+                PendingMemberGovernance::AdminAllocation(network_id),
                 None,
             )
             .await?;
         match response {
-            JoinRequestResponse::AdminAllocation(allocation) => Ok(allocation),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::AdminAllocation(allocation) => Ok(allocation),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
@@ -1914,39 +1683,39 @@ impl SignalingClient {
         &self,
         network_id: NetworkId,
         allocation: fuckipv6_common::NetworkAllocation,
-    ) -> std::result::Result<fuckipv6_common::NetworkAllocation, JoinRequestControlError> {
+    ) -> std::result::Result<fuckipv6_common::NetworkAllocation, MemberGovernanceControlError> {
         let response = self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::AdminUpdateAllocation {
                     network_id: network_id.clone(),
                     allocation,
                 },
-                PendingJoinRequest::AdminAllocation(network_id),
+                PendingMemberGovernance::AdminAllocation(network_id),
                 None,
             )
             .await?;
         match response {
-            JoinRequestResponse::AdminAllocation(allocation) => Ok(allocation),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::AdminAllocation(allocation) => Ok(allocation),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
     pub(crate) async fn admin_get_blacklist(
         &self,
         network_id: NetworkId,
-    ) -> std::result::Result<(Vec<String>, bool), JoinRequestControlError> {
+    ) -> std::result::Result<(Vec<String>, bool), MemberGovernanceControlError> {
         let response = self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::AdminGetBlacklist {
                     network_id: network_id.clone(),
                 },
-                PendingJoinRequest::AdminBlacklist(network_id),
+                PendingMemberGovernance::AdminBlacklist(network_id),
                 None,
             )
             .await?;
         match response {
-            JoinRequestResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
@@ -1954,20 +1723,20 @@ impl SignalingClient {
         &self,
         network_id: NetworkId,
         client_id: String,
-    ) -> std::result::Result<(Vec<String>, bool), JoinRequestControlError> {
+    ) -> std::result::Result<(Vec<String>, bool), MemberGovernanceControlError> {
         let response = self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::AdminBanClient {
                     network_id: network_id.clone(),
                     client_id,
                 },
-                PendingJoinRequest::AdminBlacklist(network_id),
+                PendingMemberGovernance::AdminBlacklist(network_id),
                 None,
             )
             .await?;
         match response {
-            JoinRequestResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
@@ -1975,20 +1744,20 @@ impl SignalingClient {
         &self,
         network_id: NetworkId,
         client_id: String,
-    ) -> std::result::Result<(Vec<String>, bool), JoinRequestControlError> {
+    ) -> std::result::Result<(Vec<String>, bool), MemberGovernanceControlError> {
         let response = self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::AdminUnbanClient {
                     network_id: network_id.clone(),
                     client_id,
                 },
-                PendingJoinRequest::AdminBlacklist(network_id),
+                PendingMemberGovernance::AdminBlacklist(network_id),
                 None,
             )
             .await?;
         match response {
-            JoinRequestResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::AdminBlacklist { clients, changed } => Ok((clients, changed)),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
@@ -1997,178 +1766,48 @@ impl SignalingClient {
         network_id: NetworkId,
         target_node_id: NodeId,
         action: fuckipv6_common::protocol::AdminRemoteNodeAction,
-    ) -> std::result::Result<(bool, String), JoinRequestControlError> {
+    ) -> std::result::Result<(bool, String), MemberGovernanceControlError> {
         let response = self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::AdminRemoteNodeControl {
                     network_id: network_id.clone(),
                     target_node_id: target_node_id.clone(),
                     action,
                 },
-                PendingJoinRequest::AdminRemoteNodeControl(network_id, target_node_id),
+                PendingMemberGovernance::AdminRemoteNodeControl(network_id, target_node_id),
                 None,
             )
             .await?;
         match response {
-            JoinRequestResponse::AdminRemoteNodeControl { ok, message } => Ok((ok, message)),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::AdminRemoteNodeControl { ok, message } => Ok((ok, message)),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
-    }
-
-    pub(crate) async fn resolve_network_groups(
-        &self,
-        network_id: &NetworkId,
-        subject: &NodeId,
-        group_ids: &BTreeSet<GroupId>,
-    ) -> Option<ResolvedNetworkGroups> {
-        match self
-            .network_groups_until(
-                network_id.clone(),
-                NetworkGroupOperation::Resolve {
-                    subject: subject.clone(),
-                    group_ids: group_ids.clone(),
-                },
-                Some(Instant::now() + SERVICE_GROUP_REQUEST_TIMEOUT),
-            )
-            .await
-            .ok()?
-        {
-            NetworkGroupReply::Resolved(resolved) => Some(resolved),
-            _ => None,
-        }
-    }
-
-    /// Bound rechecks on the data path without deriving custom groups from the
-    /// member directory. Both negative and positive observations expire.
-    pub(crate) async fn service_group_memberships(
-        &self,
-        network_id: &NetworkId,
-        subject: &NodeId,
-        access_epoch: u64,
-        required: &BTreeSet<GroupId>,
-        fresh: bool,
-    ) -> Option<BTreeSet<GroupId>> {
-        if required.is_empty() {
-            return Some(BTreeSet::new());
-        }
-        if access_epoch == 0 {
-            return None;
-        }
-        let now = Instant::now();
-        let matches = |entry: &ServiceGroupCacheEntry| {
-            entry.network_id == *network_id
-                && entry.subject == *subject
-                && entry.access_epoch == access_epoch
-                && entry.required == *required
-        };
-        let generation = {
-            let cache = self.service_groups.lock().ok()?;
-            if !cache.registered || *self.shutdown_tx.borrow() {
-                return None;
-            }
-            if !fresh {
-                if let Some(entry) = cache
-                    .entries
-                    .iter()
-                    .find(|entry| entry.expires > now && matches(entry))
-                {
-                    return entry.groups.clone();
-                }
-            }
-            cache.generation
-        };
-        let groups = self
-            .resolve_network_groups(network_id, subject, required)
-            .await
-            .filter(|evidence| evidence.access_epoch == access_epoch)
-            .and_then(|evidence| evidence.groups_for(network_id, subject, required));
-        let mut cache = self.service_groups.lock().ok()?;
-        if !cache.registered || cache.generation != generation || *self.shutdown_tx.borrow() {
-            return None;
-        }
-        cache
-            .entries
-            .retain(|entry| entry.expires > now && !matches(entry));
-        if cache.entries.len() >= MAX_SERVICE_GROUP_CACHE_ENTRIES {
-            cache.entries.pop_front();
-        }
-        cache.entries.push_back(ServiceGroupCacheEntry {
-            network_id: network_id.clone(),
-            subject: subject.clone(),
-            access_epoch,
-            required: required.clone(),
-            groups: groups.clone(),
-            expires: now + SERVICE_GROUP_CACHE_TTL,
-        });
-        groups
     }
 
     pub(crate) async fn list_network_members_until(
         &self,
         network_id: NetworkId,
         deadline: Option<Instant>,
-    ) -> std::result::Result<NetworkMemberDirectory, JoinRequestControlError> {
+    ) -> std::result::Result<NetworkMemberDirectory, MemberGovernanceControlError> {
         match self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::MemberDirectoryList {
                     network_id: network_id.clone(),
                 },
-                PendingJoinRequest::MemberDirectory(network_id),
+                PendingMemberGovernance::MemberDirectory(network_id),
                 deadline,
             )
             .await?
         {
-            JoinRequestResponse::MemberDirectory(directory) => Ok(directory),
-            _ => Err(JoinRequestControlError::InvalidResponse),
-        }
-    }
-
-    pub(crate) async fn review_join_requests(
-        &self,
-        network_id: NetworkId,
-        reviews: Vec<JoinRequestBatchReviewItem>,
-    ) -> std::result::Result<Vec<JoinRequestReviewResult>, JoinRequestControlError> {
-        let request_ids = reviews
-            .iter()
-            .map(|review| review.request_id.clone())
-            .collect::<Vec<_>>();
-        let (message, expected) = if reviews.len() == 1 {
-            let review = reviews.into_iter().next().expect("one review");
-            (
-                SignalingMessage::JoinRequestReview {
-                    network_id: network_id.clone(),
-                    request_id: review.request_id,
-                    expected_revision: review.expected_revision,
-                    action: review.action,
-                    note: review.note,
-                },
-                PendingJoinRequest::Review {
-                    network_id,
-                    request_ids,
-                },
-            )
-        } else {
-            (
-                SignalingMessage::JoinRequestBatchReview {
-                    network_id: network_id.clone(),
-                    reviews,
-                },
-                PendingJoinRequest::Review {
-                    network_id,
-                    request_ids,
-                },
-            )
-        };
-        match self.send_join_request_operation(message, expected).await? {
-            JoinRequestResponse::Review { reviews, .. } => Ok(reviews),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::MemberDirectory(directory) => Ok(directory),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
     pub(crate) async fn preview_member_removal(
         &self,
         request: MemberRemovalPreviewRequest,
-    ) -> std::result::Result<MemberRemovalPreview, JoinRequestControlError> {
+    ) -> std::result::Result<MemberRemovalPreview, MemberGovernanceControlError> {
         self.preview_member_removal_until(request, None).await
     }
 
@@ -2176,26 +1815,26 @@ impl SignalingClient {
         &self,
         request: MemberRemovalPreviewRequest,
         deadline: Option<Instant>,
-    ) -> std::result::Result<MemberRemovalPreview, JoinRequestControlError> {
+    ) -> std::result::Result<MemberRemovalPreview, MemberGovernanceControlError> {
         match self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::MemberRemovalPreview {
                     request: request.clone(),
                 },
-                PendingJoinRequest::RemovalPreview(request),
+                PendingMemberGovernance::RemovalPreview(request),
                 deadline,
             )
             .await?
         {
-            JoinRequestResponse::RemovalPreview(preview) => Ok(preview),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::RemovalPreview(preview) => Ok(preview),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
     pub(crate) async fn change_member_lifecycle(
         &self,
         request: MemberLifecycleChangeRequest,
-    ) -> std::result::Result<MemberLifecycleChange, JoinRequestControlError> {
+    ) -> std::result::Result<MemberLifecycleChange, MemberGovernanceControlError> {
         self.change_member_lifecycle_until(request, None).await
     }
 
@@ -2203,92 +1842,48 @@ impl SignalingClient {
         &self,
         request: MemberLifecycleChangeRequest,
         deadline: Option<Instant>,
-    ) -> std::result::Result<MemberLifecycleChange, JoinRequestControlError> {
+    ) -> std::result::Result<MemberLifecycleChange, MemberGovernanceControlError> {
         match self
-            .send_join_request_operation_until(
+            .send_member_governance_operation_until(
                 SignalingMessage::MemberLifecycleChange {
                     request: request.clone(),
                 },
-                PendingJoinRequest::LifecycleChange(request),
+                PendingMemberGovernance::LifecycleChange(request),
                 deadline,
             )
             .await?
         {
-            JoinRequestResponse::LifecycleChanged(change) => Ok(change),
-            _ => Err(JoinRequestControlError::InvalidResponse),
+            MemberGovernanceResponse::LifecycleChanged(change) => Ok(change),
+            _ => Err(MemberGovernanceControlError::InvalidResponse),
         }
     }
 
-    pub(crate) async fn withdraw_join_request(
-        &self,
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-    ) -> std::result::Result<JoinRequestStatusSnapshot, JoinRequestControlError> {
-        match self
-            .send_join_request_operation(
-                SignalingMessage::JoinRequestWithdraw {
-                    network_id,
-                    request_id: request_id.clone(),
-                },
-                PendingJoinRequest::Status(request_id),
-            )
-            .await?
-        {
-            JoinRequestResponse::Status(status) => Ok(status),
-            _ => Err(JoinRequestControlError::InvalidResponse),
-        }
-    }
-
-    pub(crate) async fn resubmit_join_request(
-        &self,
-        network_id: NetworkId,
-        request_id: JoinRequestId,
-        expected_revision: u64,
-        reason: String,
-    ) -> std::result::Result<JoinRequestStatusSnapshot, JoinRequestControlError> {
-        match self
-            .send_join_request_operation(
-                SignalingMessage::JoinRequestResubmit {
-                    network_id,
-                    request_id: request_id.clone(),
-                    expected_revision,
-                    reason,
-                },
-                PendingJoinRequest::Status(request_id),
-            )
-            .await?
-        {
-            JoinRequestResponse::Status(status) => Ok(status),
-            _ => Err(JoinRequestControlError::InvalidResponse),
-        }
-    }
-
-    async fn send_join_request_operation(
+    async fn send_member_governance_operation(
         &self,
         message: SignalingMessage,
-        expected: PendingJoinRequest,
-    ) -> std::result::Result<JoinRequestResponse, JoinRequestControlError> {
-        self.send_join_request_operation_until(message, expected, None)
+        expected: PendingMemberGovernance,
+    ) -> std::result::Result<MemberGovernanceResponse, MemberGovernanceControlError> {
+        self.send_member_governance_operation_until(message, expected, None)
             .await
     }
 
-    async fn send_join_request_operation_until(
+    async fn send_member_governance_operation_until(
         &self,
         message: SignalingMessage,
-        expected: PendingJoinRequest,
+        expected: PendingMemberGovernance,
         deadline: Option<Instant>,
-    ) -> std::result::Result<JoinRequestResponse, JoinRequestControlError> {
+    ) -> std::result::Result<MemberGovernanceResponse, MemberGovernanceControlError> {
         if !self.signaling_link_healthy() {
-            return Err(JoinRequestControlError::Unavailable);
+            return Err(MemberGovernanceControlError::Unavailable);
         }
         let _gate = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, self.join_request_gate.lock())
+            Some(deadline) => tokio::time::timeout_at(deadline, self.member_governance_gate.lock())
                 .await
-                .map_err(|_| JoinRequestControlError::DispatchExpired)?,
-            None => self.join_request_gate.lock().await,
+                .map_err(|_| MemberGovernanceControlError::DispatchExpired)?,
+            None => self.member_governance_gate.lock().await,
         };
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            return Err(JoinRequestControlError::DispatchExpired);
+            return Err(MemberGovernanceControlError::DispatchExpired);
         }
         let response_deadline = Instant::now() + JOIN_REQUEST_RESPONSE_TIMEOUT;
         let dispatch = deadline.map(|deadline| {
@@ -2297,7 +1892,7 @@ impl SignalingClient {
                 attempted: AtomicBool::new(false),
             })
         });
-        let receiver = self.join_requests.register(expected, dispatch.clone())?;
+        let receiver = self.governance.register(expected, dispatch.clone())?;
         if self
             .tx
             .send(OutboundMessage {
@@ -2306,23 +1901,23 @@ impl SignalingClient {
             })
             .is_err()
         {
-            self.join_requests
-                .fail_pending(JoinRequestControlError::Disconnected);
-            return Err(JoinRequestControlError::Unavailable);
+            self.governance
+                .fail_pending(MemberGovernanceControlError::Disconnected);
+            return Err(MemberGovernanceControlError::Unavailable);
         }
         let deadline = dispatch
             .as_ref()
             .map_or(response_deadline, |dispatch| dispatch.deadline);
         match tokio::time::timeout_at(deadline, receiver).await {
             Ok(Ok(response)) => response,
-            Ok(Err(_)) => Err(JoinRequestControlError::Disconnected),
+            Ok(Err(_)) => Err(MemberGovernanceControlError::Disconnected),
             Err(_) => {
-                self.join_requests
-                    .fail_pending(JoinRequestControlError::TimedOut);
+                self.governance
+                    .fail_pending(MemberGovernanceControlError::TimedOut);
                 if dispatch.is_some_and(|dispatch| !dispatch.attempted.load(Ordering::Acquire)) {
-                    Err(JoinRequestControlError::DispatchExpired)
+                    Err(MemberGovernanceControlError::DispatchExpired)
                 } else {
-                    Err(JoinRequestControlError::TimedOut)
+                    Err(MemberGovernanceControlError::TimedOut)
                 }
             }
         }
@@ -2983,14 +2578,13 @@ impl Drop for SignalingClient {
 async fn connection_manager(
     config: ConnectionConfig,
     mut outbound_rx: mpsc::UnboundedReceiver<OutboundMessage>,
-    service_groups: Arc<StdMutex<ServiceGroupCache>>,
     event_tx: mpsc::UnboundedSender<SignalingEvent>,
     assigned_ip_tx: watch::Sender<Option<Ipv6Addr>>,
     assigned_virtual_ips_tx: watch::Sender<Option<VirtualIps>>,
     relay_endpoint_tx: watch::Sender<Option<RelayEndpoint>>,
     relay_endpoints_tx: watch::Sender<Vec<RelayEndpoint>>,
     known_peers_tx: watch::Sender<Vec<PeerInfo>>,
-    join_requests: Arc<JoinRequestResponseHub>,
+    governance: Arc<MemberGovernanceResponseHub>,
     invitations: Arc<InvitationResponseHub>,
     network_join_previews: Arc<NetworkJoinPreviewResponseHub>,
     coordinator_candidates: Arc<CoordinatorCandidateResponseHub>,
@@ -2998,14 +2592,13 @@ async fn connection_manager(
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let channels = ConnectionChannels {
-        service_groups: &service_groups,
         event_tx: &event_tx,
         assigned_ip_tx: &assigned_ip_tx,
         assigned_virtual_ips_tx: &assigned_virtual_ips_tx,
         relay_endpoint_tx: &relay_endpoint_tx,
         relay_endpoints_tx: &relay_endpoints_tx,
         known_peers_tx: &known_peers_tx,
-        join_requests: &join_requests,
+        governance: &governance,
         invitations: &invitations,
         network_join_previews: &network_join_previews,
         coordinator_candidates: &coordinator_candidates,
@@ -3079,10 +2672,6 @@ async fn connection_manager(
 
         state.reconnect_delay = (state.reconnect_delay * 2).min(config.max_reconnect_delay);
     }
-    service_groups
-        .lock()
-        .expect("service group cache lock")
-        .disconnect();
 }
 
 async fn handle_connected_signaling<S>(
@@ -3131,13 +2720,8 @@ async fn handle_connected_signaling<S>(
 
 fn notify_disconnected(channels: ConnectionChannels<'_>, reason: String) {
     channels
-        .service_groups
-        .lock()
-        .expect("service group cache lock")
-        .disconnect();
-    channels
-        .join_requests
-        .fail_pending(JoinRequestControlError::Disconnected);
+        .governance
+        .fail_pending(MemberGovernanceControlError::Disconnected);
     channels
         .invitations
         .fail_pending(InvitationControlError::Disconnected);
@@ -3220,7 +2804,7 @@ where
                     return Ok(());
                 };
 
-                write_outbound(&mut ws_sender, runtime.channels.join_requests, runtime.pending_outbound, msg).await?;
+                write_outbound(&mut ws_sender, runtime.channels.governance, runtime.pending_outbound, msg).await?;
             }
 
             maybe_ws_msg = ws_receiver.next() => {
@@ -3236,7 +2820,7 @@ where
 
 async fn write_outbound<S>(
     ws_sender: &mut S,
-    join_requests: &JoinRequestResponseHub,
+    governance: &MemberGovernanceResponseHub,
     pending_outbound: &mut Vec<SignalingMessage>,
     outbound: OutboundMessage,
 ) -> Result<()>
@@ -3246,7 +2830,7 @@ where
 {
     let OutboundMessage { message, dispatch } = outbound;
     if let Some(dispatch) = dispatch {
-        if join_requests.begin_dispatch(&dispatch) {
+        if governance.begin_dispatch(&dispatch) {
             // A canceled write can have buffered or delivered part of a frame.
             // Drop the socket on failure and never replay this request.
             tokio::time::timeout_at(
@@ -3372,11 +2956,6 @@ fn handle_incoming_message(
     update_known_peers(&msg, channels.known_peers_tx);
 
     if let Some((assigned_ip, ips)) = registered {
-        channels
-            .service_groups
-            .lock()
-            .expect("service group cache lock")
-            .registered = true;
         let _ = channels.assigned_virtual_ips_tx.send(Some(ips));
         // `assigned_ip` is the public completion signal used by
         // `wait_for_initial_registration`; publish every other registration
@@ -3384,7 +2963,7 @@ fn handle_incoming_message(
         let _ = channels.assigned_ip_tx.send(Some(assigned_ip));
     }
 
-    if channels.join_requests.route(&msg) {
+    if channels.governance.route(&msg) {
         return Ok(());
     }
 
@@ -3570,40 +3149,6 @@ fn signaling_message_to_event(msg: SignalingMessage) -> Option<SignalingEvent> {
 
         SignalingMessage::Error { code, message } => Some(SignalingEvent::Error { code, message }),
 
-        SignalingMessage::JoinRequestStatus {
-            request_id,
-            state,
-            revision,
-            information_request,
-        } => Some(SignalingEvent::JoinRequestStatus {
-            request_id,
-            state,
-            revision,
-            information_request,
-        }),
-
-        SignalingMessage::JoinRequestListResponse { requests } => {
-            Some(SignalingEvent::JoinRequestListResponse { requests })
-        }
-
-        SignalingMessage::JoinRequestReviewAck {
-            network_id,
-            reviews,
-        } => Some(SignalingEvent::JoinRequestReviewAck {
-            network_id,
-            reviews,
-        }),
-
-        SignalingMessage::JoinRequestChanged {
-            request_id,
-            state,
-            revision,
-        } => Some(SignalingEvent::JoinRequestChanged {
-            request_id,
-            state,
-            revision,
-        }),
-
         SignalingMessage::InvitationChanged {
             invitation_id,
             state,
@@ -3646,12 +3191,6 @@ fn signaling_message_to_event(msg: SignalingMessage) -> Option<SignalingEvent> {
         | SignalingMessage::NodeDisplayNameReport { .. }
         | SignalingMessage::NodeAvatarReport { .. }
         | SignalingMessage::NodeActiveCapabilitiesReport { .. }
-        | SignalingMessage::JoinRequestSubmit { .. }
-        | SignalingMessage::JoinRequestList { .. }
-        | SignalingMessage::JoinRequestReview { .. }
-        | SignalingMessage::JoinRequestBatchReview { .. }
-        | SignalingMessage::JoinRequestWithdraw { .. }
-        | SignalingMessage::JoinRequestResubmit { .. }
         | SignalingMessage::InvitationCreate { .. }
         | SignalingMessage::InvitationCreateAck { .. }
         | SignalingMessage::InvitationList { .. }
@@ -3754,31 +3293,6 @@ pub enum SignalingEvent {
 
     /// 信令连接已重新建立并已重新发送注册消息
     Reconnected,
-
-    /// Current state of a submitted or withdrawn approval request.
-    JoinRequestStatus {
-        request_id: JoinRequestId,
-        state: JoinRequestState,
-        revision: u64,
-        information_request: Option<String>,
-    },
-
-    /// Authorized approval list. It contains request prose only for the
-    /// applicant and current owner/administrators.
-    JoinRequestListResponse { requests: Vec<JoinRequest> },
-
-    /// Acknowledgement for one atomic single or batch review.
-    JoinRequestReviewAck {
-        network_id: NetworkId,
-        reviews: Vec<JoinRequestReviewResult>,
-    },
-
-    /// Redacted notification suitable for refreshing all related views.
-    JoinRequestChanged {
-        request_id: JoinRequestId,
-        state: JoinRequestState,
-        revision: u64,
-    },
 
     /// Redacted invitation projection notification. Plaintext codes and
     /// invitation records are deliberately excluded.

@@ -9,7 +9,7 @@ export const NAVIGATION_MODULES = navigation.map((module) => ({
   id: module.id,
   labelKey: module.label_key,
   pageIds: module.page_ids,
-  secondaryPageIds: module.secondary_page_ids ?? [],
+  secondaryPageIds: (module.secondary_page_ids ?? []) as string[],
 }));
 
 export function availableNavigationModules(pages: readonly NodeUiPage[]) {
@@ -22,24 +22,6 @@ export function availableNavigationModules(pages: readonly NodeUiPage[]) {
     ),
   })).filter((module) => module.pageIds.length > 0);
 }
-
-const NETWORK_DISCOVERY_ACTIONS = new Set([
-  "refresh_discovery_index",
-  "retry_discovery_index",
-  "preview_join_network",
-  "join_network",
-  "preview_invitation",
-  "redeem_invitation",
-  "submit_join_request",
-  "withdraw_join_request",
-  "resubmit_join_request",
-]);
-
-export const GROUP_ACTION_IDS = new Set([
-  "list_network_groups",
-  "preview_network_groups",
-  "apply_network_groups",
-]);
 
 /** Arrange the desktop views without changing the node's command contract. */
 export function desktopPages(
@@ -132,13 +114,6 @@ export function desktopPages(
     ...(available("networks")
       ? [
           scoped("mesh_network", "nav.connectivity"),
-          scoped(
-            "network_discovery",
-            "network.tab.discover",
-            networks.filter((action) =>
-              NETWORK_DISCOVERY_ACTIONS.has(action.id),
-            ),
-          ),
         ]
       : []),
     ...(available("settings")

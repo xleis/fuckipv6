@@ -9,7 +9,6 @@ import {
   Link2,
   ListChecks,
   MoreHorizontal,
-  Network,
   Play,
   Plus,
   Power,
@@ -43,13 +42,12 @@ import { AvatarUpload } from "./avatar-upload";
 import type {
   CoordinatorCandidate,
   ExitContributionMode,
+  ExitContributionScope,
   ExitContributionObligation,
   InvitationPreview,
   InvitationState,
   InvitationStatusView,
   IssuedInvitation,
-  JoinRequest,
-  JoinRequestReviewAction,
   MemberLifecycleChange,
   NetworkMemberDirectory,
   NetworkProfileApplyResult,
@@ -57,14 +55,11 @@ import type {
   NetworkProfileProjections,
   NetworkPublicProfileDocument,
   NodeCommandOutcome,
-  NodeJoinRequestReviewAck,
-  NodeNetworkJoinPreview,
   NodeOperationSnapshot,
   NodeSnapshot,
   NodeUiAction,
   NodeUiActionGroup,
   NodeUiField,
-  NodeJoinRequestListResult,
   AdminRecoveryStatusView,
 } from "../../../contracts/typescript/node-contract-v1";
 import {
@@ -96,7 +91,7 @@ import { AdvancedFields, numericOptions, PresetNumber, ReasonSelect, ValueChecks
 type ActionPanelProps = {
   actions: NodeUiAction[];
   actionGroups: NodeUiActionGroup[];
-  pageId?: string;
+  pageId: string;
   showToolbar?: boolean;
   workspacePresentation?: "inline" | "modal";
   snapshot: NodeSnapshot;
@@ -128,31 +123,17 @@ export type ActionSubmission = {
 
 const PRIMARY_ACTION_CANDIDATES: Record<string, string[]> = {
   networks: ["create_network"],
-  network_discovery: ["join_network"],
-  peers: ["probe_peer"],
-  topology: ["probe_peer"],
   node_runtime: ["restart_node", "stop_node", "start_node"],
-  routing: ["update_routing"],
-  exit_node: ["set_local_exit_capability", "set_exit_node_role"],
+  exit_node: ["set_local_exit_capability"],
   relay: ["set_relay_role"],
-  identity: ["set_node_display_name"],
 };
 
 const QUICK_ACTION_IDS: Record<string, string[]> = {
-  network_discovery: ["refresh_discovery_index"],
-  peers: ["get_blacklist"],
   node_runtime: ["restart_node", "stop_node"],
-  routing: ["get_traffic_policy"],
-  exit_node: [],
-  relay: [],
-  identity: [],
-  settings: [],
 };
 
 const ACTION_ICON_IDS = {
   refresh_snapshot: RefreshCw,
-  refresh_discovery_index: RefreshCw,
-  retry_discovery_index: RefreshCw,
   get_node_diagnostics: Stethoscope,
   start_node: Play,
   stop_node: Square,
@@ -168,34 +149,11 @@ const ACTION_ICON_IDS = {
   get_traffic_policy: ListChecks,
   probe_peer: Radio,
   set_local_exit_capability: Power,
-  set_exit_node_role: Network,
   set_relay_role: Radio,
   set_node_display_name: KeyRound,
-  add_member: UserPlus,
-  remove_member: Trash2,
   rotate_node_identity: RotateCw,
   update_routing: SlidersHorizontal,
 } as const;
-
-function inferCommandPageId(actions: NodeUiAction[]): string {
-  const ids = new Set(actions.map((action) => action.id));
-  if (ids.has("create_network")) return "networks";
-  if (ids.has("probe_peer")) return "peers";
-  if (
-    ids.has("refresh_snapshot") ||
-    ids.has("start_node") ||
-    ids.has("restart_node")
-  ) {
-    return "node_runtime";
-  }
-  if (ids.has("update_routing")) return "routing";
-  if (ids.has("set_local_exit_capability") || ids.has("set_exit_node_role")) {
-    return "exit_node";
-  }
-  if (ids.has("set_relay_role")) return "relay";
-  if (ids.has("set_node_display_name")) return "node_runtime";
-  return "";
-}
 
 function commandPrimaryAction(
   pageId: string,
@@ -252,7 +210,6 @@ const selectInputs = new Set([
   "join_mode",
   "exit_contribution_mode",
   "exit_contribution_scope",
-  "join_request_review_action",
   "member_lifecycle_action",
   "coordinator_willingness",
 ]);
@@ -291,12 +248,6 @@ function selectOptions(
       text: label(locale, `choice.exit_contribution_scope.${value}`),
     }));
   }
-  if (field.input === "join_request_review_action") {
-    return ["approve", "reject", "request_information"].map((value) => ({
-      value,
-      text: label(locale, `choice.join_request_review.${value}`),
-    }));
-  }
   if (field.input === "network_mode") {
     return ["dual_stack", "ipv4_only", "ipv6_only"].map((value) => ({
       value,
@@ -322,16 +273,16 @@ function selectOptions(
     if (field.label_key === "field.membership_role") {
       return ["owner", "administrator", "member"].map((value) => ({
         value,
-        text: label(locale, `join_request.role.${value}`),
+        text: label(locale, `choice.role.${value}`),
       }));
     }
     if (field.label_key === "field.invitation_role") {
       return ["member", "administrator"].map((value) => ({
         value,
-        text: label(locale, `join_request.role.${value}`),
+        text: label(locale, `choice.role.${value}`),
       }));
     }
-    return ["member", "discovery", "relay", "exit_node"].map((value) => ({
+    return ["member", "relay", "exit_node"].map((value) => ({
       value,
       text: label(locale, `choice.role.${value}`),
     }));
@@ -570,11 +521,8 @@ function FieldControl({
       </label>
     );
   }
-  if (field.input === "join_request_reason") {
-    return <ReasonSelect name={fieldLabel} locale={locale} kind="join" value={stringValue} required={field.required} onChange={onChange} />;
-  }
-  if (field.input === "member_lifecycle_reason" || field.input === "join_request_note") {
-    return <ReasonSelect name={fieldLabel} locale={locale} kind={field.input === "join_request_note" ? "review" : "membership"}
+  if (field.input === "member_lifecycle_reason") {
+    return <ReasonSelect name={fieldLabel} locale={locale} kind="membership"
       value={stringValue} required={field.required} onChange={onChange} />;
   }
   return (
@@ -582,9 +530,7 @@ function FieldControl({
       <span>{fieldLabel}</span>
       <input
         id={id}
-        type={
-          field.input === "discovery_index_url" ? "url" : "text"
-        }
+        type="text"
         value={String(value)}
         required={field.required}
         placeholder={
@@ -1057,25 +1003,6 @@ function NetworkProfileResultCard({
   );
 }
 
-function joinPreviewValues(
-  preview: NodeNetworkJoinPreview,
-  exitContributionAcknowledged: boolean,
-): ActionValues {
-  return {
-    target: "",
-    network_id: preview.network_id,
-    network_name: preview.network_name,
-    preview_digest: preview.preview_digest,
-    network_policy_revision: String(preview.network_policy_revision),
-    privacy_policy_revision: String(preview.privacy_policy_revision),
-    terms_hash: preview.terms_hash,
-    start: true,
-    ...(exitContributionAcknowledged
-      ? { exit_contribution_acknowledged: "true" }
-      : {}),
-  };
-}
-
 function invitationPreviewValues(
   preview: InvitationPreview,
   source: ActionValues,
@@ -1174,7 +1101,7 @@ function invitationRoleLabel(
   role: InvitationStatusView["invitation"]["role"],
   locale: Locale,
 ): string {
-  return label(locale, `join_request.role.${role}`);
+  return label(locale, `choice.role.${role}`);
 }
 
 function capabilityList(
@@ -1433,19 +1360,6 @@ function exitContributionModeLabelKey(mode: ExitContributionMode): string {
   }
 }
 
-function joinRequestExitLabelKey(mode: ExitContributionMode): string {
-  switch (mode) {
-    case "autonomous":
-      return "join_requests.exit.autonomous";
-    case "required_on_join":
-      return "join_requests.exit.required";
-    case "approval_required":
-      return "join_requests.exit.approval_required";
-    case "disabled":
-      return "join_requests.exit.not_required";
-  }
-}
-
 function invitationExitLabelKey(mode: ExitContributionMode): string {
   switch (mode) {
     case "autonomous":
@@ -1475,7 +1389,7 @@ function ExitContributionDisclosure({
 }: {
   locale: Locale;
   mode: ExitContributionMode;
-  scope: NodeNetworkJoinPreview["exit_contribution_scope"];
+  scope: ExitContributionScope;
   purposeKey?: string;
   bandwidthKey?: string;
   trafficKey?: string;
@@ -1531,193 +1445,6 @@ function ExitContributionDisclosure({
             : "join.exit.cannot_join_without_local_exit",
         )}
       </p>
-    </section>
-  );
-}
-
-function JoinPreviewCard({
-  preview,
-  locale,
-  exitContributionChecked,
-  pending,
-  blockedReason,
-  onExitContributionCheckedChange,
-  onPreviewAgain,
-  onConfirm,
-}: {
-  preview: NodeNetworkJoinPreview;
-  locale: Locale;
-  exitContributionChecked: boolean;
-  pending: boolean;
-  blockedReason: string;
-  onExitContributionCheckedChange(checked: boolean): void;
-  onPreviewAgain(): void;
-  onConfirm(): void;
-}) {
-  const canConfirm =
-    preview.can_join &&
-    (!preview.join_requires_exit_consent || exitContributionChecked) &&
-    !pending &&
-    !blockedReason;
-  return (
-    <section
-      className="network-profile-result join-preview-result"
-      aria-live="polite"
-    >
-      <div className="network-profile-result-heading">
-        <div>
-          <span>{label(locale, "join.preview_title")}</span>
-          <strong>{preview.network_name}</strong>
-        </div>
-        {preview.can_join ? <Check size={16} /> : <ShieldAlert size={16} />}
-      </div>
-      <div className="profile-result-status">
-        <span>
-          {label(
-            locale,
-            preview.can_join ? "join.can_join" : "join.cannot_join",
-          )}
-        </span>
-        {preview.already_member ? (
-          <span>{label(locale, "join.already_member")}</span>
-        ) : null}
-        <span>{label(locale, `choice.join_mode.${preview.join_mode}`)}</span>
-        <span>{label(locale, `choice.visibility.${preview.visibility}`)}</span>
-      </div>
-      {!preview.can_join ? (
-        <div className="inline-notice danger">
-          <ShieldAlert size={15} />
-          <span>
-            {label(
-              locale,
-              preview.blocked_reason_key || "join.error.unavailable",
-            )}
-          </span>
-        </div>
-      ) : null}
-      {blockedReason ? (
-        <div className="inline-notice warning">
-          <ShieldAlert size={15} />
-          <span>{blockedReason}</span>
-        </div>
-      ) : null}
-      <dl className="profile-definition-list join-preview-details">
-        <div>
-          <dt>{label(locale, "join.members")}</dt>
-          <dd>
-            {tr(locale, "join.member_count", {
-              count: i18n().formatInteger(locale, preview.member_count),
-              limit:
-                preview.member_limit == null
-                  ? label(locale, "common.unlimited")
-                  : i18n().formatInteger(locale, preview.member_limit),
-            })}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.exit_contribution")}</dt>
-          <dd>
-            {label(
-              locale,
-              exitContributionModeLabelKey(preview.exit_contribution_mode),
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.privacy_changes")}</dt>
-          <dd>{joinList(preview.privacy_changes, locale)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.capabilities")}</dt>
-          <dd>
-            {joinList(
-              preview.capability_summary.map((capability) =>
-                label(locale, `capability.${capability}`),
-              ),
-              locale,
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.local_capabilities")}</dt>
-          <dd>
-            {joinList(
-              preview.locally_contributed_capabilities.map((capability) =>
-                label(locale, `capability.${capability}`),
-              ),
-              locale,
-              "join.local_capabilities_none",
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join.contribution_policy")}</dt>
-          <dd>{label(locale, preview.contribution_policy_key)}</dd>
-        </div>
-      </dl>
-      <div className="profile-signature-meta">
-        <span>
-          {tr(locale, "join.issued_at", {
-            time: i18n().formatTimestamp(locale, preview.issued_at_unix_ms),
-          })}
-        </span>
-        <span>
-          {tr(locale, "join.expires_at", {
-            time: i18n().formatTimestamp(locale, preview.expires_at_unix_ms),
-          })}
-        </span>
-      </div>
-      <div className="inline-notice">
-        <ShieldAlert size={15} />
-        <span>{label(locale, "join.local_revocable")}</span>
-      </div>
-      <ExitContributionDisclosure
-        locale={locale}
-        mode={preview.exit_contribution_mode}
-        scope={preview.exit_contribution_scope}
-        purposeKey={preview.exit_contribution_purpose_key}
-        bandwidthKey={preview.exit_contribution_bandwidth_impact_key}
-        trafficKey={preview.exit_contribution_traffic_impact_key}
-        loggingKey={preview.exit_contribution_logging_boundary_key}
-        operationalImpactKey={preview.exit_contribution_operational_impact_key}
-        disableKey={preview.exit_contribution_disable_key}
-        localSupported={preview.local_exit_available}
-        localEnabled={preview.local_exit_enabled}
-        canJoinWithoutLocalExit={preview.can_join_without_local_exit}
-      />
-      {preview.join_requires_exit_consent ? (
-        <label className="check-field join-terms-check">
-          <input
-            type="checkbox"
-            checked={exitContributionChecked}
-            disabled={pending || !preview.can_join}
-            onChange={(event) =>
-              onExitContributionCheckedChange(event.target.checked)
-            }
-          />
-          <span>{label(locale, "join.exit.consent")}</span>
-        </label>
-      ) : null}
-      <div className="recovery-actions">
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={pending}
-          onClick={onPreviewAgain}
-        >
-          {label(locale, "join.preview_again")}
-        </button>
-        <button
-          className="primary-button"
-          type="button"
-          disabled={!canConfirm}
-          onClick={onConfirm}
-        >
-          {pending
-            ? label(locale, "common.operation_in_progress")
-            : label(locale, "join.confirm")}
-        </button>
-      </div>
     </section>
   );
 }
@@ -2238,588 +1965,6 @@ export function OperationStatusCard({
   );
 }
 
-const joinRequestSoonToExpireMs = 24 * 60 * 60 * 1000;
-
-function joinRequestIsReviewable(request: JoinRequest): boolean {
-  return request.state === "pending" || request.state === "needs_information";
-}
-
-type JoinRequestReviewDialogState = {
-  action: JoinRequestReviewAction;
-  batch: boolean;
-  requests: JoinRequest[];
-};
-
-function JoinRequestRisk({
-  request,
-  locale,
-  loadedAtUnixMs,
-}: {
-  request: JoinRequest;
-  locale: Locale;
-  loadedAtUnixMs: number;
-}) {
-  const grant = request.grant_preview;
-  const exitMode = normalizeExitContributionMode(
-    grant.exit_contribution_mode,
-    grant.exit_contribution,
-  );
-  const capabilities =
-    grant.capabilities && grant.capabilities.length > 0
-      ? grant.capabilities
-          .map((capability) => label(locale, `capability.${capability}`))
-          .join(" · ")
-      : label(locale, "common.none");
-  return (
-    <section className="join-request-risk">
-      <div className="join-request-risk-heading">
-        <ShieldAlert size={15} />
-        <strong>{label(locale, "join_requests.risk")}</strong>
-      </div>
-      <dl className="join-request-risk-list">
-        <div>
-          <dt>{label(locale, "join_requests.role")}</dt>
-          <dd>{label(locale, `join_request.role.${grant.role}`)}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join_requests.capabilities")}</dt>
-          <dd>{capabilities}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join_requests.exit")}</dt>
-          <dd>{label(locale, joinRequestExitLabelKey(exitMode))}</dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join_requests.file_access")}</dt>
-          <dd>
-            {label(
-              locale,
-              grant.file_access
-                ? "join_requests.file_access.granted"
-                : "join_requests.file_access.not_granted",
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join_requests.data_plane")}</dt>
-          <dd>
-            {label(
-              locale,
-              grant.grants_data_plane_access
-                ? "join_requests.data_plane.granted"
-                : "join_requests.data_plane.not_granted",
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>{label(locale, "join_requests.expires_at")}</dt>
-          <dd>{i18n().formatTimestamp(locale, request.expires_at_unix_ms)}</dd>
-        </div>
-      </dl>
-      {request.expires_at_unix_ms <=
-      loadedAtUnixMs + joinRequestSoonToExpireMs ? (
-        <p className="join-request-expiry-warning">
-          <AlertTriangle size={14} />
-          <span>{label(locale, "join_requests.expiring_soon")}</span>
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
-function JoinRequestListCard({
-  result,
-  locale,
-  loadedAtUnixMs,
-  reviewAction,
-  batchReviewAction,
-  reviewBlockedReason,
-  batchReviewBlockedReason,
-  isActionPending,
-  onSubmit,
-  onReviewed,
-}: {
-  result: NodeJoinRequestListResult;
-  locale: Locale;
-  loadedAtUnixMs: number;
-  reviewAction?: NodeUiAction;
-  batchReviewAction?: NodeUiAction;
-  reviewBlockedReason: string;
-  batchReviewBlockedReason: string;
-  isActionPending?: ActionPanelProps["isActionPending"];
-  onSubmit: ActionPanelProps["onSubmit"];
-  onReviewed(ack: NodeJoinRequestReviewAck): void;
-}) {
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [dialog, setDialog] = useState<JoinRequestReviewDialogState | null>(
-    null,
-  );
-  const [note, setNote] = useState("");
-  const [reviewErrors, setReviewErrors] = useState<string[]>([]);
-  const [reviewFailure, setReviewFailure] = useState("");
-  const [reviewFeedback, setReviewFeedback] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const reviewableRequests = result.requests.filter(joinRequestIsReviewable);
-  const selectedRequests = reviewableRequests.filter((request) =>
-    selectedIds.includes(request.request_id),
-  );
-  const reviewPending = Boolean(reviewAction && isActionPending?.(reviewAction));
-  const batchReviewPending =
-    Boolean(batchReviewAction && isActionPending?.(batchReviewAction));
-  const pending = reviewPending || batchReviewPending || submitting;
-
-  function toggleRequest(requestId: string): void {
-    setSelectedIds((current) =>
-      current.includes(requestId)
-        ? current.filter((id) => id !== requestId)
-        : [...current, requestId],
-    );
-  }
-
-  function openReview(
-    requests: JoinRequest[],
-    action: JoinRequestReviewAction,
-    batch: boolean,
-  ): void {
-    const blockedReason = batch
-      ? batchReviewBlockedReason
-      : reviewBlockedReason;
-    if (blockedReason || pending || requests.length === 0) return;
-    setDialog({ requests, action, batch });
-    setNote("");
-    setReviewErrors([]);
-    setReviewFailure("");
-    setReviewFeedback("");
-  }
-
-  async function submitReview(): Promise<void> {
-    if (!dialog || pending) return;
-    const blockedReason = dialog.batch
-      ? batchReviewBlockedReason
-      : reviewBlockedReason;
-    if (blockedReason) return;
-    const action = dialog.batch ? batchReviewAction : reviewAction;
-    if (!action) {
-      setReviewFailure(label(locale, "join_requests.actions_unavailable"));
-      return;
-    }
-    const values: ActionValues = dialog.batch
-      ? {
-          network_id: result.network_id,
-          reviews: JSON.stringify(
-            dialog.requests.map((request) => ({
-              request_id: request.request_id,
-              expected_revision: request.revision,
-              action: dialog.action,
-              ...(dialog.action === "approve" || !note ? {} : { note }),
-            })),
-          ),
-        }
-      : {
-          network_id: result.network_id,
-          request_id: dialog.requests[0].request_id,
-          expected_revision: String(dialog.requests[0].revision),
-          action: dialog.action,
-          ...(dialog.action === "approve" ? {} : { note }),
-        };
-    const validation = validateActionValues(action, values, locale);
-    if (validation.length > 0) {
-      setReviewErrors(validation);
-      return;
-    }
-
-    setSubmitting(true);
-    setReviewErrors([]);
-    setReviewFailure("");
-    try {
-      const submission = await onSubmit(action, values, () => {});
-      if (submission.outcome?.status === "rejected") {
-        setReviewFailure(outcomeSummary(submission.outcome, locale));
-      } else if (submission.outcome?.status === "join_requests_reviewed") {
-        onReviewed(submission.outcome.data);
-        setReviewFeedback(
-          tr(locale, "join_requests.review_succeeded", {
-            count: String(submission.outcome.data.reviews.length),
-          }),
-        );
-        setSelectedIds((current) =>
-          current.filter(
-            (id) =>
-              !submission.outcome?.status ||
-              submission.outcome.status !== "join_requests_reviewed" ||
-              !submission.outcome.data.reviews.some(
-                (review) => review.request_id === id,
-              ),
-          ),
-        );
-        setDialog(null);
-      } else if (submission.operation) {
-        setReviewFailure(operationFailureSummary(submission.operation, locale));
-      } else {
-        setReviewFailure(label(locale, "common.operation_failed_generic"));
-      }
-    } catch (error) {
-      setReviewFailure(actionFailureMessage(error, locale));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <>
-      <section
-        className="join-request-list"
-        aria-label={label(locale, "join_requests.title")}
-      >
-        <div className="join-request-list-heading">
-          <div>
-            <span>{label(locale, "join_requests.title")}</span>
-            <strong>
-              {tr(locale, "join_requests.count", {
-                count: String(result.requests.length),
-              })}
-            </strong>
-          </div>
-          <code>{result.network_id}</code>
-        </div>
-        <p className="join-request-privacy">
-          {label(locale, "join_requests.privacy_boundary")}
-        </p>
-        {reviewFeedback ? (
-          <p className="join-request-review-feedback" role="status">
-            <Check size={15} />
-            <span>{reviewFeedback}</span>
-          </p>
-        ) : null}
-        {reviewBlockedReason || batchReviewBlockedReason ? (
-          <p className="join-request-review-blocked">
-            {reviewBlockedReason || batchReviewBlockedReason}
-          </p>
-        ) : null}
-        {reviewableRequests.length > 1 && reviewAction && batchReviewAction ? (
-          <div
-            className="join-request-selection-bar"
-          >
-            <label className="join-request-select-all">
-              <input
-                type="checkbox"
-                checked={selectedRequests.length === reviewableRequests.length}
-                onChange={(event) =>
-                  setSelectedIds(
-                    event.target.checked
-                      ? reviewableRequests.map((request) => request.request_id)
-                      : [],
-                  )
-                }
-              />
-              <span>{label(locale, "join_requests.select_all")}</span>
-            </label>
-            <span className="join-request-selected-count">
-              {tr(locale, "join_requests.selected_count", {
-                count: String(selectedRequests.length),
-              })}
-            </span>
-            <div className="join-request-batch-actions">
-              {(["approve", "reject", "request_information"] as const).map(
-                (reviewActionValue) => (
-                  <button
-                    key={reviewActionValue}
-                    type="button"
-                    className="secondary-button join-request-action-button"
-                    disabled={
-                      pending ||
-                      Boolean(batchReviewBlockedReason) ||
-                      selectedRequests.length === 0
-                    }
-                    onClick={() =>
-                      openReview(selectedRequests, reviewActionValue, true)
-                    }
-                  >
-                    {label(locale, `join_requests.batch.${reviewActionValue}`)}
-                  </button>
-                ),
-              )}
-            </div>
-          </div>
-        ) : null}
-        {result.requests.length === 0 ? (
-          <p className="join-request-empty">
-            {label(locale, "join_requests.empty")}
-          </p>
-        ) : (
-          <div className="join-request-items">
-            {result.requests.map((request) => {
-              const visibility =
-                request.reason_visibility ?? "owners_and_administrators";
-              const reviewable = joinRequestIsReviewable(request);
-              return (
-                <article
-                  className="join-request-item"
-                  key={request.request_id}
-                >
-                  <header className="join-request-item-heading">
-                    <div>
-                      <span>{label(locale, "join_requests.applicant")}</span>
-                      <strong>
-                        {request.applicant.display_name ??
-                          request.applicant.node_id}
-                      </strong>
-                    </div>
-                    <div className="join-request-status-chips">
-                      <span>
-                        {label(locale, `join_request.state.${request.state}`)}
-                      </span>
-                      <span>
-                        {label(locale, "join_requests.revision")}:{" "}
-                        {request.revision}
-                      </span>
-                      {reviewable && reviewAction ? (
-                        <label className="join-request-row-select">
-                          <input
-                            type="checkbox"
-                            aria-label={tr(
-                              locale,
-                              "join_requests.select_request",
-                              {
-                                applicant:
-                                  request.applicant.display_name ??
-                                  request.applicant.node_id,
-                              },
-                            )}
-                            checked={selectedIds.includes(request.request_id)}
-                            onChange={() => toggleRequest(request.request_id)}
-                          />
-                          <span>{label(locale, "join_requests.select")}</span>
-                        </label>
-                      ) : null}
-                    </div>
-                  </header>
-                  <dl className="join-request-applicant">
-                    <div>
-                      <dt>{label(locale, "join_requests.node_id")}</dt>
-                      <dd>
-                        <code>{request.applicant.node_id}</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "join_requests.fingerprint")}</dt>
-                      <dd>
-                        <code>{request.applicant.public_key_fingerprint}</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{label(locale, "join_requests.request_id")}</dt>
-                      <dd>
-                        <code>{request.request_id}</code>
-                      </dd>
-                    </div>
-                  </dl>
-                  <section className="join-request-reason">
-                    <h4>{label(locale, "join_requests.reason")}</h4>
-                    <blockquote>
-                      {request.reason ??
-                        label(locale, "join_requests.reason_redacted")}
-                    </blockquote>
-                    <p>
-                      {label(
-                        locale,
-                        `join_requests.reason_visibility.${visibility}`,
-                      )}
-                    </p>
-                  </section>
-                  {request.information_request ? (
-                    <p className="join-request-information">
-                      <strong>
-                        {label(locale, "join_requests.information_request")}
-                      </strong>{" "}
-                      {request.information_request}
-                    </p>
-                  ) : null}
-                  <JoinRequestRisk
-                    request={request}
-                    locale={locale}
-                    loadedAtUnixMs={loadedAtUnixMs}
-                  />
-                  {reviewable && reviewAction ? (
-                    <div
-                      className="join-request-row-actions"
-                      aria-label={label(locale, "join_requests.review_actions")}
-                    >
-                      {(
-                        ["approve", "reject", "request_information"] as const
-                      ).map((reviewActionValue) => (
-                        <button
-                          key={reviewActionValue}
-                          type="button"
-                          className="secondary-button join-request-action-button"
-                          disabled={pending || Boolean(reviewBlockedReason)}
-                          onClick={() =>
-                            openReview([request], reviewActionValue, false)
-                          }
-                        >
-                          {label(
-                            locale,
-                            `choice.join_request_review.${reviewActionValue}`,
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
-      <Dialog.Root
-        open={Boolean(dialog)}
-        onOpenChange={(open) => {
-          if (!open && !submitting) {
-            setDialog(null);
-            setReviewErrors([]);
-            setReviewFailure("");
-          }
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content join-request-review-dialog"
-          >
-            <Dialog.Title>
-              {dialog?.batch
-                ? tr(locale, "join_requests.batch_dialog_title", {
-                    count: String(dialog.requests.length),
-                  })
-                : label(locale, "join_requests.review_dialog_title")}
-            </Dialog.Title>
-            <Dialog.Description>
-              {label(
-                locale,
-                dialog?.batch
-                  ? "confirm.batch_review_join_requests.consequence"
-                  : "confirm.review_join_request.consequence",
-              )}
-            </Dialog.Description>
-            <div className="join-request-review-targets">
-              <span>{label(locale, "join_requests.review_targets")}</span>
-              <ul>
-                {dialog?.requests.map((request) => (
-                  <li key={request.request_id}>
-                    <strong>
-                      {request.applicant.display_name ??
-                        request.applicant.node_id}
-                    </strong>
-                    <span>
-                      {label(
-                        locale,
-                        `choice.join_request_review.${dialog.action}`,
-                      )}
-                      {" · "}
-                      {label(locale, "join_requests.revision")}{" "}
-                      {request.revision}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <p className="join-request-revision-notice">
-              {label(locale, "join_requests.revision_pinned")}
-            </p>
-            {dialog ? (
-              <section
-                className="join-request-review-grants"
-                aria-label={label(locale, "join_requests.grant_impact")}
-              >
-                <h3>{label(locale, "join_requests.grant_impact")}</h3>
-                {dialog.requests.map((request) => (
-                  <div
-                    className="join-request-review-grant"
-                    key={request.request_id}
-                  >
-                    <strong>
-                      {request.applicant.display_name ??
-                        request.applicant.node_id}
-                    </strong>
-                    <JoinRequestRisk
-                      request={request}
-                      locale={locale}
-                      loadedAtUnixMs={loadedAtUnixMs}
-                    />
-                  </div>
-                ))}
-              </section>
-            ) : null}
-            {dialog?.action !== "approve" ? (
-              <div className="form-field">
-                <ReasonSelect name={label(locale, "field.join_request_note")} locale={locale} kind="review"
-                  value={note} required={dialog?.action === "request_information"} onChange={setNote} />
-                <small>
-                  {label(
-                    locale,
-                    dialog?.action === "request_information"
-                      ? "join_requests.note_required"
-                      : "join_requests.note_optional",
-                  )}
-                </small>
-              </div>
-            ) : null}
-            {reviewErrors.length > 0 ? (
-              <ul className="form-errors" role="alert">
-                {reviewErrors.map((error) => (
-                  <li key={error}>{error}</li>
-                ))}
-              </ul>
-            ) : null}
-            {reviewFailure ? (
-              <p className="form-error" role="alert">
-                {reviewFailure}
-              </p>
-            ) : null}
-            <div className="dialog-actions">
-              <Dialog.Close asChild>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  disabled={submitting}
-                >
-                  {label(locale, "common.cancel")}
-                </button>
-              </Dialog.Close>
-              <button
-                className={
-                  dialog?.action === "reject"
-                    ? "danger-button"
-                    : "primary-button"
-                }
-                type="button"
-                disabled={
-                  pending ||
-                  Boolean(reviewBlockedReason || batchReviewBlockedReason)
-                }
-                onClick={() => void submitReview()}
-              >
-                {submitting
-                  ? label(locale, "common.operation_in_progress")
-                  : label(locale, "join_requests.confirm_review")}
-              </button>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                className="icon-button dialog-close"
-                type="button"
-                aria-label={label(locale, "common.close")}
-              >
-                <X size={17} />
-              </button>
-            </Dialog.Close>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-    </>
-  );
-}
-
 function localExitState(
   snapshot: NodeSnapshot,
   networkId: string,
@@ -3069,7 +2214,6 @@ function AdminRecoveryListCard({
 const NETWORK_LIST_ACTIONS = new Set([
   "list_network_members",
   "list_invitations",
-  "list_join_requests",
 ]);
 
 function ActionCard({
@@ -3084,16 +2228,12 @@ function ActionCard({
   requestedValues,
   lockedValues,
   joinAction,
-  joinPending,
-  previewJoinAction,
   statusInvitationAction,
   revokeInvitationAction,
   redeemInvitationAction,
   redeemInvitationPending,
   previewInvitationAction,
   isActionPending,
-  reviewJoinRequestAction,
-  batchReviewJoinRequestsAction,
   previewMemberRemovalAction,
   changeMemberLifecycleAction,
   networkMembersAction,
@@ -3116,16 +2256,12 @@ function ActionCard({
   requestedValues?: ActionValues;
   lockedValues?: ActionValues;
   joinAction?: NodeUiAction;
-  joinPending: boolean;
-  previewJoinAction?: NodeUiAction;
   statusInvitationAction?: NodeUiAction;
   revokeInvitationAction?: NodeUiAction;
   redeemInvitationAction?: NodeUiAction;
   redeemInvitationPending: boolean;
   previewInvitationAction?: NodeUiAction;
   isActionPending?: ActionPanelProps["isActionPending"];
-  reviewJoinRequestAction?: NodeUiAction;
-  batchReviewJoinRequestsAction?: NodeUiAction;
   previewMemberRemovalAction?: NodeUiAction;
   changeMemberLifecycleAction?: NodeUiAction;
   networkMembersAction?: NodeUiAction;
@@ -3164,13 +2300,6 @@ function ActionCard({
   const [result, setResult] = useState("");
   const [profileOutcome, setProfileOutcome] =
     useState<NetworkProfileOutcome | null>(null);
-  const [joinPreview, setJoinPreview] = useState<NodeNetworkJoinPreview | null>(
-    null,
-  );
-  const [joinRequests, setJoinRequests] = useState<{
-    result: NodeJoinRequestListResult;
-    loadedAtUnixMs: number;
-  } | null>(null);
   const [networkMembers, setNetworkMembers] =
     useState<NetworkMemberDirectory | null>(null);
   const [adminRecoveryStatus, setAdminRecoveryStatus] = useState<{
@@ -3181,7 +2310,6 @@ function ActionCard({
     items: AdminRecoveryStatusView[];
     loadedAtUnixMs: number;
   } | null>(null);
-  const [joinExitConfirmed, setJoinExitConfirmed] = useState(false);
   const [issuedInvitation, setIssuedInvitation] =
     useState<IssuedInvitation | null>(null);
   const [invitations, setInvitations] = useState<{
@@ -3230,32 +2358,6 @@ function ActionCard({
           : candidatesUnavailable
             ? label(locale, "coordinator.form.unavailable")
             : "";
-  const joinBlockedReason = !joinAction
-    ? label(locale, "join.action_unavailable")
-    : executionBlockReason(joinAction, snapshot, selectedNetwork)
-      ? blockReasonText(
-          executionBlockReason(joinAction, snapshot, selectedNetwork),
-          locale,
-        )
-      : "";
-  function joinRequestReviewBlockedReason(reviewAction?: NodeUiAction): string {
-    if (pageBlocked) return label(locale, pageBlocked.titleKey);
-    if (governanceBlockedReason) return governanceBlockedReason;
-    if (!reviewAction)
-      return label(locale, "join_requests.actions_unavailable");
-    const reason = executionBlockReason(
-      reviewAction,
-      snapshot,
-      selectedNetwork,
-    );
-    return reason ? blockReasonText(reason, locale) : "";
-  }
-  const reviewBlockedReason = joinRequestReviewBlockedReason(
-    reviewJoinRequestAction,
-  );
-  const batchReviewBlockedReason = joinRequestReviewBlockedReason(
-    batchReviewJoinRequestsAction,
-  );
   function invitationActionBlockedReason(
     target: NodeUiAction | undefined,
     governanceWrite: boolean,
@@ -3470,12 +2572,9 @@ function ActionCard({
     setErrors([]);
     setFailure("");
     setProfileOutcome(null);
-    setJoinPreview(null);
-    setJoinRequests(null);
     setNetworkMembers(null);
     setAdminRecoveryStatus(null);
     setAdminRecoveries(null);
-    setJoinExitConfirmed(false);
     setIssuedInvitation(null);
     setInvitations(null);
     setInvitationStatus(null);
@@ -3714,20 +2813,8 @@ function ActionCard({
           const revision = submission.outcome.data.signed_profile.document.revision;
           setValues((current) => ({ ...current, expected_revision: String(revision) }));
         }
-        if (submission.outcome.status === "network_join_preview") {
-          setJoinPreview(submission.outcome.data);
-                setJoinExitConfirmed(false);
-          setOpen(true);
-        } else if (submission.outcome.status === "join_requests") {
-          setJoinRequests({
-            result: submission.outcome.data,
-            loadedAtUnixMs: Date.now(),
-          });
-          setNetworkMembers(null);
-          setOpen(true);
-        } else if (submission.outcome.status === "network_members") {
+        if (submission.outcome.status === "network_members") {
           setNetworkMembers(submission.outcome.data);
-          setJoinRequests(null);
           setOpen(true);
         } else if (
           submission.outcome.status === "admin_recovery_status" ||
@@ -3742,13 +2829,6 @@ function ActionCard({
           submission.outcome.status !== "member_removal_preview" &&
           submission.outcome.status !== "member_lifecycle_changed"
         ) {
-          if (
-            submission.outcome.status === "network_joined" ||
-            submission.outcome.status === "network_left"
-          ) {
-            setJoinPreview(null);
-                    setJoinExitConfirmed(false);
-          }
           setOpen(false);
         }
       } else if (submission.operation) {
@@ -3767,78 +2847,6 @@ function ActionCard({
     startedContextualList.current = true;
     loadContextualList();
   }, [open, contextualList, blocked, pending]);
-
-  async function confirmJoin(): Promise<void> {
-    if (
-      !joinPreview ||
-      !joinAction ||
-      joinPreview.join_requires_exit_consent && !joinExitConfirmed
-    ) {
-      return;
-    }
-    setErrors([]);
-    setFailure("");
-    setResult("");
-    try {
-      const submission = await onSubmit(
-        joinAction,
-        {
-          ...joinPreviewValues(
-            joinPreview,
-            joinPreview.join_requires_exit_consent && joinExitConfirmed,
-          ),
-          acknowledged_at_unix_ms: String(Date.now()),
-        },
-        () => {},
-      );
-      if (submission.outcome?.status === "rejected") {
-        setFailure(outcomeSummary(submission.outcome, locale));
-      } else if (submission.outcome) {
-        setResult(outcomeSummary(submission.outcome, locale));
-        if (submission.outcome.status === "network_joined") {
-          setJoinPreview(null);
-                setJoinExitConfirmed(false);
-          setOpen(false);
-        }
-      } else if (submission.operation) {
-        setFailure(operationFailureSummary(submission.operation, locale));
-      } else {
-        setFailure(label(locale, "common.operation_failed_generic"));
-      }
-    } catch (error) {
-      setFailure(actionFailureMessage(error, locale));
-    }
-  }
-
-  async function previewJoinAgain(): Promise<void> {
-    if (!joinPreview || !previewJoinAction) {
-      setFailure(label(locale, "join.action_unavailable"));
-      return;
-    }
-    setErrors([]);
-    setFailure("");
-    setResult("");
-    try {
-      const submission = await onSubmit(
-        previewJoinAction,
-        { network_id: joinPreview.network_id },
-        () => {},
-      );
-      if (submission.outcome?.status === "rejected") {
-        setFailure(outcomeSummary(submission.outcome, locale));
-      } else if (submission.outcome?.status === "network_join_preview") {
-        setJoinPreview(submission.outcome.data);
-            setJoinExitConfirmed(false);
-        setOpen(true);
-      } else if (submission.operation) {
-        setFailure(operationFailureSummary(submission.operation, locale));
-      } else {
-        setFailure(label(locale, "common.operation_failed_generic"));
-      }
-    } catch (error) {
-      setFailure(actionFailureMessage(error, locale));
-    }
-  }
 
   async function confirmInvitation(confirmValues: ActionValues): Promise<void> {
     const invitationExitMode = invitationPreview
@@ -3939,31 +2947,6 @@ function ActionCard({
     setOpen(true);
   }
 
-  function handleJoinRequestsReviewed(ack: NodeJoinRequestReviewAck): void {
-    setJoinRequests((current) => {
-      if (!current) return current;
-      const reviewed = new Map(
-        ack.reviews.map((review) => [review.request_id, review]),
-      );
-      return {
-        ...current,
-        result: {
-          ...current.result,
-          requests: current.result.requests.map((request) => {
-            const result = reviewed.get(request.request_id);
-            return result
-              ? {
-                  ...request,
-                  state: result.state,
-                  revision: result.revision,
-                }
-              : request;
-          }),
-        },
-      };
-    });
-  }
-
   function handleLifecycleChanged(change: MemberLifecycleChange): void {
     if (!networkMembersAction) return;
     void onSubmit(
@@ -4009,7 +2992,6 @@ function ActionCard({
             if (open) {
               onClose();
             } else {
-              setJoinRequests(null);
               setNetworkMembers(null);
               onOpen();
             }
@@ -4031,18 +3013,6 @@ function ActionCard({
         <div ref={profileResultRef} tabIndex={-1} role="group" aria-label={result}>
           <NetworkProfileResultCard outcome={profileOutcome} locale={locale} />
         </div>
-      ) : null}
-      {joinPreview ? (
-        <JoinPreviewCard
-          preview={joinPreview}
-          locale={locale}
-          exitContributionChecked={joinExitConfirmed}
-          pending={joinPending}
-          blockedReason={joinBlockedReason}
-          onExitContributionCheckedChange={setJoinExitConfirmed}
-          onPreviewAgain={() => void previewJoinAgain()}
-          onConfirm={() => void confirmJoin()}
-        />
       ) : null}
       {networkMembers && action.id === "list_network_members" ? (
         <MemberDirectoryCard
@@ -4072,21 +3042,6 @@ function ActionCard({
           items={adminRecoveries.items}
           loadedAtUnixMs={adminRecoveries.loadedAtUnixMs}
           locale={locale}
-        />
-      ) : null}
-      {joinRequests ? (
-        <JoinRequestListCard
-          key={`${joinRequests.result.network_id}:${joinRequests.loadedAtUnixMs}`}
-          result={joinRequests.result}
-          locale={locale}
-          loadedAtUnixMs={joinRequests.loadedAtUnixMs}
-          reviewAction={reviewJoinRequestAction}
-          batchReviewAction={batchReviewJoinRequestsAction}
-          reviewBlockedReason={reviewBlockedReason}
-          batchReviewBlockedReason={batchReviewBlockedReason}
-          isActionPending={isActionPending}
-          onSubmit={onSubmit}
-          onReviewed={handleJoinRequestsReviewed}
         />
       ) : null}
       {issuedInvitation && action.id === "create_invitation" ? (
@@ -4289,31 +3244,23 @@ export function ActionPanel(props: ActionPanelProps) {
       </div>
     </div>
   ) : null;
-  const [query, setQuery] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
   const [openActionId, setOpenActionId] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const commandSurfaceRef = useRef<HTMLDivElement | null>(null);
   const [requestedCardKeys, setRequestedCardKeys] = useState<
     Record<string, number>
   >({});
   const [feedback, setFeedback] = useState<{ message: string; failed: boolean } | null>(null);
   const directInFlight = useRef(new Set<string>());
   const handledRequest = useRef<ActionPanelProps["requestedAction"]>(null);
-  const commandSurfaceRef = useRef<HTMLDivElement>(null);
   const workspaceOpener = useRef<HTMLElement | null>(null);
   const groupHeadingId = useId();
   const menuId = useId();
-  const hasIntegratedJoinReview = actions.some(
-    (action) => action.id === "list_join_requests",
+  const renderedActions = actions.filter(
+    // The directory supplies the selected member and the revision of that record.
+    (action) => action.id !== "change_member_lifecycle",
   );
-  const renderedActions = actions.filter((action) => {
-    if (action.id === "change_member_lifecycle") {
-      // The directory supplies the selected member and the revision of that record.
-      return false;
-    }
-    return !hasIntegratedJoinReview || (
-      action.id !== "review_join_request" && action.id !== "batch_review_join_requests"
-    );
-  });
   const hasGovernanceBlockedAction = renderedActions.some((action) =>
     actionRequiresCoordinatorGovernance(action) &&
     !executionBlockReason(action, props.snapshot, props.selectedNetwork),
@@ -4322,14 +3269,14 @@ export function ActionPanel(props: ActionPanelProps) {
     !props.interactionBlocked && hasGovernanceBlockedAction
     ? governanceFreezeNotice
     : null;
-  const commandPageId = props.pageId ?? inferCommandPageId(renderedActions);
+  const commandPageId = props.pageId;
   const primaryCandidate = commandPrimaryAction(
     commandPageId,
     renderedActions,
     props.snapshot,
   );
   const primaryAction =
-    primaryCandidate && (props.pageId === "networks" || !actionBlockReason(primaryCandidate))
+    primaryCandidate && (commandPageId === "networks" || !actionBlockReason(primaryCandidate))
       ? primaryCandidate
       : undefined;
   const quickActions = (QUICK_ACTION_IDS[commandPageId] ?? []).flatMap(
@@ -4354,15 +3301,19 @@ export function ActionPanel(props: ActionPanelProps) {
   const openAction = effectiveOpenActionId
     ? renderedActions.find((action) => action.id === effectiveOpenActionId)
     : undefined;
+  const openActionHelpKey = openAction
+    ? `action.${openAction.id}.help`
+    : "";
+  const openActionHelp = openActionHelpKey
+    ? label(locale, openActionHelpKey)
+    : "";
+  const hasOpenActionHelp = Boolean(openActionHelp) && openActionHelp !== openActionHelpKey;
 
   function lockedActionValues(action: NodeUiAction): ActionValues | undefined {
     return props.networkTarget ? networkActionTarget(action, props.networkTarget) : undefined;
   }
 
   function actionMode(action: NodeUiAction): "workspace" | "direct" {
-    if (action.id === "refresh_discovery_index" && props.snapshot.discovery_index?.index_url) {
-      return "direct";
-    }
     const locked = lockedActionValues(action);
     if (
       NETWORK_LIST_ACTIONS.has(action.id) || action.id === "preview_invitation" ||
@@ -4535,10 +3486,6 @@ export function ActionPanel(props: ActionPanelProps) {
         joinAction={actions.find(
           (candidate) => candidate.id === "join_network",
         )}
-        joinPending={actions.some((candidate) => candidate.id === "join_network" && isActionPending(candidate))}
-        previewJoinAction={actions.find(
-          (candidate) => candidate.id === "preview_join_network",
-        )}
         statusInvitationAction={actions.find(
           (candidate) => candidate.id === "get_invitation_status",
         )}
@@ -4553,12 +3500,6 @@ export function ActionPanel(props: ActionPanelProps) {
           (candidate) => candidate.id === "preview_invitation",
         )}
         isActionPending={isActionPending}
-        reviewJoinRequestAction={actions.find(
-          (candidate) => candidate.id === "review_join_request",
-        )}
-        batchReviewJoinRequestsAction={actions.find(
-          (candidate) => candidate.id === "batch_review_join_requests",
-        )}
         previewMemberRemovalAction={actions.find(
           (candidate) => candidate.id === "preview_member_removal",
         )}
@@ -4642,27 +3583,27 @@ export function ActionPanel(props: ActionPanelProps) {
     );
   }
 
-  function menuItem(action: NodeUiAction, editIndex = false): JSX.Element {
+  function menuItem(action: NodeUiAction): JSX.Element {
     const blockedReason = actionBlockReason(action);
     const disabled = Boolean(blockedReason || isActionPending(action));
-    const opensDialog = editIndex || actionMode(action) !== "direct";
+    const opensDialog = actionMode(action) !== "direct";
     return (
       <button
         type="button"
         role="menuitem"
         className="page-command-menu-item"
-        key={editIndex ? `${action.id}-edit` : action.id}
+        key={action.id}
         disabled={disabled}
         aria-disabled={disabled}
         aria-haspopup={opensDialog ? "dialog" : undefined}
         title={blockedReason || undefined}
-        onClick={(event) => editIndex ? openWorkspace(action) : activate(action, undefined, event.currentTarget)}
+        onClick={(event) => activate(action, undefined, event.currentTarget)}
       >
         <span className="page-command-menu-icon">
           {commandActionIcon(action.id)}
         </span>
         <span className="page-command-menu-copy">
-          <strong>{label(locale, editIndex ? "discovery.action.refresh_custom" : action.label_key)}</strong>
+          <strong>{label(locale, action.label_key)}</strong>
           {blockedReason ? <small>{blockedReason}</small> : null}
         </span>
       </button>
@@ -4670,8 +3611,7 @@ export function ActionPanel(props: ActionPanelProps) {
   }
 
   function menuItems(action: NodeUiAction): JSX.Element[] {
-    return action.id === "refresh_discovery_index" && actionMode(action) === "direct"
-      ? [menuItem(action), menuItem(action, true)] : [menuItem(action)];
+    return [menuItem(action)];
   }
 
   const surface = (
@@ -4796,6 +3736,9 @@ export function ActionPanel(props: ActionPanelProps) {
                 {props.networkTarget ? ` · ${props.networkTarget.name}` : ""}
               </span>
               <h2>{label(locale, openAction.label_key)}</h2>
+              {hasOpenActionHelp ? (
+                <p className="action-inline-workspace-description">{openActionHelp}</p>
+              ) : null}
             </div>
             <button
               type="button"

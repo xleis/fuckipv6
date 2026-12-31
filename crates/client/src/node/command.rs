@@ -13,15 +13,14 @@ use fuckipv6_common::domain::{
     ExitContributionMode, ExitContributionObligation, ExitContributionScope, ExitHealthAssessment,
     ExitHealthSnapshot, ExitSelectionPolicy, InvitationCode, InvitationCreateRequest, InvitationId,
     InvitationPreview, InvitationRedeemRequest, InvitationRedemption, InvitationStatusView,
-    IssuedInvitation, JoinRequest, JoinRequestReviewAction, JoinRequestState,
+    IssuedInvitation,
     LeakDetectionAssessment, LeakDetectionSnapshot, MemberLifecycleAction, MemberLifecycleChange,
-    MemberRemovalPreview, MembershipRole, NetworkCreateProfile, NetworkDiscoveryRecord,
-    NetworkEndpoint, NetworkGroupChange, NetworkGroupPreview, NetworkGroupState, NetworkId,
+    MemberRemovalPreview, MembershipRole, NetworkCreateProfile,
+    NetworkId,
     NetworkJoinMode, NetworkJoinPreview, NetworkMemberDirectory, NetworkProfileApplyResult,
     NetworkProfilePreview, NetworkProfileUpdate, NetworkVisibility, PermissionDenialCode,
     PolicyTestInput, PolicyTestResult, RelayGovernanceAction, TrafficPolicy,
     TrafficPolicyTestComparison, TrafficPolicyTestInput, TrafficPolicyTestVisibility,
-    JOIN_REQUEST_MAX_INFORMATION_REQUEST_CHARS, JOIN_REQUEST_MAX_REASON_CHARS,
     NETWORK_PROFILE_MAX_TAG_CHARS,
 };
 use fuckipv6_common::{validate_ipv4_cidr, validate_ipv6_cidr, NetworkAllocation, NetworkMode};
@@ -53,7 +52,7 @@ use crate::traffic_policy_transaction::{
     TrafficPolicyHistorySnapshot, TrafficPolicyPreview, TrafficPolicyRollbackResult,
 };
 
-use fuckipv6_common::domain::{GroupId, NodeId, ResolvedNetworkGroups};
+use fuckipv6_common::domain::NodeId;
 
 /// One request accepted by the node command layer from CLI, IPC, WebUI or Tauri.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
@@ -92,26 +91,11 @@ pub enum NodeCommandKind {
     CreateNetwork,
     PreviewNetworkProfile,
     UpdateNetworkProfile,
-    PublishNetworkDiscovery,
-    UpdateNetworkDiscovery,
-    UnpublishNetworkDiscovery,
-    RefreshDiscoveryIndex,
-    RetryDiscoveryIndex,
-    PreviewJoinNetwork,
     JoinNetwork,
-    SubmitJoinRequest,
-    ListJoinRequests,
     ListNetworkMembers,
-    ListNetworkGroups,
-    PreviewNetworkGroups,
-    ApplyNetworkGroups,
     PreviewMemberRemoval,
     ChangeMemberLifecycle,
     ChangeMemberLifecycleBatch,
-    ReviewJoinRequest,
-    BatchReviewJoinRequests,
-    WithdrawJoinRequest,
-    ResubmitJoinRequest,
     CreateInvitation,
     ListInvitations,
     GetInvitationStatus,
@@ -167,7 +151,7 @@ pub enum NodeCommandKind {
 }
 
 impl NodeCommandKind {
-    pub const ALL: [Self; 81] = [
+    pub const ALL: [Self; 66] = [
         Self::GetSnapshot,
         Self::GetUiManifest,
         Self::GetDiagnostics,
@@ -178,26 +162,11 @@ impl NodeCommandKind {
         Self::CreateNetwork,
         Self::PreviewNetworkProfile,
         Self::UpdateNetworkProfile,
-        Self::PublishNetworkDiscovery,
-        Self::UpdateNetworkDiscovery,
-        Self::UnpublishNetworkDiscovery,
-        Self::RefreshDiscoveryIndex,
-        Self::RetryDiscoveryIndex,
-        Self::PreviewJoinNetwork,
         Self::JoinNetwork,
-        Self::SubmitJoinRequest,
-        Self::ListJoinRequests,
         Self::ListNetworkMembers,
-        Self::ListNetworkGroups,
-        Self::PreviewNetworkGroups,
-        Self::ApplyNetworkGroups,
         Self::PreviewMemberRemoval,
         Self::ChangeMemberLifecycle,
         Self::ChangeMemberLifecycleBatch,
-        Self::ReviewJoinRequest,
-        Self::BatchReviewJoinRequests,
-        Self::WithdrawJoinRequest,
-        Self::ResubmitJoinRequest,
         Self::CreateInvitation,
         Self::ListInvitations,
         Self::GetInvitationStatus,
@@ -253,7 +222,7 @@ impl NodeCommandKind {
 
     /// Commands that must be reachable through a user-visible manifest action.
     /// The manifest bootstrap command is deliberately excluded.
-    pub const ACTIONS: [Self; 79] = [
+    pub const ACTIONS: [Self; 64] = [
         Self::GetSnapshot,
         Self::GetDiagnostics,
         Self::StartNetworks,
@@ -263,25 +232,10 @@ impl NodeCommandKind {
         Self::CreateNetwork,
         Self::PreviewNetworkProfile,
         Self::UpdateNetworkProfile,
-        Self::PublishNetworkDiscovery,
-        Self::UpdateNetworkDiscovery,
-        Self::UnpublishNetworkDiscovery,
-        Self::RefreshDiscoveryIndex,
-        Self::RetryDiscoveryIndex,
-        Self::PreviewJoinNetwork,
         Self::JoinNetwork,
-        Self::SubmitJoinRequest,
-        Self::ListJoinRequests,
         Self::ListNetworkMembers,
-        Self::ListNetworkGroups,
-        Self::PreviewNetworkGroups,
-        Self::ApplyNetworkGroups,
         Self::PreviewMemberRemoval,
         Self::ChangeMemberLifecycle,
-        Self::ReviewJoinRequest,
-        Self::BatchReviewJoinRequests,
-        Self::WithdrawJoinRequest,
-        Self::ResubmitJoinRequest,
         Self::CreateInvitation,
         Self::ListInvitations,
         Self::GetInvitationStatus,
@@ -356,7 +310,6 @@ impl NodeCommandKind {
                 | Self::CleanupResiduals
                 | Self::ChangeMemberLifecycle
                 | Self::ChangeMemberLifecycleBatch
-                | Self::ApplyNetworkGroups
                 | Self::CreateInvitation
                 | Self::RevokeInvitation
                 | Self::PreviewInvitation
@@ -380,26 +333,11 @@ impl NodeCommandKind {
             Self::CreateNetwork => "create_network",
             Self::PreviewNetworkProfile => "preview_network_profile",
             Self::UpdateNetworkProfile => "update_network_profile",
-            Self::PublishNetworkDiscovery => "publish_network_discovery",
-            Self::UpdateNetworkDiscovery => "update_network_discovery",
-            Self::UnpublishNetworkDiscovery => "unpublish_network_discovery",
-            Self::RefreshDiscoveryIndex => "refresh_discovery_index",
-            Self::RetryDiscoveryIndex => "retry_discovery_index",
-            Self::PreviewJoinNetwork => "preview_join_network",
             Self::JoinNetwork => "join_network",
-            Self::SubmitJoinRequest => "submit_join_request",
-            Self::ListJoinRequests => "list_join_requests",
-            Self::ListNetworkGroups => "list_network_groups",
-            Self::PreviewNetworkGroups => "preview_network_groups",
-            Self::ApplyNetworkGroups => "apply_network_groups",
             Self::ListNetworkMembers => "list_network_members",
             Self::PreviewMemberRemoval => "preview_member_removal",
             Self::ChangeMemberLifecycle => "change_member_lifecycle",
             Self::ChangeMemberLifecycleBatch => "change_member_lifecycle_batch",
-            Self::ReviewJoinRequest => "review_join_request",
-            Self::BatchReviewJoinRequests => "batch_review_join_requests",
-            Self::WithdrawJoinRequest => "withdraw_join_request",
-            Self::ResubmitJoinRequest => "resubmit_join_request",
             Self::CreateInvitation => "create_invitation",
             Self::ListInvitations => "list_invitations",
             Self::GetInvitationStatus => "get_invitation_status",
@@ -469,20 +407,9 @@ impl NodeCommandKind {
                 | Self::RebuildTun
                 | Self::CreateNetwork
                 | Self::UpdateNetworkProfile
-                | Self::PublishNetworkDiscovery
-                | Self::UpdateNetworkDiscovery
-                | Self::UnpublishNetworkDiscovery
-                | Self::RefreshDiscoveryIndex
-                | Self::RetryDiscoveryIndex
                 | Self::JoinNetwork
-                | Self::SubmitJoinRequest
-                | Self::ReviewJoinRequest
-                | Self::BatchReviewJoinRequests
-                | Self::WithdrawJoinRequest
-                | Self::ResubmitJoinRequest
                 | Self::ChangeMemberLifecycle
                 | Self::ChangeMemberLifecycleBatch
-                | Self::ApplyNetworkGroups
                 | Self::CreateInvitation
                 | Self::RevokeInvitation
                 | Self::RedeemInvitation
@@ -528,15 +455,7 @@ impl NodeCommandKind {
             self,
             Self::CreateNetwork
                 | Self::UpdateNetworkProfile
-                | Self::PublishNetworkDiscovery
-                | Self::UpdateNetworkDiscovery
-                | Self::UnpublishNetworkDiscovery
                 | Self::JoinNetwork
-                | Self::SubmitJoinRequest
-                | Self::ReviewJoinRequest
-                | Self::BatchReviewJoinRequests
-                | Self::WithdrawJoinRequest
-                | Self::ResubmitJoinRequest
                 | Self::ChangeMemberLifecycle
                 | Self::ChangeMemberLifecycleBatch
                 | Self::CreateInvitation
@@ -600,50 +519,17 @@ pub enum NodeCommand {
     PreviewNetworkProfile(NodeNetworkProfileCommand),
     /// Atomically apply, re-sign and audit a public profile update.
     UpdateNetworkProfile(NodeNetworkProfileCommand),
-    /// Sign and publish the current public profile to a discovery index.
-    PublishNetworkDiscovery(NodeNetworkDiscoveryCommand),
-    /// Sign a newer discovery revision and publish it.
-    UpdateNetworkDiscovery(NodeNetworkDiscoveryCommand),
-    /// Sign and publish a terminal revocation for a discovery record.
-    UnpublishNetworkDiscovery(NodeNetworkDiscoveryCommand),
-    /// Fetch and verify the signed discovery index without changing any data plane.
-    RefreshDiscoveryIndex {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        index_url: Option<String>,
-    },
-    /// Retry the last configured discovery index after an outage.
-    RetryDiscoveryIndex,
-    /// Read-only disclosure preview for a signed open-network discovery record.
-    PreviewJoinNetwork(NodePreviewJoinNetworkCommand),
-    /// Confirm and directly join a network using signed discovery material that
+    /// Confirm and directly join a network using signed network material that
     /// is revalidated against the persisted revision/revocation watermark.
     JoinNetwork(Box<NodeJoinNetworkCommand>),
-    /// Submit an owner-authored request to join an approval-required network.
-    SubmitJoinRequest(NodeSubmitJoinRequestCommand),
-    /// List the caller's own requests or every request when the caller is a
-    /// current network owner/administrator.
-    ListJoinRequests(NodeListJoinRequestsCommand),
     /// Read the Coordinator-authoritative, privacy-filtered member directory.
     ListNetworkMembers(NodeNetworkMembersCommand),
-    ListNetworkGroups {
-        network_id: NetworkId,
-    },
-    PreviewNetworkGroups(NetworkGroupChange),
-    ApplyNetworkGroups(NetworkGroupChange),
     /// Disclose the exact access, File and data impact before member removal.
     PreviewMemberRemoval(NodeMemberRemovalPreviewCommand),
     /// Apply one revision-checked member lifecycle governance action.
     ChangeMemberLifecycle(NodeChangeMemberLifecycleCommand),
     /// Contextual topology operation, advertised by the lifecycle action.
     ChangeMemberLifecycleBatch(NodeChangeMemberLifecycleBatchCommand),
-    /// Apply one revision-checked approval decision.
-    ReviewJoinRequest(NodeReviewJoinRequestCommand),
-    /// Apply a revision-checked approval batch atomically.
-    BatchReviewJoinRequests(NodeBatchReviewJoinRequestsCommand),
-    /// Withdraw the caller's own pending request.
-    WithdrawJoinRequest(NodeWithdrawJoinRequestCommand),
-    /// Answer an information request and return it to pending review.
-    ResubmitJoinRequest(NodeResubmitJoinRequestCommand),
     /// Create a one-time authenticated invitation and reveal its credential once.
     CreateInvitation(NodeCreateInvitationCommand),
     /// List redacted invitation metadata for one managed network.
@@ -767,26 +653,11 @@ impl NodeCommand {
             Self::CreateNetwork(_) => NodeCommandKind::CreateNetwork,
             Self::PreviewNetworkProfile(_) => NodeCommandKind::PreviewNetworkProfile,
             Self::UpdateNetworkProfile(_) => NodeCommandKind::UpdateNetworkProfile,
-            Self::PublishNetworkDiscovery(_) => NodeCommandKind::PublishNetworkDiscovery,
-            Self::UpdateNetworkDiscovery(_) => NodeCommandKind::UpdateNetworkDiscovery,
-            Self::UnpublishNetworkDiscovery(_) => NodeCommandKind::UnpublishNetworkDiscovery,
-            Self::RefreshDiscoveryIndex { .. } => NodeCommandKind::RefreshDiscoveryIndex,
-            Self::RetryDiscoveryIndex => NodeCommandKind::RetryDiscoveryIndex,
-            Self::PreviewJoinNetwork(_) => NodeCommandKind::PreviewJoinNetwork,
             Self::JoinNetwork(_) => NodeCommandKind::JoinNetwork,
-            Self::SubmitJoinRequest(_) => NodeCommandKind::SubmitJoinRequest,
-            Self::ListJoinRequests(_) => NodeCommandKind::ListJoinRequests,
-            Self::ListNetworkGroups { .. } => NodeCommandKind::ListNetworkGroups,
-            Self::PreviewNetworkGroups(_) => NodeCommandKind::PreviewNetworkGroups,
-            Self::ApplyNetworkGroups(_) => NodeCommandKind::ApplyNetworkGroups,
             Self::ListNetworkMembers(_) => NodeCommandKind::ListNetworkMembers,
             Self::PreviewMemberRemoval(_) => NodeCommandKind::PreviewMemberRemoval,
             Self::ChangeMemberLifecycle(_) => NodeCommandKind::ChangeMemberLifecycle,
             Self::ChangeMemberLifecycleBatch(_) => NodeCommandKind::ChangeMemberLifecycleBatch,
-            Self::ReviewJoinRequest(_) => NodeCommandKind::ReviewJoinRequest,
-            Self::BatchReviewJoinRequests(_) => NodeCommandKind::BatchReviewJoinRequests,
-            Self::WithdrawJoinRequest(_) => NodeCommandKind::WithdrawJoinRequest,
-            Self::ResubmitJoinRequest(_) => NodeCommandKind::ResubmitJoinRequest,
             Self::CreateInvitation(_) => NodeCommandKind::CreateInvitation,
             Self::ListInvitations(_) => NodeCommandKind::ListInvitations,
             Self::GetInvitationStatus(_) => NodeCommandKind::GetInvitationStatus,
@@ -907,37 +778,11 @@ impl NodeCommand {
             Self::PreviewNetworkProfile(command) | Self::UpdateNetworkProfile(command) => {
                 command.validate()
             }
-            Self::PublishNetworkDiscovery(command)
-            | Self::UpdateNetworkDiscovery(command)
-            | Self::UnpublishNetworkDiscovery(command) => command.validate(),
-            Self::RefreshDiscoveryIndex { index_url } => {
-                if index_url
-                    .as_deref()
-                    .is_some_and(|url| url.trim().is_empty())
-                {
-                    return Err(invalid(
-                        "发现索引 URL 不能为空字符串；使用省略值重试已保存的索引",
-                    ));
-                }
-                Ok(())
-            }
-            Self::RetryDiscoveryIndex => Ok(()),
-            Self::PreviewJoinNetwork(command) => command.validate(),
             Self::JoinNetwork(command) => command.validate(),
-            Self::SubmitJoinRequest(command) => command.validate(),
-            Self::ListJoinRequests(command) => command.validate(),
             Self::ListNetworkMembers(command) => command.validate(),
-            Self::ListNetworkGroups { .. } => Ok(()),
-            Self::PreviewNetworkGroups(command) | Self::ApplyNetworkGroups(command) => command
-                .validate()
-                .map_err(|error| invalid(error.message()).with_message_key("groups.error.invalid")),
             Self::PreviewMemberRemoval(command) => command.validate(),
             Self::ChangeMemberLifecycle(command) => command.validate(),
             Self::ChangeMemberLifecycleBatch(command) => command.validate(),
-            Self::ReviewJoinRequest(command) => command.validate(),
-            Self::BatchReviewJoinRequests(command) => command.validate(),
-            Self::WithdrawJoinRequest(command) => command.validate(),
-            Self::ResubmitJoinRequest(command) => command.validate(),
             Self::CreateInvitation(command) => command.validate(),
             Self::ListInvitations(command) => command.validate(),
             Self::GetInvitationStatus(command) => command.validate(),
@@ -1234,7 +1079,7 @@ pub struct NodeCreateNetworkCommand {
     #[serde(default)]
     pub exit_contribution_mode: ExitContributionMode,
     /// Administrator-owned Exit selection governance. Legacy payloads default
-    /// to member choice with no additional network/group/member narrowing.
+    /// to member choice with no additional network/member narrowing.
     #[serde(default)]
     pub exit_selection_policy: ExitSelectionPolicy,
     pub signaling_port: u16,
@@ -1532,62 +1377,10 @@ impl NodeNetworkProfileCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeNetworkDiscoveryCommand {
-    pub network_name: String,
-    pub index_url: String,
-}
-
-impl NodeNetworkDiscoveryCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_network_name(&self.network_name)?;
-        if self.index_url.trim().is_empty() {
-            return Err(invalid("发现索引 URL 不能为空").for_network(self.network_name.clone()));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodePreviewJoinNetworkCommand {
-    pub network_id: String,
-}
-
-impl crate::node::NodePreviewJoinNetworkCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        if self.network_id.trim().is_empty() {
-            return Err(invalid("预览加入时必须选择网络 ID"));
-        }
-        if fuckipv6_common::domain::NetworkId::parse(self.network_id.clone()).is_err() {
-            return Err(invalid("网络 ID 格式无效"));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeJoinNetworkCommand {
     pub target: String,
     pub network_name: Option<String>,
     pub start: bool,
-    /// Public signed discovery material selected by the user. It is never
-    /// trusted as cached authority: the handler replaces or revalidates it from
-    /// the persisted discovery snapshot immediately before mutation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discovery_record: Option<NetworkDiscoveryRecord>,
-    /// Stable network selected from a discovery preview.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub network_id: Option<String>,
-    /// Exact discovery digest shown in the preview.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub network_policy_revision: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub privacy_policy_revision: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terms_hash: Option<ContentHash>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acknowledged_at_unix_ms: Option<u64>,
     /// Explicit acknowledgement of the network's Exit contribution obligation.
     /// A network declaration never enables this node's local Exit service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1601,80 +1394,13 @@ pub struct NodeJoinNetworkCommand {
 
 impl NodeJoinNetworkCommand {
     fn validate(&self) -> Result<(), NodeProblem> {
-        if self.target.trim().is_empty() && self.network_id.is_none() {
-            return Err(invalid("加入网络的目标地址、票据或网络 ID 不能为空"));
+        if self.target.trim().is_empty() {
+            return Err(invalid("加入网络的目标地址或票据不能为空"));
         }
         if let Some(name) = self.network_name.as_deref() {
             validate_network_name(name)?;
         }
-        if let (Some(name), Some(record)) =
-            (self.network_name.as_deref(), self.discovery_record.as_ref())
-        {
-            if name != record.document.name {
-                return Err(
-                    invalid("加入网络名称与签名发现记录不一致").for_network(name.to_owned())
-                );
-            }
-        }
-        if let Some(network_id) = self.network_id.as_deref() {
-            fuckipv6_common::domain::NetworkId::parse(network_id.to_owned())
-                .map_err(|_| invalid("网络 ID 格式无效"))?;
-            if self.preview_digest.as_deref().is_none_or(str::is_empty)
-                || self.network_policy_revision.unwrap_or(0) == 0
-                || self.privacy_policy_revision.unwrap_or(0) == 0
-                || self.terms_hash.is_none()
-                || self.acknowledged_at_unix_ms.unwrap_or(0) == 0
-            {
-                return Err(invalid("加入网络前必须确认完整的预览条款"));
-            }
-            if let Some(record) = self.discovery_record.as_ref() {
-                if record.document.network_id.as_str() != network_id {
-                    return Err(invalid("网络 ID 与签名发现记录不一致"));
-                }
-            }
-        } else if self.preview_digest.is_some()
-            || self.network_policy_revision.is_some()
-            || self.privacy_policy_revision.is_some()
-            || self.terms_hash.is_some()
-            || self.acknowledged_at_unix_ms.is_some()
-        {
-            return Err(invalid("确认字段必须和 network_id 一起提交"));
-        }
         Ok(())
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeSubmitJoinRequestCommand {
-    pub network_id: String,
-    pub reason: String,
-}
-
-impl NodeSubmitJoinRequestCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_network_id_field(&self.network_id)?;
-        validate_join_request_reason_field(&self.reason)
-    }
-}
-
-impl std::fmt::Debug for NodeSubmitJoinRequestCommand {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("NodeSubmitJoinRequestCommand")
-            .field("network_id", &self.network_id)
-            .field("reason", &"[redacted]")
-            .finish()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeListJoinRequestsCommand {
-    pub network_id: String,
-}
-
-impl NodeListJoinRequestsCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_network_id_field(&self.network_id)
     }
 }
 
@@ -1817,7 +1543,7 @@ impl NodeChangeMemberLifecycleCommand {
                     | MemberLifecycleAction::Resume
             )
         {
-            return Err(join_request_invalid(
+            return Err(member_governance_invalid(
                 "member_lifecycle.error.invalid_transition",
                 "该成员治理动作不支持 revision 0",
             ));
@@ -1836,7 +1562,7 @@ impl NodeChangeMemberLifecycleBatchCommand {
                 target.expected_revision == Some(0) || !seen.insert(&target.target_node_id)
             })
         {
-            return Err(join_request_invalid(
+            return Err(member_governance_invalid(
                 "member_lifecycle.error.invalid_batch",
                 "成员治理批量请求包含无效动作、目标、版本或数量",
             ));
@@ -1850,7 +1576,7 @@ fn validate_lifecycle_reason(reason: Option<&str>) -> Result<(), NodeProblem> {
         let reason = reason.trim();
         if reason.is_empty() || reason.chars().count() > 512 || reason.chars().any(char::is_control)
         {
-            return Err(join_request_invalid(
+            return Err(member_governance_invalid(
                 "member_lifecycle.error.invalid_reason",
                 "成员治理原因必须为 1 至 512 个字符且不能包含控制字符",
             ));
@@ -1885,147 +1611,6 @@ impl std::fmt::Debug for NodeChangeMemberLifecycleBatchCommand {
             .field("action", &self.action)
             .field("targets", &self.targets)
             .field("reason", &self.reason.as_ref().map(|_| "[redacted]"))
-            .finish()
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeJoinRequestReviewItem {
-    pub request_id: String,
-    pub expected_revision: u64,
-    pub action: JoinRequestReviewAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
-impl std::fmt::Debug for NodeJoinRequestReviewItem {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("NodeJoinRequestReviewItem")
-            .field("request_id", &self.request_id)
-            .field("expected_revision", &self.expected_revision)
-            .field("action", &self.action)
-            .field("note", &self.note.as_ref().map(|_| "[redacted]"))
-            .finish()
-    }
-}
-
-impl NodeJoinRequestReviewItem {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_join_request_id_field(&self.request_id)?;
-        validate_join_request_revision(self.expected_revision)?;
-        match self.action {
-            JoinRequestReviewAction::Approve => {
-                if self.note.is_some() {
-                    return Err(join_request_invalid(
-                        "join_request.error.invalid_action_note",
-                        "批准申请时不能附带补充信息或拒绝说明",
-                    ));
-                }
-            }
-            JoinRequestReviewAction::Reject => {
-                validate_optional_join_request_note(self.note.as_deref())?;
-            }
-            JoinRequestReviewAction::RequestInformation => {
-                let note = self.note.as_deref().ok_or_else(|| {
-                    join_request_invalid(
-                        "join_request.error.information_required",
-                        "要求申请人补充信息时必须填写说明",
-                    )
-                })?;
-                validate_optional_join_request_note(Some(note))?;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeReviewJoinRequestCommand {
-    pub network_id: String,
-    pub review: NodeJoinRequestReviewItem,
-}
-
-impl NodeReviewJoinRequestCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_network_id_field(&self.network_id)?;
-        self.review.validate()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeBatchReviewJoinRequestsCommand {
-    pub network_id: String,
-    pub reviews: Vec<NodeJoinRequestReviewItem>,
-}
-
-impl NodeBatchReviewJoinRequestsCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_network_id_field(&self.network_id)?;
-        if self.reviews.is_empty() {
-            return Err(join_request_invalid(
-                "join_request.error.batch_empty",
-                "批量审批至少需要选择一条申请",
-            ));
-        }
-        if self.reviews.len() > 100 {
-            return Err(join_request_invalid(
-                "join_request.error.batch_too_large",
-                "批量审批一次最多处理 100 条申请",
-            ));
-        }
-        let mut request_ids = HashSet::new();
-        for review in &self.reviews {
-            review.validate()?;
-            if !request_ids.insert(review.request_id.as_str()) {
-                return Err(join_request_invalid(
-                    "join_request.error.batch_duplicate",
-                    "批量审批不能重复选择同一申请",
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeWithdrawJoinRequestCommand {
-    pub network_id: String,
-    pub request_id: String,
-}
-
-impl NodeWithdrawJoinRequestCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_network_id_field(&self.network_id)?;
-        validate_join_request_id_field(&self.request_id)
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeResubmitJoinRequestCommand {
-    pub network_id: String,
-    pub request_id: String,
-    pub expected_revision: u64,
-    pub reason: String,
-}
-
-impl NodeResubmitJoinRequestCommand {
-    fn validate(&self) -> Result<(), NodeProblem> {
-        validate_network_id_field(&self.network_id)?;
-        validate_join_request_id_field(&self.request_id)?;
-        validate_join_request_revision(self.expected_revision)?;
-        validate_join_request_reason_field(&self.reason)
-    }
-}
-
-impl std::fmt::Debug for NodeResubmitJoinRequestCommand {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("NodeResubmitJoinRequestCommand")
-            .field("network_id", &self.network_id)
-            .field("request_id", &self.request_id)
-            .field("expected_revision", &self.expected_revision)
-            .field("reason", &"[redacted]")
             .finish()
     }
 }
@@ -2185,8 +1770,8 @@ fn validate_network_id_field(network_id: &str) -> Result<(), NodeProblem> {
     if network_id.trim().is_empty()
         || fuckipv6_common::domain::NetworkId::parse(network_id.to_owned()).is_err()
     {
-        return Err(join_request_invalid(
-            "join_request.error.invalid_network_id",
+        return Err(member_governance_invalid(
+            "membership.error.invalid_network_id",
             "网络 ID 格式无效",
         ));
     }
@@ -2197,66 +1782,14 @@ fn validate_node_id_field(node_id: &str) -> Result<(), NodeProblem> {
     fuckipv6_common::domain::NodeId::parse(node_id.to_owned())
         .map(|_| ())
         .map_err(|_| {
-            join_request_invalid(
+            member_governance_invalid(
                 "member_lifecycle.error.invalid_target",
                 "目标节点 ID 格式无效",
             )
         })
 }
 
-fn validate_join_request_id_field(request_id: &str) -> Result<(), NodeProblem> {
-    if request_id.trim().is_empty()
-        || fuckipv6_common::domain::JoinRequestId::parse(request_id.to_owned()).is_err()
-    {
-        return Err(join_request_invalid(
-            "join_request.error.invalid_request_id",
-            "加入申请 ID 格式无效",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_join_request_revision(expected_revision: u64) -> Result<(), NodeProblem> {
-    if expected_revision == 0 {
-        return Err(join_request_invalid(
-            "join_request.error.invalid_revision",
-            "加入申请 revision 必须大于零",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_join_request_reason_field(reason: &str) -> Result<(), NodeProblem> {
-    fuckipv6_common::domain::validate_join_request_reason(reason).map_err(|_| {
-        join_request_invalid(
-            "join_request.error.invalid_reason",
-            format!(
-                "申请理由必须非空、去除首尾空白、不含控制字符，且不超过 {JOIN_REQUEST_MAX_REASON_CHARS} 个字符"
-            ),
-        )
-    })
-}
-
-fn validate_optional_join_request_note(note: Option<&str>) -> Result<(), NodeProblem> {
-    let Some(note) = note else {
-        return Ok(());
-    };
-    if note.trim().is_empty()
-        || note.trim() != note
-        || note.chars().count() > JOIN_REQUEST_MAX_INFORMATION_REQUEST_CHARS
-        || note.chars().any(char::is_control)
-    {
-        return Err(join_request_invalid(
-            "join_request.error.invalid_action_note",
-            format!(
-                "审批说明必须非空、去除首尾空白、不含控制字符，且不超过 {JOIN_REQUEST_MAX_INFORMATION_REQUEST_CHARS} 个字符"
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn join_request_invalid(key: &'static str, message: impl Into<String>) -> NodeProblem {
+fn member_governance_invalid(key: &'static str, message: impl Into<String>) -> NodeProblem {
     invalid(message).with_message_key(key)
 }
 
@@ -2269,61 +1802,6 @@ impl crate::node::NodeLeaveNetworkCommand {
     fn validate(&self) -> Result<(), NodeProblem> {
         validate_network_name(&self.network_name)
     }
-}
-
-/// Complete, signed disclosure shown before a direct local join. It contains
-/// public governance metadata only: no member addresses, topology, activity,
-/// invitation credentials or private keys cross this boundary.
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeNetworkJoinPreview {
-    pub network_id: String,
-    pub network_name: String,
-    pub public_key: String,
-    pub owner: String,
-    pub administrators: Vec<String>,
-    pub discovery_revision: u64,
-    pub network_policy_revision: u64,
-    pub privacy_policy_revision: u64,
-    pub join_mode: NetworkJoinMode,
-    pub visibility: NetworkVisibility,
-    pub capability_summary: Vec<CapabilityKind>,
-    pub endpoints: Vec<NetworkEndpoint>,
-    pub member_count: u32,
-    pub member_limit: Option<u32>,
-    pub exit_contribution: ExitContributionObligation,
-    pub exit_contribution_scope: ExitContributionScope,
-    pub exit_contribution_mode: ExitContributionMode,
-    /// Stable disclosure keys cover what the local owner is consenting to.
-    /// They never enable or advertise the local Exit service by themselves.
-    pub exit_contribution_purpose_key: String,
-    pub exit_contribution_bandwidth_impact_key: String,
-    pub exit_contribution_traffic_impact_key: String,
-    pub exit_contribution_logging_boundary_key: String,
-    pub exit_contribution_operational_impact_key: String,
-    pub exit_contribution_disable_key: String,
-    /// Local host support is separate from the network's declaration.
-    pub local_exit_available: bool,
-    /// This is the node's actual local role state, never inferred from terms.
-    pub local_exit_enabled: bool,
-    /// True only when a member can join without promising Exit contribution.
-    pub can_join_without_local_exit: bool,
-    /// The direct join confirmation must explicitly acknowledge this obligation.
-    pub join_requires_exit_consent: bool,
-    pub privacy_changes: Vec<String>,
-    pub already_member: bool,
-    pub can_join: bool,
-    pub blocked_reason_key: Option<String>,
-    /// Current join terms are hashed exactly as acknowledged by the owner.
-    pub terms_hash: ContentHash,
-    /// The digest also binds discovery revision, policy disclosures, endpoints,
-    /// capability declarations and expiry.
-    pub preview_digest: String,
-    pub issued_at_unix_ms: u64,
-    pub expires_at_unix_ms: u64,
-    /// Capabilities remain locally controlled. The only admission obligation
-    /// is disclosed separately as Exit contribution.
-    pub locally_contributed_capabilities: Vec<CapabilityKind>,
-    pub contribution_policy_key: String,
 }
 
 /// Re-confirm the exact signed network terms after a policy migration that
@@ -3012,27 +2490,6 @@ pub struct NodeNetworkLeaveResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeJoinRequestListResult {
-    pub network_id: String,
-    /// Reviewer callers receive every network request; other callers receive
-    /// only their own requests. Reason and notes remain private fields.
-    pub requests: Vec<JoinRequest>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeJoinRequestReviewOutcome {
-    pub request_id: String,
-    pub state: JoinRequestState,
-    pub revision: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
-pub struct NodeJoinRequestReviewAck {
-    pub network_id: String,
-    pub reviews: Vec<NodeJoinRequestReviewOutcome>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct NodeCoordinatorCandidateStatusCommand {
     pub network_name: String,
 }
@@ -3205,18 +2662,11 @@ pub enum NodeCommandOutcome {
     NetworkCreated(NodeCreatedNetwork),
     NetworkProfilePreview(Box<NetworkProfilePreview>),
     NetworkProfileUpdated(Box<NetworkProfileApplyResult>),
-    NetworkJoinPreview(Box<NodeNetworkJoinPreview>),
     NetworkJoined(Box<NodeNetworkJoinResult>),
-    JoinRequestSubmitted(Box<JoinRequest>),
-    JoinRequests(Box<NodeJoinRequestListResult>),
     NetworkMembers(Box<NetworkMemberDirectory>),
-    NetworkGroups(Box<NetworkGroupState>),
-    NetworkGroupPreview(Box<NetworkGroupPreview>),
     MemberRemovalPreview(Box<MemberRemovalPreview>),
     MemberLifecycleChanged(Box<MemberLifecycleChange>),
     MemberLifecycleBatch(Box<NodeMemberLifecycleBatchResult>),
-    JoinRequestsReviewed(Box<NodeJoinRequestReviewAck>),
-    JoinRequestUpdated(Box<JoinRequest>),
     InvitationCreated(Box<IssuedInvitation>),
     Invitations(Vec<InvitationStatusView>),
     InvitationStatus(Box<InvitationStatusView>),
@@ -3256,16 +2706,6 @@ pub type NodeCommandFuture = Pin<Box<dyn Future<Output = NodeCommandResult> + Se
 /// UI adapters implement no business logic; they only submit commands here.
 pub trait NodeCommandHandler: Send + Sync + 'static {
     fn handle(&self, request: NodeCommandRequest) -> NodeCommandFuture;
-
-    #[doc(hidden)]
-    fn resolve_command_groups(
-        &self,
-        _network_id: NetworkId,
-        _actor: NodeId,
-        _group_ids: BTreeSet<GroupId>,
-    ) -> Pin<Box<dyn Future<Output = Option<ResolvedNetworkGroups>> + Send + '_>> {
-        Box::pin(async { None })
-    }
 
     /// Trusted execution context supplied by the command bus. Handlers that
     /// need the authenticated actor/source override this method; adapters that
@@ -3334,7 +2774,7 @@ impl CommandAuditTrail {
         // auditable mutation.
         if matches!(
             request.command.kind(),
-            NodeCommandKind::PreviewJoinNetwork | NodeCommandKind::TestPolicy
+            NodeCommandKind::TestPolicy
         ) {
             return Ok(None);
         }
@@ -3538,7 +2978,6 @@ fn audit_action_for_command(command: &NodeCommand) -> Option<String> {
 fn network_role_name(role: NodeNetworkRole) -> &'static str {
     match role {
         NodeNetworkRole::Member => "member",
-        NodeNetworkRole::Discovery => "discovery",
         NodeNetworkRole::Relay => "relay",
         NodeNetworkRole::ExitNode => "exit_node",
     }
@@ -3569,22 +3008,10 @@ fn activity_network_id(
     };
 
     let command_network_id = match command {
-        NodeCommand::PreviewJoinNetwork(command) => Some(command.network_id.as_str()),
-        NodeCommand::JoinNetwork(command) => command.network_id.as_deref(),
-        NodeCommand::SubmitJoinRequest(command) => Some(command.network_id.as_str()),
-        NodeCommand::ListJoinRequests(command) => Some(command.network_id.as_str()),
         NodeCommand::ListNetworkMembers(command) => Some(command.network_id.as_str()),
-        NodeCommand::ListNetworkGroups { network_id } => Some(network_id.as_str()),
-        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => {
-            Some(command.network_id.as_str())
-        }
         NodeCommand::PreviewMemberRemoval(command) => Some(command.network_id.as_str()),
         NodeCommand::ChangeMemberLifecycle(command) => Some(command.network_id.as_str()),
         NodeCommand::ChangeMemberLifecycleBatch(command) => Some(command.network_id.as_str()),
-        NodeCommand::ReviewJoinRequest(command) => Some(command.network_id.as_str()),
-        NodeCommand::BatchReviewJoinRequests(command) => Some(command.network_id.as_str()),
-        NodeCommand::WithdrawJoinRequest(command) => Some(command.network_id.as_str()),
-        NodeCommand::ResubmitJoinRequest(command) => Some(command.network_id.as_str()),
         NodeCommand::AcknowledgeMembershipPolicy(command) => Some(command.network_id.as_str()),
         NodeCommand::CreateInvitation(command) => Some(command.network_id.as_str()),
         NodeCommand::ListInvitations(command) => Some(command.network_id.as_str()),
@@ -3602,9 +3029,6 @@ fn activity_network_id(
         NodeCommand::RebuildTun { network_name } => Some(network_name.as_str()),
         NodeCommand::PreviewNetworkProfile(command)
         | NodeCommand::UpdateNetworkProfile(command) => Some(command.network_name.as_str()),
-        NodeCommand::PublishNetworkDiscovery(command)
-        | NodeCommand::UpdateNetworkDiscovery(command)
-        | NodeCommand::UnpublishNetworkDiscovery(command) => Some(command.network_name.as_str()),
         NodeCommand::UpdateRouting(command) => Some(command.network_name.as_str()),
         NodeCommand::SetNetworkRole(command) => Some(command.network_name.as_str()),
         NodeCommand::JoinNetwork(command) => command.network_name.as_deref(),
@@ -3646,13 +3070,6 @@ fn activity_network_id(
     }) = result
     {
         return Some(change.network_id.clone());
-    }
-    if let Some(NodeCommandResult {
-        outcome: NodeCommandOutcome::JoinRequestsReviewed(review),
-        ..
-    }) = result
-    {
-        return parse(&review.network_id);
     }
     if let Some(NodeCommandResult {
         outcome: NodeCommandOutcome::InvitationCreated(issued),
@@ -3700,38 +3117,6 @@ fn activity_object_identity(
         NodeCommand::ChangeMemberLifecycle(command) => {
             ("member".into(), Some(command.target_node_id.clone()))
         }
-        NodeCommand::SubmitJoinRequest(_) => match result {
-            Some(NodeCommandResult {
-                outcome: NodeCommandOutcome::JoinRequestSubmitted(request),
-                ..
-            }) => ("join_request".into(), Some(request.request_id.to_string())),
-            _ => ("join_request".into(), None),
-        },
-        NodeCommand::ReviewJoinRequest(command) => (
-            "join_request".into(),
-            Some(command.review.request_id.clone()),
-        ),
-        NodeCommand::BatchReviewJoinRequests(_) => ("join_request".into(), None),
-        NodeCommand::WithdrawJoinRequest(command) => (
-            "join_request".into(),
-            Some(match result {
-                Some(NodeCommandResult {
-                    outcome: NodeCommandOutcome::JoinRequestUpdated(request),
-                    ..
-                }) => request.request_id.to_string(),
-                _ => command.request_id.clone(),
-            }),
-        ),
-        NodeCommand::ResubmitJoinRequest(command) => (
-            "join_request".into(),
-            Some(match result {
-                Some(NodeCommandResult {
-                    outcome: NodeCommandOutcome::JoinRequestUpdated(request),
-                    ..
-                }) => request.request_id.to_string(),
-                _ => command.request_id.clone(),
-            }),
-        ),
         NodeCommand::CreateInvitation(_) => match result {
             Some(NodeCommandResult {
                 outcome: NodeCommandOutcome::InvitationCreated(issued),
@@ -3767,8 +3152,6 @@ fn activity_object_identity(
         | NodeCommand::GetSnapshot
         | NodeCommand::GetUiManifest
         | NodeCommand::GetDiagnostics
-        | NodeCommand::RefreshDiscoveryIndex { .. }
-        | NodeCommand::RetryDiscoveryIndex
         | NodeCommand::GetConfiguration
         | NodeCommand::PreviewConfiguration(_)
         | NodeCommand::GetConfigurationHistory
@@ -3780,14 +3163,6 @@ fn activity_object_identity(
         NodeCommand::ApplyConfiguration(_) | NodeCommand::RollbackConfiguration(_) => {
             ("configuration".into(), None)
         }
-        NodeCommand::ListNetworkGroups { network_id } => (
-            format!("network/{network_id}/groups"),
-            Some(network_id.to_string()),
-        ),
-        NodeCommand::PreviewNetworkGroups(command) | NodeCommand::ApplyNetworkGroups(command) => (
-            format!("network/{}/groups", command.network_id),
-            Some(command.network_id.to_string()),
-        ),
         NodeCommand::ApplyPolicy(_) | NodeCommand::RollbackPolicy(_) => ("policy".into(), None),
         _ => network(),
     }
@@ -3903,34 +3278,19 @@ fn insert_membership_policy_audit_details(
             }
         }
         NodeCommand::JoinNetwork(command) => {
-            network_id = command.network_id.clone();
             network_name = command.network_name.clone();
             consent = Some(match command.exit_contribution_acknowledged {
                 Some(true) => "accepted",
                 Some(false) => "declined",
                 None => "not_confirmed",
             });
-            acknowledgement_time = command.acknowledged_at_unix_ms;
-            insert_optional_audit_detail(
-                details,
-                "network_policy_revision",
-                command.network_policy_revision,
-            );
-            insert_optional_audit_detail(
-                details,
-                "privacy_policy_revision",
-                command.privacy_policy_revision,
-            );
-            insert_optional_audit_detail(
-                details,
-                "terms_hash",
-                command.terms_hash.as_ref().map(|hash| hash.as_str()),
-            );
-            insert_optional_audit_detail(
-                details,
-                "preview_digest",
-                command.preview_digest.as_deref(),
-            );
+            if let Some(NodeCommandResult {
+                outcome: NodeCommandOutcome::NetworkJoined(joined),
+                ..
+            }) = result
+            {
+                network_id = Some(joined.membership.network_id.to_string());
+            }
         }
         NodeCommand::RedeemInvitation(command) => {
             network_id = Some(command.request.network_id.to_string());
@@ -4159,7 +3519,6 @@ async fn run_command_queue(
 /// Asynchronous command bus shared by CLI, IPC, WebUI and Tauri.
 #[derive(Clone)]
 pub struct NodeCommandBus {
-    handler: Arc<dyn NodeCommandHandler>,
     sender: mpsc::Sender<CommandEnvelope>,
     state_reader: mpsc::Sender<CommandEnvelope>,
     stop_sender: mpsc::Sender<CommandEnvelope>,
@@ -4242,7 +3601,7 @@ impl NodeCommandBus {
         let (stop_sender, stop_requests) = mpsc::channel(1);
         let (shutdown, shutdown_rx) = watch::channel(false);
         let bus_events = events.clone();
-        let execution_handler = handler.clone();
+        let execution_handler = handler;
         let task = tokio::spawn(async move {
             tokio::join!(
                 run_command_queue(
@@ -4264,7 +3623,6 @@ impl NodeCommandBus {
         });
 
         Self {
-            handler,
             sender,
             state_reader,
             stop_sender,
@@ -4306,31 +3664,13 @@ impl NodeCommandBus {
     /// terminal until the handler has released child processes and temp state.
     pub async fn execute_cancellable(
         &self,
-        mut context: NodeCommandContext,
+        context: NodeCommandContext,
         request: NodeCommandRequest,
         cancel: watch::Receiver<bool>,
     ) -> Result<NodeCommandResult, NodeCommandBusError> {
         request.validate().map_err(NodeCommandBusError::Invalid)?;
         let request_id = request.request_id;
-        let authorization = loop {
-            let Err(mut denial) = authorize_command(&context, &request.command) else {
-                break Ok(());
-            };
-            let Some((network_id, required)) = denial.unresolved_groups.take() else {
-                break Err(denial);
-            };
-            let actor = context.actor();
-            let Some(groups) = self
-                .handler
-                .resolve_command_groups(network_id.clone(), actor.clone(), required.clone())
-                .await
-                .and_then(|evidence| evidence.groups_for(&network_id, actor, &required))
-            else {
-                break Err(denial);
-            };
-            context.attach_verified_groups(&network_id, groups);
-        };
-        if let Err(denial) = authorization {
+        if let Err(denial) = authorize_command(&context, &request.command) {
             let mut result = denied(request_id, &denial);
             self.events.publish(NodeEventKind::CommandCompleted {
                 request_id,

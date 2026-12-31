@@ -20,7 +20,6 @@ use fuckipv6_common::domain::{
 use fuckipv6_common::ExitNodeCapabilities;
 
 use super::{NodeEventBus, NodeEventKind, NodeLifecycleSnapshot, NodePhase};
-use crate::discovery_index::NodeDiscoveryIndexSnapshot;
 use crate::policy_transaction::{PolicyCurrent, PolicySnapshot};
 use crate::tun::TunCapabilities;
 use crate::ui::UiModeResolution;
@@ -153,10 +152,6 @@ pub struct NodeSnapshot {
     /// This projection contains no private keys, peer addresses or topology.
     #[serde(default)]
     pub memberships: Vec<NodeNetworkMembershipSnapshot>,
-    /// Signed public discovery-index projection. This control-plane state is
-    /// isolated from joined network lifecycle and forwarding data planes.
-    #[serde(default)]
-    pub discovery_index: NodeDiscoveryIndexSnapshot,
     pub networks: Vec<NodeNetworkSnapshot>,
     pub peers: Vec<NodePeerSnapshot>,
     #[serde(default)]
@@ -1642,7 +1637,7 @@ pub struct NodeNetworkMembershipSnapshot {
     pub exit_contribution_scope: Option<ExitContributionScope>,
     pub exit_contribution_mode: Option<ExitContributionMode>,
     pub terms_hash: Option<String>,
-    /// Signed terms most recently observed from discovery. When these differ
+    /// Signed terms most recently observed from the network record. When these differ
     /// from `terms_hash`, members see a policy-change notice; the separate
     /// boolean distinguishes notice-only metadata changes from Exit disclosure
     /// or privacy changes that require explicit acknowledgement.
@@ -1850,7 +1845,6 @@ impl NodeNetworkDeviceCounts {
 #[serde(rename_all = "snake_case")]
 pub enum NodeNetworkRole {
     Member,
-    Discovery,
     Relay,
     ExitNode,
 }
@@ -2694,28 +2688,6 @@ impl NodeStateStore {
         published
     }
 
-    /// Replace the signed discovery-index projection. Discovery is a
-    /// control-plane convenience and must never alter joined network state.
-    pub(crate) async fn replace_discovery_index(
-        &self,
-        discovery: NodeDiscoveryIndexSnapshot,
-    ) -> NodeSnapshot {
-        let mut snapshot = self.snapshot.write().await;
-        if snapshot.discovery_index == discovery {
-            return snapshot.clone();
-        }
-        snapshot.discovery_index = discovery;
-        snapshot.revision = snapshot.revision.saturating_add(1);
-        let published = snapshot.clone();
-        self.updates.send_replace(published.clone());
-        if let Some(events) = &self.events {
-            events.advance_snapshot_revision(published.revision);
-            events.publish(NodeEventKind::StateChanged {
-                revision: published.revision,
-            });
-        }
-        published
-    }
 
     /// Replace the public network-profile projection without manufacturing a
     /// new node revision when the persisted metadata is unchanged.

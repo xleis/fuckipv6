@@ -98,6 +98,7 @@ type ActionPanelProps = {
   actionGroups: NodeUiActionGroup[];
   pageId?: string;
   showToolbar?: boolean;
+  workspacePresentation?: "inline" | "modal";
   snapshot: NodeSnapshot;
   networkTarget?: NetworkContext | null;
   selectedNetwork: string;
@@ -4408,8 +4409,15 @@ export function ActionPanel(props: ActionPanelProps) {
   }
 
   function closeWorkspace(): void {
+    const opener = workspaceOpener.current;
+    workspaceOpener.current = null;
     setOpenActionId(null);
     if (requestedAction) props.onRequestedActionOpened();
+    if (opener) {
+      window.setTimeout(() => {
+        if (opener.isConnected) opener.focus();
+      }, 0);
+    }
   }
 
   function openWorkspace(action: NodeUiAction): void {
@@ -4776,7 +4784,7 @@ export function ActionPanel(props: ActionPanelProps) {
             : undefined}
         />
       ) : null}
-      {openAction ? (
+      {openAction && props.workspacePresentation !== "modal" ? (
         <section
           className="action-inline-workspace"
           aria-label={label(locale, openAction.label_key)}
@@ -4802,6 +4810,61 @@ export function ActionPanel(props: ActionPanelProps) {
             {renderAction(openAction)}
           </div>
         </section>
+      ) : null}
+      {openAction && props.workspacePresentation === "modal" ? (
+        <Dialog.Root
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) closeWorkspace();
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay className="action-workspace-overlay" />
+            <Dialog.Content
+              className="action-workspace network-action-workspace"
+              aria-modal="true"
+              onOpenAutoFocus={() => {
+                if (workspaceOpener.current) return;
+                const active = document.activeElement;
+                if (active instanceof HTMLElement && active !== document.body) {
+                  workspaceOpener.current = active;
+                }
+              }}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+              }}
+            >
+              <Dialog.Description className="sr-only">
+                {props.networkTarget
+                  ? `${label(locale, openAction.group_label_key)} · ${props.networkTarget.name}`
+                  : label(locale, openAction.group_label_key)}
+              </Dialog.Description>
+              <header className="action-workspace-heading">
+                <div>
+                  <span>
+                    {label(locale, openAction.group_label_key)}
+                    {props.networkTarget ? ` · ${props.networkTarget.name}` : ""}
+                  </span>
+                  <Dialog.Title asChild>
+                    <h2>{label(locale, openAction.label_key)}</h2>
+                  </Dialog.Title>
+                </div>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={label(locale, "common.close")}
+                  >
+                    <X size={17} />
+                  </button>
+                </Dialog.Close>
+              </header>
+              <div className="action-workspace-body">
+                {renderAction(openAction)}
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
       ) : null}
     </div>
   );

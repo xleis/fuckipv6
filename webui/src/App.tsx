@@ -1857,6 +1857,9 @@ function AppShell({
                           activePage.id,
                         )
                       }
+                      workspacePresentation={
+                        activePage.id === "networks" ? "modal" : undefined
+                      }
                       pageId={activePage.id}
                       actions={activeActions.filter(
                         (action) =>

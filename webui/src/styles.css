@@ -3579,6 +3579,18 @@ button:disabled {
 .action-workspace-body .action-form {
   padding-top: var(--space-4);
 }
+@media (min-width: 600px) {
+  .action-workspace.network-action-workspace {
+    width: min(840px, calc(100vw - 32px));
+  }
+}
+.network-action-workspace .action-workspace-heading {
+  padding-bottom: var(--space-4);
+  border-bottom: var(--layer-border);
+}
+.network-action-workspace .action-workspace-body {
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
 .action-inline-workspace {
   width: 100%;
   margin-top: var(--space-3);

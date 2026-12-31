@@ -368,68 +368,6 @@ summary:focus-visible {
   width: 100%;
 }
 
-.network-inspector-actions-slot .action-inline-workspace {
-  margin-top: 0;
-}
-
-/* 管理侧栏（宽屏分栏与窄屏抽屉）会把动作工作区压到 290px 左右，内部内容必须按容器宽度收拢。 */
-.network-inspector-actions-slot :is(
-  .action-inline-workspace,
-  .action-inline-workspace-body,
-  .action-card,
-  .action-form,
-  .action-form-fields
-) {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.network-inspector-actions-slot .member-directory {
-  min-width: 0;
-  margin-inline: 0;
-}
-
-.network-inspector-actions-slot .member-directory-heading,
-.network-inspector-actions-slot .member-detail-heading {
-  flex-direction: column;
-}
-
-.network-inspector-actions-slot .member-directory-meta {
-  justify-content: flex-start;
-}
-
-.network-inspector-actions-slot .member-filter-bar {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.network-inspector-actions-slot .member-filter-bar label > span {
-  overflow-wrap: anywhere;
-}
-
-.network-inspector-actions-slot .member-directory-layout,
-.network-inspector-actions-slot .member-detail-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.network-inspector-actions-slot .member-list-viewport {
-  height: auto;
-  max-height: min(38vh, 320px);
-  min-height: 120px;
-}
-
-.network-inspector-actions-slot .member-row .status-pill {
-  gap: 4px;
-  font-size: var(--font-size-xs);
-}
-
-.network-inspector-actions-slot .member-row-badges {
-  gap: 3px;
-}
-
-.network-inspector-actions-slot .member-detail {
-  min-height: 0;
-}
-
 .network-inspector-body {
   display: flex;
   flex-direction: column;

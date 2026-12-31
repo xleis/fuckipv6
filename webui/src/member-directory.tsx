@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   UserRound,
 } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { Select } from "./components/select";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ReasonSelect } from "./components/form-options";
@@ -332,6 +333,7 @@ export function MemberDirectoryCard({
   governanceBlockedReason = "",
   onSubmit,
   onLifecycleChanged,
+  focusNodeId,
 }: {
   directory: NetworkMemberDirectory;
   locale: Locale;
@@ -341,11 +343,15 @@ export function MemberDirectoryCard({
   governanceBlockedReason?: string;
   onSubmit?: MemberGovernanceSubmit;
   onLifecycleChanged?(change: MemberLifecycleChange): void;
+  focusNodeId?: string;
 }) {
+  const focusMode = Boolean(focusNodeId);
   const [filters, setFilters] = useState<MemberFilters>({
     ...EMPTY_MEMBER_FILTERS,
   });
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
+    focusNodeId ?? null,
+  );
   const [exportFeedback, setExportFeedback] = useState("");
   const [exportFailed, setExportFailed] = useState(false);
   const [dialog, setDialog] = useState<GovernanceDialog | null>(null);
@@ -357,8 +363,9 @@ export function MemberDirectoryCard({
   const scrollRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const filteredMembers = useMemo(
-    () => filterMembers(directory.members, filters),
-    [directory.members, filters],
+    () =>
+      focusMode ? directory.members : filterMembers(directory.members, filters),
+    [directory.members, focusMode, filters],
   );
   const selectedMember =
     filteredMembers.find((member) => member.node_id === selectedNodeId) ?? null;
@@ -374,10 +381,14 @@ export function MemberDirectoryCard({
   });
 
   useEffect(() => {
+    if (focusNodeId) {
+      setSelectedNodeId(focusNodeId);
+      return;
+    }
     setSelectedNodeId((current) =>
       retainMemberSelection(current, filteredMembers),
     );
-  }, [filteredMembers]);
+  }, [filteredMembers, focusNodeId]);
 
   function updateFilter<Key extends keyof MemberFilters>(
     key: Key,
@@ -565,7 +576,15 @@ export function MemberDirectoryCard({
   ];
 
   return (
-    <section className="member-directory" aria-labelledby={titleId}>
+    <section
+      className={`member-directory${focusMode ? " member-directory-focused" : ""}`}
+      aria-labelledby={focusMode ? undefined : titleId}
+      aria-label={
+        focusMode ? label(locale, "member_directory.member") : undefined
+      }
+    >
+      {focusMode ? null : (
+        <>
       <div className="member-directory-heading">
         <div>
           <h4 id={titleId}>{label(locale, "member_directory.title")}</h4>
@@ -652,7 +671,13 @@ export function MemberDirectoryCard({
         </label>
       </div>
 
-      <div className="member-directory-layout">
+        </>
+      )}
+
+      <div
+        className={`member-directory-layout${focusMode ? " member-directory-layout-focused" : ""}`}
+      >
+        {focusMode ? null : (
         <div className="member-list-panel">
           <div
             ref={scrollRef}
@@ -733,6 +758,7 @@ export function MemberDirectoryCard({
             )}
           </div>
         </div>
+        )}
         <MemberDetail
           member={selectedMember}
           displayName={selectedMember ? memberName(selectedMember) : ""}
@@ -752,7 +778,9 @@ export function MemberDirectoryCard({
               <strong>
                 {label(locale, "member_directory.governance.title")}
               </strong>
-              <p>{label(locale, "member_directory.governance.hint")}</p>
+              {focusMode ? null : (
+                <p>{label(locale, "member_directory.governance.hint")}</p>
+              )}
             </div>
           </div>
           {governanceBlockedReason ? (
@@ -793,17 +821,20 @@ export function MemberDirectoryCard({
         </section>
       ) : null}
       {dialog ? (
-        <section
-          className="member-governance-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-label={label(
-            locale,
-            dialog.action === "remove"
-              ? "member_directory.governance.remove_title"
-              : "member_directory.governance.confirm_title",
-          )}
+        <Dialog.Root
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen && !governing) {
+              setDialog(null);
+              setReason("");
+              resetGovernanceMessages();
+            }
+          }}
         >
+          <Dialog.Portal>
+            <Dialog.Overlay className="action-workspace-overlay member-governance-overlay" />
+            <Dialog.Content className="member-governance-dialog">
+          <Dialog.Title asChild>
           <h4>
             {label(
               locale,
@@ -814,6 +845,10 @@ export function MemberDirectoryCard({
             {" · "}
             {label(locale, `choice.member_lifecycle.${dialog.action}`)}
           </h4>
+          </Dialog.Title>
+          <Dialog.Description className="sr-only">
+            {label(locale, "member_directory.governance.hint")}
+          </Dialog.Description>
           <p className="member-governance-target">
             <strong>{memberName(dialog.member)}</strong>
           </p>
@@ -881,7 +916,9 @@ export function MemberDirectoryCard({
               {label(locale, `choice.member_lifecycle.${dialog.action}`)}
             </button>
           </div>
-        </section>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
       ) : null}
       <p className="member-directory-boundary">
         <ShieldCheck size={14} />

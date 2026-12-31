@@ -84,6 +84,8 @@ import type {
   NodeOperationSnapshot,
   NodePeerSnapshot,
   LocalExitCapabilityStage,
+  NetworkMember,
+  NetworkMemberDirectory,
   NodeRoutingMode,
   NodeSnapshot,
   NodeUiAction,
@@ -143,7 +145,17 @@ import {
   type ActionValues,
 } from "../contract/invariants";
 import { t, tr } from "../i18n";
-import { resolveNetworkMembershipId } from "../members";
+import {
+  memberCapabilitiesText,
+  memberExitStateClass,
+  memberExitStateText,
+  memberFingerprintText,
+  memberJoinedAtText,
+  memberPresenceText,
+  memberRoleText,
+  memberStatusText,
+  resolveNetworkMembershipId,
+} from "../members";
 import {
   networkActionVisible,
   networkContext,
@@ -7303,9 +7315,127 @@ type NetworkInspectorTab = "overview" | "members" | "governance";
 const MEMBER_WORKSPACE_ACTIONS = [
   ["create_invitation", UserPlus],
   ["list_invitations", KeyRound],
-  ["list_network_members", Users],
+  ["list_join_requests", ShieldCheck],
   ["get_blacklist", AlertTriangle],
 ] as const;
+
+function memberStatusTone(
+  member: NetworkMember,
+): "good" | "warn" | "bad" | "neutral" {
+  if (member.status === "active" || member.status === "approved") return "good";
+  if (member.status === "degraded" || member.status === "pending") return "warn";
+  if (
+    member.status === "suspended" ||
+    member.status === "exited" ||
+    member.status === "removed" ||
+    member.status === "expired"
+  ) {
+    return "bad";
+  }
+  return "neutral";
+}
+
+function NetworkMemberCard({
+  member,
+  displayName,
+  isSelf,
+  locale,
+  generatedAtUnixMs,
+  onManage,
+}: {
+  member: NetworkMember;
+  displayName: string;
+  isSelf: boolean;
+  locale: Locale;
+  generatedAtUnixMs: number;
+  onManage?: () => void;
+}) {
+  return (
+    <li className="network-member-card">
+      <div className="network-member-head">
+        <span
+          className={`presence-dot ${member.presence.state}`}
+          aria-label={memberPresenceText(locale, member)}
+        />
+        <strong className="network-member-name">{displayName}</strong>
+        {isSelf ? (
+          <span className="network-self-tag">
+            {label(locale, "network.workspace.self_badge")}
+          </span>
+        ) : null}
+        <span className={`status-pill ${memberStatusTone(member)}`}>
+          {memberStatusText(locale, member)}
+        </span>
+      </div>
+      <dl className="network-member-facts">
+        <div>
+          <dt>{label(locale, "member_directory.role")}</dt>
+          <dd>{memberRoleText(locale, member)}</dd>
+        </div>
+        <div>
+          <dt>{label(locale, "member_directory.presence")}</dt>
+          <dd>{memberPresenceText(locale, member)}</dd>
+        </div>
+        <div>
+          <dt>{label(locale, "member_directory.lifecycle_state")}</dt>
+          <dd>
+            {label(
+              locale,
+              `member_directory.lifecycle_state.${member.lifecycle_state}`,
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{label(locale, "member_directory.capabilities")}</dt>
+          <dd>{memberCapabilitiesText(locale, member)}</dd>
+        </div>
+        <div>
+          <dt>{label(locale, "member_directory.exit.state")}</dt>
+          <dd>
+            <span
+              className={`status-pill ${memberExitStateClass(
+                member.exit_availability,
+                generatedAtUnixMs,
+              )}`}
+            >
+              {memberExitStateText(
+                locale,
+                member.exit_availability,
+                generatedAtUnixMs,
+              )}
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt>{label(locale, "member_directory.joined_at")}</dt>
+          <dd>{memberJoinedAtText(locale, member)}</dd>
+        </div>
+        <div className="network-member-wide">
+          <dt>{label(locale, "member_directory.node_id")}</dt>
+          <dd>
+            <code>{member.node_id}</code>
+          </dd>
+        </div>
+        <div className="network-member-wide">
+          <dt>{label(locale, "member_directory.fingerprint")}</dt>
+          <dd>
+            <code>{memberFingerprintText(locale, member)}</code>
+          </dd>
+        </div>
+      </dl>
+      {onManage ? (
+        <button
+          type="button"
+          className="secondary-button network-member-manage"
+          onClick={onManage}
+        >
+          <ShieldCheck size={14} aria-hidden="true" />
+          {label(locale, "member_directory.governance.title")}
+        </button>
+      ) : null}
+    </li>
+  );
+}
 
 const GOVERNANCE_CONFIG_ACTIONS = [
   ["update_network_profile", Pencil],
@@ -7362,6 +7492,7 @@ function NetworksPage(props: PageContentProps) {
     selectedNetwork,
     manifestActions = [],
     onNavigate,
+    onSubmitAction,
     onRequestAction,
     onSelectNetwork,
     requestedAction,
@@ -7369,6 +7500,13 @@ function NetworksPage(props: PageContentProps) {
   const [inspectorTab, setInspectorTab] =
     useState<NetworkInspectorTab>("overview");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [memberDirectoryState, setMemberDirectoryState] = useState<{
+    contextId: string;
+    directory: NetworkMemberDirectory | null;
+    loading: boolean;
+    error: string;
+  }>({ contextId: "", directory: null, loading: false, error: "" });
+  const memberDirectoryRequest = useRef(0);
   const drawerLayout = useNetworkDrawerLayout();
   const inspectorPaneRef = useRef<HTMLElement | null>(null);
   const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -7452,6 +7590,19 @@ function NetworksPage(props: PageContentProps) {
     () => networkContext(snapshot, activeNetworkName),
     [snapshot, activeNetworkName],
   );
+  const memberDirectoryContextId = context.id ?? "";
+  const memberDirectory =
+    memberDirectoryState.contextId === memberDirectoryContextId
+      ? memberDirectoryState.directory
+      : null;
+  const memberDirectoryLoading =
+    memberDirectoryState.contextId === memberDirectoryContextId
+      ? memberDirectoryState.loading
+      : false;
+  const memberDirectoryError =
+    memberDirectoryState.contextId === memberDirectoryContextId
+      ? memberDirectoryState.error
+      : "";
   const pendingConsents = (snapshot.memberships ?? []).filter(
     (membership) =>
       membership.policy_confirmation_required &&
@@ -7598,6 +7749,95 @@ function NetworksPage(props: PageContentProps) {
   const onlineMemberCount = memberNodes.filter(
     ({ membership }) => membership.presence.state === "online",
   ).length;
+  const memberDirectoryAction = visibleActionMap.get("list_network_members");
+  const memberDirectoryActionRef = useRef(memberDirectoryAction);
+  const submitActionRef = useRef(onSubmitAction);
+  useEffect(() => {
+    memberDirectoryActionRef.current = memberDirectoryAction;
+    submitActionRef.current = onSubmitAction;
+  }, [memberDirectoryAction, onSubmitAction]);
+  const loadMemberDirectory = useCallback(async () => {
+    const requestId = memberDirectoryRequest.current + 1;
+    memberDirectoryRequest.current = requestId;
+    const desiredContextId = context.id ?? "";
+    const action = memberDirectoryActionRef.current;
+    const submit = submitActionRef.current;
+    if (!desiredContextId || !action || !submit) {
+      setMemberDirectoryState({
+        contextId: desiredContextId,
+        directory: null,
+        loading: false,
+        error: label(locale, "member_directory.error.permission_denied"),
+      });
+      return;
+    }
+    setMemberDirectoryState((current) => ({
+      contextId: desiredContextId,
+      directory:
+        current.contextId === desiredContextId ? current.directory : null,
+      loading: true,
+      error: "",
+    }));
+    try {
+      const submission = await submit(
+        action,
+        { network_id: desiredContextId },
+        () => {},
+      );
+      if (memberDirectoryRequest.current !== requestId) return;
+      const outcome = submission.outcome;
+      if (outcome?.status === "network_members") {
+        setMemberDirectoryState({
+          contextId: desiredContextId,
+          directory: outcome.data,
+          loading: false,
+          error: "",
+        });
+      } else if (outcome?.status === "rejected") {
+        setMemberDirectoryState({
+          contextId: desiredContextId,
+          directory: null,
+          loading: false,
+          error: i18n().tr(
+            locale,
+            outcome.data.message_key,
+            outcome.data.params,
+          ),
+        });
+      } else {
+        setMemberDirectoryState({
+          contextId: desiredContextId,
+          directory: null,
+          loading: false,
+          error: label(locale, "common.operation_failed_generic"),
+        });
+      }
+    } catch (error) {
+      if (memberDirectoryRequest.current !== requestId) return;
+      setMemberDirectoryState({
+        contextId: desiredContextId,
+        directory: null,
+        loading: false,
+        error:
+          error instanceof Error && error.message
+            ? tr(locale, "common.operation_failed", { error: error.message })
+            : label(locale, "common.operation_failed_generic"),
+      });
+    }
+  }, [context.id, locale]);
+  useEffect(() => {
+    if (inspectorTab !== "members" || (drawerLayout && !inspectorOpen)) return;
+    void loadMemberDirectory();
+    return () => {
+      memberDirectoryRequest.current += 1;
+    };
+  }, [
+    drawerLayout,
+    inspectorOpen,
+    inspectorTab,
+    memberDirectoryAction?.id,
+    loadMemberDirectory,
+  ]);
   const memberActions = MEMBER_WORKSPACE_ACTIONS.flatMap(([id, Icon]) => {
     const action = visibleActionMap.get(id);
     return action ? [{ action, Icon }] : [];
@@ -8072,51 +8312,112 @@ function NetworksPage(props: PageContentProps) {
 
             {inspectorTab === "members" ? (
               <div className="network-inspector-panel" role="tabpanel">
-                {memberNodes.length > 0 ? (
-                  <div className="network-subsection">
-                    <div className="network-section-head">
-                      <span className="network-section-label">
-                        {label(locale, "network.discovery.members")}
-                      </span>
+                <div className="network-member-section">
+                  <div className="network-section-head">
+                    <span className="network-section-label">
+                      {label(locale, "member_directory.title")}
+                    </span>
+                    <span className="network-member-tools">
                       <span className="network-section-count">
-                        {formatInteger(locale, memberNodes.length)}
+                        {formatInteger(
+                          locale,
+                          memberDirectory?.members.length ??
+                            memberNodes.length,
+                        )}
                       </span>
-                    </div>
-                    <ul className="network-peer-list">
-                      {memberNodes.map(({ node, membership }) => {
-                        const memberTone =
-                          membership.presence.state === "online"
-                            ? "good"
-                            : "muted";
-                        const memberName =
-                          node.display_name?.trim() ||
-                          nodeNames.get(node.node_id) ||
-                          unnamedNodeLabel;
-                        return (
-                          <li key={node.node_id} className="network-peer-row">
-                            <div className="network-peer-main">
-                              <span
-                                className={`status-dot ${memberTone}`}
-                                aria-hidden="true"
-                              />
-                              <span className="network-peer-name">{memberName}</span>
-                              {node.is_self ? (
-                                <span className="network-self-tag">
-                                  {label(locale, "network.workspace.self_badge")}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="network-peer-meta">
-                              <span className={roleToneClass(membership.role)}>
-                                {label(locale, `activity.role.${membership.role}`)}
-                              </span>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                      <button
+                        type="button"
+                        className="icon-button network-member-refresh"
+                        aria-label={label(locale, "common.refresh")}
+                        title={label(locale, "common.refresh")}
+                        disabled={memberDirectoryLoading}
+                        onClick={() => void loadMemberDirectory()}
+                      >
+                        <RefreshCw
+                          size={14}
+                          aria-hidden="true"
+                          className={
+                            memberDirectoryLoading ? "spin" : undefined
+                          }
+                        />
+                      </button>
+                    </span>
                   </div>
-                ) : null}
+                  {memberDirectoryLoading && !memberDirectory ? (
+                    <p className="network-muted-note" role="status">
+                      {label(locale, "common.loading")}
+                    </p>
+                  ) : null}
+                  {memberDirectoryError && !memberDirectory ? (
+                    <div className="network-inline-error" role="alert">
+                      <span>{memberDirectoryError}</span>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => void loadMemberDirectory()}
+                      >
+                        {label(locale, "common.retry")}
+                      </button>
+                    </div>
+                  ) : null}
+                  {memberDirectory ? (
+                    memberDirectory.members.length > 0 ? (
+                      <ul className="network-member-list">
+                        {memberDirectory.members.map((member, index) => {
+                          const displayName =
+                            member.display_name?.trim() ||
+                            nodeNames.get(member.node_id) ||
+                            tr(locale, "member_directory.unnamed", {
+                              number: i18n().formatInteger(
+                                locale,
+                                index + 1,
+                              ),
+                            });
+                          const isSelf =
+                            member.node_id ===
+                            (snapshot.identity?.node_id ?? topology?.viewer);
+                          const canManage =
+                            Boolean(memberDirectory.can_manage_members) &&
+                            Boolean(member.available_actions?.length) &&
+                            Boolean(context.id);
+                          return (
+                            <NetworkMemberCard
+                              key={member.node_id}
+                              member={member}
+                              displayName={displayName}
+                              isSelf={isSelf}
+                              locale={locale}
+                              generatedAtUnixMs={
+                                memberDirectory.generated_at_unix_ms
+                              }
+                              onManage={
+                                canManage
+                                  ? () =>
+                                      requestNetworkAction(
+                                        "list_network_members",
+                                        {
+                                          network_id: context.id ?? "",
+                                          focus_node_id: member.node_id,
+                                        },
+                                      )
+                                  : undefined
+                              }
+                            />
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="network-muted-note">
+                        {label(locale, "member_directory.empty")}
+                      </p>
+                    )
+                  ) : null}
+                  {memberDirectoryError && memberDirectory ? (
+                    <p className="network-muted-note" role="alert">
+                      {memberDirectoryError}
+                    </p>
+                  ) : null}
+                </div>
 
                 {memberActions.length > 0 ? (
                   <div className="network-subsection">

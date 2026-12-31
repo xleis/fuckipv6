@@ -279,6 +279,113 @@ summary:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.network-member-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.network-member-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.network-member-refresh {
+  width: var(--control-sm-h);
+  height: var(--control-sm-h);
+  min-height: 0;
+  padding: 0;
+}
+
+.network-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.network-member-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.network-member-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.network-member-name {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.network-member-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  margin: 0;
+}
+
+.network-member-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.network-member-facts dt {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.network-member-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.network-member-facts code {
+  display: block;
+  max-width: 100%;
+  font-size: var(--font-size-xs);
+  white-space: normal;
+  word-break: break-all;
+}
+
+.network-member-wide {
+  grid-column: 1 / -1;
+}
+
+.network-member-manage {
+  align-self: flex-start;
+}
+
+.network-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--danger);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
 .network-rail-list {
   display: flex;
   flex-direction: column;

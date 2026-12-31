@@ -3018,6 +3018,11 @@ function ActionCard({
         <MemberDirectoryCard
           directory={networkMembers}
           locale={locale}
+          focusNodeId={
+            typeof values.focus_node_id === "string"
+              ? values.focus_node_id
+              : undefined
+          }
           previewRemovalAction={previewMemberRemovalAction}
           changeLifecycleAction={changeMemberLifecycleAction}
           isActionPending={isActionPending}
@@ -3248,6 +3253,9 @@ export function ActionPanel(props: ActionPanelProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
   const commandSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const [openActionValues, setOpenActionValues] = useState<
+    ActionValues | undefined
+  >(undefined);
   const [requestedCardKeys, setRequestedCardKeys] = useState<
     Record<string, number>
   >({});
@@ -3308,6 +3316,22 @@ export function ActionPanel(props: ActionPanelProps) {
     ? label(locale, openActionHelpKey)
     : "";
   const hasOpenActionHelp = Boolean(openActionHelp) && openActionHelp !== openActionHelpKey;
+  const requestedFocusNodeId =
+    openAction &&
+    props.requestedAction?.actionId === openAction.id &&
+    typeof props.requestedAction.values?.focus_node_id === "string"
+      ? props.requestedAction.values.focus_node_id
+      : undefined;
+  const openActionFocusNodeId =
+    typeof openActionValues?.focus_node_id === "string"
+      ? openActionValues.focus_node_id
+      : requestedFocusNodeId;
+  const openActionTitle = openAction
+    ? openAction.id === "list_network_members" &&
+      typeof openActionFocusNodeId === "string"
+      ? label(locale, "member_directory.governance.title")
+      : label(locale, openAction.label_key)
+    : "";
 
   function lockedActionValues(action: NodeUiAction): ActionValues | undefined {
     return props.networkTarget ? networkActionTarget(action, props.networkTarget) : undefined;
@@ -3317,6 +3341,7 @@ export function ActionPanel(props: ActionPanelProps) {
     const locked = lockedActionValues(action);
     if (
       NETWORK_LIST_ACTIONS.has(action.id) || action.id === "preview_invitation" ||
+      (action.id === "get_blacklist" && props.workspacePresentation === "modal") ||
       action.fields.some((field) => !Object.hasOwn(locked ?? {}, field.id))
     ) return "workspace";
     return "direct";
@@ -3363,6 +3388,7 @@ export function ActionPanel(props: ActionPanelProps) {
     const opener = workspaceOpener.current;
     workspaceOpener.current = null;
     setOpenActionId(null);
+    setOpenActionValues(undefined);
     if (requestedAction) props.onRequestedActionOpened();
     if (opener) {
       window.setTimeout(() => {
@@ -3402,6 +3428,7 @@ export function ActionPanel(props: ActionPanelProps) {
   function activate(action: NodeUiAction, requestedValues?: ActionValues, opener?: HTMLElement): void {
     if (actionMode(action) === "workspace") {
       workspaceOpener.current = opener ?? null;
+      setOpenActionValues(requestedValues);
       openWorkspace(action);
       return;
     }
@@ -3514,6 +3541,9 @@ export function ActionPanel(props: ActionPanelProps) {
         )}
         onRequestedActionOpened={() => {
           setOpenActionId(action.id);
+          if (typeof requestedValues?.focus_node_id === "string") {
+            setOpenActionValues({ ...requestedValues });
+          }
           if (props.requestedAction?.requestId) {
             const requestId = props.requestedAction.requestId;
             setRequestedCardKeys((current) => ({
@@ -3727,7 +3757,7 @@ export function ActionPanel(props: ActionPanelProps) {
       {openAction && props.workspacePresentation !== "modal" ? (
         <section
           className="action-inline-workspace"
-          aria-label={label(locale, openAction.label_key)}
+          aria-label={openActionTitle}
         >
           <header className="action-inline-workspace-heading">
             <div>
@@ -3735,7 +3765,7 @@ export function ActionPanel(props: ActionPanelProps) {
                 {label(locale, openAction.group_label_key)}
                 {props.networkTarget ? ` · ${props.networkTarget.name}` : ""}
               </span>
-              <h2>{label(locale, openAction.label_key)}</h2>
+              <h2>{openActionTitle}</h2>
               {hasOpenActionHelp ? (
                 <p className="action-inline-workspace-description">{openActionHelp}</p>
               ) : null}
@@ -3789,7 +3819,7 @@ export function ActionPanel(props: ActionPanelProps) {
                     {props.networkTarget ? ` · ${props.networkTarget.name}` : ""}
                   </span>
                   <Dialog.Title asChild>
-                    <h2>{label(locale, openAction.label_key)}</h2>
+                    <h2>{openActionTitle}</h2>
                   </Dialog.Title>
                 </div>
                 <Dialog.Close asChild>

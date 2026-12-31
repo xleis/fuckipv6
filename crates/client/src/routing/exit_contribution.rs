@@ -214,31 +214,38 @@ impl ExitContributionGate {
         if network_context.policy_confirmation_required {
             return Err(ExitContributionRuntimeDenial::PolicyConfirmationRequired);
         }
-        let policy = self
-            .policy
-            .as_ref()
-            .ok_or(ExitContributionRuntimeDenial::PolicyUnavailable)?;
-        if policy.node_id != self.owner_node_id {
-            return Err(ExitContributionRuntimeDenial::PolicyOwnerMismatch);
-        }
-        if policy.validate_at(now_unix_ms).is_err() {
-            return Err(ExitContributionRuntimeDenial::InvalidPolicy);
-        }
-
         let member = self.authoritative_member(requester_node_id, now_unix_ms)?;
 
-        let usage = self.usage_for(now_unix_ms, policy.exit_contribution.as_ref());
-        let decision = evaluate_exit_contribution_access(
-            policy,
-            requester_node_id,
-            member.role,
-            network_id,
-            usage,
-            now_unix_ms,
-        );
-        if !decision.allowed {
-            return Err(ExitContributionRuntimeDenial::AccessDenied(decision.reason));
-        }
+        // ACL / 策略子系统已移除：本地策略文档只在有效期内继续执行 owner
+        // 设定的贡献限制；缺失或已过期的遗留文档不再阻断 Exit 贡献授权。
+        let decision = match self.policy.as_ref() {
+            Some(policy) if policy.node_id != self.owner_node_id => {
+                return Err(ExitContributionRuntimeDenial::PolicyOwnerMismatch);
+            }
+            Some(policy) if policy.validate_at(now_unix_ms).is_ok() => {
+                let usage = self.usage_for(now_unix_ms, policy.exit_contribution.as_ref());
+                let decision = evaluate_exit_contribution_access(
+                    policy,
+                    requester_node_id,
+                    member.role,
+                    network_id,
+                    usage,
+                    now_unix_ms,
+                );
+                if !decision.allowed {
+                    return Err(ExitContributionRuntimeDenial::AccessDenied(decision.reason));
+                }
+                decision
+            }
+            _ => ExitContributionAccessDecision {
+                allowed: true,
+                reason: ExitContributionAccessReason::Allowed,
+                evaluated_at_unix_ms: now_unix_ms,
+                network_id: network_id.clone(),
+                local_policy_revision: 0,
+                traffic_quota_reset_at_unix_ms: None,
+            },
+        };
 
         let authorization = authorize_exit_contribution(ExitContributionAuthorizationInput {
             mode: network_context.mode,

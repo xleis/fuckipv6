@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { NodeSnapshot } from "../../contracts/typescript/node-contract-v1";
+import { knownNetworkNames } from "./network-workspace";
 
 export function isMeasuringNetwork(status: NodeSnapshot["networks"][number]["status"]): boolean {
   return status === "online" || status === "degraded";
@@ -166,7 +167,7 @@ export function useOverviewTelemetry(
 
 export function measureOverview(
   previous: OverviewTelemetry,
-  snapshot: Pick<NodeSnapshot, "networks" | "peers">,
+  snapshot: NodeSnapshot,
   at: number | null,
 ): OverviewTelemetry {
   if (at === null) return EMPTY_TELEMETRY;
@@ -179,7 +180,14 @@ export function measureOverview(
       lastDisconnectedAt: network.last_disconnected_at_unix_ms ?? null,
     });
   }
-  if (!networks.size) return EMPTY_TELEMETRY;
+  // Quality covers every known network, including networks without a live
+  // runtime interface. Those have no counters yet and stay in warm-up until
+  // enough connection time and probe samples are available.
+  const qualityNetworks = new Map<string, NetworkCounters>();
+  for (const name of knownNetworkNames(snapshot)) {
+    qualityNetworks.set(name, networks.get(name) ?? { traffic: null, uptime: 0, lastDisconnectedAt: null });
+  }
+  if (!qualityNetworks.size) return EMPTY_TELEMETRY;
 
   const baseline = previous.sample;
   const elapsed = baseline ? at - baseline.at : 0;
@@ -220,7 +228,7 @@ export function measureOverview(
     sample: { at, networks },
     points: [
       ...history.filter((point) => point.at >= at - OVERVIEW_GRAPH_MS),
-      { at, upload, download, quality: meshQuality(snapshot.peers, networks) },
+      { at, upload, download, quality: meshQuality(snapshot.peers, qualityNetworks) },
     ],
     rateHistory: nextRates,
   };

@@ -283,12 +283,13 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
           {qualityRows.length === 0 ? (
             <p className="overview-quality-empty">{label(locale, "overview.metric.unmeasured")}</p>
           ) : qualityRows.map((quality) => {
-            const measuring = qualityMeasuring(quality);
-            const latencyQuality = measuring ? "neutral" : latencyTone(quality.latency);
-            const lossQuality = measuring ? "neutral" : lossTone(quality.loss);
+            const unmeasured = quality.onlinePeers === 0 && quality.uptime === 0 && quality.samples === 0;
+            const measuring = !unmeasured && qualityMeasuring(quality);
+            const latencyQuality = measuring || unmeasured ? "neutral" : latencyTone(quality.latency);
+            const lossQuality = measuring || unmeasured ? "neutral" : lossTone(quality.loss);
             const qualityTone = measuring ? "neutral" : worseTone(latencyQuality, lossQuality);
-            const qualityVerdict = label(locale, QUALITY_VERDICT_KEYS[measuring ? "measuring" : qualityTone]);
-            const qualityRing = measuring ? 0 : QUALITY_RING_FILL[qualityTone];
+            const qualityVerdict = label(locale, QUALITY_VERDICT_KEYS[unmeasured ? "neutral" : measuring ? "measuring" : qualityTone]);
+            const qualityRing = measuring || unmeasured ? 0 : QUALITY_RING_FILL[qualityTone];
             return (
               <section className="overview-quality-network" key={quality.network}>
                 <div className="overview-quality-network-head">

@@ -7527,6 +7527,16 @@ async fn handle_runtime_signaling_event(
         SignalingAction::Reconnected => {
             runtime.stats.record_signaling_reconnect().await;
             runtime.notify_coordinator_takeover_refresh();
+            // 协调器已把本节点按重新上线处理并广播给其他节点，对端会重建与本节点
+            // 的 Secure Session；本节点也必须丢弃旧 epoch，否则握手会卡在 epoch 失配。
+            match runtime.p2p.reset_secure_sessions().await {
+                Ok(count) => {
+                    tracing::info!("信令重连后已重建 {count} 个对端节点的 Secure Session v2")
+                }
+                Err(error) => {
+                    tracing::warn!("信令重连后重建对端 Secure Session v2 失败: {error:#}")
+                }
+            }
         }
         SignalingAction::PeersUpsert(peers) => {
             tracing::debug!("已更新 {} 个节点的运行时状态", peers.len());

@@ -927,9 +927,20 @@ impl SessionManager {
         }
 
         if !result.is_auxiliary_control {
-            // 首次注册表示上线，重复注册表示 endpoint/NAT 信息刷新。Auxiliary
-            // control connections neither change presence nor leak a duplicate
-            // PeerOnline notification.
+            // 重复注册来自同一 client_id 的新信令连接（旧连接尚未被判定失效）。
+            // 对端此时仍持有旧 Secure Session，而重连节点会重建自己的会话状态，
+            // 两边 epoch 会失配并让握手永久停在重试上。先广播离线让各节点撤销旧
+            // 会话，再广播上线重建新的会话。Auxiliary control connections
+            // neither change presence nor leak a duplicate PeerOnline notification.
+            if result.is_reconnect {
+                tracing::debug!("重复注册：先广播节点离线通知...");
+                if let Err(err) = self
+                    .broadcast_peer_offline(result.peer_info.client_id.clone())
+                    .await
+                {
+                    tracing::warn!("广播节点离线通知失败: {err:#}");
+                }
+            }
             tracing::debug!("准备广播节点信息通知...");
             if let Err(err) = self.broadcast_peer_online(result.peer_info.clone()).await {
                 tracing::warn!("广播节点信息通知失败: {err:#}");

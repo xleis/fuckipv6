@@ -1543,6 +1543,89 @@ impl P2pEngine {
         Ok(())
     }
 
+    /// 信令重连后重建所有对端的 Secure Session v2 状态。
+    ///
+    /// 信令链路重建时协调器会把本节点当作重新上线广播给其他节点，对端会撤销旧会话并
+    /// 从 epoch 1 重新握手。本节点若保留旧 epoch，responder 会给出对端无法接受的
+    /// Accept epoch，握手会停留在反复重试上。这里为每个对端创建全新的 Secure 状态
+    /// （无既有 driver，epoch 从 1 开始），让两边重新收敛。
+    pub async fn reset_secure_sessions(&self) -> Result<usize> {
+        let local_identity = self
+            .local_identity
+            .read()
+            .await
+            .clone()
+            .context("必须先设置本地身份再重建对等节点 Secure Session")?;
+        let local_ip = (*self.local_ip.read().await)
+            .context("必须先设置本地虚拟 IP 再重建对等节点 Secure Session")?;
+        let peers = {
+            let connections = self.connections.read().await;
+            connections
+                .iter()
+                .map(|(client_id, connection)| {
+                    (
+                        client_id.clone(),
+                        connection.peer_info.clone(),
+                        connection.health.clone(),
+                        connection.endpoints.clone(),
+                        connection.secure.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut reset = 0usize;
+        for (client_id, peer_info, health, endpoints, previous) in peers {
+            let secure = SecurePeerState::new(
+                local_identity.secure_session_identity(),
+                local_ip,
+                &peer_info,
+                self.handshake_admission.clone(),
+                self.cookie_key.clone(),
+            )
+            .with_context(|| format!("无法重建与节点 {client_id} 的 Secure Session v2"))?;
+            previous.revoke().await;
+            let applied = {
+                let mut connections = self.connections.write().await;
+                match connections.get_mut(&client_id) {
+                    Some(connection) if Arc::ptr_eq(&connection.secure, &previous) => {
+                        connection.secure = secure.clone();
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if !applied {
+                secure.revoke().await;
+                continue;
+            }
+            let src_ip = peer_info
+                .virtual_ips
+                .primary_ip()
+                .unwrap_or(IpAddr::V6(peer_info.virtual_ip));
+            self.receiver_index.write().await.insert(
+                PeerRouteInfo::from(&peer_info),
+                secure.clone(),
+                health,
+                src_ip,
+                &endpoints,
+            );
+            reset += 1;
+            if secure.is_initiator() {
+                let task = spawn_secure_initiator(
+                    self.socket()?,
+                    self.connections.clone(),
+                    self.local_ip.clone(),
+                    self.control_signaling.clone(),
+                    client_id.clone(),
+                    secure,
+                );
+                self.register_child_task(task);
+            }
+        }
+        Ok(reset)
+    }
+
     /// Seal a payload for a registered peer with its established Secure Session v2.
     ///
     /// Relay and Exit Node traffic must never silently fall back to plaintext or

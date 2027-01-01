@@ -129,7 +129,7 @@ fn policy_from_record(
         provider_node_id,
         provider,
         existing_session_policy: Default::default(),
-        revision: record.revision.max(record.policy_revision).max(1),
+        revision: relay_policy_revision(record),
         updated_at_unix_ms: record.updated_at_unix_ms,
         network_rules: Vec::new(),
         network_acl: None,
@@ -149,6 +149,19 @@ fn network_role(record: &NetworkRecord, node_id: &NodeId) -> NetworkRole {
     } else {
         NetworkRole::Member
     }
+}
+
+/// The Relay listener rejects a policy whose content changed without its
+/// revision advancing. `NetworkRecord::revision` only tracks signed profile
+/// updates; roster-only mutations (member admission, administrator changes)
+/// merely advance the roster mutation clock. Fold that clock into the derived
+/// revision so every policy change is visible as a new revision.
+fn relay_policy_revision(record: &NetworkRecord) -> u64 {
+    record
+        .revision
+        .max(record.policy_revision)
+        .max(record.updated_at_unix_ms)
+        .max(1)
 }
 
 fn now_unix_ms() -> Result<u64> {

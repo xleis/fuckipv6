@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use fuckipv6_common::domain::{
-    select_relay_candidate, AuditEntry, AuditId, AuditOutcome, CapabilityKind, FileShareId,
+    select_relay_candidate, AuditEntry, AuditId, AuditOutcome, CapabilityKind, ContentHash,
+    FileShareId,
     InvitationCode, InvitationRedeemRequest, MembershipRole, MembershipState, NetworkId,
     NetworkMemberDirectory, NetworkRole, NodeId, OperationId, RelayCandidate,
     RelayGovernanceAction, RelayHealthStatus, RelayLimitPolicy, RelayMemberGrant,
@@ -708,6 +709,7 @@ pub(crate) struct ClientRuntime {
     pub(crate) route_engine: SmartRouteEngine,
     pub(crate) traffic_policy_observer:
         crate::traffic_policy_runtime::TrafficPolicyObservationCollector,
+    active_traffic_policy: Option<TrafficPolicy>,
     pub(crate) exit_node_manager: ExitNodeManager,
     #[allow(dead_code)]
     pub(crate) exit_proxy_server: crate::routing::honk_proxy::ExitProxyServer,
@@ -2159,8 +2161,13 @@ pub(crate) async fn prepare_client_runtime_ext(
         assigned_ips,
         stats,
         route_engine,
-        traffic_policy_observer:
-            crate::traffic_policy_runtime::TrafficPolicyObservationCollector::new(),
+        traffic_policy_observer: {
+            let mut observer =
+                crate::traffic_policy_runtime::TrafficPolicyObservationCollector::new();
+            observer.activate(unix_time_ms());
+            observer
+        },
+        active_traffic_policy: None,
         exit_node_manager,
         exit_proxy_server,
         honk_proxy,
@@ -5059,12 +5066,22 @@ async fn handle_runtime_command(
             let _ = reply.send(Ok(local_exit_runtime_status(runtime)));
             RuntimeCommandOutcome::Continue
         }
-        ipc::RuntimeCommand::ApplyTrafficPolicy { reply, .. } => {
-            let _ = reply.send(Ok(()));
+        ipc::RuntimeCommand::ApplyTrafficPolicy { policy, reply } => {
+            let result = apply_runtime_traffic_policy(runtime, *policy);
+            let _ = reply.send(result);
             RuntimeCommandOutcome::Continue
         }
-        ipc::RuntimeCommand::VerifyTrafficPolicy { reply, .. } => {
-            let _ = reply.send(Ok(true));
+        ipc::RuntimeCommand::VerifyTrafficPolicy {
+            expected_revision,
+            expected_content_hash,
+            reply,
+        } => {
+            let result = verify_runtime_traffic_policy(
+                runtime,
+                expected_revision,
+                &expected_content_hash,
+            );
+            let _ = reply.send(result);
             RuntimeCommandOutcome::Continue
         }
         ipc::RuntimeCommand::TrafficPolicyObservation { reply } => {
@@ -5076,6 +5093,31 @@ async fn handle_runtime_command(
             RuntimeCommandOutcome::Disconnect(reply)
         }
     }
+}
+
+fn apply_runtime_traffic_policy(
+    runtime: &mut ClientRuntime,
+    policy: TrafficPolicy,
+) -> Result<(), String> {
+    policy.validate().map_err(|error| error.to_string())?;
+    runtime.traffic_policy_observer.activate(unix_time_ms());
+    runtime.active_traffic_policy = Some(policy);
+    Ok(())
+}
+
+fn verify_runtime_traffic_policy(
+    runtime: &ClientRuntime,
+    expected_revision: u64,
+    expected_content_hash: &ContentHash,
+) -> Result<bool, String> {
+    let Some(policy) = runtime.active_traffic_policy.as_ref() else {
+        return Ok(false);
+    };
+    if policy.revision != expected_revision {
+        return Ok(false);
+    }
+    let active_hash = policy.content_hash().map_err(|error| error.to_string())?;
+    Ok(active_hash == *expected_content_hash)
 }
 
 fn parse_cidr_list(values: &[String], field: &str) -> Result<Vec<IpNet>> {
@@ -5968,7 +6010,7 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
                     &runtime.assigned_ips,
                     &runtime.route_engine,
                     selected_exit.as_ref(),
-                    None,
+                    runtime.active_traffic_policy.as_ref(),
                     runtime.network_id.as_ref(),
                     Some(&mut runtime.traffic_policy_observer),
                     payload,
@@ -8176,6 +8218,13 @@ async fn route_tun_packet_after_lookup(
             }
         }
     } else {
+        if let Some(observer) = observer {
+            if let Some(parsed) =
+                crate::traffic_policy_runtime::parse_tun_packet_flow(packet)
+            {
+                observer.record_flow(unix_time_ms(), parsed.flow);
+            }
+        }
         match route_engine.evaluate(dst_ip) {
             RoutingAction::Mesh => dst_ip,
             RoutingAction::Direct => {

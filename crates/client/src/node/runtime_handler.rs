@@ -47,7 +47,6 @@ use crate::symmetric::EmbeddedServiceManager;
 use crate::traffic_policy_runtime::{
     build_traffic_routing_page_model, fallback_traffic_policy, validate_supported_runtime_matchers,
     validation_context_from_snapshot, ProductionTrafficPolicyRuntimeAdapter,
-    OBSERVATION_UNAVAILABLE_REASON,
 };
 use crate::traffic_policy_transaction::{
     TrafficPolicyAuthorization, TrafficPolicyTransactionError, TrafficPolicyTransactionStore,
@@ -2350,13 +2349,7 @@ async fn publish_traffic_routing_page(
     workflow: TrafficRoutingWorkflowState,
     embedded: bool,
 ) {
-    let observation = if embedded {
-        fuckipv6_common::domain::TrafficRoutingObservation::unavailable(
-            OBSERVATION_UNAVAILABLE_REASON,
-        )
-    } else {
-        runtime.traffic_policy_observation().await
-    };
+    let observation = runtime.traffic_policy_observation().await;
     let snapshot = state.snapshot().await;
     match build_traffic_routing_page_model(&snapshot, policy, workflow, observation, embedded) {
         Ok(page) => {

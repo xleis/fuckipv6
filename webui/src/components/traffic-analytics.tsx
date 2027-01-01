@@ -19,6 +19,7 @@ import type {
   TrafficProtocol,
   TrafficRoutingObservation,
 } from "../../../contracts/typescript/node-contract-v1";
+import "../traffic-page.css";
 
 const PEER_LIMIT = 8;
 const TREND_WINDOW_MS = 5 * 60 * 1000;

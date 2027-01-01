@@ -32,9 +32,28 @@ use super::{ DEFAULT_LISTEN_ADDR, DEFAULT_UPSTREAMS, DNS_MESSAGE_LIMIT, DNS_SHUT
 const RESOLV_CONF_PATH: &str = "/etc/resolv.conf";
 const NSSWITCH_CONF_PATH: &str = "/etc/nsswitch.conf";
 const LOCK_PATH: &str = "/run/fuckipv6-dns.lock";
-const BACKUP_PATH: &str = "/run/fuckipv6-resolv.conf.backup";
-const NSSWITCH_BACKUP_PATH: &str = "/run/fuckipv6-nsswitch.conf.backup";
+const RESOLV_BACKUP_NAME: &str = "resolv.conf.backup";
+const NSSWITCH_BACKUP_NAME: &str = "nsswitch.conf.backup";
+const DNSMASQ_BACKUP_NAME: &str = "dnsmasq-upstream.backup";
+const PERSISTENT_CONFIG_DIR: &str = "/etc/fuckipv6";
+const RUNTIME_BACKUP_DIR: &str = "/run/fuckipv6";
+const MANAGED_RESOLV_MARKER: &str = "# Managed by fuckipv6 while the tunnel is active";
 const RESOLV_SYMLINK_BACKUP_PREFIX: &[u8] = b"fuckipv6-resolv-symlink-v1\0";
+
+/// DNS 接管备份目录。优先使用持久目录，避免重启后备份丢失导致残留的
+/// 受管 resolv.conf 无法自动恢复；不可写时退回临时目录。
+fn backup_dir() -> PathBuf {
+    let persistent = Path::new(PERSISTENT_CONFIG_DIR);
+    if persistent.is_dir() {
+        let candidate = persistent.join("dns-backup");
+        if std::fs::create_dir_all(&candidate).is_ok() {
+            return candidate;
+        }
+    }
+    let runtime = PathBuf::from(RUNTIME_BACKUP_DIR);
+    let _ = std::fs::create_dir_all(&runtime);
+    runtime
+}
 
 /// Read the live resolver configuration without treating a shared guard as
 /// proof of DNS safety. Only the configured loopback bridge address is
@@ -54,8 +73,8 @@ fn recovery_snapshot_at(
     managed_resolver: IpAddr,
 ) -> Result<DnsRecoverySnapshot> {
     let contents = std::fs::read_to_string(resolv_conf_path).context("读取 DNS 解析配置失败")?;
-    let nsswitch =
-        std::fs::read_to_string(nsswitch_conf_path).context("读取 NSS 主机解析配置失败")?;
+    // OpenWrt/musl 等环境没有 /etc/nsswitch.conf，按默认的 files dns 处理。
+    let nsswitch = std::fs::read_to_string(nsswitch_conf_path).unwrap_or_default();
     let mut authorized_resolvers = 0usize;
     let mut unsecured_resolvers = 0usize;
     for line in contents.lines() {
@@ -115,6 +134,8 @@ pub(crate) struct DohDnsGuard {
     nsswitch_conf_path: PathBuf,
     nsswitch_backup_path: PathBuf,
     resolvectl_interface: Option<String>,
+    /// Some 表示当前通过 OpenWrt dnsmasq 上游接管 DNS，值为上游配置备份文件。
+    dnsmasq_backup_path: Option<PathBuf>,
     _lock: File,
 }
 
@@ -134,12 +155,14 @@ impl DohDnsGuard {
     /// startup performs any network work. The lock distinguishes a stale backup
     /// from one still owned by a live runtime.
     pub(crate) fn restore_stale_host_configuration() -> Result<()> {
+        let directory = backup_dir();
         restore_stale_host_configuration_at(
             Path::new(LOCK_PATH),
-            Path::new(NSSWITCH_BACKUP_PATH),
+            &directory.join(NSSWITCH_BACKUP_NAME),
             Path::new(NSSWITCH_CONF_PATH),
-            Path::new(BACKUP_PATH),
+            &directory.join(RESOLV_BACKUP_NAME),
             Path::new(RESOLV_CONF_PATH),
+            &directory.join(DNSMASQ_BACKUP_NAME),
         )
         .map_err(|error| ensure_stage(error, NetworkSetupStage::DnsSetup))
     }
@@ -148,7 +171,18 @@ impl DohDnsGuard {
         let Some(lock) = acquire_lock()? else {
             return Ok(None);
         };
-        restore_stale_backup()?;
+        let backup_directory = backup_dir();
+        let backup_path = backup_directory.join(RESOLV_BACKUP_NAME);
+        let nsswitch_backup_path = backup_directory.join(NSSWITCH_BACKUP_NAME);
+        let dnsmasq_backup_path = backup_directory.join(DNSMASQ_BACKUP_NAME);
+        restore_stale_backup_at(
+            &nsswitch_backup_path,
+            Path::new(NSSWITCH_CONF_PATH),
+            "NSS 主机解析",
+        )?;
+        restore_stale_resolv_backup_at(&backup_path, Path::new(RESOLV_CONF_PATH))?;
+        restore_stale_dnsmasq_backup_at(&dnsmasq_backup_path)?;
+        restore_managed_resolv_residue_at(Path::new(RESOLV_CONF_PATH))?;
 
         let listen_addr = listen_addr_from_env()?;
         let upstreams = upstreams_from_env()?;
@@ -165,23 +199,51 @@ impl DohDnsGuard {
             .build()
             .context("创建 DoH HTTP 客户端失败")?;
 
-        let previous_resolv_conf =
-            std::fs::read(RESOLV_CONF_PATH).context("读取 /etc/resolv.conf 失败")?;
-        let previous_resolv_symlink = resolv_conf_symlink_target(Path::new(RESOLV_CONF_PATH))?;
-        let previous_nsswitch_conf =
-            std::fs::read(NSSWITCH_CONF_PATH).context("读取 /etc/nsswitch.conf 失败")?;
-        let managed = managed_resolv_conf(&previous_resolv_conf, listen_addr.ip());
-        let managed_nsswitch = managed_nsswitch_conf(&previous_nsswitch_conf);
-
+        let mut previous_resolv_conf = Vec::new();
+        let mut previous_resolv_symlink: Option<PathBuf> = None;
+        let mut previous_nsswitch_conf: Option<Vec<u8>> = None;
         let mut resolvectl_interface = None;
-        let resolv_write_result: Result<()> = if managed_nsswitch.is_some() {
-            (|| {
-                save_backup_at(Path::new(NSSWITCH_BACKUP_PATH), &previous_nsswitch_conf)
+        let mut dnsmasq_backup = None;
+
+        if openwrt_dnsmasq_available() {
+            // OpenWrt 上 /etc/resolv.conf 是 /tmp/resolv.conf 的符号链接，由 dnsmasq 的
+            // localuse 机制维护；直接改写 /etc/resolv.conf 会在重启后残留。改为把
+            // dnsmasq 的上游指向本地 DoH 桥，退出时再恢复原上游配置。
+            let previous = capture_openwrt_dnsmasq_backup()?;
+            let encoded = serde_json::to_vec(&previous).context("编码 dnsmasq 上游配置备份失败")?;
+            save_backup_at(&dnsmasq_backup_path, &encoded)
+                .context("创建 dnsmasq 上游配置备份失败")?;
+            if let Err(error) = apply_openwrt_dnsmasq_upstream(listen_addr.ip()).await {
+                let _ = revert_openwrt_dnsmasq_async(&previous).await;
+                let _ = std::fs::remove_file(&dnsmasq_backup_path);
+                return Err(error).context("配置 OpenWrt dnsmasq 上游 DNS 失败");
+            }
+            dnsmasq_backup = Some(dnsmasq_backup_path.clone());
+        } else {
+            previous_resolv_conf =
+                std::fs::read(RESOLV_CONF_PATH).context("读取 /etc/resolv.conf 失败")?;
+            previous_resolv_symlink = resolv_conf_symlink_target(Path::new(RESOLV_CONF_PATH))?;
+            previous_nsswitch_conf = std::fs::read(NSSWITCH_CONF_PATH).ok();
+            let managed = managed_resolv_conf(&previous_resolv_conf, listen_addr.ip());
+            let managed_nsswitch = previous_nsswitch_conf
+                .as_deref()
+                .and_then(managed_nsswitch_conf);
+
+            let resolv_write_result: Result<()> = (|| {
+                if managed_nsswitch.is_some() {
+                    save_backup_at(
+                        &nsswitch_backup_path,
+                        previous_nsswitch_conf.as_deref().unwrap_or_default(),
+                    )
                     .context("创建 NSS 主机解析配置备份失败")?;
-                if let Err(error) =
-                    save_resolv_backup(&previous_resolv_conf, previous_resolv_symlink.as_deref())
-                {
-                    let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
+                }
+                if let Err(error) = save_resolv_backup_to(
+                    &backup_path,
+                    &previous_resolv_conf,
+                    previous_resolv_symlink.as_deref(),
+                ) {
+                    let _ = std::fs::remove_file(&backup_path);
+                    let _ = std::fs::remove_file(&nsswitch_backup_path);
                     return Err(error);
                 }
                 if let Err(error) = install_resolv_conf(
@@ -189,8 +251,8 @@ impl DohDnsGuard {
                     &managed,
                     previous_resolv_symlink.is_some(),
                 ) {
-                    let _ = std::fs::remove_file(BACKUP_PATH);
-                    let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
+                    let _ = std::fs::remove_file(&backup_path);
+                    let _ = std::fs::remove_file(&nsswitch_backup_path);
                     return Err(error).context("写入 DoH 本地 DNS 配置失败");
                 }
                 if let Some(managed_nsswitch) = managed_nsswitch.as_ref() {
@@ -200,40 +262,30 @@ impl DohDnsGuard {
                             &previous_resolv_conf,
                             previous_resolv_symlink.as_deref(),
                         );
-                        let _ = std::fs::remove_file(BACKUP_PATH);
-                        let _ = std::fs::remove_file(NSSWITCH_BACKUP_PATH);
+                        let _ = std::fs::remove_file(&backup_path);
+                        let _ = std::fs::remove_file(&nsswitch_backup_path);
                         return Err(error).context("禁用绕过 DoH 的 systemd-resolved NSS 服务失败");
                     }
                 }
                 Ok(())
-            })()
-        } else {
-            (|| {
-                save_resolv_backup(&previous_resolv_conf, previous_resolv_symlink.as_deref())?;
-                if let Err(error) = install_resolv_conf(
-                    Path::new(RESOLV_CONF_PATH),
-                    &managed,
-                    previous_resolv_symlink.is_some(),
-                ) {
-                    let _ = std::fs::remove_file(BACKUP_PATH);
-                    return Err(error).context("写入 DoH 本地 DNS 配置失败");
-                }
-                Ok(())
-            })()
-        };
+            })();
 
-        if let Err(file_error) = resolv_write_result {
-            tracing::warn!(
-                error = %format!("{file_error:#}"),
-                tun = tun_name,
-                "改写 /etc/resolv.conf 失败（可能带有只读或 chattr +i 锁），尝试通过 systemd-resolved (resolvectl) 接管 DNS"
-            );
-            install_via_resolvectl(tun_name, listen_addr.ip())
-                .await
-                .with_context(|| {
-                    format!("改写 /etc/resolv.conf 失败 ({file_error:#})，且 resolvectl 接管也失败")
-                })?;
-            resolvectl_interface = Some(tun_name.to_string());
+            if let Err(file_error) = resolv_write_result {
+                tracing::warn!(
+                    error = %format!("{file_error:#}"),
+                    tun = tun_name,
+                    "改写 /etc/resolv.conf 失败（可能带有只读或 chattr +i 锁），尝试通过 systemd-resolved (resolvectl) 接管 DNS"
+                );
+                install_via_resolvectl(tun_name, listen_addr.ip())
+                    .await
+                    .with_context(|| {
+                        format!("改写 /etc/resolv.conf 失败 ({file_error:#})，且 resolvectl 接管也失败")
+                    })?;
+                resolvectl_interface = Some(tun_name.to_string());
+            }
+            if resolvectl_interface.is_some() || managed_nsswitch.is_none() {
+                previous_nsswitch_conf = None;
+            }
         }
 
         let (shutdown, shutdown_rx) = watch::channel(false);
@@ -247,33 +299,33 @@ impl DohDnsGuard {
             tokio::spawn(run_tcp(tcp, client, upstreams.clone(), shutdown_rx)),
         ];
 
+        let mode = if dnsmasq_backup.is_some() {
+            "dnsmasq"
+        } else if resolvectl_interface.is_some() {
+            "resolvectl"
+        } else {
+            "resolv.conf"
+        };
         tracing::info!(
             "DoH DNS 已接管系统解析: listen={}, upstreams={:?}, mode={}",
             listen_addr,
             upstreams,
-            if resolvectl_interface.is_some() {
-                "resolvectl"
-            } else {
-                "resolv.conf"
-            }
+            mode
         );
 
         Ok(Some(Self {
             previous_resolv_conf,
             previous_resolv_symlink,
-            previous_nsswitch_conf: if resolvectl_interface.is_some() {
-                None
-            } else {
-                managed_nsswitch.map(|_| previous_nsswitch_conf)
-            },
+            previous_nsswitch_conf,
             shutdown,
             tasks,
             restored: false,
             resolv_conf_path: PathBuf::from(RESOLV_CONF_PATH),
-            backup_path: PathBuf::from(BACKUP_PATH),
+            backup_path,
             nsswitch_conf_path: PathBuf::from(NSSWITCH_CONF_PATH),
-            nsswitch_backup_path: PathBuf::from(NSSWITCH_BACKUP_PATH),
+            nsswitch_backup_path,
             resolvectl_interface,
+            dnsmasq_backup_path: dnsmasq_backup,
             _lock: lock,
         }))
     }
@@ -330,6 +382,34 @@ impl DohDnsGuard {
             }
             if failures.is_empty() {
                 self.restored = true;
+            }
+            return finish_shutdown(failures);
+        }
+
+        if let Some(backup_path) = self.dnsmasq_backup_path.clone() {
+            if failures.is_empty() {
+                let Some(remaining) = remaining_before(deadline) else {
+                    failures.push("恢复 dnsmasq 上游 DNS 配置超过总期限".to_string());
+                    return finish_shutdown(failures);
+                };
+                match timeout(
+                    remaining,
+                    revert_openwrt_dnsmasq_from_backup(&backup_path),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {
+                        let _ = std::fs::remove_file(&backup_path);
+                        self.restored = true;
+                        tracing::info!("已恢复 dnsmasq 上游 DNS 配置");
+                    }
+                    Ok(Err(error)) => {
+                        failures.push(format!("恢复 dnsmasq 上游 DNS 配置失败: {error:#}"));
+                    }
+                    Err(_) => {
+                        failures.push("恢复 dnsmasq 上游 DNS 配置超过总期限".to_string());
+                    }
+                }
             }
             return finish_shutdown(failures);
         }
@@ -438,6 +518,18 @@ impl Drop for DohDnsGuard {
             self.restored = true;
             return;
         }
+        if let Some(backup_path) = self.dnsmasq_backup_path.clone() {
+            match revert_openwrt_dnsmasq_from_backup_sync(&backup_path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&backup_path);
+                    self.restored = true;
+                }
+                Err(error) => {
+                    tracing::warn!("恢复 dnsmasq 上游 DNS 配置失败: {error:#}");
+                }
+            }
+            return;
+        }
         let mut restored = true;
         if let Some(previous_nsswitch_conf) = self.previous_nsswitch_conf.as_ref() {
             if let Err(error) = std::fs::write(&self.nsswitch_conf_path, previous_nsswitch_conf) {
@@ -492,21 +584,20 @@ fn restore_stale_host_configuration_at(
     nsswitch_conf: &Path,
     resolv_backup: &Path,
     resolv_conf: &Path,
+    dnsmasq_backup: &Path,
 ) -> Result<()> {
     let Some(_lock) = acquire_lock_at(lock_path)? else {
         return Ok(());
     };
     restore_stale_backup_at(nsswitch_backup, nsswitch_conf, "NSS 主机解析")?;
-    restore_stale_resolv_backup_at(resolv_backup, resolv_conf)
-}
-
-fn restore_stale_backup() -> Result<()> {
-    restore_stale_backup_at(
-        Path::new(NSSWITCH_BACKUP_PATH),
-        Path::new(NSSWITCH_CONF_PATH),
-        "NSS 主机解析",
-    )?;
-    restore_stale_resolv_backup_at(Path::new(BACKUP_PATH), Path::new(RESOLV_CONF_PATH))?;
+    restore_stale_resolv_backup_at(resolv_backup, resolv_conf)?;
+    if let Err(error) = restore_stale_dnsmasq_backup_at(dnsmasq_backup) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "恢复残留 dnsmasq 上游配置失败，将在下次启动或安装 DNS 桥时重试"
+        );
+    }
+    let _ = restore_managed_resolv_residue_at(resolv_conf)?;
     Ok(())
 }
 
@@ -540,7 +631,11 @@ fn restore_stale_backup_at(backup: &Path, target: &Path, label: &str) -> Result<
     Ok(())
 }
 
-fn save_resolv_backup(previous: &[u8], symlink_target: Option<&Path>) -> Result<()> {
+fn save_resolv_backup_to(
+    path: &Path,
+    previous: &[u8],
+    symlink_target: Option<&Path>,
+) -> Result<()> {
     let mut contents = Vec::with_capacity(
         previous.len()
             + symlink_target
@@ -554,7 +649,7 @@ fn save_resolv_backup(previous: &[u8], symlink_target: Option<&Path>) -> Result<
     } else {
         contents.extend_from_slice(previous);
     }
-    save_backup_at(Path::new(BACKUP_PATH), &contents)
+    save_backup_at(path, &contents)
 }
 
 fn save_backup_at(path: &Path, previous: &[u8]) -> Result<()> {
@@ -646,7 +741,8 @@ fn managed_resolv_conf(previous: &[u8], listen_ip: IpAddr) -> Vec<u8> {
             managed.push('\n');
         }
     }
-    managed.push_str("# Managed by fuckipv6 while the tunnel is active\n");
+    managed.push_str(MANAGED_RESOLV_MARKER);
+    managed.push('\n');
     managed.push_str(&format!("nameserver {listen_ip}\n"));
     managed.into_bytes()
 }
@@ -736,6 +832,231 @@ fn rewrite_nsswitch_hosts_line(line: &str) -> Option<String> {
 
 
 
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct OpenWrtDnsmasqBackup {
+    noresolv: Option<String>,
+    servers: Vec<String>,
+}
+
+/// 检测当前系统是否使用 OpenWrt dnsmasq 管理上游解析。
+fn openwrt_dnsmasq_available() -> bool {
+    Path::new("/etc/init.d/dnsmasq").is_file()
+        && Path::new("/etc/config/dhcp").is_file()
+        && std::process::Command::new("uci")
+            .args(["-q", "get", "dhcp.@dnsmasq[0]"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+}
+
+fn uci_get(key: &str) -> Result<Option<String>> {
+    let output = std::process::Command::new("uci")
+        .args(["-q", "get", key])
+        .output()
+        .with_context(|| format!("执行 uci get {key} 失败"))?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(if value.is_empty() { None } else { Some(value) })
+}
+
+fn capture_openwrt_dnsmasq_backup() -> Result<OpenWrtDnsmasqBackup> {
+    let noresolv = uci_get("dhcp.@dnsmasq[0].noresolv")?;
+    let servers = uci_get("dhcp.@dnsmasq[0].server")?
+        .map(|value| value.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default();
+    Ok(OpenWrtDnsmasqBackup { noresolv, servers })
+}
+
+async fn run_uci(args: &[&str]) -> Result<()> {
+    let output = timeout(
+        Duration::from_secs(5),
+        tokio::process::Command::new("uci").args(args).output(),
+    )
+    .await
+    .context("执行 uci 超时")?
+    .context("无法启动 uci")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("uci {:?} 失败: {}", args, stderr.trim());
+    }
+    Ok(())
+}
+
+async fn reload_dnsmasq() -> Result<()> {
+    let output = timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new("/etc/init.d/dnsmasq")
+            .arg("reload")
+            .output(),
+    )
+    .await
+    .context("重载 dnsmasq 超时")?
+    .context("无法执行 /etc/init.d/dnsmasq reload")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("/etc/init.d/dnsmasq reload 失败: {}", stderr.trim());
+    }
+    Ok(())
+}
+
+fn reload_dnsmasq_sync() -> Result<()> {
+    let output = std::process::Command::new("/etc/init.d/dnsmasq")
+        .arg("reload")
+        .output()
+        .context("无法执行 /etc/init.d/dnsmasq reload")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("/etc/init.d/dnsmasq reload 失败: {}", stderr.trim());
+    }
+    Ok(())
+}
+
+async fn apply_openwrt_dnsmasq_upstream(listen_ip: IpAddr) -> Result<()> {
+    let _ = run_uci(&["-q", "delete", "dhcp.@dnsmasq[0].server"]).await;
+    let server_entry = format!("dhcp.@dnsmasq[0].server={listen_ip}");
+    run_uci(&["add_list", &server_entry])
+        .await
+        .context("写入 dnsmasq 上游 DNS 失败")?;
+    run_uci(&["set", "dhcp.@dnsmasq[0].noresolv=1"])
+        .await
+        .context("设置 dnsmasq noresolv 失败")?;
+    run_uci(&["commit", "dhcp"])
+        .await
+        .context("提交 dnsmasq 配置失败")?;
+    reload_dnsmasq().await
+}
+
+async fn revert_openwrt_dnsmasq_async(backup: &OpenWrtDnsmasqBackup) -> Result<()> {
+    let _ = run_uci(&["-q", "delete", "dhcp.@dnsmasq[0].server"]).await;
+    for server in &backup.servers {
+        let entry = format!("dhcp.@dnsmasq[0].server={server}");
+        run_uci(&["add_list", &entry])
+            .await
+            .context("恢复 dnsmasq 上游 DNS 失败")?;
+    }
+    match backup.noresolv.as_deref() {
+        Some(value) => {
+            let entry = format!("dhcp.@dnsmasq[0].noresolv={value}");
+            run_uci(&["set", &entry])
+                .await
+                .context("恢复 dnsmasq noresolv 失败")?;
+        }
+        None => {
+            let _ = run_uci(&["-q", "delete", "dhcp.@dnsmasq[0].noresolv"]).await;
+        }
+    }
+    run_uci(&["commit", "dhcp"])
+        .await
+        .context("提交 dnsmasq 配置失败")?;
+    reload_dnsmasq().await
+}
+
+fn revert_openwrt_dnsmasq_sync(backup: &OpenWrtDnsmasqBackup) -> Result<()> {
+    let run = |args: &[&str]| -> Result<()> {
+        let output = std::process::Command::new("uci")
+            .args(args)
+            .output()
+            .context("无法启动 uci")?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            bail!("uci {:?} 失败: {}", args, stderr.trim());
+        }
+        Ok(())
+    };
+    let _ = run(&["-q", "delete", "dhcp.@dnsmasq[0].server"]);
+    for server in &backup.servers {
+        let entry = format!("dhcp.@dnsmasq[0].server={server}");
+        run(&["add_list", &entry]).context("恢复 dnsmasq 上游 DNS 失败")?;
+    }
+    match backup.noresolv.as_deref() {
+        Some(value) => {
+            let entry = format!("dhcp.@dnsmasq[0].noresolv={value}");
+            run(&["set", &entry]).context("恢复 dnsmasq noresolv 失败")?;
+        }
+        None => {
+            let _ = run(&["-q", "delete", "dhcp.@dnsmasq[0].noresolv"]);
+        }
+    }
+    run(&["commit", "dhcp"]).context("提交 dnsmasq 配置失败")?;
+    reload_dnsmasq_sync()
+}
+
+fn read_dnsmasq_backup(path: &Path) -> Result<OpenWrtDnsmasqBackup> {
+    let data = std::fs::read(path).context("读取 dnsmasq 上游配置备份失败")?;
+    serde_json::from_slice(&data).context("解析 dnsmasq 上游配置备份失败")
+}
+
+async fn revert_openwrt_dnsmasq_from_backup(path: &Path) -> Result<()> {
+    let backup = read_dnsmasq_backup(path)?;
+    revert_openwrt_dnsmasq_async(&backup).await
+}
+
+fn revert_openwrt_dnsmasq_from_backup_sync(path: &Path) -> Result<()> {
+    let backup = read_dnsmasq_backup(path)?;
+    revert_openwrt_dnsmasq_sync(&backup)
+}
+
+fn restore_stale_dnsmasq_backup_at(backup: &Path) -> Result<()> {
+    if !backup.exists() {
+        return Ok(());
+    }
+    let previous = read_dnsmasq_backup(backup)?;
+    revert_openwrt_dnsmasq_sync(&previous).context("恢复残留 dnsmasq 上游 DNS 配置失败")?;
+    std::fs::remove_file(backup).context("删除残留 dnsmasq 上游配置备份失败")?;
+    tracing::warn!("检测到上次异常退出，已恢复原 dnsmasq 上游 DNS 配置");
+    Ok(())
+}
+
+/// 清理旧版本（或无备份可用时）遗留在 /etc/resolv.conf 中的受管配置。
+fn restore_managed_resolv_residue_at(target: &Path) -> Result<bool> {
+    let Ok(contents) = std::fs::read_to_string(target) else {
+        return Ok(false);
+    };
+    if !contents.contains(MANAGED_RESOLV_MARKER) {
+        return Ok(false);
+    }
+    if Path::new("/etc/init.d/dnsmasq").is_file() && Path::new("/tmp/resolv.conf").exists() {
+        restore_resolv_symlink(target, Path::new("/tmp/resolv.conf"))
+            .context("恢复 OpenWrt /etc/resolv.conf 符号链接失败")?;
+        tracing::warn!("检测到遗留的 DNS 接管配置，已恢复 /etc/resolv.conf -> /tmp/resolv.conf");
+        return Ok(true);
+    }
+    let stub = Path::new("/run/systemd/resolve/stub-resolv.conf");
+    if stub.exists() {
+        restore_resolv_symlink(target, stub)
+            .context("恢复 systemd-resolved DNS 符号链接失败")?;
+        tracing::warn!("检测到遗留的 DNS 接管配置，已恢复 systemd-resolved 符号链接");
+        return Ok(true);
+    }
+    let mut cleaned = String::new();
+    let mut skip_next_nameserver = false;
+    for line in contents.lines() {
+        if line.trim() == MANAGED_RESOLV_MARKER {
+            skip_next_nameserver = true;
+            continue;
+        }
+        if skip_next_nameserver && line.trim_start().starts_with("nameserver") {
+            skip_next_nameserver = false;
+            continue;
+        }
+        cleaned.push_str(line);
+        cleaned.push('\n');
+    }
+    if !cleaned
+        .lines()
+        .any(|line| line.trim_start().starts_with("nameserver"))
+    {
+        cleaned.push_str("nameserver 1.1.1.1\nnameserver 8.8.8.8\n");
+    }
+    std::fs::write(target, cleaned).context("清理遗留 DNS 接管配置失败")?;
+    tracing::warn!("检测到遗留的 DNS 接管配置，已清理并恢复默认解析器");
+    Ok(true)
+}
 
 async fn run_resolvectl(args: &[&str]) -> Result<()> {
     let output = timeout(

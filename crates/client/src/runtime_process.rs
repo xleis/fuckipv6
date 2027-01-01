@@ -29,7 +29,7 @@ use crate::local_ipc::{
 use crate::local_service::serve_owned_node;
 use crate::logging;
 use crate::multi_network::MultiNetworkSupervisor;
-use crate::node::{NodeCommand, NodeCommandContext, NodeCommandRequest};
+use crate::node::{NodeCommand, NodeCommandContext, NodeCommandOutcome, NodeCommandRequest};
 
 const CONTROL_ARGUMENT: &str = "__control";
 const NODE_ARGUMENT: &str = "__node";
@@ -462,7 +462,7 @@ async fn run_node(options: InternalOptions) -> Result<()> {
     let startup_snapshot = supervisor.state().snapshot().await;
     let startup_context =
         NodeCommandContext::local_owner_for_snapshot(&startup_snapshot, "node_runtime_startup");
-    match timeout(
+    let startup_retry_required = match timeout(
         NODE_STARTUP_TIMEOUT,
         commands.execute(
             startup_context.clone(),
@@ -473,20 +473,104 @@ async fn run_node(options: InternalOptions) -> Result<()> {
     {
         Ok(Ok(result)) if result.is_success() => {
             tracing::info!(?result.outcome, "节点持久化数据面启动完成");
+            false
         }
         Ok(Ok(result)) => {
-            tracing::warn!(?result.outcome, "节点持久化数据面启动失败，IPC 保持可用");
+            let retryable = match &result.outcome {
+                NodeCommandOutcome::Rejected(problem) => problem.retryable,
+                _ => true,
+            };
+            tracing::warn!(
+                ?result.outcome,
+                retryable,
+                "节点持久化数据面启动失败，IPC 保持可用"
+            );
+            retryable
         }
         Ok(Err(error)) => {
             tracing::warn!(%error, "节点持久化数据面启动命令未送达，IPC 保持可用");
+            true
         }
         Err(_) => {
             tracing::warn!(
                 "节点持久化数据面启动超过 {} 秒，IPC 保持可用",
                 NODE_STARTUP_TIMEOUT.as_secs()
             );
+            true
         }
-    }
+    };
+
+    // 数据面启动失败（例如协调器暂时不可达）不应让节点永久停在无数据面状态：
+    // 在后台按指数退避重试，成功或收到不可重试的错误后停止。
+    let mut startup_retry_task = if startup_retry_required {
+        let retry_commands = commands.clone();
+        let retry_context = startup_context.clone();
+        let mut retry_stop = shutdown_tx.subscribe();
+        Some(tokio::spawn(async move {
+            let mut delay = Duration::from_secs(2);
+            loop {
+                tokio::select! {
+                    _ = sleep(delay) => {}
+                    changed = retry_stop.changed() => {
+                        if changed.is_err() || *retry_stop.borrow() {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+                let outcome = tokio::select! {
+                    changed = retry_stop.changed() => {
+                        if changed.is_err() || *retry_stop.borrow() {
+                            return;
+                        }
+                        continue;
+                    }
+                    outcome = timeout(
+                        NODE_STARTUP_TIMEOUT,
+                        retry_commands.execute(
+                            retry_context.clone(),
+                            NodeCommandRequest::new(u64::MAX - 1, NodeCommand::StartNode),
+                        ),
+                    ) => outcome,
+                };
+                match outcome {
+                    Ok(Ok(result)) if result.is_success() => {
+                        tracing::info!(?result.outcome, "节点持久化数据面延迟启动完成");
+                        return;
+                    }
+                    Ok(Ok(result)) => {
+                        let retryable = match &result.outcome {
+                            NodeCommandOutcome::Rejected(problem) => problem.retryable,
+                            _ => true,
+                        };
+                        if !retryable {
+                            tracing::warn!(
+                                ?result.outcome,
+                                "节点持久化数据面启动失败且不可重试，停止重试"
+                            );
+                            return;
+                        }
+                        tracing::warn!(
+                            ?result.outcome,
+                            "节点持久化数据面延迟启动失败，将继续重试"
+                        );
+                    }
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, "节点持久化数据面延迟启动命令未送达，将继续重试");
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            "节点持久化数据面延迟启动超过 {} 秒，将继续重试",
+                            NODE_STARTUP_TIMEOUT.as_secs()
+                        );
+                    }
+                }
+                delay = (delay * 2).min(Duration::from_secs(60));
+            }
+        }))
+    } else {
+        None
+    };
     // Publish persisted and observed state before accepting IPC snapshots.
     refresh_node_projections_bounded(&supervisor).await;
     refresh_node_state_bounded(&supervisor).await;
@@ -543,6 +627,11 @@ async fn run_node(options: InternalOptions) -> Result<()> {
     }
 
     let _ = shutdown_tx.send(true);
+    if let Some(mut task) = startup_retry_task.take() {
+        if timeout(Duration::from_secs(2), &mut task).await.is_err() {
+            task.abort();
+        }
+    }
     // The supervisor owns the actor and its service manager. Shutting them down
     // directly is deterministic and does not depend on the registry control
     // channel used by the long-running CLI supervisor path.

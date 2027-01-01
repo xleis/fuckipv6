@@ -2,6 +2,7 @@ pub mod cli;
 pub mod config_manager;
 pub mod config_reload;
 pub mod config_transaction;
+pub(crate) mod coordinator_bootstrap;
 pub mod embedded;
 pub mod file_share;
 mod fs_lock;

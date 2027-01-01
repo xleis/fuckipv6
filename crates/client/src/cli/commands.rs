@@ -2209,65 +2209,7 @@ pub(crate) async fn prepare_client_runtime_ext(
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn resolve_websocket_endpoints(url: &str) -> Result<Vec<SocketAddr>> {
-    let (host, port) = websocket_host_port(url)?;
-    let mut endpoints: Vec<_> = tokio::net::lookup_host((host.as_str(), port))
-        .await
-        .with_context(|| format!("无法解析协调服务器地址 {host}:{port}"))?
-        .collect();
-    endpoints.sort_unstable();
-    endpoints.dedup();
-    if endpoints.is_empty() {
-        anyhow::bail!("协调服务器地址未解析到任何 IP: {host}:{port}");
-    }
-    Ok(endpoints)
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn websocket_host_port(url: &str) -> Result<(String, u16)> {
-    let url = url.trim();
-    let (scheme, rest) = url
-        .split_once("://")
-        .with_context(|| format!("协调服务器 URL 缺少协议: {url}"))?;
-    let default_port = match scheme.to_ascii_lowercase().as_str() {
-        "ws" => 80,
-        "wss" => 443,
-        other => anyhow::bail!("不支持的协调服务器协议: {other}"),
-    };
-    let authority = rest
-        .split(['/', '?', '#'])
-        .next()
-        .filter(|authority| !authority.is_empty())
-        .with_context(|| format!("协调服务器 URL 缺少主机: {url}"))?;
-
-    if let Some(authority) = authority.strip_prefix('[') {
-        let (host, suffix) = authority
-            .split_once(']')
-            .with_context(|| format!("IPv6 协调服务器 URL 缺少右方括号: {url}"))?;
-        let port = if suffix.is_empty() {
-            default_port
-        } else {
-            suffix
-                .strip_prefix(':')
-                .and_then(|value| value.parse().ok())
-                .with_context(|| format!("协调服务器 URL 端口无效: {url}"))?
-        };
-        return Ok((host.to_string(), port));
-    }
-
-    if let Some((host, port)) = authority.rsplit_once(':') {
-        if host.contains(':') {
-            anyhow::bail!("IPv6 协调服务器地址必须使用方括号: {url}");
-        }
-        let port = port
-            .parse()
-            .with_context(|| format!("协调服务器 URL 端口无效: {url}"))?;
-        if host.is_empty() {
-            anyhow::bail!("协调服务器 URL 缺少主机: {url}");
-        }
-        return Ok((host.to_string(), port));
-    }
-
-    Ok((authority.to_string(), default_port))
+    crate::coordinator_bootstrap::resolve_coordinator_endpoints(url).await
 }
 
 struct RuntimeTasks {
@@ -2338,8 +2280,16 @@ async fn connect_signaling(
     );
     tracing::info!("正在连接协调服务器: {}", config.coordinator_url);
 
+    let connect_url =
+        crate::coordinator_bootstrap::coordinator_connect_url(&config.coordinator_url).await;
+    if connect_url != config.coordinator_url {
+        tracing::warn!(
+            url = %connect_url,
+            "系统 DNS 暂不可用，使用缓存的协调服务器 IP 连接"
+        );
+    }
     let signaling = SignalingClient::connect_with_candidates(
-        &config.coordinator_url,
+        &connect_url,
         identity,
         p2p.local_addr().port(),
         report.nat_type,
@@ -11685,9 +11635,11 @@ pub async fn register_check(
 ) -> Result<()> {
     let identity = Identity::load_or_generate(key_path).context("无法加载客户端身份")?;
     let client_id = identity.client_id().to_string();
+    let connect_url =
+        crate::coordinator_bootstrap::coordinator_connect_url(coordinator_url).await;
     let signaling = tokio::time::timeout(
         Duration::from_secs(timeout_secs.max(1)),
-        SignalingClient::connect(coordinator_url, identity, p2p_port, NatType::Unknown),
+        SignalingClient::connect(&connect_url, identity, p2p_port, NatType::Unknown),
     )
     .await
     .context("注册检查超时")?

@@ -5420,7 +5420,9 @@ impl NetworkRuntimeActor {
                 "加载 Coordinator 候选控制连接所需节点身份失败: {error:#}"
             ))
         })?;
-        let signaling = SignalingClient::connect(coordinator_url, identity, 0, NatType::Unknown)
+        let connect_url =
+            crate::coordinator_bootstrap::coordinator_connect_url(coordinator_url).await;
+        let signaling = SignalingClient::connect(&connect_url, identity, 0, NatType::Unknown)
             .await
             .map_err(|error| {
                 coordinator_candidate_unavailable(format!(
@@ -5484,7 +5486,9 @@ impl NetworkRuntimeActor {
         let identity = self.configs.load_node_identity().map_err(|error| {
             invitation_unavailable(format!("加载邀请控制连接所需节点身份失败: {error:#}"))
         })?;
-        let signaling = SignalingClient::connect(&coordinator_url, identity, 0, NatType::Unknown)
+        let connect_url =
+            crate::coordinator_bootstrap::coordinator_connect_url(&coordinator_url).await;
+        let signaling = SignalingClient::connect(&connect_url, identity, 0, NatType::Unknown)
             .await
             .map_err(|error| invitation_unavailable(format!("建立邀请控制连接失败: {error:#}")))?;
         Ok((Arc::new(signaling), true))
@@ -5535,7 +5539,9 @@ impl NetworkRuntimeActor {
         let identity = self.configs.load_node_identity().map_err(|error| {
             member_governance_unavailable(format!("加载审批连接所需节点身份失败: {error:#}"))
         })?;
-        let signaling = SignalingClient::connect(coordinator_url, identity, 0, NatType::Unknown)
+        let connect_url =
+            crate::coordinator_bootstrap::coordinator_connect_url(coordinator_url).await;
+        let signaling = SignalingClient::connect(&connect_url, identity, 0, NatType::Unknown)
             .await
             .map_err(|error| {
                 member_governance_unavailable(format!("建立审批控制连接失败: {error:#}"))

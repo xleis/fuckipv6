@@ -768,6 +768,48 @@ impl SessionManager {
         self.ip_allocator.write().await.update_allocation(&alloc)
     }
 
+    /// 持久化网络作用域地址分配后再热更新运行期分配器。
+    ///
+    /// 修改的是整个网络的地址池：先经持久化存储原子替换磁盘上的协调端配置，
+    /// 再热更新运行期分配器。运行期拒绝新分配时把磁盘配置回滚为旧值，避免
+    /// 协调端重启后启用被拒绝的地址池；未挂载持久化存储时拒绝更新，防止
+    /// 改动只停留在内存、在进程重启后丢失。
+    pub async fn update_network_allocation_persisted(
+        &self,
+        allocation: NetworkAllocation,
+    ) -> Result<()> {
+        let store = self
+            .blacklist_store
+            .read()
+            .map_err(|_| anyhow!("持久黑名单存储锁已损坏"))?
+            .clone()
+            .ok_or_else(|| anyhow!("协调端尚未挂载持久化存储，拒绝更新网络地址分配"))?;
+        let previous = self.current_network_allocation().await;
+        let next_allocation = allocation.clone();
+        let persist_store = store.clone();
+        tokio::task::spawn_blocking(move || {
+            persist_store.save_network_allocation(&next_allocation)
+        })
+        .await
+        .context("等待网络地址分配持久化任务失败")??;
+        if let Err(runtime_error) = self.update_network_allocation(allocation).await {
+            let rollback_result =
+                tokio::task::spawn_blocking(move || store.save_network_allocation(&previous)).await;
+            return Err(match rollback_result {
+                Ok(Ok(())) => {
+                    anyhow!("运行期拒绝地址分配，持久化配置已回滚: {runtime_error:#}")
+                }
+                Ok(Err(rollback_error)) => anyhow!(
+                    "运行期拒绝地址分配，且持久化配置回滚失败: {runtime_error:#}; 回滚错误: {rollback_error:#}"
+                ),
+                Err(join_error) => anyhow!(
+                    "运行期拒绝地址分配，且持久化配置回滚任务失败: {runtime_error:#}; 回滚任务错误: {join_error:#}"
+                ),
+            });
+        }
+        Ok(())
+    }
+
     pub async fn ipv4_prefix(&self) -> u8 {
         self.ip_allocator.read().await.ipv4_prefix()
     }

@@ -17,6 +17,16 @@ pub trait BlacklistStore: Send + Sync {
     fn load(&self) -> Result<BlacklistConfig>;
     fn save(&self, blacklist: &BlacklistConfig) -> Result<()>;
 
+    /// 加载网络作用域地址分配。读取错误必须视为拒绝，不能退回内存默认值。
+    fn load_network_allocation(&self) -> Result<NetworkAllocation> {
+        bail!("当前持久化存储不支持网络地址分配")
+    }
+
+    /// 原子替换网络作用域地址分配；返回成功后新值必须已持久化。
+    fn save_network_allocation(&self, _allocation: &NetworkAllocation) -> Result<()> {
+        bail!("当前持久化存储不支持网络地址分配")
+    }
+
     /// 是否实现网络作用域授权撤销。未实现的存储仍可用于黑名单，但会话注册
     /// 必须因缺少撤销目录而失败关闭。
     fn supports_authorization_revocations(&self) -> bool {
@@ -324,6 +334,14 @@ impl BlacklistStore for CoordinatorConfigBlacklistStore {
             config.blacklist = blacklist.clone();
             self.save_config(&config).context("持久黑名单配置写入失败")
         })
+    }
+
+    fn load_network_allocation(&self) -> Result<NetworkAllocation> {
+        CoordinatorConfigBlacklistStore::load_network_allocation(self)
+    }
+
+    fn save_network_allocation(&self, allocation: &NetworkAllocation) -> Result<()> {
+        CoordinatorConfigBlacklistStore::save_network_allocation(self, allocation)
     }
 
     fn load_authorization_revocations(&self) -> Result<Vec<NetworkAuthorizationRevocation>> {

@@ -4427,7 +4427,10 @@ async fn handle_admin_allocation_request(
         return Ok(());
     }
     if let Some(allocation) = update {
-        if let Err(error) = session_manager.update_network_allocation(allocation).await {
+        if let Err(error) = session_manager
+            .update_network_allocation_persisted(allocation)
+            .await
+        {
             send_binary(
                 tx,
                 session_manager,

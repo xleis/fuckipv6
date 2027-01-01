@@ -11,10 +11,12 @@ type NetworkCounters = {
   traffic: Traffic | null;
   uptime: number;
   lastDisconnectedAt: number | null;
+  live: boolean;
 };
 type Sample = { at: number; networks: Map<string, NetworkCounters> };
 export type NetworkQuality = {
   network: string;
+  available: boolean;
   onlinePeers: number;
   latency: number | null;
   variation: number | null;
@@ -41,7 +43,7 @@ export const OVERVIEW_IDLE_REFRESH_MS = 2_000;
 export const OVERVIEW_GRAPH_MS = 60_000;
 export const TRAFFIC_RATE_HISTORY_MS = 5 * 60_000;
 export const OVERVIEW_MAX_SAMPLE_GAP_MS = 15_000;
-export const OVERVIEW_QUALITY_MIN_UPTIME_SECS = 15;
+export const OVERVIEW_QUALITY_MIN_UPTIME_SECS = 5;
 export const OVERVIEW_QUALITY_MIN_SAMPLES = 5;
 
 function nonnegative(value: number | undefined | null): value is number {
@@ -88,6 +90,7 @@ export function observedPaths(peers: NodeSnapshot["peers"]) {
 
 function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCounters>): NetworkQuality[] {
   const networks = new Map<string, {
+    live: boolean;
     onlinePeers: number;
     uptime: number;
     lastDisconnectedAt: number | null;
@@ -98,6 +101,7 @@ function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCo
   }>();
   for (const [name, counters] of active) {
     networks.set(name, {
+      live: counters.live,
       onlinePeers: 0,
       uptime: counters.uptime,
       lastDisconnectedAt: counters.lastDisconnectedAt,
@@ -127,6 +131,7 @@ function meshQuality(peers: NodeSnapshot["peers"], active: Map<string, NetworkCo
   }
   return [...networks.entries()].map(([network, quality]) => ({
     network,
+    available: quality.live,
     onlinePeers: quality.onlinePeers,
     latency: median(quality.rtts),
     variation: median(quality.variations),
@@ -178,14 +183,15 @@ export function measureOverview(
       traffic: trafficCounters(network),
       uptime: network.uptime_secs,
       lastDisconnectedAt: network.last_disconnected_at_unix_ms ?? null,
+      live: true,
     });
   }
   // Quality covers every known network, including networks without a live
-  // runtime interface. Those have no counters yet and stay in warm-up until
-  // enough connection time and probe samples are available.
+  // runtime interface. Those are reported as not measured instead of as an
+  // endless warm-up.
   const qualityNetworks = new Map<string, NetworkCounters>();
   for (const name of knownNetworkNames(snapshot)) {
-    qualityNetworks.set(name, networks.get(name) ?? { traffic: null, uptime: 0, lastDisconnectedAt: null });
+    qualityNetworks.set(name, networks.get(name) ?? { traffic: null, uptime: 0, lastDisconnectedAt: null, live: false });
   }
   if (!qualityNetworks.size) return EMPTY_TELEMETRY;
 

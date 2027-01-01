@@ -283,7 +283,8 @@ export function OverviewMetrics({ snapshot, sampledAt, unavailable = false, loca
           {qualityRows.length === 0 ? (
             <p className="overview-quality-empty">{label(locale, "overview.metric.unmeasured")}</p>
           ) : qualityRows.map((quality) => {
-            const unmeasured = quality.onlinePeers === 0 && quality.uptime === 0 && quality.samples === 0;
+            const unmeasured = !quality.available
+              || (quality.samples === 0 && quality.uptime >= OVERVIEW_QUALITY_MIN_UPTIME_SECS);
             const measuring = !unmeasured && qualityMeasuring(quality);
             const latencyQuality = measuring || unmeasured ? "neutral" : latencyTone(quality.latency);
             const lossQuality = measuring || unmeasured ? "neutral" : lossTone(quality.loss);

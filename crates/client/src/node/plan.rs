@@ -74,7 +74,21 @@ impl NodeRuntimePlan {
             let network_id = persisted
                 .iter()
                 .find(|network| network.name == name)
-                .and_then(|network| network.network_id.clone());
+                .and_then(|network| network.network_id.clone())
+                .or_else(|| {
+                    // Networks joined through an invitation or WebUI join keep
+                    // their stable identity in the signed membership record
+                    // even when legacy network-list metadata has no copy yet.
+                    manager
+                        .list_joined_memberships()
+                        .ok()
+                        .and_then(|memberships| {
+                            memberships
+                                .into_iter()
+                                .find(|joined| joined.network_name == name)
+                                .map(|joined| joined.membership.network_id.to_string())
+                        })
+                });
             networks.push(NodeNetworkSpec {
                 name,
                 network_id,

@@ -60,10 +60,12 @@ fn backup_dir() -> PathBuf {
 /// authorized; any other resolver indicates an unsafe fallback.
 pub(crate) fn recovery_snapshot() -> Result<DnsRecoverySnapshot> {
     let managed_resolver = listen_addr_from_env()?.ip();
+    let dnsmasq_managed = openwrt_dnsmasq_upstreams_managed(managed_resolver);
     recovery_snapshot_at(
         Path::new(RESOLV_CONF_PATH),
         Path::new(NSSWITCH_CONF_PATH),
         managed_resolver,
+        dnsmasq_managed,
     )
 }
 
@@ -71,6 +73,7 @@ fn recovery_snapshot_at(
     resolv_conf_path: &Path,
     nsswitch_conf_path: &Path,
     managed_resolver: IpAddr,
+    dnsmasq_managed: bool,
 ) -> Result<DnsRecoverySnapshot> {
     let contents = std::fs::read_to_string(resolv_conf_path).context("读取 DNS 解析配置失败")?;
     // OpenWrt/musl 等环境没有 /etc/nsswitch.conf，按默认的 files dns 处理。
@@ -84,6 +87,12 @@ fn recovery_snapshot_at(
         }
         match fields.next().and_then(|value| value.parse::<IpAddr>().ok()) {
             Some(address) if address == managed_resolver => authorized_resolvers += 1,
+            // OpenWrt 上 /etc/resolv.conf 指向 dnsmasq 的本地监听地址，dnsmasq 再把
+            // 上游转发给 DoH 桥；仅当 dnsmasq 上游确由本桥接管时才把回环解析器
+            // 视为受管解析器，避免把普通回环解析器误判为安全。
+            Some(address) if dnsmasq_managed && address.is_loopback() => {
+                authorized_resolvers += 1
+            }
             Some(_) | None => unsecured_resolvers += 1,
         }
     }
@@ -852,6 +861,36 @@ fn openwrt_dnsmasq_available() -> bool {
             .unwrap_or(false)
 }
 
+/// 判断 OpenWrt dnsmasq 当前是否只把 DoH 桥地址作为上游。
+fn openwrt_dnsmasq_upstreams_managed(managed_resolver: IpAddr) -> bool {
+    if !openwrt_dnsmasq_available() {
+        return false;
+    }
+    if uci_get("dhcp.@dnsmasq[0].noresolv")
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some("1")
+    {
+        return false;
+    }
+    let Some(servers) = uci_get("dhcp.@dnsmasq[0].server").ok().flatten() else {
+        return false;
+    };
+    let mut entries = servers.split_whitespace();
+    let Some(first) = entries.next() else {
+        return false;
+    };
+    std::iter::once(first).chain(entries).all(|entry| {
+        let address = entry.split('#').next().unwrap_or(entry);
+        let address = address.rsplit('/').next().unwrap_or(address);
+        address
+            .parse::<IpAddr>()
+            .map(|ip| ip == managed_resolver)
+            .unwrap_or(false)
+    })
+}
+
 fn uci_get(key: &str) -> Result<Option<String>> {
     let output = std::process::Command::new("uci")
         .args(["-q", "get", key])
@@ -1017,10 +1056,42 @@ fn restore_managed_resolv_residue_at(target: &Path) -> Result<bool> {
     let Ok(contents) = std::fs::read_to_string(target) else {
         return Ok(false);
     };
-    if !contents.contains(MANAGED_RESOLV_MARKER) {
+    let has_marker = contents.contains(MANAGED_RESOLV_MARKER);
+    let is_symlink = std::fs::symlink_metadata(target)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false);
+    let openwrt_resolv = Path::new("/etc/init.d/dnsmasq").is_file()
+        && Path::new("/tmp/resolv.conf").exists();
+    if openwrt_resolv && !is_symlink {
+        let tmp_contents = std::fs::read_to_string("/tmp/resolv.conf").unwrap_or_default();
+        let mut nameserver_count = 0usize;
+        let mut only_loopback = true;
+        for line in contents.lines() {
+            let mut fields = line.split_whitespace();
+            if fields.next() != Some("nameserver") {
+                continue;
+            }
+            nameserver_count += 1;
+            match fields.next().and_then(|value| value.parse::<IpAddr>().ok()) {
+                Some(address) if address.is_loopback() => {}
+                _ => only_loopback = false,
+            }
+        }
+        let same_as_runtime = contents.trim() == tmp_contents.trim();
+        let loopback_only = nameserver_count > 0 && only_loopback;
+        if has_marker || same_as_runtime || loopback_only {
+            restore_resolv_symlink(target, Path::new("/tmp/resolv.conf"))
+                .context("恢复 OpenWrt /etc/resolv.conf 符号链接失败")?;
+            tracing::warn!(
+                "检测到遗留的 DNS 接管配置，已恢复 /etc/resolv.conf -> /tmp/resolv.conf"
+            );
+            return Ok(true);
+        }
+    }
+    if !has_marker {
         return Ok(false);
     }
-    if Path::new("/etc/init.d/dnsmasq").is_file() && Path::new("/tmp/resolv.conf").exists() {
+    if openwrt_resolv {
         restore_resolv_symlink(target, Path::new("/tmp/resolv.conf"))
             .context("恢复 OpenWrt /etc/resolv.conf 符号链接失败")?;
         tracing::warn!("检测到遗留的 DNS 接管配置，已恢复 /etc/resolv.conf -> /tmp/resolv.conf");

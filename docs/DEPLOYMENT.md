@@ -55,6 +55,21 @@ IPv6 普及后，普通成员之间可以优先使用公网 IPv6 直连；但信
 
 ---
 
+## 生产节点清单
+
+| 节点 | 地址 | 服务与配置 | 说明 |
+| --- | --- | --- | --- |
+| `xlei.cc` | 101.36.116.21 | `fuckipv6-home.service`，`/opt/fuckipv6-managed/<rev>/fuckipv6 --config-dir /root/fuckipv6-hk-share/config` | 公网 WebUI `https://xlei.cc:41868/`，`home` 网络 Exit Node |
+| `relay.xlei.cc` | 185.217.110.15 | `fuckipv6-home.service`，`/opt/fuckipv6-managed/<rev>/fuckipv6 --config-dir /root/fuckipv6-home/config`，本地 WebUI `127.0.0.1:28991` | `home` 节点 |
+| `香港出口1000M` | 45.39.198.48（`root@45.39.198.48`，Debian 13） | `fuckipv6.service`，`/opt/fuckipv6/fuckipv6 --options-file /etc/fuckipv6/service.json --config-dir /etc/fuckipv6`，drop-in `/etc/systemd/system/fuckipv6.service.d/10-local-admin.conf` | `home` 网络成员兼 Exit Node（`fuckipv6 exit enable`），节点 `node_QJ9BQuLHojvxxvLaXt0_IhYaHurws4O005SbXg_gKwU`，虚拟 `10.1.1.4` / `fd6f:738d:8193::4`，WebUI 仅回环 `127.0.0.1:41868` |
+| 本机 | archlinux | `fuckipv6.service` + 桌面用户 Tauri | 开发与日常使用节点 |
+
+`香港出口1000M` 主机需要 `iptables`（`apt-get install -y iptables`）才能通过 Exit 能力检查；drop-in 中的 `CAP_SYS_PTRACE` 用于让服务节点读取 CLI 进程的网络命名空间，使 `fuckipv6` 子命令能通过本地 IPC 连接该服务。在该主机上调用 CLI 时显式设置 `FUCKIPV6_RUNTIME_DIR=/run/fuckipv6` 和 `FUCKIPV6_CONFIG_DIR=/etc/fuckipv6`，否则 CLI 会在 `/root/.config/fuckipv6` 下另起一份用户节点。
+
+每次发布都按 `AGENTS.md` 的交付流程把这台节点更新到同一提交：上传静态二进制到 `/opt/fuckipv6/fuckipv6`（0755）→ `systemctl restart fuckipv6.service` → 核对 `systemctl show -p MainPID`、`fuckipv6 exit status` 与 `home` 网络在线状态；保留 `/etc/fuckipv6`、节点身份和 drop-in，不重装身份。
+
+---
+
 ## 构建与安装
 
 ### 从源码构建

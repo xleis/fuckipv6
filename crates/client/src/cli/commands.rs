@@ -5471,6 +5471,13 @@ fn verify_runtime_traffic_policy(
     Ok(active_hash == *expected_content_hash)
 }
 
+/// 初始化的兜底流量策略（无启用规则且默认 Direct）只是 UI 占位，
+/// 不能覆盖智能分流/全局代理的路由模式；否则所有进入 TUN 的流量都会被默认 Direct 丢弃。
+fn traffic_policy_is_legacy_default_direct(policy: &TrafficPolicy) -> bool {
+    matches!(policy.default_policy.action, TrafficAction::Direct)
+        && policy.rules.iter().all(|rule| !rule.enabled)
+}
+
 fn parse_cidr_list(values: &[String], field: &str) -> Result<Vec<IpNet>> {
     values
         .iter()
@@ -6472,7 +6479,11 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
                         resolved
                     }
                 };
-                if let Some(policy) = runtime.active_traffic_policy.as_ref() {
+                if let Some(policy) = runtime
+                    .active_traffic_policy
+                    .as_ref()
+                    .filter(|policy| !traffic_policy_is_legacy_default_direct(policy))
+                {
                     // Evaluate active traffic policy BEFORE entering `honk_proxy`
                     // so `Direct`, `Reject`, `Network`, and per-flow `Exit` rules
                     // are strictly honored and never bypassed by `route_engine`.
@@ -8971,6 +8982,8 @@ async fn route_tun_packet_after_lookup(
     dst_ip: IpAddr,
     is_peer_ip: bool,
 ) -> Option<(IpAddr, IpAddr)> {
+    let active_traffic_policy = active_traffic_policy
+        .filter(|policy| !traffic_policy_is_legacy_default_direct(policy));
     // 智能分流与出口网关决策
     let target_dst = if is_peer_ip {
         dst_ip

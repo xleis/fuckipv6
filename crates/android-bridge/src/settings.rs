@@ -58,12 +58,27 @@ impl AndroidTunnelSettings {
             ));
         }
 
-        let ipv4_network: Ipv4Net = DEFAULT_IPV4_NETWORK.parse().map_err(|error| {
+        let default_ipv4_network: Ipv4Net = DEFAULT_IPV4_NETWORK.parse().map_err(|error| {
             problem(
                 NodeProblemCode::Internal,
                 format!("invalid built-in IPv4 pool: {error}"),
             )
         })?;
+        // Derive the virtual IPv4 subnet from the Coordinator-assigned IP so
+        // custom `ipv4_pool` networks (e.g. `10.73.93.0/24`) are supported
+        // instead of hard-failing outside `10.8.0.0/24`.
+        let ipv4_network = match request.assigned_ips.ipv4 {
+            Some(address) if default_ipv4_network.contains(&address) => default_ipv4_network,
+            Some(address) => Ipv4Net::new(address, 24)
+                .map(|net| net.trunc())
+                .map_err(|error| {
+                    problem(
+                        NodeProblemCode::InvalidRequest,
+                        format!("invalid assigned IPv4 {address}: {error}"),
+                    )
+                })?,
+            None => default_ipv4_network,
+        };
         let ipv6_network = match (
             request.config.network.virtual_network.as_deref(),
             request.assigned_ips.ipv6,

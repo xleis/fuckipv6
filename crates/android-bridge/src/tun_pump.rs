@@ -57,7 +57,7 @@ mod unix_impl {
         wake_write: OwnedFd,
         endpoint: ExternalPacketEndpoint,
         reader_thread: Option<JoinHandle<()>>,
-        writer_task: Option<tokio::task::JoinHandle<()>>,
+        writer_thread: Option<JoinHandle<()>>,
         tun_fd: Option<Arc<OwnedFd>>,
     }
 
@@ -208,42 +208,65 @@ mod unix_impl {
             let writer_fd = tun_fd.clone();
             let writer_endpoint = endpoint.clone();
             let writer_counters = counters;
+            let writer_runtime = runtime.clone();
 
-            let writer_task = runtime.spawn(async move {
-                while !writer_stopped.load(Ordering::Acquire) {
-                    let packet = match writer_endpoint.recv().await {
-                        Ok(packet) => packet,
-                        Err(_) => break,
-                    };
-                    if writer_stopped.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let fd = writer_fd.as_raw_fd();
-                    let written = unsafe {
-                        libc::write(fd, packet.as_ptr().cast::<libc::c_void>(), packet.len())
-                    };
-                    if written < 0 {
-                        let err = io::Error::last_os_error();
-                        if err.kind() == io::ErrorKind::Interrupted
-                            || err.kind() == io::ErrorKind::WouldBlock
-                        {
-                            continue;
+            // Run blocking TUN writes on a dedicated OS thread (mirroring
+            // `reader_thread`) so `libc::write` never stalls Tokio worker threads
+            // and retries EAGAIN via `poll(POLLOUT)` instead of silently dropping.
+            let writer_thread = std::thread::Builder::new()
+                .name("fv6-tun-tx".to_owned())
+                .spawn(move || {
+                    while !writer_stopped.load(Ordering::Acquire) {
+                        let packet = match writer_runtime.block_on(writer_endpoint.recv()) {
+                            Ok(packet) => packet,
+                            Err(_) => break,
+                        };
+                        if writer_stopped.load(Ordering::Acquire) {
+                            break;
                         }
-                        break;
+                        let fd = writer_fd.as_raw_fd();
+                        loop {
+                            let written = unsafe {
+                                libc::write(
+                                    fd,
+                                    packet.as_ptr().cast::<libc::c_void>(),
+                                    packet.len(),
+                                )
+                            };
+                            if written >= 0 {
+                                writer_counters.tx_packets.fetch_add(1, Ordering::Relaxed);
+                                writer_counters
+                                    .tx_bytes
+                                    .fetch_add(written as u64, Ordering::Relaxed);
+                                break;
+                            }
+                            let err = io::Error::last_os_error();
+                            if err.kind() == io::ErrorKind::Interrupted {
+                                continue;
+                            }
+                            if err.kind() == io::ErrorKind::WouldBlock {
+                                if writer_stopped.load(Ordering::Acquire) {
+                                    return;
+                                }
+                                let mut pfd = libc::pollfd {
+                                    fd,
+                                    events: libc::POLLOUT,
+                                    revents: 0,
+                                };
+                                let _ = unsafe { libc::poll(&mut pfd, 1, 50) };
+                                continue;
+                            }
+                            return;
+                        }
                     }
-                    writer_counters.tx_packets.fetch_add(1, Ordering::Relaxed);
-                    writer_counters
-                        .tx_bytes
-                        .fetch_add(written as u64, Ordering::Relaxed);
-                }
-            });
+                })?;
 
             Ok(Self {
                 stopped,
                 wake_write,
                 endpoint,
                 reader_thread: Some(reader_thread),
-                writer_task: Some(writer_task),
+                writer_thread: Some(writer_thread),
                 tun_fd: Some(tun_fd),
             })
         }
@@ -264,8 +287,11 @@ mod unix_impl {
 
         pub async fn stop(mut self) {
             self.signal_stop();
-            if let Some(task) = self.writer_task.take() {
-                let _ = task.await;
+            if let Some(handle) = self.writer_thread.take() {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = handle.join();
+                })
+                .await;
             }
             if let Some(handle) = self.reader_thread.take() {
                 let _ = tokio::task::spawn_blocking(move || {
@@ -281,8 +307,8 @@ mod unix_impl {
     impl Drop for TunPump {
         fn drop(&mut self) {
             self.signal_stop();
-            if let Some(task) = self.writer_task.take() {
-                task.abort();
+            if let Some(handle) = self.writer_thread.take() {
+                let _ = handle.join();
             }
             if let Some(handle) = self.reader_thread.take() {
                 let _ = handle.join();

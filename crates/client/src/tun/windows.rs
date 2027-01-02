@@ -106,8 +106,16 @@ impl WindowsTun {
                 .context("从 WinTun 读取数据失败")?;
 
             let packet_bytes = packet.bytes();
-            let size = packet_bytes.len().min(len);
-            Ok((size, packet_bytes[..size].to_vec()))
+            if packet_bytes.len() > len {
+                tracing::warn!(
+                    packet_len = packet_bytes.len(),
+                    buf_len = len,
+                    "WinTun 收到超过接收缓冲区上限的数据包，已丢弃避免截断损坏"
+                );
+                return Ok((0, Vec::new()));
+            }
+            let size = packet_bytes.len();
+            Ok((size, packet_bytes.to_vec()))
         })
         .await
         .context("WinTun read blocking task failed to join")??;
@@ -117,12 +125,17 @@ impl WindowsTun {
     }
 
     pub async fn write(&mut self, packet_data: &[u8]) -> Result<()> {
+        if packet_data.is_empty() {
+            return Ok(());
+        }
+        let packet_len = u16::try_from(packet_data.len())
+            .map_err(|_| anyhow::anyhow!("WinTun 数据包长度超限: {} bytes", packet_data.len()))?;
         let session = self.link.session.clone();
         let data = packet_data.to_vec();
 
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut packet = session
-                .allocate_send_packet(data.len() as u16)
+                .allocate_send_packet(packet_len)
                 .context("分配 WinTun 发送缓冲区失败")?;
 
             packet.bytes_mut().copy_from_slice(&data);
@@ -235,12 +248,14 @@ mod ip_helper {
 
     pub fn set_mtu(name: &str, mtu: u16) -> Result<()> {
         let luid = name_to_luid(name)?;
+        let mut applied = 0usize;
         for family in [AF_INET, AF_INET6] {
             let mut row: MIB_IPINTERFACE_ROW = unsafe { std::mem::zeroed() };
             let mut ret = ERROR_NOT_FOUND;
             // 适配器刚创建时 IP 接口可能尚未就绪，GetIpInterfaceEntry 会短暂
             // 返回 ERROR_NOT_FOUND，稍候重试即可。
-            for _ in 0..10 {
+            let attempts = if family == AF_INET6 && applied > 0 { 3 } else { 10 };
+            for _ in 0..attempts {
                 row = unsafe { std::mem::zeroed() };
                 unsafe { InitializeIpInterfaceEntry(&mut row) };
                 row.Family = family;
@@ -252,12 +267,21 @@ mod ip_helper {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             if ret != NO_ERROR {
+                if family == AF_INET6 && applied > 0 {
+                    tracing::debug!(
+                        name,
+                        code = ret,
+                        "Wintun IPv6 接口不可用（主机可能已禁用 IPv6），跳过 IPv6 MTU 设置"
+                    );
+                    continue;
+                }
                 bail!("读取 Wintun IP 接口失败 (family {family}, 错误码: {ret})");
             }
             // IPv4 的合法范围只有 0..=32，而 Windows 对部分 Wintun 接口返回
             // IPv6 大小的 64 位站点前缀长度；不归零会令 SetIpInterfaceEntry
             // 直接返回 ERROR_INVALID_PARAMETER (87)。
             row.SitePrefixLength = 0;
+            applied += 1;
             row.NlMtu = u32::from(mtu);
             ret = unsafe { SetIpInterfaceEntry(&mut row) };
             if ret != NO_ERROR {

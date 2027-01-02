@@ -66,12 +66,24 @@ impl TunnelSettings {
                 format!("iOS tunnel MTU {mtu} is outside {MIN_MTU}..={MAX_MTU}"),
             ));
         }
-        let ipv4_network: Ipv4Net = DEFAULT_IPV4_NETWORK.parse().map_err(|error| {
+        let default_ipv4_network: Ipv4Net = DEFAULT_IPV4_NETWORK.parse().map_err(|error| {
             problem(
                 NodeProblemCode::Internal,
                 format!("invalid built-in IPv4 pool: {error}"),
             )
         })?;
+        let ipv4_network = match request.assigned_ips.ipv4 {
+            Some(address) if default_ipv4_network.contains(&address) => default_ipv4_network,
+            Some(address) => Ipv4Net::new(address, 24)
+                .map(|net| net.trunc())
+                .map_err(|error| {
+                    problem(
+                        NodeProblemCode::InvalidRequest,
+                        format!("invalid assigned IPv4 {address}: {error}"),
+                    )
+                })?,
+            None => default_ipv4_network,
+        };
         let ipv6_network =
             match (
                 request.config.network.virtual_network.as_deref(),

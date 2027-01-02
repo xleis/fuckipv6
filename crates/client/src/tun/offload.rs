@@ -156,8 +156,21 @@ impl ReadFrame {
                         return Err(invalid());
                     }
                     // CHECKSUM_PARTIAL already includes the pseudo-header sum.
+                    // Only UDP requires replacing a computed 0 checksum with 0xffff;
+                    // TCP checksum 0x0000 is valid per RFC 793.
+                    let is_udp = check_offset == 6
+                        && match ip.first().map(|b| b >> 4) {
+                            Some(4) => ip.len() >= 20 && ip[9] == 17,
+                            Some(6) => ip.len() >= 40 && ip[6] == 17,
+                            _ => false,
+                        };
                     let checksum = !fold(sum(&ip[start..]));
-                    set_u16(ip, check, if checksum == 0 { 0xffff } else { checksum });
+                    let written = if is_udp && checksum == 0 {
+                        0xffff
+                    } else {
+                        checksum
+                    };
+                    set_u16(ip, check, written);
                 }
                 if ip.len() > mtu {
                     return Err(invalid());

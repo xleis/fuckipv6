@@ -293,32 +293,27 @@ pub(crate) async fn start_service_webui(
     let desktop = desktop_operator.is_some()
         || mode.display.has_desktop()
         || mode.effective == UiMode::WebViewShell;
-    let (tls_config, config, mut public_claim) = if desktop {
-        (None, WebUiConfig::loopback(port), None)
+    let desktop_socket = desktop_operator.is_some();
+    let (tls_config, config, mut public_claim) = if desktop_socket {
+        (None, WebUiConfig::desktop_socket(port), None)
+    } else if desktop {
+        (
+            None,
+            WebUiConfig::from_process_env_with_exposure(port, DEFAULT_WEBUI_BIND, true)?,
+            None,
+        )
     } else {
         let tls = WebUiTlsConfig::from_process_env()?;
         let claim = PublicClaimConfig::from_process_env(tls.is_some())?;
-        let bind = if claim.as_ref().is_some_and(|claim| !claim.direct_tls()) {
-            DEFAULT_WEBUI_BIND
-        } else {
-            IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
-        };
         (
             tls,
-            WebUiConfig::from_process_env_with_exposure(port, bind, true)?,
+            WebUiConfig::from_process_env_with_exposure(port, DEFAULT_WEBUI_BIND, true)?,
             claim.map(Arc::new),
         )
     };
-    if public_claim
-        .as_ref()
-        .is_some_and(|claim| !claim.direct_tls())
-        && config.is_remote()
-    {
-        anyhow::bail!(
-            "反向代理公网认领只允许转发到回环监听；禁止让 WebUI 直接以明文 HTTP 监听公网"
-        );
+    if !desktop_socket {
+        config.validate_runtime_exposure()?;
     }
-    config.validate_runtime_exposure()?;
     let mut rustls_config = match (&tls_config, &public_claim) {
         (Some(tls), Some(claim)) => Some(
             tls.rustls_config(claim.host())
@@ -332,6 +327,9 @@ pub(crate) async fn start_service_webui(
     let (local_addr, listener) = if desktop_operator.is_some() {
         (addr, None)
     } else {
+        if addr.ip().is_loopback() {
+            anyhow::bail!("WebUI 拒绝绑定回环地址 {addr}；不存在回环监听例外");
+        }
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("WebUI 无法监听 {addr}"))?;

@@ -356,13 +356,13 @@ Snapshot shape:
 
 ## Node WebUI / Control API
 
-Headless startup serves the embedded WebUI on `0.0.0.0:41868` by default. The Tauri backend listens on loopback. Override the listener port with `--webui-port <PORT>`. The headless listener uses HTTP on the same port if automatic TLS is unavailable.
+Headless startup serves the embedded WebUI on `[::]:41868` by default, accepting IPv6 and IPv4 on dual-stack systems. The WebUI never binds a loopback address: loopback values are rejected. The Tauri desktop backend uses an account-restricted local Unix socket or Windows named pipe, not loopback TCP. Override the listener port with `--webui-port <PORT>`. The headless listener uses HTTP on the same port if automatic TLS is unavailable.
 
 The following environment variables configure the listener.
 
 | Variable | Purpose |
 |----------|---------|
-| `FUCKIPV6_WEBUI_BIND` | Headless listener IP. Set `::` for IPv6 or `127.0.0.1` for local-only access. |
+| `FUCKIPV6_WEBUI_BIND` | Listener IP. Defaults to `::` (dual-stack external). Loopback addresses are rejected; specify an external address only to restrict the bind address, and use a firewall to limit access. |
 | `FUCKIPV6_WEBUI_PUBLIC_ORIGIN` | Explicit HTTPS origin for public WebUI access |
 | `FUCKIPV6_WEBUI_TLS_CERT`, `FUCKIPV6_WEBUI_TLS_KEY` | Certificate and key for direct HTTPS |
 

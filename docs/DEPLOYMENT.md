@@ -48,7 +48,7 @@
 - 建议具有稳定的公网 IPv4/IPv6 地址或可转发端口；
 - 开放 TCP `6666`（WebSocket 信令）；
 - 开放 UDP `6667`（QUIC 中继）；
-- 无桌面 WebUI 默认对外开放 TCP `41868`，Tauri 后端仅监听回环；
+- 无桌面 WebUI 默认在 TCP `41868` 监听双栈对外地址（IPv4 与 IPv6），不存在回环监听例外；Tauri 桌面后端通过受账户限制的 Unix socket 或 Windows 命名管道提供界面，不绑定回环 TCP；
 - 如果网络服务位于 NAT 后，应配置 TCP/UDP 端口映射。
 
 IPv6 普及后，普通成员之间可以优先使用公网 IPv6 直连；但信令、NAT 穿透和中继仍可能需要可达端点。不要把“每个设备都有公网 IPv6”当作所有网络环境都已成立的假设。
@@ -61,7 +61,7 @@ IPv6 普及后，普通成员之间可以优先使用公网 IPv6 直连；但信
 | --- | --- | --- | --- |
 | `xlei.cc` | 101.36.116.21 | `fuckipv6-home.service`，`/opt/fuckipv6-managed/<rev>/fuckipv6 --config-dir /root/fuckipv6-hk-share/config` | 公网 WebUI `https://xlei.cc:41868/`，`home` 网络 Exit Node |
 | `relay.xlei.cc` | 185.217.110.15 | `fuckipv6-home.service`，`/opt/fuckipv6-managed/<rev>/fuckipv6 --config-dir /root/fuckipv6-home/config`，本地 WebUI `127.0.0.1:28991` | `home` 节点 |
-| `香港出口1000M` | 45.39.198.48（`root@45.39.198.48`，Debian 13） | `fuckipv6.service`，`/opt/fuckipv6/fuckipv6 --options-file /etc/fuckipv6/service.json --config-dir /etc/fuckipv6`，drop-in `/etc/systemd/system/fuckipv6.service.d/10-local-admin.conf` | `home` 网络成员兼 Exit Node（`fuckipv6 exit enable`），节点 `node_QJ9BQuLHojvxxvLaXt0_IhYaHurws4O005SbXg_gKwU`，虚拟 `10.1.1.4` / `fd6f:738d:8193::4`，WebUI 仅回环 `127.0.0.1:41868` |
+| `香港出口1000M` | 45.39.198.48（`root@45.39.198.48`，Debian 13） | `fuckipv6.service`，`/opt/fuckipv6/fuckipv6 --options-file /etc/fuckipv6/service.json --config-dir /etc/fuckipv6`，drop-in `/etc/systemd/system/fuckipv6.service.d/10-local-admin.conf` | `home` 网络成员兼 Exit Node（`fuckipv6 exit enable`），节点 `node_QJ9BQuLHojvxxvLaXt0_IhYaHurws4O005SbXg_gKwU`，虚拟 `10.1.1.4` / `fd6f:738d:8193::4`，WebUI 对外监听双栈 TCP `41868`（不再设置回环绑定） |
 | 本机 | archlinux | `fuckipv6.service` + 桌面用户 Tauri | 开发与日常使用节点 |
 
 `香港出口1000M` 主机需要 `iptables`（`apt-get install -y iptables`）才能通过 Exit 能力检查；drop-in 中的 `CAP_SYS_PTRACE` 用于让服务节点读取 CLI 进程的网络命名空间，使 `fuckipv6` 子命令能通过本地 IPC 连接该服务。在该主机上调用 CLI 时显式设置 `FUCKIPV6_RUNTIME_DIR=/run/fuckipv6` 和 `FUCKIPV6_CONFIG_DIR=/etc/fuckipv6`，否则 CLI 会在 `/root/.config/fuckipv6` 下另起一份用户节点。
@@ -229,7 +229,7 @@ fuckipv6 leave home
 
 ## 运行 WebUI
 
-无桌面节点默认监听 `0.0.0.0:41868`。放行 TCP `41868` 后，公网浏览器可以直接连接。IPv6 可设置 `FUCKIPV6_WEBUI_BIND=::`，仅本机管理可设置 `FUCKIPV6_WEBUI_BIND=127.0.0.1`。Tauri 后端仅监听回环。
+无桌面节点默认监听 `[::]:41868` 双栈对外地址，同时接受 IPv6 和 IPv4 连接。放行 TCP `41868` 后，浏览器可以访问启动日志或上述地址。WebUI 在任何模式下都不会绑定回环地址：`FUCKIPV6_WEBUI_BIND=127.0.0.1` 或 `::1` 会被拒绝启动；可用 `FUCKIPV6_WEBUI_BIND` 指定某个对外地址，但默认 `::` 已覆盖全部 IPv4/IPv6 地址。Tauri 桌面后端只通过受当前桌面账户限制的 Unix socket 或 Windows 命名管道提供界面，不使用回环 TCP。
 
 程序优先使用自动签发的证书。默认尝试使用系统主机名（须为完整公网域名），也可设置 `FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com:41868`。自动签发使用 Let's Encrypt ACME HTTP-01，域名需解析到节点，公网 TCP `80` 需能到达进程，且进程必须能绑定该端口。条件不足或启动时签发失败（最多等待 30 秒）时，由同一个 `fuckipv6` 二进制在同一端口提供 HTTP，下次启动会再尝试签发。有效证书会缓存并自动续期；续期失败时继续使用尚未到期的证书，过期后回退到 HTTP。
 
@@ -246,7 +246,7 @@ fuckipv6 leave home
 手动启用 HTTPS 时同时设置证书、私钥和公网 origin。
 
 ```bash
-export FUCKIPV6_WEBUI_BIND=0.0.0.0       # IPv6 可用 ::
+export FUCKIPV6_WEBUI_BIND=::            # 默认值：同时接受 IPv4 与 IPv6
 export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://node.example.com:41868
 export FUCKIPV6_WEBUI_TLS_CERT=/etc/fuckipv6/tls/fullchain.pem
 export FUCKIPV6_WEBUI_TLS_KEY=/etc/fuckipv6/tls/privkey.pem
@@ -263,15 +263,15 @@ export FUCKIPV6_WEBUI_TLS_KEY=/etc/fuckipv6/tls/privkey.pem
 
 ### 受信反向代理
 
-反向代理方案要求 WebUI 仍只监听回环，由代理连接 `127.0.0.1:41868`：
+WebUI 在反向代理模式下仍监听双栈对外地址，不存在回环监听例外；代理连接节点某个可达地址，同机代理可连接 `127.0.0.1:41868`，但 WebUI 自身仍监听 `[::]:41868`：
 
 ```bash
-export FUCKIPV6_WEBUI_BIND=127.0.0.1
+export FUCKIPV6_WEBUI_BIND=::
 export FUCKIPV6_WEBUI_PUBLIC_ORIGIN=https://relay.example.com
 export FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 ```
 
-- 不要设置 `FUCKIPV6_WEBUI_BIND=0.0.0.0` 或 `::`；反向代理公网模式禁止明文监听公网；
+- 不要设置 `FUCKIPV6_WEBUI_BIND=127.0.0.1` 或 `::1`（程序会拒绝启动）；反向代理模式下非受信来源的 API 请求会被拒绝，仍应通过防火墙禁止绕过代理直连 `41868`；
 - `FUCKIPV6_WEBUI_TRUSTED_PROXY_CIDRS` 只能填写实际代理地址，不能使用 `0.0.0.0/0` 或 `::/0`；
 - 代理必须覆盖而不是追加 `Host`、`X-Forwarded-Host`、`X-Forwarded-Proto` 和 `X-Forwarded-For`；`Host` 与 `X-Forwarded-Host` 必须等于配置 origin 的主机，`X-Forwarded-Proto` 必须为 `https`；
 - `X-Forwarded-For` 必须只包含一个由代理覆盖的真实客户端 IP；`Forwarded`、`X-Real-IP` 和重复转发头都会被拒绝；
@@ -380,7 +380,7 @@ sudo find /var/backups/fuckipv6 -type f -mtime +30 -delete
 
 ### 网络暴露面
 
-- 无桌面 WebUI 默认对外监听，远程管理需要所有者密码；
+- 无桌面 WebUI 默认监听双栈对外地址，默认无密码开放，设置所有者密码后新会话需要登录；
 - WebUI 优先使用自动 TLS，失败时提供 HTTP，也支持手工证书和受信 TLS 反向代理；
 - IPC 默认只监听回环且没有认证协议，远程 IPC 始终 fail-closed；
 - 网络服务需开放的端口应只对预期成员地址开放；

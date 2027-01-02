@@ -229,7 +229,7 @@ sudo ./target/release/fuckipv6 lxt-rescue client \
 - `fuckipv6 route` / `fuckipv6 logs` 查看路由和服务日志
 - `fuckipv6 logs --service memory` 查看运行中节点聚合的最近 warn/error；网络服务 API 支持 `/api/logs?service=memory`
 - `fuckipv6 join/list/default/connect/leave` 管理并切换多个已保存网络配置
-- `http://127.0.0.1:41868` 通过 Web UI/API/WebSocket 查看在线节点、连接拓扑、实时流量和系统日志
+- `http://服务器IP:41868`（IPv6 加方括号）通过 Web UI/API/WebSocket 查看在线节点、连接拓扑、实时流量和系统日志
 
 ### ✅ Phase 2 - 传输与穿透（可直接使用）
 
@@ -348,7 +348,7 @@ cargo run --release
 
 在无桌面服务器上运行 `cargo run`，放行 TCP `41868`，在浏览器中打开启动日志给出的地址。自动 TLS 可用时访问 `https://服务器域名:41868`，否则访问 `http://服务器IP或域名:41868`。未设置所有者密码时，打开地址即可配置节点。可以在「设置 → 所有者与安全」设置密码，之后新会话需要用该密码登录。
 
-HTTP 会明文传输管理请求和会话。自动签发条件、自定义端口和已有服务的迁移方法见 [部署指南](docs/DEPLOYMENT.md#运行-webui)。Tauri 后端和 IPC 仅监听回环。
+HTTP 会明文传输管理请求和会话。自动签发条件、自定义端口和已有服务的迁移方法见 [部署指南](docs/DEPLOYMENT.md#运行-webui)。无桌面 WebUI 默认监听双栈对外地址，不存在回环监听例外；设置所有者密码后新会话需要登录。Tauri 桌面后端通过受当前桌面账户限制的本地 Unix socket 或 Windows 命名管道连接，节点 IPC 仍仅供本机 CLI 使用。
 
 ## FAQ
 

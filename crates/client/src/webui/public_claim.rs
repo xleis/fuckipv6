@@ -148,6 +148,9 @@ impl PublicClaimConfig {
         method: &Method,
         headers: &HeaderMap,
     ) -> Result<IpAddr, PublicClaimRejection> {
+        // 双栈监听接受 IPv4 客户端时，peer 可能是 ::ffff:a.b.c.d。
+        // 统一规范化为 IPv4，确保受信代理 CIDR 和本机判断按地址语义匹配。
+        let peer = peer.to_canonical();
         match &self.exposure {
             PublicClaimExposure::ReverseProxy(trusted_proxies) => {
                 if !trusted_proxies

@@ -3,11 +3,12 @@ use fuckipv6_common::CoordinatorAuthConfig;
 use fuckipv6_coordinator::auth::jwt::{Claims, JwtManager};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub const DEFAULT_WEBUI_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+/// WebUI 必须监听双栈对外地址，不允许在任何模式下仅监听回环地址。
+pub const DEFAULT_WEBUI_BIND: IpAddr = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
 pub const DEFAULT_WEBUI_PORT: u16 = 41868;
 pub const ENV_WEBUI_BIND: &str = "FUCKIPV6_WEBUI_BIND";
 pub const ENV_WEBUI_ALLOW_REMOTE: &str = "FUCKIPV6_WEBUI_ALLOW_REMOTE";
@@ -429,7 +430,7 @@ pub struct WebUiConfig {
 
 impl WebUiConfig {
     pub fn from_process_env(port: u16) -> Result<Self> {
-        Self::from_process_env_with_exposure(port, DEFAULT_WEBUI_BIND, false)
+        Self::from_process_env_with_exposure(port, DEFAULT_WEBUI_BIND, true)
     }
 
     pub(super) fn from_process_env_with_exposure(
@@ -472,14 +473,19 @@ impl WebUiConfig {
         owner_session_required: bool,
         auth: WebUiAuth,
     ) -> Result<Self> {
-        if !bind.is_loopback() && !allow_remote {
+        if bind.is_loopback() {
             anyhow::bail!(
-                "拒绝监听非回环地址 {bind}:{port}；远程 WebUI/API 必须显式设置 {ENV_WEBUI_ALLOW_REMOTE}=1"
+                "WebUI/API 禁止监听回环地址 {bind}:{port}；WebUI 必须绑定对外地址或由桌面服务通过受账户限制的本地套接字提供"
             );
         }
-        if !bind.is_loopback() && !auth.is_required() && !owner_session_required {
+        if !allow_remote {
             anyhow::bail!(
-                "拒绝启动远程 WebUI/API：{bind}:{port} 不是回环地址，但未配置认证；请设置 {ENV_WEBUI_PASSWORD}（可选 {ENV_WEBUI_USERNAME}）"
+                "拒绝监听对外地址 {bind}:{port}；WebUI/API 不存在回环监听例外，必须允许对外访问并设置 {ENV_WEBUI_ALLOW_REMOTE}=1"
+            );
+        }
+        if !auth.is_required() && !owner_session_required {
+            anyhow::bail!(
+                "拒绝启动 WebUI/API：{bind}:{port} 未配置所有者会话或密码认证；请设置 {ENV_WEBUI_PASSWORD}（可选 {ENV_WEBUI_USERNAME}）"
             );
         }
         Ok(Self {
@@ -491,9 +497,12 @@ impl WebUiConfig {
         })
     }
 
-    pub fn loopback(port: u16) -> Self {
+    /// 桌面系统服务经 Unix socket 或 Windows 命名管道提供 WebUI，不绑定任何 TCP
+    /// 端口；这里的回环地址只作为 ConnectInfo 的内部来源标记，用来让桌面壳的
+    /// 所有者请求走本机通道。不要把此配置用于 TcpListener。
+    pub(super) fn desktop_socket(port: u16) -> Self {
         Self {
-            bind: DEFAULT_WEBUI_BIND,
+            bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
             port,
             allow_remote: false,
             owner_session_required: false,
@@ -527,34 +536,34 @@ impl WebUiConfig {
 
     pub fn validate_runtime_exposure(&self) -> Result<()> {
         let addr = self.socket_addr();
-        if self.is_remote() {
-            if !self.allow_remote {
-                anyhow::bail!("远程 WebUI/API 缺少显式危险开关，拒绝启动");
-            }
-            if !self.auth.is_required() && !self.owner_session_required {
-                anyhow::bail!("远程 WebUI/API 未配置认证，拒绝启动");
-            }
-            tracing::warn!(
-                listen = %addr,
-                authentication = "required",
-                owner_session_required = self.owner_session_required,
-                dangerous_remote_bind = true,
-                "WebUI/API 正在监听非回环地址"
-            );
-        } else {
-            tracing::info!(
-                listen = %addr,
-                authentication = if self.auth.is_required() { "required" } else { "disabled" },
-                "WebUI/API 仅监听回环地址"
-            );
+        if self.bind.is_loopback() {
+            anyhow::bail!("WebUI/API 禁止监听回环地址 {addr}");
         }
+        if !self.allow_remote {
+            anyhow::bail!("WebUI/API 缺少对外监听开关，拒绝启动");
+        }
+        if !self.auth.is_required() && !self.owner_session_required {
+            anyhow::bail!("WebUI/API 未配置所有者会话或密码认证，拒绝启动");
+        }
+        tracing::warn!(
+            listen = %addr,
+            authentication = if self.auth.is_required() { "required" } else { "owner_session_optional_password" },
+            owner_session_required = self.owner_session_required,
+            "WebUI/API 正在监听对外地址"
+        );
         Ok(())
     }
 }
 
 impl Default for WebUiConfig {
     fn default() -> Self {
-        Self::loopback(DEFAULT_WEBUI_PORT)
+        Self {
+            bind: DEFAULT_WEBUI_BIND,
+            port: DEFAULT_WEBUI_PORT,
+            allow_remote: true,
+            owner_session_required: true,
+            auth: WebUiAuth::disabled(),
+        }
     }
 }
 

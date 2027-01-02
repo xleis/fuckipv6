@@ -49,7 +49,7 @@ pub struct Cli {
     #[arg(long, conflicts_with_all = ["headless"])]
     pub webui: bool,
 
-    /// 为桌面外壳（Tauri WebView 窗口）提供本地浏览器界面；仅监听 127.0.0.1
+    /// 为桌面外壳（Tauri WebView 窗口）提供本地界面；通过受当前桌面账户限制的本地套接字连接，不监听回环 TCP
     #[arg(
         long,
         conflicts_with_all = ["headless", "webui"],

@@ -375,10 +375,11 @@ impl TrafficMatch {
                 .iter()
                 .any(|cidr| cidr.matches(flow.destination_ip));
         let port_matches = self.destination_ports.is_empty()
-            || self
-                .destination_ports
-                .iter()
-                .any(|range| range.contains(flow.destination_port));
+            || (flow.protocol != TrafficProtocol::Icmp
+                && self
+                    .destination_ports
+                    .iter()
+                    .any(|range| range.contains(flow.destination_port)));
         let protocol_matches = self.protocols.is_empty() || self.protocols.contains(&flow.protocol);
         let application_matches = self.applications.is_empty()
             || self

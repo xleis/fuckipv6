@@ -24,9 +24,15 @@ use super::recovery::RouteRecoverySnapshot;
 use crate::network_setup::{self, ensure_stage, NetworkSetupError, NetworkSetupStage};
 
 const ROUTE_PROTOCOL: &str = "99";
-const PROXY_OVERRIDE_PREFERENCE_START: u32 = 950;
 const STATIC_PREFERENCE_START: u32 = 1_000;
 const DYNAMIC_PREFERENCE_START: u32 = 20_000;
+const DYNAMIC_PREFERENCE_END: u32 = 29_000;
+// Custom `proxy_cidrs` overrides MUST sit strictly AFTER static bypasses
+// (`1_000..19_999`) and dynamic peer/relay bypasses (`20_000..28_999`), and
+// BEFORE the catch-all (`32_000`), so a broad `proxy_cidr` (such as
+// `0.0.0.0/0`) can never hijack control-plane, relay, peer, or LAN bypasses.
+const PROXY_OVERRIDE_PREFERENCE_START: u32 = 29_000;
+const PROXY_OVERRIDE_PREFERENCE_END: u32 = 31_000;
 const CATCH_ALL_PREFERENCE: u32 = 32_000;
 const TABLE_ID_BASE: u32 = 10_000;
 const MAIN_TABLE_ID: u32 = 254;
@@ -37,7 +43,7 @@ const HOST_NETWORK_RESTORE_ATTEMPTS: usize = 3;
 const HOST_NETWORK_RESTORE_RETRY_DELAY: Duration = Duration::from_millis(50);
 const EXIT_PATH_PROBE_MARK: u32 = 0x4650_3601;
 const EXIT_PATH_PROBE_PREFERENCE: u32 = 900;
-const EXIT_PATH_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const EXIT_PATH_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const PROBE_RULE_REMOVE_ATTEMPTS: usize = 3;
 
 type RouteCommandFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
@@ -251,7 +257,27 @@ impl LinuxRouteManager {
                 let mainland = fuckipv6_common::routing::mainland_china_cidrs();
                 for family in [Family::V4, Family::V6] {
                     if manager.active_families.contains(&family) {
-                        install_mainland_throw_routes(family, manager.table_id, &mainland).await?;
+                        install_mainland_throw_routes(
+                            family,
+                            manager.table_id,
+                            &mainland,
+                            proxy_cidrs,
+                        )
+                        .await?;
+                        let source = match family {
+                            Family::V4 => assigned_ips.ipv4.map(IpAddr::V4),
+                            Family::V6 => assigned_ips.ipv6.map(IpAddr::V6),
+                        };
+                        if let Some(source) = source {
+                            install_proxy_override_routes(
+                                family,
+                                manager.table_id,
+                                &manager.tun_name,
+                                source,
+                                proxy_cidrs,
+                            )
+                            .await?;
+                        }
                     }
                 }
             }
@@ -340,6 +366,14 @@ impl LinuxRouteManager {
 
         if let Err(error) = self.remove_probe_rules().await {
             return Err(error).context("开始 Exit 数据路径探针前清理旧探针规则失败");
+        }
+
+        // Restore candidate families from installed base table routes so
+        // migrating from an IPv4-only Exit to a dual-stack Exit re-probes IPv6.
+        let installed_families: HashSet<Family> =
+            self.installed_table_routes.iter().copied().collect();
+        if !installed_families.is_empty() {
+            self.active_families = installed_families;
         }
 
         let families = [Family::V4, Family::V6]
@@ -464,7 +498,7 @@ impl LinuxRouteManager {
                 Family::V4 => &mut next_v4_override,
                 Family::V6 => &mut next_v6_override,
             };
-            if *pref_slot >= STATIC_PREFERENCE_START {
+            if *pref_slot >= PROXY_OVERRIDE_PREFERENCE_END {
                 tracing::warn!("自定义代理网段数量超过策略路由上限，忽略超出部分: {network}");
                 continue;
             }
@@ -623,6 +657,7 @@ impl LinuxRouteManager {
             .map(|(client_id, addresses)| (client_id.clone(), addresses.clone()))
             .collect::<Vec<_>>();
         let was_global_proxy_active = self.global_proxy_active;
+        let previous_active_families = self.active_families.clone();
 
         if let Err(error) = self.rollback_checked().await {
             return Err(error).context("热切换前无法完整移除旧策略路由，未切换新策略");
@@ -638,8 +673,15 @@ impl LinuxRouteManager {
             control_endpoints: control_endpoints.to_vec(),
         };
 
-        match Self::install_plan_with_peers(new_plan, &preserved_peers, was_global_proxy_active)
-            .await
+        let preserved_active_families =
+            was_global_proxy_active.then_some(&previous_active_families);
+        match Self::install_plan_with_peers(
+            new_plan,
+            &preserved_peers,
+            was_global_proxy_active,
+            preserved_active_families,
+        )
+        .await
         {
             Ok(replacement) => {
                 *self = replacement;
@@ -650,6 +692,7 @@ impl LinuxRouteManager {
                     previous_plan,
                     &preserved_peers,
                     was_global_proxy_active,
+                    preserved_active_families,
                 )
                 .await
                 {
@@ -669,6 +712,7 @@ impl LinuxRouteManager {
         plan: RoutePlan,
         peer_bypasses: &[(String, Vec<IpAddr>)],
         activate_global_proxy: bool,
+        preserved_active_families: Option<&HashSet<Family>>,
     ) -> Result<Self> {
         let mut manager = Self::install(
             plan.mode,
@@ -680,6 +724,20 @@ impl LinuxRouteManager {
             &plan.control_endpoints,
         )
         .await?;
+
+        // Preserve Exit-validated family narrowing (e.g. IPv4-only Exit with
+        // fail-closed IPv6 unreachable rule) across live plan refreshes while
+        // keeping base table routes intact for future Exit migrations.
+        if let Some(preserved) = preserved_active_families {
+            let intersection: HashSet<Family> = manager
+                .active_families
+                .intersection(preserved)
+                .copied()
+                .collect();
+            if !intersection.is_empty() {
+                manager.active_families = intersection;
+            }
+        }
 
         for (client_id, addresses) in peer_bypasses {
             if let Err(error) = manager
@@ -737,32 +795,51 @@ impl LinuxRouteManager {
             return Ok(());
         }
 
-        if self.peer_bypasses.contains_key(client_id) {
-            self.remove_peer_bypasses(client_id).await?;
-        }
-
-        let mut addresses = addresses.to_vec();
-        addresses.sort_unstable();
-        addresses.dedup();
-        let existing_addresses: HashSet<IpAddr> = addresses
+        let mut next_addresses: Vec<IpAddr> = addresses
             .iter()
             .copied()
-            .filter(|address| self.dynamic_references.contains_key(address))
+            .filter(|address| {
+                is_dynamic_bypass_address(*address) && self.family_intercepted(Family::of(*address))
+            })
             .collect();
-        let mut new_rules = Vec::new();
+        next_addresses.sort_unstable();
+        next_addresses.dedup();
+        let previous_addresses = self
+            .peer_bypasses
+            .get(client_id)
+            .cloned()
+            .unwrap_or_default();
+        if previous_addresses == next_addresses {
+            return Ok(());
+        }
 
-        for address in &addresses {
-            if existing_addresses.contains(address)
-                || self
-                    .static_bypasses
-                    .iter()
-                    .any(|network| network.contains(address))
+        let prev_set: HashSet<IpAddr> = previous_addresses.iter().copied().collect();
+        let next_set: HashSet<IpAddr> = next_addresses.iter().copied().collect();
+
+        // Differential add-before-remove update: install newly added bypass
+        // rules first, keep unchanged addresses installed in kernel without
+        // flapping (eliminating traffic loopback windows), and only uninstall
+        // addresses that disappeared.
+        let mut newly_added_refs: Vec<IpAddr> = Vec::new();
+        let mut new_rules = Vec::new();
+        for address in &next_addresses {
+            if prev_set.contains(address) {
+                continue;
+            }
+            if self.dynamic_references.contains_key(address) {
+                newly_added_refs.push(*address);
+                continue;
+            }
+            if self
+                .static_bypasses
+                .iter()
+                .any(|network| network.contains(address))
             {
                 continue;
             }
 
             let family = Family::of(*address);
-            let preference = self.next_preference(family);
+            let preference = self.next_preference(family)?;
             let host = host_network(*address)?;
             let rule = RuleSpec {
                 family,
@@ -783,12 +860,38 @@ impl LinuxRouteManager {
             self.dynamic_references.insert(address, 1);
             self.dynamic_rules.insert(address, rule);
         }
-        for address in existing_addresses {
+        for address in newly_added_refs {
             if let Some(references) = self.dynamic_references.get_mut(&address) {
                 *references += 1;
             }
         }
-        self.peer_bypasses.insert(client_id.to_string(), addresses);
+        if next_addresses.is_empty() {
+            self.peer_bypasses.remove(client_id);
+        } else {
+            self.peer_bypasses
+                .insert(client_id.to_string(), next_addresses);
+        }
+
+        // Now remove only addresses that were previously owned by `client_id`
+        // and are no longer in `next_set`.
+        for address in previous_addresses {
+            if next_set.contains(&address) {
+                continue;
+            }
+            let Some(references) = self.dynamic_references.get_mut(&address) else {
+                continue;
+            };
+            *references = references.saturating_sub(1);
+            if *references > 0 {
+                continue;
+            }
+            self.dynamic_references.remove(&address);
+            if let Some(rule) = self.dynamic_rules.remove(&address) {
+                if let Err(error) = self.uninstall_rule(&rule).await {
+                    tracing::warn!("删除过期的对端旁路规则失败 ({}): {error:#}", address);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -813,8 +916,11 @@ impl LinuxRouteManager {
             };
             if let Err(error) = self.uninstall_rule(&rule).await {
                 tracing::warn!("删除对端旁路规则失败 ({}): {error:#}", address);
-                // Keep ownership so final rollback can retry the deletion.
-                self.installed_rules.push(rule);
+                // Keep ownership so final rollback can retry the deletion
+                // without inserting duplicate rule entries.
+                if !self.installed_rules.contains(&rule) {
+                    self.installed_rules.push(rule);
+                }
                 if first_error.is_none() {
                     first_error = Some(error);
                 }
@@ -962,6 +1068,22 @@ impl LinuxRouteManager {
         self.active_families.contains(&family)
     }
 
+    fn family_intercepted(&self, family: Family) -> bool {
+        if self.active_families.contains(&family) {
+            return true;
+        }
+        // When IPv6 is assigned but narrowed out by an IPv4-only Exit,
+        // `activate_global_proxy` still installs an IPv6 `unreachable` catch-all
+        // rule. Dynamic IPv6 peer/relay/control endpoints MUST keep physical
+        // bypasses so IPv6 transport does not blackhole against `unreachable`.
+        family == Family::V6
+            && self
+                .plan
+                .as_ref()
+                .and_then(|plan| plan.assigned_ips.ipv6)
+                .is_some()
+    }
+
     fn owns_catch_all_rule(&self, family: Family, action: RuleAction) -> bool {
         self.installed_rules.iter().any(|rule| {
             rule.family == family
@@ -1005,6 +1127,19 @@ impl LinuxRouteManager {
                 run_ip_rule("del", &rule)
                     .await
                     .context("删除异常退出遗留的 IPv6 失败闭合规则失败")?;
+                removed += 1;
+            }
+            for (pref, destination) in parse_stale_proxy_override_rules(&rules, self.table_id) {
+                let rule = RuleSpec {
+                    family,
+                    destination,
+                    fwmark: None,
+                    action: RuleAction::Lookup(self.table_id),
+                    preference: pref,
+                };
+                run_ip_rule("del", &rule)
+                    .await
+                    .context("删除异常退出遗留的自定义代理网段路由规则失败")?;
                 removed += 1;
             }
         }
@@ -1113,7 +1248,7 @@ impl LinuxRouteManager {
                 rule.fwmark.is_none()
                     && ((rule.destination.is_none() && rule.preference == CATCH_ALL_PREFERENCE)
                         || (rule.destination.is_some()
-                            && (PROXY_OVERRIDE_PREFERENCE_START..STATIC_PREFERENCE_START)
+                            && (PROXY_OVERRIDE_PREFERENCE_START..PROXY_OVERRIDE_PREFERENCE_END)
                                 .contains(&rule.preference)))
             })
             .cloned()
@@ -1134,21 +1269,49 @@ impl LinuxRouteManager {
         }
     }
 
-    fn next_preference(&mut self, family: Family) -> u32 {
+    fn next_preference(&mut self, family: Family) -> Result<u32> {
+        let used: HashSet<u32> = self
+            .dynamic_rules
+            .values()
+            .filter(|rule| rule.family == family)
+            .map(|rule| rule.preference)
+            .collect();
         let slot = match family {
             Family::V4 => &mut self.next_v4_preference,
             Family::V6 => &mut self.next_v6_preference,
         };
-        let preference = *slot;
-        *slot = slot.saturating_add(1);
-        preference
+        // Wrap within `[DYNAMIC_PREFERENCE_START, DYNAMIC_PREFERENCE_END)`
+        // (strictly below `PROXY_OVERRIDE_PREFERENCE_START` and
+        // `CATCH_ALL_PREFERENCE`) and reuse freed slots so long-running nodes
+        // never drift past proxy overrides or catch-all rules.
+        let upper_bound = DYNAMIC_PREFERENCE_END;
+        let span = upper_bound.saturating_sub(DYNAMIC_PREFERENCE_START);
+        let start = if *slot >= DYNAMIC_PREFERENCE_START && *slot < upper_bound {
+            *slot
+        } else {
+            DYNAMIC_PREFERENCE_START
+        };
+        for offset in 0..span {
+            let candidate =
+                DYNAMIC_PREFERENCE_START + ((start - DYNAMIC_PREFERENCE_START + offset) % span);
+            if !used.contains(&candidate) {
+                *slot = DYNAMIC_PREFERENCE_START
+                    + ((candidate - DYNAMIC_PREFERENCE_START + 1) % span);
+                return Ok(candidate);
+            }
+        }
+        anyhow::bail!(
+            "{:?} 动态旁路策略规则优先级槽位已耗尽 ({DYNAMIC_PREFERENCE_START}..{upper_bound})",
+            family
+        )
     }
 
     fn dynamic_addresses(&self, endpoints: &[SocketAddr]) -> Vec<IpAddr> {
         let mut addresses = BTreeSet::new();
         for endpoint in endpoints {
             let address = endpoint.ip();
-            if !is_dynamic_bypass_address(address) || !self.family_active(Family::of(address)) {
+            if !is_dynamic_bypass_address(address) || !self.family_intercepted(Family::of(address))
+            {
                 continue;
             }
             addresses.insert(address);
@@ -1183,8 +1346,13 @@ impl LinuxRouteManager {
 
     async fn uninstall_rules(&mut self, rules: &[(IpAddr, RuleSpec)]) {
         for (_, rule) in rules.iter().rev() {
-            if let Err(error) = run_ip_rule("del", rule).await {
-                tracing::warn!("回滚对端旁路规则失败: {error:#}");
+            match run_ip_rule("del", rule).await {
+                Ok(()) => {
+                    self.installed_rules.retain(|installed| installed != rule);
+                }
+                Err(error) => {
+                    tracing::warn!("回滚对端旁路规则失败: {error:#}");
+                }
             }
         }
     }
@@ -1242,7 +1410,7 @@ impl LinuxRouteManager {
             snapshot.residual_routes += rule_counts.residual + rule_counts.probe;
 
             if fail_closed_active {
-                snapshot.residual_routes += rule_counts.catch_all;
+                snapshot.residual_routes += rule_counts.catch_all + rule_counts.proxy_override;
                 snapshot.duplicate_routes += rule_counts.unreachable.saturating_sub(1);
                 if rule_counts.unreachable == 0 {
                     snapshot.missing_routes += 1;
@@ -1270,9 +1438,10 @@ impl LinuxRouteManager {
                 }
             } else {
                 // Before Exit validation only the private table route and its
-                // bypass rules are expected. A catch-all in this phase is an
-                // unowned takeover and must be removed by recovery.
-                snapshot.residual_routes += rule_counts.catch_all + rule_counts.unreachable;
+                // bypass rules are expected. A catch-all or proxy-override rule
+                // in this phase is an unowned takeover and must be removed.
+                snapshot.residual_routes +=
+                    rule_counts.catch_all + rule_counts.unreachable + rule_counts.proxy_override;
                 if route_counts.matching == 0 {
                     snapshot.missing_routes += 1;
                 } else {
@@ -1543,6 +1712,7 @@ async fn run_ip_query(family: Family, args: &[&str]) -> Result<String> {
 struct PolicyRuleRecoveryCounts {
     catch_all: usize,
     unreachable: usize,
+    proxy_override: usize,
     probe: usize,
     residual: usize,
 }
@@ -1564,7 +1734,8 @@ fn parse_policy_rule_snapshot(output: &str, table_id: u32) -> PolicyRuleRecovery
         if !rule_has_recovery_protocol(&tokens) {
             continue;
         }
-        if rule_has_preference(&tokens, CATCH_ALL_PREFERENCE) {
+        let pref = rule_preference(&tokens);
+        if pref == Some(CATCH_ALL_PREFERENCE) {
             if rule_uses_lookup_table(&tokens, &table) {
                 counts.catch_all += 1;
             } else if rule_is_unreachable(&tokens) {
@@ -1572,15 +1743,49 @@ fn parse_policy_rule_snapshot(output: &str, table_id: u32) -> PolicyRuleRecovery
             }
         } else if !rule_uses_lookup_table(&tokens, &table) {
             continue;
-        } else if rule_has_preference(&tokens, EXIT_PATH_PROBE_PREFERENCE)
+        } else if pref == Some(EXIT_PATH_PROBE_PREFERENCE)
             && rule_has_fwmark(&tokens, EXIT_PATH_PROBE_MARK)
         {
             counts.probe += 1;
+        } else if pref.is_some_and(|p| {
+            (PROXY_OVERRIDE_PREFERENCE_START..PROXY_OVERRIDE_PREFERENCE_END).contains(&p)
+        }) {
+            counts.proxy_override += 1;
         } else {
             counts.residual += 1;
         }
     }
     counts
+}
+
+fn parse_stale_proxy_override_rules(output: &str, table_id: u32) -> Vec<(u32, Option<IpNet>)> {
+    let table = table_id.to_string();
+    let mut stale = Vec::new();
+    for tokens in output
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+    {
+        if !rule_has_recovery_protocol(&tokens) || !rule_uses_lookup_table(&tokens, &table) {
+            continue;
+        }
+        let Some(pref) = rule_preference(&tokens) else {
+            continue;
+        };
+        if !(PROXY_OVERRIDE_PREFERENCE_START..PROXY_OVERRIDE_PREFERENCE_END).contains(&pref) {
+            continue;
+        }
+        let destination = tokens
+            .windows(2)
+            .find(|pair| pair[0].eq_ignore_ascii_case("to"))
+            .and_then(|pair| {
+                pair[1]
+                    .parse::<IpNet>()
+                    .ok()
+                    .or_else(|| pair[1].parse::<IpAddr>().ok().and_then(|ip| host_network(ip).ok()))
+            });
+        stale.push((pref, destination));
+    }
+    stale
 }
 
 fn parse_table_route_snapshot(
@@ -1602,8 +1807,13 @@ fn parse_table_route_snapshot(
         if tokens.first().copied() == Some("throw") {
             continue;
         }
+        let is_default = tokens.first().copied() == Some("default");
         match route_device(&tokens) {
-            Some(device) if device == tun_name => counts.matching += 1,
+            Some(device) if device == tun_name => {
+                if is_default {
+                    counts.matching += 1;
+                }
+            }
             Some(_) => counts.stale_interface += 1,
             None => counts.residual += 1,
         }
@@ -1611,11 +1821,10 @@ fn parse_table_route_snapshot(
     counts
 }
 
-fn rule_has_preference(tokens: &[&str], expected: u32) -> bool {
+fn rule_preference(tokens: &[&str]) -> Option<u32> {
     tokens
         .first()
         .and_then(|token| token.trim_end_matches(':').parse::<u32>().ok())
-        == Some(expected)
 }
 
 fn rule_has_fwmark(tokens: &[&str], expected: u32) -> bool {
@@ -1690,6 +1899,7 @@ async fn install_mainland_throw_routes(
     family: Family,
     table_id: u32,
     cidrs: &[IpNet],
+    proxy_cidrs: &[IpNet],
 ) -> Result<()> {
     use tokio::io::AsyncWriteExt;
 
@@ -1697,6 +1907,16 @@ async fn install_mainland_throw_routes(
     let mut count = 0usize;
     for net in cidrs {
         if family_of_network(*net) != family {
+            continue;
+        }
+        // Skip mainland `throw` entries wholly covered by an explicit user
+        // `proxy_cidr` so broader proxy overrides are not defeated by narrower
+        // mainland throw routes inside the same FIB table.
+        if proxy_cidrs.iter().any(|proxy| {
+            family_of_network(*proxy) == family
+                && proxy.prefix_len() <= net.prefix_len()
+                && proxy.contains(&net.network())
+        }) {
             continue;
         }
         batch.push_str(&format!(
@@ -1737,6 +1957,42 @@ async fn install_mainland_throw_routes(
     Ok(())
 }
 
+/// Install explicit `proxy_cidrs` routes into `table_id` (`dev <tun> src <src> proto 99`)
+/// so user-specified proxy subnets (including specific mainland IPs) override
+/// mainland `throw` routes via longest-prefix match or exact replacement.
+async fn install_proxy_override_routes(
+    family: Family,
+    table_id: u32,
+    tun_name: &str,
+    source: IpAddr,
+    proxy_cidrs: &[IpNet],
+) -> Result<()> {
+    for net in proxy_cidrs {
+        if family_of_network(*net) != family {
+            continue;
+        }
+        let table = table_id.to_string();
+        let dest = net.to_string();
+        let src = source.to_string();
+        let mut command = family_command(family);
+        command.args([
+            "route",
+            "replace",
+            &dest,
+            "dev",
+            tun_name,
+            "src",
+            &src,
+            "proto",
+            ROUTE_PROTOCOL,
+            "table",
+            &table,
+        ]);
+        run_command(command, "添加自定义代理网段覆盖路由", false).await?;
+    }
+    Ok(())
+}
+
 async fn remove_table_route(family: Family, table_id: u32, _tun_name: &str) -> Result<()> {
     let mut command = family_command(family);
     command.args([
@@ -1750,19 +2006,16 @@ async fn remove_table_route(family: Family, table_id: u32, _tun_name: &str) -> R
     run_command(command, "清理代理路由表", true).await
 }
 
-fn remove_table_route_sync(family: Family, table_id: u32, tun_name: &str) -> Result<()> {
+fn remove_table_route_sync(family: Family, table_id: u32, _tun_name: &str) -> Result<()> {
     let mut command = std::process::Command::new("ip");
     if let Some(flag) = family.command_flag() {
         command.arg(flag);
     }
     command.args([
         "route",
-        "del",
+        "flush",
         "table",
         &table_id.to_string(),
-        "default",
-        "dev",
-        tun_name,
         "proto",
         ROUTE_PROTOCOL,
     ]);

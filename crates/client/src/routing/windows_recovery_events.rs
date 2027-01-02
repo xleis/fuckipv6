@@ -21,10 +21,12 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
 };
 use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6, SOCKADDR_INET,
+    AF_INET, AF_INET6, AF_UNSPEC, MIB_IPPROTO_NETMGMT, NlroManual, SOCKADDR_IN, SOCKADDR_IN6,
+    SOCKADDR_INET,
 };
 
 use super::recovery::RecoveryTrigger;
+use super::windows_route::{ROUTE_METRIC_BYPASS, ROUTE_METRIC_TUN};
 
 const NETWORK_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const POWER_POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -253,11 +255,44 @@ fn append_route_table(signature: &mut Vec<u8>) -> Result<()> {
     for index in 0..count {
         // SAFETY: `count` and `rows` come from the same owned MIB table.
         let row = unsafe { &*rows.add(index) };
+        if is_managed_policy_route(row) {
+            continue;
+        }
         keys.push(route_row_key(row));
     }
     drop(guard);
     append_sorted_keys(signature, keys);
     Ok(())
+}
+
+fn is_managed_policy_route(row: &MIB_IPFORWARD_ROW2) -> bool {
+    // Exclude routes managed by `WindowsRouteManager` (TUN `/1` split defaults,
+    // TUN proxy overrides, and physical bypass host/CIDR routes) so activating
+    // global proxy or updating peer/relay bypasses does not self-trigger
+    // `RecoveryTrigger::NetworkChanged` on the next polling cycle.
+    // Never skip `/0` default routes so physical default-gateway changes are
+    // always observed.
+    if row.DestinationPrefix.PrefixLength == 0
+        || row.Protocol != MIB_IPPROTO_NETMGMT
+        || row.Origin != NlroManual
+    {
+        return false;
+    }
+    if row.Metric == ROUTE_METRIC_BYPASS {
+        return true;
+    }
+    row.Metric == ROUTE_METRIC_TUN && is_unspecified_sockaddr(&row.NextHop)
+}
+
+fn is_unspecified_sockaddr(address: &SOCKADDR_INET) -> bool {
+    // SAFETY: `si_family` tags the active union field.
+    unsafe {
+        match address.si_family {
+            AF_INET => address.Ipv4.sin_addr.S_un.S_addr == 0,
+            AF_INET6 => address.Ipv6.sin6_addr.u.Byte.iter().all(|&byte| byte == 0),
+            _ => false,
+        }
+    }
 }
 
 fn append_sorted_keys(signature: &mut Vec<u8>, mut keys: Vec<Vec<u8>>) {

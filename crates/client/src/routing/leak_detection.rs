@@ -1010,6 +1010,11 @@ fn observe_family(
         )
     };
 
+    let has_ipv6_unreachable = family == IpFamily::Ipv6
+        && rules
+            .output()
+            .is_some_and(has_catch_all_unreachable_rule);
+
     let (route_state, route_error) = if !has_protected_source {
         (
             LeakDetectionEvidenceState::NotTested,
@@ -1017,7 +1022,7 @@ fn observe_family(
                 .clone()
                 .or_else(|| Some("leak_detection.carrier_not_available".into())),
         )
-    } else if protected_default_selected {
+    } else if protected_default_selected || has_ipv6_unreachable {
         (LeakDetectionEvidenceState::Passed, None)
     } else if route_error.is_some() || rule_error.is_some() {
         (
@@ -1145,32 +1150,64 @@ fn parse_default_route_observation(
 }
 
 #[cfg(target_os = "linux")]
-fn protected_default_table_is_catch_all(
-    rule_output: &str,
-    protected_tables: &BTreeSet<String>,
-) -> bool {
-    rule_output.lines().any(|line| {
-        let tokens = line.split_whitespace().collect::<Vec<_>>();
-        let table = tokens
-            .windows(2)
-            .find(|pair| pair[0] == "lookup" || pair[0] == "table")
-            .map(|pair| pair[1]);
-        let Some(table) = table else {
-            return false;
-        };
-        if !protected_tables.contains(table) {
-            return false;
-        }
-        if !tokens.windows(2).any(|pair| pair == ["from", "all"]) {
-            return false;
-        }
-        !tokens.iter().any(|token| {
+fn is_unconstrained_from_all(tokens: &[&str]) -> bool {
+    tokens.windows(2).any(|pair| pair == ["from", "all"])
+        && !tokens.iter().any(|token| {
             matches!(
                 *token,
                 "to" | "fwmark" | "iif" | "oif" | "uidrange" | "sport" | "dport" | "ipproto"
             )
         })
-    })
+}
+
+#[cfg(target_os = "linux")]
+fn has_catch_all_unreachable_rule(rule_output: &str) -> bool {
+    for line in rule_output.lines() {
+        let tokens = line.split_whitespace().collect::<Vec<_>>();
+        if !is_unconstrained_from_all(&tokens) {
+            continue;
+        }
+        // An unconstrained `lookup main` before `unreachable` would leak.
+        if tokens
+            .windows(2)
+            .any(|pair| (pair[0] == "lookup" || pair[0] == "table") && pair[1] == "main")
+        {
+            return false;
+        }
+        if tokens.iter().any(|t| *t == "unreachable" || *t == "blackhole" || *t == "prohibit") {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn protected_default_table_is_catch_all(
+    rule_output: &str,
+    protected_tables: &BTreeSet<String>,
+) -> bool {
+    for line in rule_output.lines() {
+        let tokens = line.split_whitespace().collect::<Vec<_>>();
+        if !is_unconstrained_from_all(&tokens) {
+            continue;
+        }
+        let table = tokens
+            .windows(2)
+            .find(|pair| pair[0] == "lookup" || pair[0] == "table")
+            .map(|pair| pair[1]);
+        let Some(table) = table else {
+            continue;
+        };
+        // If an unconstrained `from all lookup main` appears at higher priority
+        // than the protected table, traffic escapes before reaching the tunnel.
+        if table == "main" {
+            return false;
+        }
+        if protected_tables.contains(table) {
+            return true;
+        }
+    }
+    false
 }
 
 async fn run_probes(
@@ -1365,10 +1402,19 @@ fn probe_evidence(
 }
 
 fn valid_interface_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 15
-        && !matches!(name, "." | "..")
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    let trimmed = name.trim();
+    if trimmed.is_empty() || matches!(trimmed, "." | "..") {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        trimmed.len() <= 256 && !trimmed.chars().any(char::is_control)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        trimmed.len() <= 15
+            && trimmed
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    }
 }

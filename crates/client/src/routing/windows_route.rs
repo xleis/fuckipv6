@@ -49,12 +49,12 @@ use crate::network_setup::{ensure_stage, NetworkSetupStage};
 /// Route metric for routes that steer traffic into the TUN interface.
 pub(crate) const ROUTE_METRIC_TUN: u32 = 1;
 /// Route metric for physical bypass routes (must lose ties against TUN routes).
-const ROUTE_METRIC_BYPASS: u32 = 5;
+pub(crate) const ROUTE_METRIC_BYPASS: u32 = 5;
 
 const ROLLBACK_TIMEOUT: Duration = Duration::from_secs(4);
 const HOST_NETWORK_RESTORE_ATTEMPTS: usize = 3;
 const HOST_NETWORK_RESTORE_RETRY_DELAY: Duration = Duration::from_millis(50);
-const EXIT_PATH_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const EXIT_PATH_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Family {
@@ -561,11 +561,58 @@ impl WindowsRouteManager {
 
     fn prepare_bypass_routes(&mut self, bypasses: &[IpNet]) -> Result<()> {
         self.remove_stale_split_defaults()?;
+        let proxy_override_set: HashSet<IpNet> = self
+            .plan
+            .as_ref()
+            .map(|plan| plan.proxy_cidrs.iter().copied().collect())
+            .unwrap_or_default();
+        let v4_rows = if self.family_active(Family::V4) {
+            route_table_entries(Family::V4)?
+                .into_iter()
+                .filter(|row| row.interface_luid != self.tun_luid)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let v6_rows = if self.family_active(Family::V6) {
+            route_table_entries(Family::V6)?
+                .into_iter()
+                .filter(|row| row.interface_luid != self.tun_luid)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let mut existing_v4: HashSet<IpNet> = v4_rows.iter().map(|row| row.destination).collect();
+        let mut existing_v6: HashSet<IpNet> = v6_rows.iter().map(|row| row.destination).collect();
+
         for network in bypasses {
-            if !self.family_active(family_of_network(*network)) {
+            if proxy_override_set.contains(network) {
                 continue;
             }
-            if let Some(route) = self.physical_bypass_route(*network)? {
+            let family = family_of_network(*network);
+            if !self.family_active(family) {
+                continue;
+            }
+            let (rows, existing) = match family {
+                Family::V4 => (&v4_rows, &mut existing_v4),
+                Family::V6 => (&v6_rows, &mut existing_v6),
+            };
+            if existing.contains(network) {
+                continue;
+            }
+            let Some(best) = best_covering_route(rows, network.network()) else {
+                tracing::debug!(%network, "Windows 路由表中没有可用的物理路由，跳过该旁路网段");
+                continue;
+            };
+            let route = WindowsRoute {
+                destination: *network,
+                next_hop: best.next_hop,
+                interface_luid: best.interface_luid,
+                interface_index: best.interface_index,
+                metric: ROUTE_METRIC_BYPASS,
+            };
+            if add_route(&route)? {
+                existing.insert(*network);
                 self.static_bypass_routes.push(route);
             }
         }
@@ -632,6 +679,15 @@ impl WindowsRouteManager {
         // Fail closed: an assigned IPv6 family that failed Exit validation must
         // still be steered into the TUN instead of the physical default route.
         family == Family::V6 && plan.assigned_ips.ipv6.is_some()
+    }
+
+    fn should_intercept_family_current(&self, family: Family) -> bool {
+        if self.active_families.contains(&family) {
+            return true;
+        }
+        self.plan
+            .as_ref()
+            .is_some_and(|plan| self.should_intercept_family(family, plan))
     }
 
     fn add_tun_policy_route(&self, destination: IpNet) -> Result<Option<WindowsRoute>> {
@@ -785,6 +841,16 @@ impl WindowsRouteManager {
         if self.global_proxy_active {
             bail!("Windows 全局代理已启用，禁止重新运行 Exit 数据路径探针");
         }
+        // Restore candidate families from the current route plan so migrating
+        // from an IPv4-only Exit to a dual-stack Exit re-probes IPv6.
+        if let Some(plan) = self.plan.as_ref() {
+            if plan.mode != RoutingMode::MeshOnly {
+                let candidate_families = active_families(&plan.assigned_ips);
+                if !candidate_families.is_empty() {
+                    self.active_families = candidate_families;
+                }
+            }
+        }
         let families: Vec<ProbeFamily> = [Family::V4, Family::V6]
             .into_iter()
             .filter(|family| self.active_families.contains(family))
@@ -847,6 +913,7 @@ impl WindowsRouteManager {
             .map(|(client_id, addresses)| (client_id.clone(), addresses.clone()))
             .collect();
         let was_global_proxy_active = self.global_proxy_active;
+        let previous_active_families = self.active_families.clone();
         self.rollback_checked()
             .await
             .context("重新配置 Windows 策略路由前回滚旧路由失败")?;
@@ -860,14 +927,28 @@ impl WindowsRouteManager {
             proxy_cidrs: proxy_cidrs.to_vec(),
             control_endpoints: control_endpoints.to_vec(),
         };
-        match Self::install_plan_with_peers(new_plan, &peer_bypasses, was_global_proxy_active).await {
+        let preserved_active_families =
+            was_global_proxy_active.then_some(&previous_active_families);
+        match Self::install_plan_with_peers(
+            new_plan,
+            &peer_bypasses,
+            was_global_proxy_active,
+            preserved_active_families,
+        )
+        .await
+        {
             Ok(new_manager) => {
                 *self = new_manager;
                 Ok(())
             }
             Err(error) => {
-                match Self::install_plan_with_peers(previous_plan, &peer_bypasses, was_global_proxy_active)
-                    .await
+                match Self::install_plan_with_peers(
+                    previous_plan,
+                    &peer_bypasses,
+                    was_global_proxy_active,
+                    preserved_active_families,
+                )
+                .await
                 {
                     Ok(old_manager) => {
                         *self = old_manager;
@@ -885,8 +966,19 @@ impl WindowsRouteManager {
         plan: RoutePlan,
         peer_bypasses: &[(String, Vec<IpAddr>)],
         activate_global_proxy: bool,
+        preserved_active_families: Option<&HashSet<Family>>,
     ) -> Result<Self> {
         let mut manager = Self::install_start(plan).await?;
+        if let Some(preserved) = preserved_active_families {
+            let intersection: HashSet<Family> = manager
+                .active_families
+                .intersection(preserved)
+                .copied()
+                .collect();
+            if !intersection.is_empty() {
+                manager.active_families = intersection;
+            }
+        }
         for (client_id, addresses) in peer_bypasses {
             if let Err(error) = manager.add_peer_bypass_addresses(client_id, addresses).await {
                 let rollback_error = manager.rollback_checked().await.err();
@@ -954,19 +1046,37 @@ impl WindowsRouteManager {
         if !self.is_active() {
             return Ok(());
         }
-        if self.peer_bypasses.contains_key(client_id) {
-            self.remove_peer_bypasses(client_id).await?;
-        }
-        let mut addresses = addresses.to_vec();
-        addresses.sort_unstable();
-        addresses.dedup();
-        addresses.retain(|address| self.family_active(family_of_address(address)));
+        let mut next_addresses = addresses.to_vec();
+        next_addresses.sort_unstable();
+        next_addresses.dedup();
+        next_addresses.retain(|address| self.should_intercept_family_current(family_of_address(address)));
 
+        let previous_addresses = self
+            .peer_bypasses
+            .get(client_id)
+            .cloned()
+            .unwrap_or_default();
+        if previous_addresses == next_addresses {
+            return Ok(());
+        }
+        let prev_set: std::collections::HashSet<IpAddr> =
+            previous_addresses.iter().copied().collect();
+        let next_set: std::collections::HashSet<IpAddr> =
+            next_addresses.iter().copied().collect();
+
+        // Differential add-before-remove update so active relay/peer flows do
+        // not experience a loopback window when sibling peers change.
         let mut acquired: Vec<(IpAddr, bool)> = Vec::new();
         let mut failure: Option<anyhow::Error> = None;
-        for address in &addresses {
+        for address in &next_addresses {
+            if prev_set.contains(address) {
+                continue;
+            }
             if self.peer_bypass_routes.contains_key(address) {
-                let entry = self.peer_bypass_routes.get_mut(address).expect("checked above");
+                let entry = self
+                    .peer_bypass_routes
+                    .get_mut(address)
+                    .expect("checked above");
                 entry.references += 1;
                 acquired.push((*address, false));
                 continue;
@@ -1001,9 +1111,35 @@ impl WindowsRouteManager {
                     entry.references = entry.references.saturating_sub(1);
                 }
             }
-            return Err(error).with_context(|| format!("无法为对端 {client_id} 安装物理网络旁路路由"));
+            return Err(error)
+                .with_context(|| format!("无法为对端 {client_id} 安装物理网络旁路路由"));
         }
-        self.peer_bypasses.insert(client_id.to_string(), addresses);
+        if next_addresses.is_empty() {
+            self.peer_bypasses.remove(client_id);
+        } else {
+            self.peer_bypasses
+                .insert(client_id.to_string(), next_addresses);
+        }
+
+        for address in previous_addresses {
+            if next_set.contains(&address) {
+                continue;
+            }
+            let remove_route = if let Some(entry) = self.peer_bypass_routes.get_mut(&address) {
+                entry.references = entry.references.saturating_sub(1);
+                entry.references == 0
+            } else {
+                false
+            };
+            if remove_route {
+                if let Some(entry) = self.peer_bypass_routes.remove(&address) {
+                    if let Err(error) = delete_route(&entry.route) {
+                        tracing::warn!(%address, error = %format!("{error:#}"), "删除过期的 Windows 对端旁路路由失败，保留所有权以待后续回滚");
+                        self.peer_bypass_routes.insert(address, entry);
+                    }
+                }
+            }
+        }
         Ok(())
     }
 

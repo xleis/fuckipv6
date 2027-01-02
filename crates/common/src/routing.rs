@@ -436,21 +436,26 @@ fn executable_available(name: &str) -> bool {
 
 /// 判断 IP 是否为私有、链路本地或回环地址
 pub fn is_private_or_local(ip: IpAddr) -> bool {
-    match ip {
+    match ip.to_canonical() {
         IpAddr::V4(v4) => {
+            let octets = v4.octets();
             v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_broadcast()
                 || v4.is_documentation()
                 || v4.is_unspecified()
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // 100.64.0.0/10 CGNAT
+                || (octets[0] == 100 && (octets[1] & 0xc0) == 64) // 100.64.0.0/10 CGNAT
+                || (octets[0] == 198 && (octets[1] & 0xfe) == 18) // 198.18.0.0/15 benchmark
         }
         IpAddr::V6(v6) => {
+            let segs = v6.segments();
             v6.is_loopback()
                 || v6.is_unspecified()
-                || ((v6.segments()[0] & 0xfe00) == 0xfc00) // Unique Local (fc00::/7)
-                || ((v6.segments()[0] & 0xffc0) == 0xfe80) // Link-Local (fe80::/10)
+                || ((segs[0] & 0xfe00) == 0xfc00) // Unique Local (fc00::/7)
+                || ((segs[0] & 0xffc0) == 0xfe80) // Link-Local (fe80::/10)
+                || (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0 && segs[3] == 0 && segs[4] == 0 && segs[5] == 0) // 64:ff9b::/96 NAT64
+                || (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001) // 64:ff9b:1::/48 local NAT64
                 || v6.is_multicast()
         }
     }

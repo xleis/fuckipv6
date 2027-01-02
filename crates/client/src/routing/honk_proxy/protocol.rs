@@ -38,38 +38,39 @@ impl TargetAddr {
     }
 }
 
-pub async fn write_target_addr<W: AsyncWrite + Unpin>(
-    writer: &mut W,
-    target: &TargetAddr,
-) -> Result<()> {
+fn encode_target_addr(buf: &mut Vec<u8>, target: &TargetAddr) -> Result<()> {
     match target {
         TargetAddr::Socket(SocketAddr::V4(v4)) => {
-            let mut buf = [0u8; 1 + 4 + 2];
-            buf[0] = ATYP_IPV4;
-            buf[1..5].copy_from_slice(&v4.ip().octets());
-            buf[5..7].copy_from_slice(&v4.port().to_be_bytes());
-            writer.write_all(&buf).await?;
+            buf.push(ATYP_IPV4);
+            buf.extend_from_slice(&v4.ip().octets());
+            buf.extend_from_slice(&v4.port().to_be_bytes());
         }
         TargetAddr::Socket(SocketAddr::V6(v6)) => {
-            let mut buf = [0u8; 1 + 16 + 2];
-            buf[0] = ATYP_IPV6;
-            buf[1..17].copy_from_slice(&v6.ip().octets());
-            buf[17..19].copy_from_slice(&v6.port().to_be_bytes());
-            writer.write_all(&buf).await?;
+            buf.push(ATYP_IPV6);
+            buf.extend_from_slice(&v6.ip().octets());
+            buf.extend_from_slice(&v6.port().to_be_bytes());
         }
         TargetAddr::Domain(host, port) => {
             let bytes = host.as_bytes();
             if bytes.is_empty() || bytes.len() > 255 {
                 bail!("invalid domain length: {}", bytes.len());
             }
-            let mut buf = Vec::with_capacity(1 + 1 + bytes.len() + 2);
             buf.push(ATYP_DOMAIN);
             buf.push(bytes.len() as u8);
             buf.extend_from_slice(bytes);
             buf.extend_from_slice(&port.to_be_bytes());
-            writer.write_all(&buf).await?;
         }
     }
+    Ok(())
+}
+
+pub async fn write_target_addr<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    target: &TargetAddr,
+) -> Result<()> {
+    let mut buf = Vec::with_capacity(24);
+    encode_target_addr(&mut buf, target)?;
+    writer.write_all(&buf).await?;
     Ok(())
 }
 
@@ -113,8 +114,11 @@ pub async fn write_tcp_connect_req<W: AsyncWrite + Unpin>(
     writer: &mut W,
     target: &TargetAddr,
 ) -> Result<()> {
-    writer.write_all(&[PROTO_VERSION, CMD_TCP_CONNECT]).await?;
-    write_target_addr(writer, target).await?;
+    let mut buf = Vec::with_capacity(32);
+    buf.push(PROTO_VERSION);
+    buf.push(CMD_TCP_CONNECT);
+    encode_target_addr(&mut buf, target)?;
+    writer.write_all(&buf).await?;
     writer.flush().await?;
     Ok(())
 }
@@ -140,8 +144,8 @@ pub async fn read_status_reply<R: AsyncRead + Unpin>(reader: &mut R) -> Result<u
     Ok(header[1])
 }
 
-/// Write one framed UDP datagram over a `CMD_UDP_RELAY` stream:
-/// `[target_addr][payload_len:u16be][payload]`.
+/// Write one framed UDP datagram over a `CMD_UDP_RELAY` stream in a single
+/// contiguous write: `[target_addr][payload_len:u16be][payload]`.
 pub async fn write_udp_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     addr: SocketAddr,
@@ -150,9 +154,15 @@ pub async fn write_udp_frame<W: AsyncWrite + Unpin>(
     if payload.len() > MAX_UDP_PAYLOAD {
         bail!("udp payload too large: {}", payload.len());
     }
-    write_target_addr(writer, &TargetAddr::Socket(addr)).await?;
-    writer.write_u16(payload.len() as u16).await?;
-    writer.write_all(payload).await?;
+    let header_cap = match addr {
+        SocketAddr::V4(_) => 1 + 4 + 2 + 2,
+        SocketAddr::V6(_) => 1 + 16 + 2 + 2,
+    };
+    let mut buf = Vec::with_capacity(header_cap + payload.len());
+    encode_target_addr(&mut buf, &TargetAddr::Socket(addr))?;
+    buf.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    buf.extend_from_slice(payload);
+    writer.write_all(&buf).await?;
     Ok(())
 }
 

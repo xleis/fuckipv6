@@ -4,8 +4,8 @@ use fuckipv6_common::domain::{
     select_relay_candidate, AuditEntry, AuditId, AuditOutcome, CapabilityKind, ContentHash,
     FileShareId,
     InvitationCode, InvitationRedeemRequest, MembershipRole, MembershipState, NetworkId,
-    NetworkMemberDirectory, NetworkRole, NodeId, OperationId, RelayCandidate,
-    RelayGovernanceAction, RelayHealthStatus, RelayLimitPolicy, RelayMemberGrant,
+    NetworkMemberDirectory, NetworkRole, NodeId, OperationId, RelayAuthorizationDenial,
+    RelayCandidate, RelayGovernanceAction, RelayHealthStatus, RelayLimitPolicy, RelayMemberGrant,
     RelaySelectionPolicy, SharedPath, TrafficAction, TrafficFailureKind,
     TrafficFailureRouteContext, TrafficPolicy, TrafficProtectionState, TrafficSessionSnapshot,
     TransferId, TransferState, INVITATION_UNLIMITED_REMAINING_USES,
@@ -110,9 +110,15 @@ use crate::tun::TunDevice;
 use fuckipv6_common::domain::TrafficFailurePolicy;
 use fuckipv6_secure_session::{AEAD_TAG_LEN, DATA_HEADER_LEN};
 
-const TUN_BUFFER_POOL_SIZE: usize = 64;
+const TUN_BUFFER_POOL_SIZE: usize = 512;
 const DATA_PLANE_BATCH_SIZE: usize = 64;
-const QUIC_RELAY_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+// The relay server bounds the full upstream open/send/ack exchange to 3s and
+// reports a per-packet BadGateway on timeout. Keep a margin so that response
+// arrives before the client abandons the stream and tears down the connection.
+const QUIC_RELAY_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+/// Short negative cache for peers that recently returned 404 NotFound from the
+/// QUIC relay so every subsequent packet does not pay a doomed 1-RTT probe.
+const QUIC_RELAY_PEER_OFFLINE_CACHE_TTL: Duration = Duration::from_secs(5);
 const RELAY_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 const OUTBOUND_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const TASK_STOP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -121,7 +127,7 @@ const OUTBOUND_QUEUE_CAPACITY: usize = 256;
 /// Maximum number of host-bound packets queued or currently being written.
 /// When this budget is exhausted, the event loop yields until the independent
 /// TUN writer makes room instead of silently dropping authenticated TCP data.
-const TUN_WRITE_QUEUE_CAPACITY: usize = 128;
+const TUN_WRITE_QUEUE_CAPACITY: usize = 512;
 const RECOVERY_TRIGGER_QUEUE_CAPACITY: usize = 8;
 const EXIT_CONTRIBUTION_MEMBER_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 const EXIT_CONTRIBUTION_DIRECTORY_QUEUE_CAPACITY: usize = 4;
@@ -129,6 +135,10 @@ const FILE_MEMBER_DIRECTORY_REFRESH_DEBOUNCE: Duration = Duration::from_secs(1);
 const EXIT_AVAILABILITY_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 const RELAY_MEMBER_GRANT_TTL: Duration = Duration::from_secs(15 * 60);
 const RELAY_MEMBER_GRANT_RENEW_AHEAD: Duration = Duration::from_secs(5 * 60);
+/// Keep an existing healthy QUIC relay connection alive across transient grant
+/// renewal hiccups (e.g. signaling reconnect or single stream timeout) while
+/// more than this much validity remains. Once inside this cutoff, fail closed.
+const RELAY_MEMBER_GRANT_HARD_CUTOFF: Duration = Duration::from_secs(45);
 const RELAY_AUTHORIZATION_UPDATE_TIMEOUT: Duration = Duration::from_secs(5);
 const RELAY_CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 const RELAY_SELECTION_MAX_ATTEMPTS: u32 = 3;
@@ -238,6 +248,7 @@ pub(crate) struct RuntimeTunIo {
     name: String,
     descriptor: Option<TunIoDescriptor>,
     stats: StatsCollector,
+    recreate_count: u64,
 }
 
 #[derive(Clone)]
@@ -277,7 +288,12 @@ impl RuntimeTunIo {
             name,
             descriptor: native.then_some(descriptor),
             stats: stats.clone(),
+            recreate_count: 0,
         }
+    }
+
+    fn recreate_count(&self) -> u64 {
+        self.recreate_count
     }
 
     fn name(&self) -> &str {
@@ -312,21 +328,6 @@ impl RuntimeTunIo {
 
     fn abort_reader(&self) {
         abort_task(&self.reader_task);
-    }
-
-    /// Hands one admitted packet to the host writer. A full queue applies
-    /// bounded backpressure to packet admission; it does not drop the packet.
-    async fn submit_kernel_payload(&self, payload: InboundPayload) -> bool {
-        let Some(sender) = self.kernel_tx.as_ref() else {
-            self.stats.record_tun_write_queue_drops(1);
-            return false;
-        };
-        if sender.send(HostPackets::Single(payload)).await == Ok(1) {
-            true
-        } else {
-            self.stats.record_tun_write_queue_drops(1);
-            false
-        }
     }
 
     fn try_reserve_kernel_batch(&self, count: usize) -> Option<OwnedSemaphorePermit> {
@@ -391,6 +392,7 @@ impl RuntimeTunIo {
         .await
         .context("恢复时重建 TUN 设备失败")?;
         self.install_device(Box::new(tun), stats);
+        self.recreate_count = self.recreate_count.wrapping_add(1);
         Ok(())
     }
 
@@ -734,7 +736,7 @@ pub(crate) struct ClientRuntime {
     exit_contribution_directory_updates: Option<mpsc::Receiver<ExitContributionDirectoryUpdate>>,
     pub(crate) ipc_task: Option<JoinHandle<()>>,
     pub(crate) config_reload_task: Option<JoinHandle<()>>,
-    pub(crate) relay_reconnect_task: Option<JoinHandle<()>>,
+    pub(crate) relay_reconnect_task: Option<JoinHandle<RelayReconnectOutcome>>,
     pub(crate) relay_grant_renewal_task: Option<JoinHandle<()>>,
     relay_reconnect_failures: u32,
     relay_reconnect_next_at: Option<Instant>,
@@ -810,15 +812,33 @@ impl ExitConnectionWatchdog {
 
 impl ClientRuntime {
     async fn send_file_network_payload(&self, peer_ip: Ipv6Addr, payload: &[u8]) -> Result<()> {
-        send_payload_with_fallback(
-            &self.p2p,
-            self.fallback.as_ref(),
-            &self.stats,
-            IpAddr::V6(self.assigned_ip),
-            IpAddr::V6(peer_ip),
-            payload,
-        )
-        .await
+        // Never await a potentially 5s relay send directly on the central
+        // event loop (which would pause TUN/P2P/Relay reception and risk
+        // bidirectional ingress deadlocks). Dispatch bounded async sends.
+        static FILE_SEND_PERMITS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
+            std::sync::OnceLock::new();
+        let permits = FILE_SEND_PERMITS
+            .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(64)))
+            .clone();
+        let permit = permits
+            .try_acquire_owned()
+            .map_err(|_| anyhow::anyhow!("文件网络发送队列拥塞，触发背压"))?;
+        let p2p = self.p2p.clone();
+        let fallback = self.fallback.clone();
+        let stats = self.stats.clone();
+        let src_ip = IpAddr::V6(self.assigned_ip);
+        let dst_ip = IpAddr::V6(peer_ip);
+        let payload = payload.to_vec();
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(error) =
+                send_payload_with_fallback(&p2p, fallback.as_ref(), &stats, src_ip, dst_ip, &payload)
+                    .await
+            {
+                tracing::debug!(%dst_ip, "异步 File 网络发包失败: {error:#}");
+            }
+        });
+        Ok(())
     }
 
     pub(crate) fn tun_name(&self) -> &str {
@@ -1050,6 +1070,7 @@ impl ClientRuntime {
         reason_code: &'static str,
     ) {
         self.exit_selection_blocked = true;
+        self.honk_proxy.set_exit_ip(None);
         #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         {
             self.exit_connection_watchdog = None;
@@ -1203,6 +1224,7 @@ impl ClientRuntime {
         now_unix_ms: u64,
         reason_code: &'static str,
     ) {
+        self.honk_proxy.set_exit_ip(None);
         #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         {
             self.pending_exit_readiness = None;
@@ -1269,7 +1291,8 @@ impl ClientRuntime {
         self.publish_traffic_session().await;
     }
 
-    async fn begin_exit_recovery(&mut self, trigger: RecoveryTrigger, now_unix_ms: u64) {
+    async fn begin_exit_recovery(&mut self, trigger: RecoveryTrigger, now_unix_ms: u64) -> bool {
+        self.honk_proxy.set_exit_ip(None);
         #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         {
             self.pending_exit_readiness = None;
@@ -1277,6 +1300,29 @@ impl ClientRuntime {
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
             self.exit_data_path_validation_in_progress = false;
+            // Exit data-path validation requires `!global_proxy_active` so only
+            // the marked probe enters TUN while ordinary host traffic is not
+            // blackholed behind `exit_selection_blocked`. Deactivate global
+            // proxy cleanly before re-validating on NetworkChanged / SleepWake
+            // / Manual / ExitMigration / RelayDisconnected.
+            if self.route_manager.global_proxy_active() {
+                if let Err(error) = self.route_manager.deactivate_global_proxy().await {
+                    tracing::error!(
+                        trigger = ?trigger,
+                        error = %error,
+                        "进入 Exit 恢复前停用全局代理路由失败，进入失败关闭"
+                    );
+                    self.enter_fail_closed(
+                        trigger
+                            .failure_kind()
+                            .unwrap_or(TrafficFailureKind::ConnectionTimeout),
+                        now_unix_ms,
+                        "recovery.deactivate_global_proxy_failed",
+                    )
+                    .await;
+                    return false;
+                }
+            }
         }
         self.exit_selection_blocked = true;
         let migrating = self.exit_selection_gate.current_exit().is_some()
@@ -1295,9 +1341,10 @@ impl ClientRuntime {
                 "recovery.state_transition_failed",
             )
             .await;
-            return;
+            return false;
         }
         self.publish_traffic_session().await;
+        true
     }
 
     async fn apply_exit_contribution_snapshot(&mut self, snapshot: &NodeSnapshot) {
@@ -1370,6 +1417,8 @@ impl ClientRuntime {
                 if update == crate::routing::ExitSelectionDirectoryUpdate::Applied {
                     self.exit_selection_blocked = false;
                     self.reconcile_exit_selection(unix_time_ms()).await;
+                    self.ensure_exit_session_started(unix_time_ms(), false)
+                        .await;
                 }
             }
             Err(denial) => {
@@ -1391,13 +1440,124 @@ impl ClientRuntime {
     }
 
     async fn requested_exit_node_id(&self) -> Option<NodeId> {
-        let target = self.configured_exit_node.as_deref()?.trim();
-        if target.is_empty() {
-            return None;
+        self.p2p
+            .resolve_exit_node_id(self.configured_exit_node.as_deref())
+            .await
+    }
+
+    /// Reset all active/pending Exit session state back to idle (e.g. when
+    /// switching back to `MeshOnly` or before activating a newly chosen Exit).
+    fn reset_exit_session_for_idle(&mut self) {
+        self.honk_proxy.set_exit_ip(None);
+        self.exit_selection_blocked = false;
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
+        {
+            self.exit_connection_watchdog = None;
+            self.pending_exit_readiness = None;
         }
-        let virtual_ip = self.p2p.resolve_exit_peer(Some(target)).await?;
-        let peer = self.p2p.peer_by_ip(IpAddr::V6(virtual_ip)).await?;
-        Some(NodeId::from_public_key(&peer.public_key))
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        {
+            self.exit_data_path_validation_in_progress = false;
+        }
+        self.exit_selection_gate.set_current_exit(None);
+        self.exit_selection_gate.discard_pending_exit();
+        self.traffic_session = TrafficSessionSnapshot::default();
+    }
+
+    /// Proactively select an authorized Exit and arm the connection watchdog
+    /// when proxy mode is enabled so activation does not deadlock waiting for
+    /// host packets to enter TUN before global routes are installed.
+    async fn ensure_exit_session_started(
+        &mut self,
+        now_unix_ms: u64,
+        fail_closed_on_missing: bool,
+    ) {
+        if self.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly {
+            return;
+        }
+        if self.exit_selection_blocked
+            || self.exit_selection_gate.current_exit().is_some()
+            || self.exit_selection_gate.pending_exit().is_some()
+        {
+            return;
+        }
+        let requested = self.requested_exit_node_id().await;
+        if requested.is_none()
+            && self
+                .configured_exit_node
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            && !fail_closed_on_missing
+        {
+            // Configured exit peer may not have arrived from signaling yet;
+            // retry automatically once `PeersUpsert` / directory update arrives.
+            return;
+        }
+        match self
+            .exit_selection_gate
+            .select_for_session(now_unix_ms, requested.as_ref())
+        {
+            Ok(selected) => {
+                tracing::debug!(
+                    exit = %selected,
+                    requested = ?requested,
+                    "管理员 Exit 策略为新会话选定出口，等待恢复验证"
+                );
+                if !self
+                    .exit_selection_gate
+                    .begin_pending_exit(selected.clone())
+                {
+                    self.enter_fail_closed(
+                        TrafficFailureKind::ExitUnavailable,
+                        now_unix_ms,
+                        "exit.selection.pending_target_conflict",
+                    )
+                    .await;
+                    return;
+                }
+                self.exit_selection_blocked = true;
+                if let Err(error) = self
+                    .traffic_session
+                    .set_connecting(now_unix_ms.max(1), "traffic.session.exit_selected")
+                {
+                    tracing::error!(error = %error, "无法写入 Exit 连接状态");
+                    self.enter_fail_closed(
+                        TrafficFailureKind::ConnectionTimeout,
+                        now_unix_ms,
+                        "traffic.session.connecting_state_failed",
+                    )
+                    .await;
+                    return;
+                }
+                self.arm_exit_connection_watchdog(
+                    selected,
+                    now_unix_ms,
+                    RecoveryTrigger::Manual,
+                );
+                self.publish_traffic_session().await;
+            }
+            Err(denial) => {
+                if !fail_closed_on_missing {
+                    tracing::debug!(
+                        reason_code = denial.reason_code(),
+                        requested = ?requested,
+                        "暂未就绪可用 Exit，等待成员目录或节点上线后重试"
+                    );
+                    return;
+                }
+                tracing::warn!(
+                    reason_code = denial.reason_code(),
+                    requested = ?requested,
+                    "没有可证明授权的新 Exit 会话，数据平面失败关闭"
+                );
+                self.enter_fail_closed(
+                    TrafficFailureKind::NetworkSelectionUnavailable,
+                    now_unix_ms,
+                    "exit.selection.no_authorized_exit",
+                )
+                .await;
+            }
+        }
     }
 
     /// Return the one administrator-authorized Exit for this packet. Packet
@@ -1438,67 +1598,8 @@ impl ClientRuntime {
             return None;
         }
 
-        let requested = self.requested_exit_node_id().await;
-        match self
-            .exit_selection_gate
-            .select_for_session(now_unix_ms, requested.as_ref())
-        {
-            Ok(selected) => {
-                tracing::debug!(
-                    exit = %selected,
-                    requested = ?requested,
-                    "管理员 Exit 策略为新会话选定出口，等待恢复验证"
-                );
-                if !self
-                    .exit_selection_gate
-                    .begin_pending_exit(selected.clone())
-                {
-                    self.enter_fail_closed(
-                        TrafficFailureKind::ExitUnavailable,
-                        now_unix_ms,
-                        "exit.selection.pending_target_conflict",
-                    )
-                    .await;
-                    return None;
-                }
-                self.exit_selection_blocked = true;
-                if let Err(error) = self
-                    .traffic_session
-                    .set_connecting(now_unix_ms.max(1), "traffic.session.exit_selected")
-                {
-                    tracing::error!(error = %error, "无法写入 Exit 连接状态");
-                    self.enter_fail_closed(
-                        TrafficFailureKind::ConnectionTimeout,
-                        now_unix_ms,
-                        "traffic.session.connecting_state_failed",
-                    )
-                    .await;
-                    return None;
-                } else {
-                    self.arm_exit_connection_watchdog(
-                        selected,
-                        now_unix_ms,
-                        RecoveryTrigger::Manual,
-                    );
-                }
-                self.publish_traffic_session().await;
-                None
-            }
-            Err(denial) => {
-                tracing::warn!(
-                    reason_code = denial.reason_code(),
-                    requested = ?requested,
-                    "没有可证明授权的新 Exit 会话，数据平面失败关闭"
-                );
-                self.enter_fail_closed(
-                    TrafficFailureKind::NetworkSelectionUnavailable,
-                    now_unix_ms,
-                    "exit.selection.no_authorized_exit",
-                )
-                .await;
-                None
-            }
-        }
+        self.ensure_exit_session_started(now_unix_ms, true).await;
+        None
     }
 }
 
@@ -1761,15 +1862,20 @@ pub(crate) async fn prepare_client_runtime_ext(
         Some(state) => Some(state.snapshot().await),
         None => None,
     };
-    let relay = connect_quic_relay(
-        signaling.as_ref(),
-        &relay_identity,
-        assigned_ip,
-        network_id.as_ref(),
-        initial_node_snapshot.as_ref(),
-        relay_selection.as_ref(),
-    )
-    .await;
+    let relay = match assigned_ips.relay_ipv6() {
+        Some(relay_ip) => {
+            connect_quic_relay(
+                signaling.as_ref(),
+                &relay_identity,
+                relay_ip,
+                network_id.as_ref(),
+                initial_node_snapshot.as_ref(),
+                relay_selection.as_ref(),
+            )
+            .await
+        }
+        None => None,
+    };
     let native_packet_device = packet_device.is_none() && embedded.is_none();
     let (mut tun, embedded_network) = match &embedded {
         Some(context) => {
@@ -1800,7 +1906,7 @@ pub(crate) async fn prepare_client_runtime_ext(
             config.network.virtual_network.as_deref(),
             "network.virtual_network",
         )?,
-        Some(parse_default_virtual_ipv4_network()?),
+        Some(virtual_ipv4_network_for(&assigned_ips)?),
     );
     for cidr in parse_cidr_list(&config.routing.direct_cidrs, "routing.direct_cidrs")? {
         route_engine.add_direct_cidr(cidr);
@@ -1822,7 +1928,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         )? {
             virtual_cidrs.push(IpNet::V6(network));
         }
-        virtual_cidrs.push(IpNet::V4(parse_default_virtual_ipv4_network()?));
+        virtual_cidrs.push(IpNet::V4(virtual_ipv4_network_for(&assigned_ips)?));
 
         let direct_cidrs = parse_cidr_list(&config.routing.direct_cidrs, "routing.direct_cidrs")?;
         let proxy_cidrs = parse_cidr_list(&config.routing.proxy_cidrs, "routing.proxy_cidrs")?;
@@ -1934,7 +2040,7 @@ pub(crate) async fn prepare_client_runtime_ext(
         )? {
             virtual_cidrs.push(IpNet::V6(network));
         }
-        virtual_cidrs.push(IpNet::V4(parse_default_virtual_ipv4_network()?));
+        virtual_cidrs.push(IpNet::V4(virtual_ipv4_network_for(&assigned_ips)?));
 
         let direct_cidrs = parse_cidr_list(&config.routing.direct_cidrs, "routing.direct_cidrs")?;
         let proxy_cidrs = parse_cidr_list(&config.routing.proxy_cidrs, "routing.proxy_cidrs")?;
@@ -2048,7 +2154,12 @@ pub(crate) async fn prepare_client_runtime_ext(
     );
     if let Some(relay) = relay {
         if let Err(relay) = outbound
-            .install_relay(relay.client, relay.relay_id, relay.provider_node_id)
+            .install_relay(
+                relay.client,
+                relay.relay_id,
+                relay.provider_node_id,
+                relay.endpoint,
+            )
             .await
         {
             relay.close().await;
@@ -2089,12 +2200,35 @@ pub(crate) async fn prepare_client_runtime_ext(
     );
 
     let tun_io = RuntimeTunIo::new(&config, &assigned_ips, tun, &stats, native_packet_device);
+    let mut exit_proxy_virtual_cidrs = Vec::new();
+    if let Ok(Some(network)) = parse_optional_ipv6_cidr(
+        config.network.virtual_network.as_deref(),
+        "network.virtual_network",
+    ) {
+        exit_proxy_virtual_cidrs.push(IpNet::V6(network));
+    }
+    if let Ok(v4_net) = virtual_ipv4_network_for(&assigned_ips) {
+        exit_proxy_virtual_cidrs.push(IpNet::V4(v4_net));
+    }
+    let exit_proxy_authorizer = Arc::new(
+        crate::routing::honk_proxy::exit_server::ExitProxyAuthorizer::new(
+            exit_node_manager.enabled_flag(),
+            exit_node_manager.draining_flag(),
+            exit_node_manager.allow_lan_access_flag(),
+            exit_node_manager.allowed_clients_handle(),
+            exit_node_manager.session_cancel(),
+            p2p.clone(),
+            exit_contribution_gate.clone(),
+            exit_proxy_virtual_cidrs,
+            assigned_ips.clone(),
+        ),
+    );
     let exit_proxy_server = crate::routing::honk_proxy::ExitProxyServer::start(
         assigned_ips.clone(),
-        exit_node_manager.enabled_flag(),
+        exit_proxy_authorizer,
     )
     .await;
-    let (honk_tun_tx, honk_tun_rx) = mpsc::channel::<Vec<u8>>(2048);
+    let (honk_tun_tx, honk_tun_rx) = mpsc::channel::<Vec<u8>>(4096);
     let honk_proxy = crate::routing::honk_proxy::HonkProxyBridge::start(
         config.tun.mtu,
         honk_tun_tx,
@@ -2416,7 +2550,8 @@ fn spawn_runtime_tasks(
 struct RelayAttemptState {
     health: RelayHealthStatus,
     consecutive_failures: u32,
-    last_attempt_at_unix_ms: Option<u64>,
+    /// Monotonic attempt timestamp immune to NTP/wall-clock step-backs.
+    last_attempt_instant: Option<Instant>,
     latency_ms: Option<u32>,
 }
 
@@ -2437,24 +2572,32 @@ impl RelaySelectionTracker {
         now_unix_ms: u64,
         policy: &RelaySelectionPolicy,
     ) -> RelayCandidate {
+        let now_mono = Instant::now();
         let state = self.states.get(relay_id);
         let mut health = state
             .map(|state| state.health)
             .unwrap_or(RelayHealthStatus::Degraded);
-        let mut consecutive_failures = state
+        let consecutive_failures = state
             .map(|state| state.consecutive_failures)
             .unwrap_or_default();
-        let mut last_attempt_at_unix_ms = state.and_then(|state| state.last_attempt_at_unix_ms);
-
-        // A failed path receives one bounded recovery probe after its cooldown.
-        // Until that probe succeeds it remains degraded, never healthy.
-        if consecutive_failures > 0
-            && last_attempt_at_unix_ms.is_some_and(|last_attempt| {
-                now_unix_ms.saturating_sub(last_attempt) >= policy.switch_cooldown_ms
+        let elapsed_ms = state.and_then(|state| {
+            state.last_attempt_instant.map(|last| {
+                u64::try_from(now_mono.saturating_duration_since(last).as_millis())
+                    .unwrap_or(u64::MAX)
             })
+        });
+        let mut last_attempt_at_unix_ms =
+            elapsed_ms.map(|elapsed| now_unix_ms.saturating_sub(elapsed));
+
+        // After the switch cooldown expires, allow one bounded recovery probe
+        // only when consecutive failures have not exceeded the configured cap
+        // (keeping the real failure count so a broken relay cannot jump ahead
+        // of healthy standbys every 5s).
+        if consecutive_failures > 0
+            && consecutive_failures <= policy.max_consecutive_failures
+            && elapsed_ms.is_some_and(|elapsed| elapsed >= policy.switch_cooldown_ms)
         {
             health = RelayHealthStatus::Degraded;
-            consecutive_failures = 0;
             last_attempt_at_unix_ms = None;
         }
 
@@ -2462,12 +2605,7 @@ impl RelaySelectionTracker {
             relay_id: relay_id.to_string(),
             authorized: true,
             health,
-            // The endpoint list was observed now. The health value remains
-            // conservative and records only connection/forwarding evidence.
             observed_at_unix_ms: now_unix_ms,
-            // No signed load observation is currently transported with relay
-            // endpoints. Unknown load sorts behind paths that have observable
-            // latency instead of being reported as an idle Relay.
             load_percent: u8::MAX,
             latency_ms: state.and_then(|state| state.latency_ms),
             consecutive_failures,
@@ -2483,14 +2621,12 @@ impl RelaySelectionTracker {
             .or_insert_with(|| RelayAttemptState {
                 health: RelayHealthStatus::Degraded,
                 consecutive_failures: 0,
-                last_attempt_at_unix_ms: None,
+                last_attempt_instant: None,
                 latency_ms: None,
             });
-        // Handshake and registration prove reachability and authorization, but
-        // not that overlay packets have been forwarded.
         state.health = RelayHealthStatus::Degraded;
         state.consecutive_failures = 0;
-        state.last_attempt_at_unix_ms = None;
+        state.last_attempt_instant = None;
         state.latency_ms = Some(latency_ms);
     }
 
@@ -2501,27 +2637,68 @@ impl RelaySelectionTracker {
             .or_insert_with(|| RelayAttemptState {
                 health: RelayHealthStatus::Healthy,
                 consecutive_failures: 0,
-                last_attempt_at_unix_ms: None,
+                last_attempt_instant: None,
                 latency_ms: None,
             });
         state.health = RelayHealthStatus::Healthy;
         state.consecutive_failures = 0;
-        state.last_attempt_at_unix_ms = None;
+        state.last_attempt_instant = None;
     }
 
-    fn mark_failure(&mut self, relay_id: &str, now_unix_ms: u64) {
+    fn mark_failure(&mut self, relay_id: &str, _now_unix_ms: u64) {
         let state = self
             .states
             .entry(relay_id.to_string())
             .or_insert_with(|| RelayAttemptState {
                 health: RelayHealthStatus::Unavailable,
                 consecutive_failures: 0,
-                last_attempt_at_unix_ms: None,
+                last_attempt_instant: None,
                 latency_ms: None,
             });
         state.health = RelayHealthStatus::Unavailable;
         state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-        state.last_attempt_at_unix_ms = Some(now_unix_ms);
+        state.last_attempt_instant = Some(Instant::now());
+        // Clear stale low latency so a failing relay never outranks healthy
+        // standbys during failover.
+        state.latency_ms = None;
+    }
+
+    /// Drop stale entries and clear failure/cooldown state for freshly pushed
+    /// endpoints (e.g. after a Relay restart rotates its TLS pin).
+    fn sync_endpoints_and_reset_cooldowns(&mut self, endpoints: &[RelayEndpoint]) {
+        let active_ids: std::collections::HashSet<String> = endpoints
+            .iter()
+            .filter_map(Self::relay_id)
+            .collect();
+        self.states.retain(|relay_id, _| active_ids.contains(relay_id));
+        for relay_id in active_ids {
+            if let Some(state) = self.states.get_mut(&relay_id) {
+                state.consecutive_failures = 0;
+                state.last_attempt_instant = None;
+                if state.health == RelayHealthStatus::Unavailable {
+                    state.health = RelayHealthStatus::Degraded;
+                }
+            }
+        }
+    }
+
+    fn min_remaining_cooldown_ms(
+        &self,
+        relay_ids: &[&str],
+        _now_unix_ms: u64,
+        switch_cooldown_ms: u64,
+    ) -> Option<u64> {
+        let now_mono = Instant::now();
+        relay_ids
+            .iter()
+            .filter_map(|relay_id| self.states.get(*relay_id))
+            .filter_map(|state| state.last_attempt_instant)
+            .filter_map(|last_attempt| {
+                let elapsed = u64::try_from(now_mono.saturating_duration_since(last_attempt).as_millis())
+                    .unwrap_or(u64::MAX);
+                (elapsed < switch_cooldown_ms).then_some(switch_cooldown_ms.saturating_sub(elapsed))
+            })
+            .min()
     }
 }
 
@@ -2536,6 +2713,24 @@ struct ConnectedRelay {
     client: QuicRelayClient,
     relay_id: String,
     provider_node_id: NodeId,
+    endpoint: RelayEndpoint,
+}
+
+enum RelayConnectResult {
+    Connected(ConnectedRelay),
+    NoEndpoints,
+    NoGrants,
+    Cooldown { retry_after_ms: u64 },
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RelayReconnectOutcome {
+    Connected,
+    SkippedNoEndpoints,
+    SkippedMembershipBlocked,
+    SkippedCooldown { retry_after_ms: u64 },
+    Failed,
 }
 
 fn relay_connect_candidates(
@@ -2573,10 +2768,33 @@ async fn connect_quic_relay(
     node_snapshot: Option<&NodeSnapshot>,
     tracker: &RwLock<RelaySelectionTracker>,
 ) -> Option<ConnectedRelay> {
+    match connect_quic_relay_detailed(
+        signaling,
+        identity,
+        assigned_ip,
+        network_id,
+        node_snapshot,
+        tracker,
+    )
+    .await
+    {
+        RelayConnectResult::Connected(relay) => Some(relay),
+        _ => None,
+    }
+}
+
+async fn connect_quic_relay_detailed(
+    signaling: &SignalingClient,
+    identity: &Identity,
+    assigned_ip: Ipv6Addr,
+    network_id: Option<&NetworkId>,
+    node_snapshot: Option<&NodeSnapshot>,
+    tracker: &RwLock<RelaySelectionTracker>,
+) -> RelayConnectResult {
     let endpoints = signaling.relay_endpoints().await;
     if endpoints.is_empty() {
         tracing::debug!("协调端未下发 QUIC 中继 endpoint，使用信令中继 fallback");
-        return None;
+        return RelayConnectResult::NoEndpoints;
     }
 
     let now_unix_ms = unix_time_ms();
@@ -2601,7 +2819,7 @@ async fn connect_quic_relay(
     };
     if grants.is_empty() {
         tracing::debug!("没有可用的 Relay 使用方签名授权，使用信令中继 fallback");
-        return None;
+        return RelayConnectResult::NoGrants;
     }
 
     let policy = RelaySelectionPolicy {
@@ -2611,7 +2829,7 @@ async fn connect_quic_relay(
         allow_fallback: true,
         switch_cooldown_ms: RELAY_SELECTION_SWITCH_COOLDOWN_MS,
     };
-    let (connect_candidates, outcome) = {
+    let (connect_candidates, outcome, cooldown_retry_after_ms) = {
         let tracker = tracker.read().await;
         let connect_candidates = relay_connect_candidates(
             &tracker,
@@ -2636,10 +2854,21 @@ async fn connect_quic_relay(
                     error = %error,
                     "Relay 候选选择失败，使用信令中继 fallback"
                 );
-                return None;
+                return RelayConnectResult::Failed;
             }
         };
-        (connect_candidates, outcome)
+        let cooldown_ids: Vec<&str> = outcome
+            .denied
+            .iter()
+            .filter(|denial| denial.reason == RelayAuthorizationDenial::Cooldown)
+            .map(|denial| denial.relay_id.as_str())
+            .collect();
+        let cooldown_retry_after_ms = tracker.min_remaining_cooldown_ms(
+            &cooldown_ids,
+            now_unix_ms,
+            policy.switch_cooldown_ms,
+        );
+        (connect_candidates, outcome, cooldown_retry_after_ms)
     };
 
     if !outcome.is_usable() {
@@ -2649,12 +2878,21 @@ async fn connect_quic_relay(
             .map(|denial| format!("{}={:?}", denial.relay_id, denial.reason))
             .collect::<Vec<_>>()
             .join(",");
+        if let Some(retry_after_ms) = cooldown_retry_after_ms {
+            tracing::debug!(
+                diagnostic_id = %outcome.reason,
+                denied = %denied,
+                retry_after_ms,
+                "QUIC Relay 候选处于短时冷却期，冷却结束后重试"
+            );
+            return RelayConnectResult::Cooldown { retry_after_ms };
+        }
         tracing::warn!(
             diagnostic_id = %outcome.reason,
             denied = %denied,
             "没有满足授权、健康、冷却和环路约束的 QUIC Relay 候选，使用信令中继 fallback"
         );
-        return None;
+        return RelayConnectResult::Failed;
     }
 
     let attempts_allowed = outcome.attempts_allowed.max(1) as usize;
@@ -2668,7 +2906,7 @@ async fn connect_quic_relay(
                 relay_id = %selected.relay_id,
                 "Relay 候选映射失效，停止本次选路并降级"
             );
-            return None;
+            return RelayConnectResult::Failed;
         };
         let Some(provider_node_id) = connect_candidate.endpoint.provider_node_id.clone() else {
             tracing::warn!(
@@ -2676,7 +2914,7 @@ async fn connect_quic_relay(
                 relay_id = %selected.relay_id,
                 "Relay 候选缺少提供方身份，停止本次选路并降级"
             );
-            return None;
+            return RelayConnectResult::Failed;
         };
         let started_at = Instant::now();
         let result = tokio::time::timeout(
@@ -2709,10 +2947,11 @@ async fn connect_quic_relay(
                     latency_ms,
                     "已连接 QUIC 中继；在真实转发验证前保持 degraded"
                 );
-                return Some(ConnectedRelay {
+                return RelayConnectResult::Connected(ConnectedRelay {
                     client,
                     relay_id: selected.relay_id.clone(),
                     provider_node_id,
+                    endpoint: connect_candidate.endpoint.clone(),
                 });
             }
             Ok(Err(error)) => {
@@ -2753,7 +2992,7 @@ async fn connect_quic_relay(
         attempts_allowed,
         "QUIC Relay 候选已在有限预算内耗尽，使用信令中继 fallback"
     );
-    None
+    RelayConnectResult::Failed
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2773,11 +3012,28 @@ async fn relay_grant_authorization(
         membership.network_id == network_id.as_str() && membership.node_id == node_id.as_str()
     })?;
     if !membership.state.can_access_network_resources() {
-        tracing::warn!(
-            diagnostic_id = "relay.grant.membership_inactive",
-            state = ?membership.state,
-            "本机成员关系不允许访问网络资源，拒绝签发 Relay 使用授权"
+        let joining = matches!(
+            membership.state,
+            MembershipState::Discovered
+                | MembershipState::Applying
+                | MembershipState::PendingApproval
+                | MembershipState::Accepted
+                | MembershipState::KeyReady
+                | MembershipState::Connecting
         );
+        if joining {
+            tracing::debug!(
+                diagnostic_id = "relay.grant.membership_inactive",
+                state = ?membership.state,
+                "成员关系尚未进入可访问状态，暂不签发 Relay 使用授权"
+            );
+        } else {
+            tracing::warn!(
+                diagnostic_id = "relay.grant.membership_inactive",
+                state = ?membership.state,
+                "本机成员关系不允许访问网络资源，拒绝签发 Relay 使用授权"
+            );
+        }
         return None;
     }
 
@@ -2793,6 +3049,21 @@ async fn relay_grant_authorization(
             .max(membership.network_policy_revision.unwrap_or(0))
             .max(1),
     })
+}
+
+fn relay_membership_blocks_connection(
+    snapshot: &NodeSnapshot,
+    identity: &Identity,
+    network_id: &NetworkId,
+) -> bool {
+    let node_id = NodeId::from_public_key(&identity.public_key());
+    snapshot
+        .memberships
+        .iter()
+        .find(|membership| {
+            membership.network_id == network_id.as_str() && membership.node_id == node_id.as_str()
+        })
+        .is_some_and(|membership| !membership.state.can_access_network_resources())
 }
 
 async fn issue_relay_member_grants(
@@ -2903,15 +3174,10 @@ async fn refresh_linux_recovery_paths(runtime: &mut ClientRuntime) {
             if let Some(exit_node_id) = runtime.intended_exit() {
                 let exit_ip = runtime
                     .p2p
-                    .resolve_exit_peer_by_node_id(&exit_node_id)
+                    .resolve_exit_peer_ip_by_node_id(&exit_node_id)
                     .await;
                 let established = match exit_ip {
-                    Some(exit_ip) => {
-                        runtime
-                            .p2p
-                            .has_established_session_by_ip(IpAddr::V6(exit_ip))
-                            .await
-                    }
+                    Some(exit_ip) => runtime.p2p.has_established_session_by_ip(exit_ip).await,
                     None => false,
                 };
                 exit_path_from_session_evidence(exit_ip, established)
@@ -2929,7 +3195,7 @@ async fn refresh_linux_recovery_paths(runtime: &mut ClientRuntime) {
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn exit_path_from_session_evidence(
-    exit_ip: Option<Ipv6Addr>,
+    exit_ip: Option<IpAddr>,
     session_established: bool,
 ) -> PathRecoveryState {
     if exit_ip.is_some() && session_established {
@@ -2963,15 +3229,10 @@ async fn drive_exit_connection_watchdog(runtime: &mut ClientRuntime) {
 
     let exit_ip = runtime
         .p2p
-        .resolve_exit_peer_by_node_id(&intended_exit)
+        .resolve_exit_peer_ip_by_node_id(&intended_exit)
         .await;
     let session_established = match exit_ip {
-        Some(exit_ip) => {
-            runtime
-                .p2p
-                .has_established_session_by_ip(IpAddr::V6(exit_ip))
-                .await
-        }
+        Some(exit_ip) => runtime.p2p.has_established_session_by_ip(exit_ip).await,
         None => false,
     };
     runtime.exit_recovery_path = if session_established {
@@ -3035,6 +3296,18 @@ async fn drive_exit_connection_watchdog(runtime: &mut ClientRuntime) {
     let _ = runtime;
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
+async fn exit_has_direct_p2p_session(runtime: &ClientRuntime) -> bool {
+    let Some(target) = runtime.intended_exit() else {
+        return false;
+    };
+    let Some(exit_ip) = runtime.p2p.resolve_exit_peer_ip_by_node_id(&target).await else {
+        return false;
+    };
+    runtime.p2p.has_active_peer_by_ip(exit_ip).await
+        && runtime.p2p.has_established_session_by_ip(exit_ip).await
+}
+
 #[cfg(target_os = "android")]
 async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: RecoveryTrigger) {
     match trigger {
@@ -3050,6 +3323,20 @@ async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: R
             runtime.exit_connection_watchdog = None;
             runtime.exit_selection_gate.discard_pending_exit();
         }
+        RecoveryTrigger::RelayDisconnected => {
+            runtime.relay_recovery_path = PathRecoveryState::Disconnected;
+            schedule_relay_reconnect_if_needed(runtime).await;
+            if runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly
+                || runtime.intended_exit().is_none()
+                || exit_has_direct_p2p_session(runtime).await
+            {
+                tracing::info!(
+                    diagnostic_id = "recovery.relay_disconnected.exit_unaffected",
+                    "QUIC 中继已断开，当前无依赖中继的 Exit 路径，保持现有流量不断并等待中继重连"
+                );
+                return;
+            }
+        }
         _ => {}
     }
 
@@ -3061,7 +3348,9 @@ async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: R
     }
 
     let expected_exit = runtime.intended_exit();
-    runtime.begin_exit_recovery(trigger, unix_time_ms()).await;
+    if !runtime.begin_exit_recovery(trigger, unix_time_ms()).await {
+        return;
+    }
 
     let Some(target) = expected_exit else {
         runtime
@@ -3084,7 +3373,7 @@ async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: R
         return;
     }
 
-    let Some(exit_ip) = runtime.p2p.resolve_exit_peer_by_node_id(&target).await else {
+    let Some(exit_ip) = runtime.p2p.resolve_exit_peer_ip_by_node_id(&target).await else {
         runtime
             .enter_fail_closed(
                 TrafficFailureKind::ExitUnavailable,
@@ -3094,11 +3383,7 @@ async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: R
             .await;
         return;
     };
-    if !runtime
-        .p2p
-        .has_established_session_by_ip(IpAddr::V6(exit_ip))
-        .await
-    {
+    if !runtime.p2p.has_established_session_by_ip(exit_ip).await {
         runtime
             .enter_fail_closed(
                 TrafficFailureKind::ConnectionTimeout,
@@ -3156,11 +3441,15 @@ async fn handle_android_recovery_trigger(runtime: &mut ClientRuntime, trigger: R
         targets,
         deadline,
     });
-    let outbound = OutboundPacket::owned(
-        IpAddr::V6(runtime.assigned_ip),
-        IpAddr::V6(exit_ip),
-        payload,
-    );
+    let local_src = match exit_ip {
+        IpAddr::V4(_) => runtime
+            .assigned_ips
+            .ipv4
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(runtime.assigned_ip)),
+        IpAddr::V6(_) => IpAddr::V6(runtime.assigned_ip),
+    };
+    let outbound = OutboundPacket::owned(local_src, exit_ip, payload);
     match runtime.outbound.submit(outbound) {
         OutboundSubmitOutcome::Queued => {
             tracing::info!(
@@ -3396,6 +3685,7 @@ async fn run_linux_local_resource_recovery(
     };
     let exit_path = runtime.exit_recovery_path;
     let relay_path = runtime.relay_recovery_path;
+    let tun_recreate_before = runtime.tun_io.recreate_count();
     let mut adapter = LinuxRecoveryAdapter::new(
         &mut runtime.tun_io,
         &mut runtime.route_manager,
@@ -3406,6 +3696,13 @@ async fn run_linux_local_resource_recovery(
     );
     let report = RecoveryCoordinator.recover(&mut adapter, request).await;
     drop(adapter);
+
+    if runtime.tun_io.recreate_count() != tun_recreate_before {
+        runtime
+            .exit_proxy_server
+            .rebind(runtime.assigned_ips.clone())
+            .await;
+    }
 
     refresh_linux_recovery_paths(runtime).await;
     log_linux_recovery_report(&report);
@@ -3439,7 +3736,31 @@ async fn handle_linux_recovery_trigger(runtime: &mut ClientRuntime, trigger: Rec
             runtime.exit_connection_watchdog = None;
             runtime.exit_selection_gate.discard_pending_exit();
         }
+        RecoveryTrigger::RelayDisconnected => {
+            // A QUIC relay drop must not tear down MeshOnly traffic or a
+            // healthy direct-P2P Exit session. Only re-verify Exit readiness
+            // when an active proxy mode actually depends on relay transport.
+            schedule_relay_reconnect_if_needed(runtime).await;
+            if runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly
+                || runtime.intended_exit().is_none()
+                || exit_has_direct_p2p_session(runtime).await
+            {
+                tracing::info!(
+                    diagnostic_id = "recovery.relay_disconnected.exit_unaffected",
+                    "QUIC 中继已断开，当前无依赖中继的 Exit 路径，保持现有流量不断并等待中继重连"
+                );
+                return;
+            }
+        }
         _ => {}
+    }
+
+    if runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly {
+        let _ = run_linux_local_resource_recovery(runtime, trigger).await;
+        runtime.exit_selection_blocked = false;
+        runtime.pending_exit_readiness = None;
+        runtime.exit_connection_watchdog = None;
+        return;
     }
     if matches!(
         trigger,
@@ -3448,7 +3769,9 @@ async fn handle_linux_recovery_trigger(runtime: &mut ClientRuntime, trigger: Rec
         refresh_linux_recovery_paths(runtime).await;
     }
     let expected_exit = runtime.intended_exit();
-    runtime.begin_exit_recovery(trigger, unix_time_ms()).await;
+    if !runtime.begin_exit_recovery(trigger, unix_time_ms()).await {
+        return;
+    }
 
     let (report, expectations) = run_linux_local_resource_recovery(runtime, trigger).await;
     let local_validation = report.local_resource_validation(expectations);
@@ -3484,7 +3807,7 @@ async fn handle_linux_recovery_trigger(runtime: &mut ClientRuntime, trigger: Rec
         return;
     }
 
-    let Some(exit_ip) = runtime.p2p.resolve_exit_peer_by_node_id(&target).await else {
+    let Some(exit_ip) = runtime.p2p.resolve_exit_peer_ip_by_node_id(&target).await else {
         runtime
             .enter_fail_closed(
                 TrafficFailureKind::ExitUnavailable,
@@ -3494,11 +3817,7 @@ async fn handle_linux_recovery_trigger(runtime: &mut ClientRuntime, trigger: Rec
             .await;
         return;
     };
-    if !runtime
-        .p2p
-        .has_established_session_by_ip(IpAddr::V6(exit_ip))
-        .await
-    {
+    if !runtime.p2p.has_established_session_by_ip(exit_ip).await {
         runtime
             .enter_fail_closed(
                 TrafficFailureKind::ConnectionTimeout,
@@ -3556,11 +3875,15 @@ async fn handle_linux_recovery_trigger(runtime: &mut ClientRuntime, trigger: Rec
         targets,
         deadline,
     });
-    let outbound = OutboundPacket::owned(
-        IpAddr::V6(runtime.assigned_ip),
-        IpAddr::V6(exit_ip),
-        payload,
-    );
+    let local_src = match exit_ip {
+        IpAddr::V4(_) => runtime
+            .assigned_ips
+            .ipv4
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(runtime.assigned_ip)),
+        IpAddr::V6(_) => IpAddr::V6(runtime.assigned_ip),
+    };
+    let outbound = OutboundPacket::owned(local_src, exit_ip, payload);
     match runtime.outbound.submit(outbound) {
         OutboundSubmitOutcome::Queued => {
             tracing::info!(
@@ -3621,6 +3944,10 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
     file_origin_expiry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut exit_connection_watchdog = tokio::time::interval(EXIT_CONNECTION_WATCHDOG_INTERVAL);
     exit_connection_watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Proactively start Exit selection on cold start when configured in proxy mode.
+    runtime
+        .ensure_exit_session_started(unix_time_ms(), false)
+        .await;
     let mut packet_reader_open = true;
     let mut pending_kernel_batch: Option<Vec<InboundPayload>> = None;
     loop {
@@ -3646,6 +3973,11 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 _ => std::future::pending().await,
             }
         };
+        let relay_reconnect_wait_until = if runtime.relay_reconnect_task.is_none() {
+            runtime.relay_reconnect_next_at
+        } else {
+            None
+        };
         tokio::select! {
             // Keep the central loop responsive while the host writer is full.
             // P2P receive pauses with one bounded batch pending; control, TUN
@@ -3665,8 +3997,9 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 }
             }
 
-            // 从 honk-netstack 透明代理协议栈写回 TUN 设备
-            Some(first_reply) = runtime.honk_tun_rx.recv() => {
+            // 从 honk-netstack 透明代理协议栈写回 TUN 设备；与 P2P/Relay 共享
+            // `pending_kernel_batch` 公平背压，避免逐包阻塞或抢占许可饿死收包
+            Some(first_reply) = runtime.honk_tun_rx.recv(), if pending_kernel_batch.is_none() => {
                 let mut reply_batch = Vec::with_capacity(64);
                 reply_batch.push(InboundPayload::from_vec(first_reply));
                 for _ in 0..63 {
@@ -3678,9 +4011,7 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 if let Some(slots) = runtime.tun_io.try_reserve_kernel_batch(reply_batch.len()) {
                     let _ = runtime.tun_io.submit_kernel_batch_reserved(reply_batch, slots);
                 } else {
-                    for pkt in reply_batch {
-                        runtime.tun_io.submit_kernel_payload(pkt).await;
-                    }
+                    pending_kernel_batch = Some(reply_batch);
                 }
             }
 
@@ -3802,11 +4133,17 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                         #[cfg(target_os = "android")]
                         handle_android_recovery_trigger(runtime, trigger).await;
                         #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
-                        tracing::warn!(
-                            trigger = ?trigger,
-                            diagnostic_id = "recovery.platform_unavailable",
-                            "当前平台尚未接入生产 TUN、路由和 DNS 自动恢复适配器"
-                        );
+                        {
+                            if trigger == RecoveryTrigger::RelayDisconnected {
+                                schedule_relay_reconnect_if_needed(runtime).await;
+                            } else {
+                                tracing::warn!(
+                                    trigger = ?trigger,
+                                    diagnostic_id = "recovery.platform_unavailable",
+                                    "当前平台尚未接入生产 TUN、路由和 DNS 自动恢复适配器"
+                                );
+                            }
+                        }
                     }
                     None => tracing::warn!(
                         diagnostic_id = "recovery.linux.event_channel_closed",
@@ -3841,6 +4178,32 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                         runtime.apply_exit_contribution_snapshot(&snapshot).await;
                         if local_exit_changed {
                             runtime.report_local_exit_availability("state_changed").await;
+                        }
+                        if let Some(network_id) = runtime.network_id.as_ref() {
+                            if relay_membership_blocks_connection(
+                                &snapshot,
+                                &runtime.identity,
+                                network_id,
+                            ) {
+                                if let Some(current) = runtime.outbound.relay_handle().await {
+                                    tracing::warn!(
+                                        relay_id = %current.relay_id,
+                                        "成员状态变为不可访问网络资源，立即关闭活跃 QUIC Relay 连接"
+                                    );
+                                    if let Some(removed) =
+                                        runtime.outbound.clear_relay(current.generation).await
+                                    {
+                                        #[cfg(any(target_os = "linux", target_os = "windows"))]
+                                        {
+                                            runtime.relay_recovery_path =
+                                                PathRecoveryState::Disconnected;
+                                        }
+                                        removed.client.close().await;
+                                    }
+                                }
+                            } else if runtime.outbound.relay_handle().await.is_none() {
+                                schedule_relay_reconnect_if_needed(runtime).await;
+                            }
                         }
                     }
                 } else {
@@ -3931,19 +4294,39 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 let Some(relay) = runtime.outbound.relay_handle().await else {
                     return std::future::pending().await;
                 };
-                (relay.generation, relay.client.recv_packet().await)
-            } => {
+                (
+                    relay.generation,
+                    relay.client.recv_batch(DATA_PLANE_BATCH_SIZE).await,
+                )
+            }, if pending_kernel_batch.is_none() => {
                 match relay_res {
-                    (_, Some(packet)) => {
-                        handle_inbound_packet(
-                            runtime,
-                            InboundPacket::SealedCiphertext {
-                                src_ip: std::net::IpAddr::V6(packet.src_ip),
+                    (_, Some(packets)) => {
+                        let mut inbound = Vec::with_capacity(packets.len());
+                        for packet in packets {
+                            runtime.fallback.mark_peer_relay_reachable(packet.src_ip);
+                            inbound.push(InboundPacket::SealedCiphertext {
+                                src_ip: VirtualIps::overlay_ip_from_relay_ipv6(packet.src_ip),
                                 payload: packet.payload,
-                            },
-                            "QUIC relay packet",
-                        )
-                        .await;
+                            });
+                        }
+                        let payloads = handle_inbound_packet_batch(runtime, inbound).await;
+                        if !payloads.is_empty() {
+                            if let Some(slots) =
+                                runtime.tun_io.try_reserve_kernel_batch(payloads.len())
+                            {
+                                let dropped = runtime
+                                    .tun_io
+                                    .submit_kernel_batch_reserved(payloads, slots);
+                                if dropped > 0 {
+                                    tracing::debug!(
+                                        dropped,
+                                        "主机侧写入队列已关闭，丢弃 QUIC 中继入站数据包"
+                                    );
+                                }
+                            } else {
+                                pending_kernel_batch = Some(payloads);
+                            }
+                        }
                     }
                     (generation, None) => {
                         if let Some(relay) = runtime
@@ -3954,11 +4337,24 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                             )
                             .await
                         {
+                            runtime
+                                .relay_selection
+                                .write()
+                                .await
+                                .mark_failure(&relay.relay_id, unix_time_ms());
+                            let delay = relay_reconnect_backoff(runtime.relay_reconnect_failures);
+                            runtime.relay_reconnect_failures =
+                                runtime.relay_reconnect_failures.saturating_add(1);
+                            runtime.relay_reconnect_next_at = Some(Instant::now() + delay);
                             #[cfg(any(target_os = "linux", target_os = "windows"))]
                             {
                                 runtime.relay_recovery_path = PathRecoveryState::Disconnected;
                             }
-                            tracing::warn!("QUIC 中继接收流已断开，重置中继等待自愈重连");
+                            tracing::warn!(
+                                relay_id = %relay.relay_id,
+                                failures = runtime.relay_reconnect_failures,
+                                "QUIC 中继接收流已断开，标记失败并等待退避/切换备选中继"
+                            );
                             relay.client.close().await;
                         }
                     }
@@ -3993,16 +4389,37 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 }
             }
 
+            // 监听正在进行的 QUIC 中继重连任务，一完成立即更新退避并唤醒主循环收包
+            reconnect_result = async {
+                match runtime.relay_reconnect_task.as_mut() {
+                    Some(task) => task.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                runtime.relay_reconnect_task = None;
+                runtime.outbound.finish_relay_reconnect();
+                let outcome = match reconnect_result {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        tracing::warn!(%error, "QUIC 中继重连任务异常退出");
+                        RelayReconnectOutcome::Failed
+                    }
+                };
+                apply_relay_reconnect_outcome(runtime, outcome);
+            }
+
+            // 到达冷却/退避截止时间后立即重试 QUIC 中继重连，避免苦等下一次心跳周期
+            _ = async {
+                match relay_reconnect_wait_until {
+                    Some(next_at) => tokio::time::sleep_until(next_at).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                schedule_relay_reconnect_if_needed(runtime).await;
+            }
+
             // 定期心跳与 QUIC 中继自愈检测
             _ = runtime.heartbeat_interval.tick() => {
-                if runtime
-                    .relay_reconnect_task
-                    .as_ref()
-                    .is_some_and(JoinHandle::is_finished)
-                {
-                    runtime.relay_reconnect_task.take();
-                    runtime.outbound.finish_relay_reconnect();
-                }
                 if runtime
                     .relay_grant_renewal_task
                     .as_ref()
@@ -4015,25 +4432,7 @@ pub(crate) async fn run_client_event_loop_with_shutdown(
                 }
                 let relay_connected = runtime.outbound.relay_handle().await.is_some();
                 if !relay_connected {
-                    let now = Instant::now();
-                    let retry_due = runtime
-                        .relay_reconnect_next_at
-                        .is_none_or(|next_at| now >= next_at);
-                    if retry_due && runtime.outbound.begin_relay_reconnect().await {
-                        runtime.relay_reconnect_task = Some(spawn_relay_reconnect(runtime));
-                        let delay = relay_reconnect_backoff(runtime.relay_reconnect_failures);
-                        runtime.relay_reconnect_failures =
-                            runtime.relay_reconnect_failures.saturating_add(1);
-                        runtime.relay_reconnect_next_at = Some(now + delay);
-                        if runtime.relay_reconnect_failures == 3 {
-                            tracing::warn!(
-                                diagnostic_id = "relay.selection.backoff",
-                                failures = runtime.relay_reconnect_failures,
-                                next_retry_secs = delay.as_secs(),
-                                "QUIC Relay 连续连接失败，已延长重试间隔；请确认客户端到 Relay 地址的 UDP 入站未被防火墙或 NAT 阻断"
-                            );
-                        }
-                    }
+                    schedule_relay_reconnect_if_needed(runtime).await;
                 } else {
                     runtime.relay_reconnect_failures = 0;
                     runtime.relay_reconnect_next_at = None;
@@ -5108,6 +5507,21 @@ fn parse_default_virtual_ipv4_network() -> Result<Ipv4Net> {
     "10.8.0.0/24".parse().context("内置默认虚拟 IPv4 网络无效")
 }
 
+/// Derive the active virtual IPv4 subnet from the Coordinator-assigned IPv4
+/// (falling back to `10.8.0.0/24` when IPv4 is not assigned) so custom
+/// `ipv4_pool` networks (e.g. `10.73.93.0/24`) are accurately treated as virtual
+/// LAN across route bypasses, `SmartRouteEngine`, and `ExitProxyAuthorizer`.
+fn virtual_ipv4_network_for(assigned_ips: &VirtualIps) -> Result<Ipv4Net> {
+    let default_net = parse_default_virtual_ipv4_network()?;
+    match assigned_ips.ipv4 {
+        Some(v4) if default_net.contains(&v4) => Ok(default_net),
+        Some(v4) => Ok(Ipv4Net::new(v4, 24)
+            .context("派生自定义虚拟 IPv4 网段失败")?
+            .trunc()),
+        None => Ok(default_net),
+    }
+}
+
 fn parse_runtime_routing_mode(mode: &str) -> Result<fuckipv6_common::RoutingMode> {
     match mode.to_lowercase().as_str() {
         "meshonly" | "mesh-only" | "mesh_only" => Ok(fuckipv6_common::RoutingMode::MeshOnly),
@@ -5251,33 +5665,45 @@ fn local_exit_runtime_stage(
 fn local_exit_runtime_status(runtime: &ClientRuntime) -> ipc::LocalExitRuntimeStatus {
     let network_allowed = true;
     let effective = local_exit_effective(runtime.local_exit_enabled, network_allowed);
-#[cfg(target_os = "linux")]
+    #[cfg(target_os = "linux")]
     let (has_forwarder, draining, active_clients, total_clients) = if local_exit_l4_only() {
         (
             effective && runtime.exit_proxy_server.is_listening(),
             false,
-            0,
-            0,
+            runtime.exit_proxy_server.active_clients(),
+            runtime.exit_proxy_server.total_clients(),
         )
     } else {
         runtime
             .exit_forwarder
             .as_ref()
-            .map_or((false, false, 0, 0), |forwarder| {
+            .map_or(
                 (
-                    true,
-                    forwarder.is_draining(),
-                    forwarder.active_clients(),
-                    forwarder.total_clients(),
-                )
-            })
+                    false,
+                    false,
+                    runtime.exit_proxy_server.active_clients(),
+                    runtime.exit_proxy_server.total_clients(),
+                ),
+                |forwarder| {
+                    (
+                        true,
+                        forwarder.is_draining(),
+                        forwarder
+                            .active_clients()
+                            .saturating_add(runtime.exit_proxy_server.active_clients()),
+                        forwarder
+                            .total_clients()
+                            .saturating_add(runtime.exit_proxy_server.total_clients()),
+                    )
+                },
+            )
     };
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let (has_forwarder, draining, active_clients, total_clients) = (
         effective && runtime.exit_proxy_server.is_listening(),
         false,
-        0,
-        0,
+        runtime.exit_proxy_server.active_clients(),
+        runtime.exit_proxy_server.total_clients(),
     );
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     let (has_forwarder, draining, active_clients, total_clients) = (false, false, 0, 0);
@@ -5520,10 +5946,14 @@ async fn apply_runtime_local_exit_capability(
         }
         // Keep authorization and the forwarding data plane alive during drain so
         // established conntrack entries can finish. The drain DROP rule is the
-        // authoritative fence for new flows.
+        // authoritative fence for new flows; mark L4 Exit proxy draining too so
+        // new L4 sessions are rejected while existing ones finish gracefully.
         runtime
             .exit_node_manager
             .set_enabled(runtime.exit_forwarder.is_some());
+        runtime
+            .exit_node_manager
+            .set_draining(runtime.exit_forwarder.is_some());
     } else if effective {
         let cancel_error = match runtime.exit_forwarder.as_mut() {
             Some(forwarder) if forwarder.is_draining() => forwarder.cancel_drain().await.err(),
@@ -5557,6 +5987,7 @@ async fn apply_runtime_local_exit_capability(
         }
         clear_local_exit_runtime_problem(runtime);
         runtime.exit_drain_deadline = None;
+        runtime.exit_node_manager.set_draining(false);
         runtime.exit_node_manager.set_enabled(true);
     } else {
         clear_local_exit_runtime_problem(runtime);
@@ -5687,8 +6118,8 @@ async fn apply_runtime_routing(
             "macOS 目前只支持 MeshOnly；全局路由与 DNS 适配尚未接入".to_owned(),
         );
     }
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let previous_mode = runtime.route_engine.routing_mode();
+    let previous_exit_node = runtime.configured_exit_node.clone();
 
     let mut updated_config = runtime.config.clone();
     updated_config.routing.mode = parsed_mode;
@@ -5798,6 +6229,34 @@ async fn apply_runtime_routing(
         .set_custom_cidrs(parsed_direct_cidrs, parsed_proxy_cidrs);
     runtime.configured_exit_node = exit_node.clone();
     runtime.config = updated_config;
+
+    // Keep Exit session state, `honk_proxy`, and host global proxy activation
+    // synchronized with live mode and Exit target changes.
+    let exit_target_changed = exit_node != previous_exit_node;
+    if parsed_mode == fuckipv6_common::RoutingMode::MeshOnly {
+        runtime.reset_exit_session_for_idle();
+        runtime.publish_traffic_session().await;
+    } else {
+        let needs_exit_reselect = previous_mode == fuckipv6_common::RoutingMode::MeshOnly
+            || exit_target_changed
+            || runtime.exit_selection_blocked
+            || runtime.traffic_session.state == TrafficProtectionState::FailClosed
+            || runtime.exit_selection_gate.current_exit().is_none();
+        if needs_exit_reselect {
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            if exit_target_changed && runtime.route_manager.global_proxy_active() {
+                if let Err(error) = runtime.route_manager.deactivate_global_proxy().await {
+                    tracing::warn!(%error, "切换 Exit 节点前卸载旧全局路由失败，将继续重新验证");
+                }
+            }
+            runtime.reset_exit_session_for_idle();
+            runtime.publish_traffic_session().await;
+            runtime
+                .ensure_exit_session_started(unix_time_ms(), false)
+                .await;
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     refresh_linux_recovery_paths(runtime).await;
 
@@ -5876,12 +6335,13 @@ async fn apply_runtime_routing(
         runtime
             .exit_node_manager
             .set_enabled(effective_exit_enabled && runtime.exit_proxy_server.is_listening());
+        runtime.exit_node_manager.set_draining(false);
     } else {
-        if runtime
+        let draining = runtime
             .exit_forwarder
             .as_ref()
-            .is_some_and(LinuxExitForwarder::is_draining)
-        {
+            .is_some_and(LinuxExitForwarder::is_draining);
+        if draining {
             runtime
                 .exit_drain_deadline
                 .get_or_insert_with(|| Instant::now() + LOCAL_EXIT_DRAIN_TIMEOUT);
@@ -5891,6 +6351,7 @@ async fn apply_runtime_routing(
         runtime
             .exit_node_manager
             .set_enabled(runtime_exit_manager_enabled(runtime));
+        runtime.exit_node_manager.set_draining(draining);
     }
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     runtime.exit_node_manager.set_enabled(
@@ -5931,7 +6392,7 @@ async fn apply_linux_routing_mode(
     )? {
         virtual_cidrs.push(IpNet::V6(network));
     }
-    virtual_cidrs.push(IpNet::V4(parse_default_virtual_ipv4_network()?));
+    virtual_cidrs.push(IpNet::V4(virtual_ipv4_network_for(&runtime.assigned_ips)?));
 
     let mut control_endpoints = Vec::new();
     if mode != RoutingMode::MeshOnly {
@@ -5964,33 +6425,37 @@ async fn apply_linux_routing_mode(
         .await
 }
 
+fn is_icmp_packet(packet: &[u8]) -> bool {
+    if packet.is_empty() {
+        return false;
+    }
+    match packet[0] >> 4 {
+        4 => packet.len() >= 20 && packet[9] == 1,
+        6 => packet.len() >= 40 && packet[6] == 58,
+        _ => false,
+    }
+}
+
 async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPacket>) {
     let mesh_only = runtime.route_engine.routing_mode() == fuckipv6_common::RoutingMode::MeshOnly;
-    let mut routes = HashMap::new();
+    let mut routes: HashMap<IpAddr, Option<Ipv6Addr>> = HashMap::new();
+    let mut exit_vip_cache: HashMap<NodeId, Option<IpAddr>> = HashMap::new();
+    let mut cached_selected_exit: Option<Option<NodeId>> = None;
     let mut received = 0;
     let mut bytes = 0;
     let mut outbound = Vec::with_capacity(packets.len());
     let tun_mtu = runtime.config.tun.mtu;
+    let now_ms = unix_time_ms();
     for mut packet in packets {
         let payload = packet.payload();
         received += 1;
         bytes += payload.len();
-        let selected_exit = if mesh_only {
-            None
-        } else {
-            runtime.exit_for_packet(unix_time_ms()).await
-        };
-        let mut is_exit_outbound = false;
         let route = if let Some(dst_ip) = tun_packet_destination(payload) {
-            let peer_key = if mesh_only {
-                match routes.entry(dst_ip) {
-                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        *entry.insert(runtime.p2p.mesh_peer_key_by_ip(dst_ip).await)
-                    }
+            let peer_key = match routes.entry(dst_ip) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    *entry.insert(runtime.p2p.mesh_peer_key_by_ip(dst_ip).await)
                 }
-            } else {
-                runtime.p2p.mesh_peer_key_by_ip(dst_ip).await
             };
             if let Some(peer_key) = peer_key.filter(|_| should_forward_tun_destination(dst_ip)) {
                 Some((
@@ -5998,27 +6463,201 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
                     dst_ip,
                     IpAddr::V6(peer_key),
                 ))
-            } else if !mesh_only && runtime.route_engine.evaluate(dst_ip) == RoutingAction::Proxy {
-                // Feed public internet proxy packets into `honk-netstack` (L4
-                // TCP/UDP transparent proxy over fuckipv6's encrypted virtual LAN).
-                if let Some(exit_node_id) = selected_exit.as_ref() {
-                    if let Some(exit_vip) = runtime
-                        .p2p
-                        .resolve_exit_peer_virtual_ip(exit_node_id)
-                        .await
+            } else if !mesh_only {
+                let selected_exit = match &cached_selected_exit {
+                    Some(existing) => existing.clone(),
+                    None => {
+                        let resolved = runtime.exit_for_packet(now_ms).await;
+                        cached_selected_exit = Some(resolved.clone());
+                        resolved
+                    }
+                };
+                if let Some(policy) = runtime.active_traffic_policy.as_ref() {
+                    // Evaluate active traffic policy BEFORE entering `honk_proxy`
+                    // so `Direct`, `Reject`, `Network`, and per-flow `Exit` rules
+                    // are strictly honored and never bypassed by `route_engine`.
+                    if let Some((flow, decision)) =
+                        crate::traffic_policy_runtime::evaluate_tun_packet(policy, payload)
                     {
-                        runtime.honk_proxy.set_exit_ip(Some(exit_vip));
-                        runtime.honk_proxy.ingest(payload.to_vec());
+                        runtime.traffic_policy_observer.record_flow(now_ms, flow);
+                        match decision.action {
+                            TrafficAction::Direct => {
+                                tracing::trace!("流量策略判定为 Direct 直连，跳过封装: {}", dst_ip);
+                                None
+                            }
+                            TrafficAction::Reject => {
+                                tracing::debug!("流量策略判定为 Reject 阻断: {}", dst_ip);
+                                None
+                            }
+                            TrafficAction::Network(ref target_network_id) => {
+                                if runtime.network_id.as_ref() == Some(target_network_id)
+                                    && should_forward_tun_destination(dst_ip)
+                                {
+                                    Some((
+                                        get_packet_src_ip(payload, &runtime.assigned_ips),
+                                        dst_ip,
+                                        dst_ip,
+                                    ))
+                                } else {
+                                    tracing::trace!(
+                                        "流量策略指向网络 {}，当前会话不转发该数据包: {}",
+                                        target_network_id,
+                                        dst_ip
+                                    );
+                                    None
+                                }
+                            }
+                            TrafficAction::Exit(ref exit_node_id) => {
+                                if selected_exit.is_some() {
+                                    if is_icmp_packet(payload) {
+                                        // ICMP/ICMPv6 cannot be proxied by L4 TCP/UDP stack;
+                                        // forward raw L3 packet to Exit when supported.
+                                        runtime
+                                            .p2p
+                                            .resolve_exit_peer_ip_by_node_id(exit_node_id)
+                                            .await
+                                            .filter(|ip| should_forward_tun_destination(*ip))
+                                            .map(|target_ip| {
+                                                (
+                                                    get_packet_src_ip(
+                                                        payload,
+                                                        &runtime.assigned_ips,
+                                                    ),
+                                                    target_ip,
+                                                    target_ip,
+                                                )
+                                            })
+                                    } else {
+                                        let exit_vip = match exit_vip_cache.get(exit_node_id) {
+                                            Some(cached) => *cached,
+                                            None => {
+                                                let resolved = runtime
+                                                    .p2p
+                                                    .resolve_exit_peer_virtual_ip(
+                                                        exit_node_id,
+                                                        &runtime.assigned_ips,
+                                                    )
+                                                    .await;
+                                                exit_vip_cache
+                                                    .insert(exit_node_id.clone(), resolved);
+                                                resolved
+                                            }
+                                        };
+                                        if let Some(exit_vip) = exit_vip {
+                                            if selected_exit.as_ref() == Some(exit_node_id) {
+                                                runtime.honk_proxy.set_exit_ip(Some(exit_vip));
+                                            }
+                                            runtime
+                                                .honk_proxy
+                                                .ingest_for_exit(exit_vip, payload.to_vec());
+                                        } else {
+                                            let route_context = TrafficFailureRouteContext {
+                                                requested_action: TrafficAction::Exit(
+                                                    exit_node_id.clone(),
+                                                ),
+                                                fixed_exit: selected_exit.clone(),
+                                                fixed_network: None,
+                                            };
+                                            let failure_decision = policy.decide_failure(
+                                                &route_context,
+                                                TrafficFailureKind::ExitUnavailable,
+                                            );
+                                            tracing::warn!(
+                                                exit = %exit_node_id,
+                                                destination = %dst_ip,
+                                                decision = ?failure_decision.map(|decision| decision.outcome),
+                                                "流量策略指定的 Exit 不可用或未获授权，按失败关闭丢弃数据包"
+                                            );
+                                        }
+                                        None
+                                    }
+                                } else {
+                                    tracing::debug!(
+                                        exit = %exit_node_id,
+                                        destination = %dst_ip,
+                                        "流量会话未就绪或处于失败关闭，拒绝经策略 Exit 转发"
+                                    );
+                                    None
+                                }
+                            }
+                        }
+                    } else {
+                        tracing::debug!(
+                            "流量策略无法解析数据包传输层头部，按失败关闭丢弃: {}",
+                            dst_ip
+                        );
+                        None
+                    }
+                } else {
+                    if let Some(parsed) =
+                        crate::traffic_policy_runtime::parse_tun_packet_flow(payload)
+                    {
+                        runtime.traffic_policy_observer.record_flow(now_ms, parsed.flow);
+                    }
+                    if runtime.route_engine.evaluate(dst_ip) == RoutingAction::Proxy {
+                        if let Some(exit_node_id) = selected_exit.as_ref() {
+                            if is_icmp_packet(payload) {
+                                runtime
+                                    .p2p
+                                    .resolve_exit_peer_ip_by_node_id(exit_node_id)
+                                    .await
+                                    .filter(|ip| should_forward_tun_destination(*ip))
+                                    .map(|target_ip| {
+                                        (
+                                            get_packet_src_ip(payload, &runtime.assigned_ips),
+                                            target_ip,
+                                            target_ip,
+                                        )
+                                    })
+                            } else {
+                                let exit_vip = match exit_vip_cache.get(exit_node_id) {
+                                    Some(cached) => *cached,
+                                    None => {
+                                        let resolved = runtime
+                                            .p2p
+                                            .resolve_exit_peer_virtual_ip(
+                                                exit_node_id,
+                                                &runtime.assigned_ips,
+                                            )
+                                            .await;
+                                        exit_vip_cache.insert(exit_node_id.clone(), resolved);
+                                        resolved
+                                    }
+                                };
+                                if let Some(exit_vip) = exit_vip {
+                                    runtime.honk_proxy.set_exit_ip(Some(exit_vip));
+                                    runtime
+                                        .honk_proxy
+                                        .ingest_for_exit(exit_vip, payload.to_vec());
+                                }
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        route_tun_packet_after_lookup(
+                            &runtime.p2p,
+                            &runtime.assigned_ips,
+                            &runtime.route_engine,
+                            selected_exit.as_ref(),
+                            None,
+                            runtime.network_id.as_ref(),
+                            None,
+                            payload,
+                            dst_ip,
+                            peer_key.is_some(),
+                        )
+                        .await
+                        .map(|(source, destination)| (source, destination, destination))
                     }
                 }
-                None
             } else {
-                is_exit_outbound = true;
                 route_tun_packet_after_lookup(
                     &runtime.p2p,
                     &runtime.assigned_ips,
                     &runtime.route_engine,
-                    selected_exit.as_ref(),
+                    None,
                     runtime.active_traffic_policy.as_ref(),
                     runtime.network_id.as_ref(),
                     Some(&mut runtime.traffic_policy_observer),
@@ -6033,9 +6672,9 @@ async fn handle_tun_reader_batch(runtime: &mut ClientRuntime, packets: Vec<TunPa
             None
         };
         if let Some((src_ip, dst_ip, worker_key)) = route {
-            if is_exit_outbound {
-                fuckipv6_common::clamp_tcp_syn_mss(packet.payload_mut(), tun_mtu);
-            }
+            // Clamp SYN MSS on both Mesh (including outer L4 Exit proxy TCP) and
+            // L3 Exit outbound flows to prevent PMTU blackholes across mismatched MTUs.
+            fuckipv6_common::clamp_tcp_syn_mss(packet.payload_mut(), tun_mtu);
             let mut packet =
                 OutboundPacket::pooled(src_ip, dst_ip, packet, runtime.tun_io.buffer_tx());
             packet.worker_key = worker_key;
@@ -6114,8 +6753,39 @@ async fn handle_exit_readiness_frame(
 
             let outbound = runtime.outbound.clone();
             let stats = runtime.stats.clone();
-            let response_src = IpAddr::V6(runtime.assigned_ip);
-            let response_dst = IpAddr::V6(peer.virtual_ip);
+            let response_src = match src_ip {
+                IpAddr::V4(_) => runtime
+                    .assigned_ips
+                    .ipv4
+                    .map(IpAddr::V4)
+                    .or_else(|| runtime.assigned_ips.primary_ip())
+                    .unwrap_or(IpAddr::V6(runtime.assigned_ip)),
+                IpAddr::V6(_) => runtime
+                    .assigned_ips
+                    .ipv6
+                    .filter(|ip| !ip.is_unspecified())
+                    .map(IpAddr::V6)
+                    .or_else(|| runtime.assigned_ips.primary_ip())
+                    .unwrap_or(IpAddr::V6(runtime.assigned_ip)),
+            };
+            let response_dst = match src_ip {
+                IpAddr::V4(_) => peer
+                    .virtual_ips
+                    .ipv4
+                    .map(IpAddr::V4)
+                    .or_else(|| peer.virtual_ips.primary_ip())
+                    .unwrap_or(src_ip),
+                IpAddr::V6(_) => peer
+                    .virtual_ips
+                    .ipv6
+                    .filter(|ip| !ip.is_unspecified())
+                    .map(IpAddr::V6)
+                    .or_else(|| {
+                        (!peer.virtual_ip.is_unspecified()).then_some(IpAddr::V6(peer.virtual_ip))
+                    })
+                    .or_else(|| peer.virtual_ips.primary_ip())
+                    .unwrap_or(src_ip),
+            };
             tracing::debug!(
                 source = %src_ip,
                 peer = %peer.node_id,
@@ -6249,6 +6919,11 @@ async fn handle_exit_readiness_response(
         return;
     }
 
+    // Extend readiness deadline to cover the local data-path probe window so
+    // the outer 10s readiness timer never races and kills an in-flight probe.
+    if let Some(pending) = runtime.pending_exit_readiness.as_mut() {
+        pending.deadline = Instant::now() + Duration::from_secs(24);
+    }
     runtime.exit_data_path_validation_in_progress = true;
     if let Err(error) = runtime
         .route_manager
@@ -6577,7 +7252,92 @@ async fn handle_exit_readiness_frame(
     );
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "windows")))]
+#[cfg(target_os = "macos")]
+async fn handle_exit_readiness_frame(
+    runtime: &mut ClientRuntime,
+    src_ip: IpAddr,
+    peer: PeerRouteInfo,
+    frame: ExitReadinessFrame,
+) {
+    let ExitReadinessFrame::Request { nonce, targets } = frame else {
+        return;
+    };
+    let now_unix_ms = unix_time_ms();
+    if !runtime.local_exit_enabled
+        || runtime.local_exit_runtime_problem.is_some()
+        || !runtime.exit_node_manager.is_exit_node()
+        || !runtime.exit_proxy_server.is_listening()
+        || !runtime
+            .exit_node_manager
+            .is_client_allowed(peer.client_id.as_ref())
+        || runtime
+            .exit_contribution_gate
+            .authorize(&peer.node_id, now_unix_ms)
+            .is_err()
+    {
+        tracing::debug!(peer = %peer.node_id, "macOS Exit 节点未就绪或未授权，拒绝 readiness 探测");
+        return;
+    }
+
+    let outbound = runtime.outbound.clone();
+    let stats = runtime.stats.clone();
+    let response_src = match src_ip {
+        IpAddr::V4(_) => runtime
+            .assigned_ips
+            .ipv4
+            .map(IpAddr::V4)
+            .or_else(|| runtime.assigned_ips.primary_ip())
+            .unwrap_or(IpAddr::V6(runtime.assigned_ip)),
+        IpAddr::V6(_) => runtime
+            .assigned_ips
+            .ipv6
+            .filter(|ip| !ip.is_unspecified())
+            .map(IpAddr::V6)
+            .or_else(|| runtime.assigned_ips.primary_ip())
+            .unwrap_or(IpAddr::V6(runtime.assigned_ip)),
+    };
+    let response_dst = match src_ip {
+        IpAddr::V4(_) => peer
+            .virtual_ips
+            .ipv4
+            .map(IpAddr::V4)
+            .or_else(|| peer.virtual_ips.primary_ip())
+            .unwrap_or(src_ip),
+        IpAddr::V6(_) => peer
+            .virtual_ips
+            .ipv6
+            .filter(|ip| !ip.is_unspecified())
+            .map(IpAddr::V6)
+            .or_else(|| {
+                (!peer.virtual_ip.is_unspecified()).then_some(IpAddr::V6(peer.virtual_ip))
+            })
+            .or_else(|| peer.virtual_ips.primary_ip())
+            .unwrap_or(src_ip),
+    };
+    tokio::spawn(async move {
+        let mut results = Vec::with_capacity(targets.len());
+        for target in targets {
+            results.push(probe_exit_readiness_target(target).await);
+        }
+        let Ok(response) = ExitReadinessFrame::response(nonce, results) else {
+            return;
+        };
+        let Ok(payload) = encode_exit_readiness_frame(&response) else {
+            return;
+        };
+        let packet = OutboundPacket::owned(response_src, response_dst, payload);
+        if outbound.submit(packet) != OutboundSubmitOutcome::Queued {
+            stats.record_p2p_send_error().await;
+        }
+    });
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "macos"
+)))]
 async fn handle_exit_readiness_frame(
     _runtime: &mut ClientRuntime,
     _src_ip: IpAddr,
@@ -7135,8 +7895,16 @@ fn chunk_authorization_failure_reply(
 async fn handle_inbound_packet(runtime: &mut ClientRuntime, packet: InboundPacket, source: &str) {
     match admit_inbound_packet(runtime, packet).await {
         Some(InboundAdmission::Payload(payload)) => {
-            if !runtime.tun_io.submit_kernel_payload(payload).await {
-                tracing::debug!("主机侧取包不足，丢弃入站数据包 (来源: {source})");
+            if let Some(slots) = runtime.tun_io.try_reserve_kernel_batch(1) {
+                let dropped = runtime
+                    .tun_io
+                    .submit_kernel_batch_reserved(vec![payload], slots);
+                if dropped > 0 {
+                    tracing::debug!("主机侧写入队列已关闭，丢弃入站数据包 (来源: {source})");
+                }
+            } else {
+                runtime.tun_io.record_kernel_batch_drop(1);
+                tracing::debug!("主机侧写入队列已满，非阻塞丢弃入站数据包 (来源: {source})");
             }
         }
         Some(InboundAdmission::ExitReadiness {
@@ -7287,22 +8055,20 @@ async fn admit_inbound_packet(
         });
     }
     // Use one authoritative time sample for all authorization and accounting
-    // decisions made while admitting this packet.
+    // decisions made while admitting this packet. Only consult Exit selection
+    // when the inner source is NOT the peer's own mesh IP (i.e. possible public
+    // Exit return traffic), so ordinary Mesh packets never trigger Exit
+    // selection or fail-closed transitions.
     let now_unix_ms = unix_time_ms();
-    let trusted_exit_peer = match runtime.exit_for_packet(now_unix_ms).await {
-        Some(exit_node_id) => {
-            runtime
-                .p2p
-                .resolve_exit_peer_by_node_id(&exit_node_id)
-                .await
-        }
-        None => None,
+    let trusted_exit_node_id = match tun_packet_source(&plain_payload) {
+        Some(src) if peer.matches_ip(src) => None,
+        _ => runtime.exit_for_packet(now_unix_ms).await,
     };
     let Some(packet_src) = authenticated_inbound_source(
         &plain_payload,
         &peer,
         &runtime.assigned_ips,
-        trusted_exit_peer,
+        trusted_exit_node_id.as_ref(),
     ) else {
         match tun_packet_source(&plain_payload) {
             Some(packet_src) => tracing::warn!(
@@ -7486,7 +8252,10 @@ async fn handle_runtime_signaling_event(
                     );
                 }
                 fuckipv6_common::protocol::AdminRemoteNodeAction::SetRelayEnabled { enabled } => {
-                    tracing::info!(%enabled, "远程调整中继能力状态");
+                    tracing::warn!(
+                        %enabled,
+                        "客户端数据面运行时不托管内嵌 Relay 服务，请由节点控制面执行 Relay 启停"
+                    );
                 }
                 fuckipv6_common::protocol::AdminRemoteNodeAction::SetNodePriority { priority } => {
                     tracing::info!(%priority, "远程调整节点路由优先级");
@@ -7495,7 +8264,45 @@ async fn handle_runtime_signaling_event(
         }
         return Ok(());
     }
-    let registration_confirmed = matches!(event, SignalingEvent::Registered { .. });
+    if let SignalingEvent::RelayEndpointsUpdated {
+        relay_endpoint,
+        relay_endpoints,
+    } = &event
+    {
+        let event_endpoints =
+            RelayEndpoint::combine_relay_endpoints(relay_endpoint.as_ref(), relay_endpoints);
+        reconcile_relay_endpoints_update(runtime, event_endpoints).await;
+        return Ok(());
+    }
+    if let SignalingEvent::Disconnected { reason } = &event {
+        if reason.contains("network path changed") {
+            if let Some(current) = runtime.outbound.relay_handle().await {
+                tracing::info!(
+                    relay_id = %current.relay_id,
+                    "检测到宿主网络路径变更，主动重置旧 QUIC 中继连接以便在新路径立即重建"
+                );
+                if let Some(removed) = runtime.outbound.clear_relay(current.generation).await {
+                    #[cfg(any(target_os = "linux", target_os = "windows"))]
+                    {
+                        runtime.relay_recovery_path = PathRecoveryState::Disconnected;
+                    }
+                    removed.client.close().await;
+                }
+            }
+        }
+    }
+    let registered_endpoints = match &event {
+        SignalingEvent::Registered {
+            relay_endpoint,
+            relay_endpoints,
+            ..
+        } => Some(RelayEndpoint::combine_relay_endpoints(
+            relay_endpoint.as_ref(),
+            relay_endpoints,
+        )),
+        _ => None,
+    };
+    let registration_confirmed = registered_endpoints.is_some();
 
     if let SignalingEvent::Registered {
         assigned_ip,
@@ -7591,19 +8398,17 @@ async fn handle_runtime_signaling_event(
         SignalingAction::Reconnected => {
             runtime.stats.record_signaling_reconnect().await;
             runtime.notify_coordinator_takeover_refresh();
-            // 协调器已把本节点按重新上线处理并广播给其他节点，对端会重建与本节点
-            // 的 Secure Session；本节点也必须丢弃旧 epoch，否则握手会卡在 epoch 失配。
-            match runtime.p2p.reset_secure_sessions().await {
-                Ok(count) => {
-                    tracing::info!("信令重连后已重建 {count} 个对端节点的 Secure Session v2")
-                }
-                Err(error) => {
-                    tracing::warn!("信令重连后重建对端 Secure Session v2 失败: {error:#}")
-                }
-            }
+            // Do not unconditionally tear down already-established Secure
+            // Sessions on a signaling reconnect: peers preserve live epochs
+            // across unchanged registrations, and `SecurePeerState` now
+            // self-heals any genuine epoch divergence automatically.
+            tracing::info!("信令已重连，保留既有已确认 Secure Session v2 会话");
         }
         SignalingAction::PeersUpsert(peers) => {
             tracing::debug!("已更新 {} 个节点的运行时状态", peers.len());
+            runtime
+                .ensure_exit_session_started(unix_time_ms(), false)
+                .await;
         }
         SignalingAction::PeerRemoved {
             client_id,
@@ -7613,17 +8418,21 @@ async fn handle_runtime_signaling_event(
                 &runtime.recovery_trigger_tx,
                 removed_peer.as_ref(),
                 runtime.configured_exit_node.as_deref(),
+                runtime.exit_selection_gate.current_exit(),
+                runtime.exit_selection_gate.pending_exit(),
             );
             tracing::debug!("已移除节点 {client_id} 的运行时状态");
         }
         SignalingAction::None => {}
     }
 
-    if registration_confirmed {
+    if let Some(registered_endpoints) = registered_endpoints {
+        reconcile_relay_endpoints_update(runtime, registered_endpoints).await;
         runtime
             .report_local_exit_availability("registration_confirmed")
             .await;
     }
+    let _ = registration_confirmed;
 
     Ok(())
 }
@@ -7648,13 +8457,20 @@ fn validate_registered_assignment(
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn sync_linux_relay_bypasses(runtime: &mut ClientRuntime) {
-    let endpoints: Vec<SocketAddr> = runtime
+    let mut endpoints: Vec<SocketAddr> = runtime
         .signaling
         .relay_endpoints()
         .await
         .into_iter()
         .map(|endpoint| endpoint.addr)
         .collect();
+    // Keep the currently active QUIC relay bypassed even if signaling
+    // transiently disconnects and clears its watch channel.
+    if let Some(active) = runtime.outbound.relay_handle().await {
+        if !endpoints.contains(&active.endpoint.addr) {
+            endpoints.push(active.endpoint.addr);
+        }
+    }
     if let Err(error) = runtime
         .route_manager
         .add_peer_bypasses("@relay-endpoints", &endpoints)
@@ -7710,13 +8526,16 @@ async fn write_payloads_to_tun(
     stats.record_tun_tx_batch(written, bytes);
 }
 
-fn abort_task(task: &Option<JoinHandle<()>>) {
+fn abort_task<T>(task: &Option<JoinHandle<T>>) {
     if let Some(task) = task {
         task.abort();
     }
 }
 
-async fn stop_runtime_task(task: &mut Option<JoinHandle<()>>, deadline: Instant) -> CleanupStatus {
+async fn stop_runtime_task<T>(
+    task: &mut Option<JoinHandle<T>>,
+    deadline: Instant,
+) -> CleanupStatus {
     let Some(handle) = task.as_mut() else {
         return CleanupStatus::NotOwned;
     };
@@ -7729,7 +8548,7 @@ async fn stop_runtime_task(task: &mut Option<JoinHandle<()>>, deadline: Instant)
         return CleanupStatus::Deferred("任务取消超过总期限，句柄已保留".into());
     }
     match tokio::time::timeout(remaining, &mut *handle).await {
-        Ok(Ok(())) => {
+        Ok(Ok(_)) => {
             *task = None;
             CleanupStatus::Removed
         }
@@ -7925,7 +8744,6 @@ fn spawn_tun_reader_pool(
 }
 
 enum HostPackets {
-    Single(InboundPayload),
     Batch(Vec<InboundPayload>),
 }
 
@@ -7967,10 +8785,8 @@ impl HostWriteQueue {
         packets: HostPackets,
         slots: OwnedSemaphorePermit,
     ) -> Result<usize, usize> {
-        let count = match &packets {
-            HostPackets::Single(_) => 1,
-            HostPackets::Batch(batch) => batch.len(),
-        };
+        let HostPackets::Batch(ref batch) = packets;
+        let count = batch.len();
         if count == 0 {
             return Ok(0);
         }
@@ -7979,24 +8795,6 @@ impl HostWriteQueue {
                 packets,
                 _slots: slots,
             })
-            .map(|()| count)
-            .map_err(|_| count)
-    }
-
-    /// Relay-only single packets do not use the direct P2P batch admission
-    /// branch, so preserve their order with a cancellable async enqueue.
-    async fn send(&self, packets: HostPackets) -> Result<usize, usize> {
-        let count = match &packets {
-            HostPackets::Single(_) => 1,
-            HostPackets::Batch(batch) => batch.len(),
-        };
-        let slots = self.reserve(count).await.map_err(|_| count)?;
-        self.tx
-            .send(QueuedHostPackets {
-                packets,
-                _slots: slots,
-            })
-            .await
             .map(|()| count)
             .map_err(|_| count)
     }
@@ -8034,10 +8832,8 @@ async fn write_kernel_packets(
         let mut next = Some(first);
         while let Some(entry) = next {
             let QueuedHostPackets { packets, _slots } = entry;
-            match packets {
-                HostPackets::Single(packet) => batch.push(packet),
-                HostPackets::Batch(packets) => batch.extend(packets),
-            }
+            let HostPackets::Batch(packets) = packets;
+            batch.extend(packets);
             // Count in-flight TUN writes against the same bound as queued data.
             permits.push(_slots);
             next = if batch.len() < DATA_PLANE_BATCH_SIZE {
@@ -8213,14 +9009,14 @@ async fn route_tun_packet_after_lookup(
                 }
             }
             TrafficAction::Exit(ref exit_node_id) => {
-                if let Some(target_v6) = p2p.resolve_exit_peer_by_node_id(exit_node_id).await {
+                if let Some(target_ip) = p2p.resolve_exit_peer_ip_by_node_id(exit_node_id).await {
                     tracing::debug!(
                         "流量策略判定经由 Exit Node {} ({}) 转发流量至 {}",
                         exit_node_id,
-                        target_v6,
+                        target_ip,
                         dst_ip
                     );
-                    IpAddr::V6(target_v6)
+                    target_ip
                 } else {
                     let route_context = TrafficFailureRouteContext {
                         requested_action: TrafficAction::Exit(exit_node_id.clone()),
@@ -8258,17 +9054,17 @@ async fn route_tun_packet_after_lookup(
                 return None;
             }
             RoutingAction::Proxy => {
-                let target_v6 = match selected_exit {
-                    Some(exit_node_id) => p2p.resolve_exit_peer_by_node_id(exit_node_id).await,
+                let target_ip = match selected_exit {
+                    Some(exit_node_id) => p2p.resolve_exit_peer_ip_by_node_id(exit_node_id).await,
                     None => None,
                 };
-                if let Some(target_v6) = target_v6 {
+                if let Some(target_ip) = target_ip {
                     tracing::debug!(
                         "智能分流判定为 Proxy，经由 Exit Node {} 转发流量至 {}",
-                        target_v6,
+                        target_ip,
                         dst_ip
                     );
-                    IpAddr::V6(target_v6)
+                    target_ip
                 } else {
                     tracing::warn!(
                         "智能分流判定为 Proxy 但没有管理员授权的可用 Exit，丢弃数据包至 {}",
@@ -8325,7 +9121,7 @@ fn authenticated_inbound_source(
     packet: &[u8],
     peer: &crate::p2p::connection::PeerRouteInfo,
     assigned_ips: &VirtualIps,
-    trusted_exit_peer: Option<Ipv6Addr>,
+    trusted_exit_node_id: Option<&NodeId>,
 ) -> Option<IpAddr> {
     let source = tun_packet_source(packet)?;
     if peer.matches_ip(source) {
@@ -8333,10 +9129,10 @@ fn authenticated_inbound_source(
     }
 
     // An authenticated Exit peer is the only peer permitted to return packets
-    // with a non-virtual source. Restrict those packets to public unicast
-    // sources and destinations assigned to this client, so a compromised or
-    // misconfigured ordinary peer cannot inject arbitrary traffic into the TUN.
-    if trusted_exit_peer != Some(peer.virtual_ip) {
+    // with a non-virtual source. Match by stable `NodeId` rather than legacy
+    // `virtual_ip` so IPv4-only networks (where `virtual_ip == ::`) never
+    // allow ordinary peers to spoof Exit return traffic.
+    if trusted_exit_node_id != Some(&peer.node_id) {
         return None;
     }
     let destination = tun_packet_destination(packet)?;
@@ -8347,8 +9143,9 @@ fn authenticated_inbound_source(
 }
 
 fn is_public_exit_return_source(source: IpAddr) -> bool {
-    match source {
+    match source.to_canonical() {
         IpAddr::V4(v4) => {
+            let octets = v4.octets();
             !v4.is_unspecified()
                 && !v4.is_loopback()
                 && !v4.is_private()
@@ -8356,16 +9153,25 @@ fn is_public_exit_return_source(source: IpAddr) -> bool {
                 && !v4.is_broadcast()
                 && !v4.is_multicast()
                 && !v4.is_documentation()
-                && v4.octets()[0] != 0
-                && v4.octets()[0] < 240
+                && !(octets[0] == 198 && (octets[1] & 0xfe) == 18)
+                && octets[0] != 0
+                && octets[0] < 240
         }
         IpAddr::V6(v6) => {
+            let segs = v6.segments();
             !(v6.is_unspecified()
                 || v6.is_loopback()
                 || v6.is_multicast()
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8))
+                || (segs[0] & 0xffc0) == 0xfe80
+                || (segs[0] & 0xfe00) == 0xfc00
+                || (segs[0] == 0x2001 && segs[1] == 0x0db8)
+                || (segs[0] == 0x0064
+                    && segs[1] == 0xff9b
+                    && segs[2] == 0
+                    && segs[3] == 0
+                    && segs[4] == 0
+                    && segs[5] == 0)
+                || (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001))
         }
     }
 }
@@ -8609,12 +9415,15 @@ trait FallbackTransport: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = RelayForwardOutcome> + Send + 'a>>;
 
     fn signaling(&self, src_ip: IpAddr, dst_ip: IpAddr, encrypted: Bytes) -> Result<()>;
+
+    fn mark_peer_relay_reachable(&self, _peer_relay_ip: Ipv6Addr) {}
 }
 
 struct RuntimeFallbackTransport {
     signaling: Arc<SignalingClient>,
     relay_state: RelayState,
     relay_selection: Arc<RwLock<RelaySelectionTracker>>,
+    offline_peers: Mutex<HashMap<(u64, Ipv6Addr), Instant>>,
 }
 
 impl RuntimeFallbackTransport {
@@ -8627,7 +9436,44 @@ impl RuntimeFallbackTransport {
             signaling,
             relay_state,
             relay_selection,
+            offline_peers: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn is_peer_cached_offline(&self, generation: u64, dst_ip: Ipv6Addr) -> bool {
+        let now = Instant::now();
+        let mut cache = self
+            .offline_peers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match cache.get(&(generation, dst_ip)).copied() {
+            Some(until) if until > now => true,
+            Some(_) => {
+                cache.remove(&(generation, dst_ip));
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn cache_peer_offline(&self, generation: u64, dst_ip: Ipv6Addr) {
+        let now = Instant::now();
+        let mut cache = self
+            .offline_peers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.len() >= 256 {
+            cache.retain(|(gen, _), until| *gen == generation && *until > now);
+        }
+        cache.insert((generation, dst_ip), now + QUIC_RELAY_PEER_OFFLINE_CACHE_TTL);
+    }
+
+    fn clear_peer_offline(&self, peer_relay_ip: Ipv6Addr) {
+        let mut cache = self
+            .offline_peers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.retain(|(_, ip), _| *ip != peer_relay_ip);
     }
 }
 
@@ -8642,6 +9488,9 @@ impl FallbackTransport for RuntimeFallbackTransport {
             let Some(relay) = self.relay_state.relay_handle().await else {
                 return RelayForwardOutcome::NoRelay;
             };
+            if self.is_peer_cached_offline(relay.generation, dst_ip) {
+                return RelayForwardOutcome::NoRelay;
+            }
 
             let result = tokio::time::timeout(
                 QUIC_RELAY_SEND_TIMEOUT,
@@ -8651,6 +9500,7 @@ impl FallbackTransport for RuntimeFallbackTransport {
 
             match result {
                 Ok(Ok(())) => {
+                    self.clear_peer_offline(dst_ip);
                     if !relay.forwarding_verified.swap(true, Ordering::AcqRel) {
                         self.relay_selection
                             .write()
@@ -8663,6 +9513,25 @@ impl FallbackTransport for RuntimeFallbackTransport {
                         );
                     }
                     RelayForwardOutcome::Sent
+                }
+                Ok(Err(error)) if error.is_destination_offline() => {
+                    self.cache_peer_offline(relay.generation, dst_ip);
+                    tracing::debug!(
+                        relay_id = %relay.relay_id,
+                        peer = %dst_ip,
+                        ttl_secs = QUIC_RELAY_PEER_OFFLINE_CACHE_TTL.as_secs(),
+                        "目标尚未连接 QUIC Relay，短时直走信令中继避免逐包 404 探测"
+                    );
+                    RelayForwardOutcome::NoRelay
+                }
+                Ok(Err(error)) if !error.is_connection_fatal() => {
+                    tracing::debug!(
+                        relay_id = %relay.relay_id,
+                        peer = %dst_ip,
+                        error = %error,
+                        "QUIC Relay 单包未转发，保留健康连接并降级到信令中继"
+                    );
+                    RelayForwardOutcome::Failed(anyhow::Error::from(error))
                 }
                 Ok(Err(error)) => {
                     self.relay_selection
@@ -8679,7 +9548,7 @@ impl FallbackTransport for RuntimeFallbackTransport {
                     {
                         failed.client.close().await;
                     }
-                    RelayForwardOutcome::Failed(error)
+                    RelayForwardOutcome::Failed(anyhow::Error::from(error))
                 }
                 Err(_) => {
                     self.relay_selection
@@ -8712,6 +9581,10 @@ impl FallbackTransport for RuntimeFallbackTransport {
             .send(SignalingMessage::relay_packet(src_ip, dst_ip, encrypted))?;
         Ok(())
     }
+
+    fn mark_peer_relay_reachable(&self, peer_relay_ip: Ipv6Addr) {
+        self.clear_peer_offline(peer_relay_ip);
+    }
 }
 
 /// Send one authenticated application payload through the same fail-closed
@@ -8737,16 +9610,19 @@ async fn send_payload_with_fallback(
                 %dst_ip,
                 "P2P 直连发送失败，使用同一份 sealed packet 走中继: {error:#}"
             );
+            let relay_ips = p2p.relay_overlay_addresses(dst_ip).await;
             forward_sealed_payload(
                 fallback,
                 stats,
                 src_ip,
                 dst_ip,
                 dst_ip,
+                relay_ips,
                 Bytes::from(packet),
                 payload.len(),
             )
             .await
+            .map(|_| ())
             .with_context(|| format!("direct P2P transport failed: {error:#}"))
         }
     }
@@ -8755,22 +9631,26 @@ async fn send_payload_with_fallback(
 /// Forward ciphertext produced by the direct P2P path. The exact same `Bytes`
 /// allocation is offered to QUIC relay and then signaling; neither fallback may
 /// seal the plaintext again or advance the Secure Session nonce.
+///
+/// Returns `Ok(true)` when delivered over QUIC relay and `Ok(false)` when
+/// delivered over signaling fallback.
 async fn forward_sealed_payload(
     fallback: &dyn FallbackTransport,
     stats: &StatsCollector,
     src_ip: IpAddr,
     dst_ip: IpAddr,
     stats_peer_ip: IpAddr,
+    relay_ips: Option<(Ipv6Addr, Ipv6Addr)>,
     encrypted: Bytes,
     plaintext_len: usize,
-) -> Result<()> {
+) -> Result<bool> {
     stats.record_relay_attempt();
     let mut relay_error = None;
-    if let (IpAddr::V6(src_v6), IpAddr::V6(dst_v6)) = (src_ip, dst_ip) {
+    if let Some((src_v6, dst_v6)) = relay_ips {
         match fallback.relay(src_v6, dst_v6, encrypted.clone()).await {
             RelayForwardOutcome::Sent => {
                 stats.record_relay_tx(stats_peer_ip, plaintext_len).await;
-                return Ok(());
+                return Ok(true);
             }
             RelayForwardOutcome::Failed(error) => {
                 tracing::warn!("QUIC 中继转发 {} 失败，降级到信令中继: {error:#}", dst_ip);
@@ -8784,7 +9664,7 @@ async fn forward_sealed_payload(
         Ok(()) => {
             stats.record_signaling_sent().await;
             stats.record_relay_tx(stats_peer_ip, plaintext_len).await;
-            Ok(())
+            Ok(false)
         }
         Err(error) => {
             stats.record_p2p_send_error().await;
@@ -9022,6 +9902,7 @@ struct RelayHandle {
     generation: u64,
     relay_id: String,
     provider_node_id: NodeId,
+    endpoint: RelayEndpoint,
     client: QuicRelayClient,
     forwarding_verified: Arc<AtomicBool>,
 }
@@ -9074,6 +9955,7 @@ impl RelayState {
         client: QuicRelayClient,
         relay_id: String,
         provider_node_id: NodeId,
+        endpoint: RelayEndpoint,
     ) -> std::result::Result<Option<RelayHandle>, QuicRelayClient> {
         if self.closing.load(Ordering::Acquire) {
             return Err(client);
@@ -9087,6 +9969,7 @@ impl RelayState {
             generation,
             relay_id,
             provider_node_id: provider_node_id.clone(),
+            endpoint,
             client,
             forwarding_verified: Arc::new(AtomicBool::new(false)),
         });
@@ -9189,9 +10072,12 @@ pub(crate) struct OutboundDispatcher {
     shutdown_started: Arc<AtomicBool>,
 }
 
+const OUTBOUND_WORKER_IDLE_TTL: Duration = Duration::from_secs(300);
+
 struct OutboundWorker {
     sender: Option<mpsc::Sender<OutboundPacket>>,
     task: JoinHandle<()>,
+    last_used: Instant,
 }
 
 impl OutboundDispatcher {
@@ -9238,10 +10124,14 @@ impl OutboundDispatcher {
         if self.shutdown_started.load(Ordering::Acquire) {
             return OutboundSubmitOutcome::WorkerUnavailable;
         }
-        let sender = workers
-            .get(&dst_ip)
-            .and_then(|worker| worker.sender.clone())
-            .unwrap_or_else(|| self.spawn_worker(workers, dst_ip));
+        let now = Instant::now();
+        let sender = if let Some(worker) = workers.get_mut(&dst_ip) {
+            worker.last_used = now;
+            worker.sender.clone()
+        } else {
+            None
+        }
+        .unwrap_or_else(|| self.spawn_worker(workers, dst_ip));
 
         match sender.try_send(packet) {
             Ok(()) => OutboundSubmitOutcome::Queued,
@@ -9266,6 +10156,20 @@ impl OutboundDispatcher {
         workers: &mut HashMap<IpAddr, OutboundWorker>,
         dst_ip: IpAddr,
     ) -> mpsc::Sender<OutboundPacket> {
+        let now = Instant::now();
+        if workers.len() >= 64 {
+            workers.retain(|key, worker| {
+                let keep = *key == dst_ip
+                    || (!worker.task.is_finished()
+                        && now.saturating_duration_since(worker.last_used)
+                            < OUTBOUND_WORKER_IDLE_TTL);
+                if !keep {
+                    worker.sender.take();
+                    worker.task.abort();
+                }
+                keep
+            });
+        }
         let (sender, receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
         let transport = self.transport.clone();
         let task = tokio::spawn(transport.run_queue(receiver));
@@ -9274,6 +10178,7 @@ impl OutboundDispatcher {
             OutboundWorker {
                 sender: Some(sender.clone()),
                 task,
+                last_used: now,
             },
         );
         sender
@@ -9307,7 +10212,14 @@ impl OutboundDispatcher {
         for (dst_ip, mut task) in tasks {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                unfinished.insert(dst_ip, OutboundWorker { sender: None, task });
+                unfinished.insert(
+                    dst_ip,
+                    OutboundWorker {
+                        sender: None,
+                        task,
+                        last_used: Instant::now(),
+                    },
+                );
                 continue;
             }
             match tokio::time::timeout(remaining, &mut task).await {
@@ -9319,7 +10231,14 @@ impl OutboundDispatcher {
                 }
                 Err(_) => {
                     task.abort();
-                    unfinished.insert(dst_ip, OutboundWorker { sender: None, task });
+                    unfinished.insert(
+                        dst_ip,
+                        OutboundWorker {
+                            sender: None,
+                            task,
+                            last_used: Instant::now(),
+                        },
+                    );
                 }
             }
         }
@@ -9357,10 +10276,15 @@ impl OutboundDispatcher {
         relay: QuicRelayClient,
         relay_id: String,
         provider_node_id: NodeId,
+        endpoint: RelayEndpoint,
     ) -> std::result::Result<Option<RelayHandle>, QuicRelayClient> {
         self.relay_state
-            .install_relay(relay, relay_id, provider_node_id)
+            .install_relay(relay, relay_id, provider_node_id, endpoint)
             .await
+    }
+
+    async fn clear_relay(&self, generation: u64) -> Option<RelayHandle> {
+        self.relay_state.clear_relay(generation).await
     }
 
     async fn clear_relay_with_recovery(&self, generation: u64) -> Option<RelayHandle> {
@@ -9568,6 +10492,7 @@ impl P2pOutboundTransport {
 
         let mut sent = 0;
         let mut sent_bytes = 0;
+        let mut fallback_packets = Vec::new();
         for (packet, outcome) in packets.into_iter().zip(results) {
             match outcome {
                 Ok(InPlaceSendOutcome::Sent) => {
@@ -9588,7 +10513,7 @@ impl P2pOutboundTransport {
                         packet.dst_ip,
                         error
                     );
-                    self.send_fallback(packet, encoded_len, stats_peer_ip).await;
+                    fallback_packets.push((packet, encoded_len));
                 }
                 Err(error) => {
                     self.stats.record_p2p_send_error().await;
@@ -9601,33 +10526,69 @@ impl P2pOutboundTransport {
                 .record_p2p_tx_batch(stats_peer_ip, sent, sent_bytes)
                 .await;
         }
+        if !fallback_packets.is_empty() {
+            self.send_fallback_batch(fallback_packets, stats_peer_ip)
+                .await;
+        }
         if let Some(done) = slow_path_done {
             let _ = done.send(());
         }
     }
 
-    async fn send_fallback(
+    async fn send_fallback_batch(
+        &self,
+        fallback_packets: Vec<(OutboundPacket, usize)>,
+        stats_peer_ip: IpAddr,
+    ) {
+        let mut iter = fallback_packets.into_iter();
+        let Some((first_packet, first_len)) = iter.next() else {
+            return;
+        };
+        let relay_ips = self.p2p.relay_overlay_addresses(first_packet.dst_ip).await;
+        let _ = self
+            .send_fallback_with_relay_ips(first_packet, first_len, stats_peer_ip, relay_ips)
+            .await;
+
+        // Keep per-peer fallback delivery strictly ordered: firing 16 parallel
+        // independent QUIC streams for the same peer severely reorders TCP
+        // segments (triggering dupACK stalls) and amplifies one relay fault
+        // into 16 failure marks and cross-transport QUIC/signaling races.
+        // Distinct peers already execute concurrently on separate workers.
+        for (packet, encoded_len) in iter {
+            let _ = self
+                .send_fallback_with_relay_ips(packet, encoded_len, stats_peer_ip, relay_ips)
+                .await;
+        }
+    }
+
+    async fn send_fallback_with_relay_ips(
         &self,
         packet: OutboundPacket,
         encoded_len: usize,
         stats_peer_ip: IpAddr,
-    ) {
+        relay_ips: Option<(Ipv6Addr, Ipv6Addr)>,
+    ) -> bool {
         let plaintext_len = packet.plaintext_len();
         let src_ip = packet.src_ip;
         let dst_ip = packet.dst_ip;
         let encrypted = packet.into_encrypted_bytes(encoded_len);
-        if let Err(error) = forward_sealed_payload(
+        match forward_sealed_payload(
             self.fallback.as_ref(),
             &self.stats,
             src_ip,
             dst_ip,
             stats_peer_ip,
+            relay_ips,
             encrypted,
             plaintext_len,
         )
         .await
         {
-            tracing::warn!("通过中继通道向 {} 转发数据包失败: {error:#}", dst_ip);
+            Ok(used_quic) => used_quic,
+            Err(error) => {
+                tracing::warn!("通过中继通道向 {} 转发数据包失败: {error:#}", dst_ip);
+                false
+            }
         }
     }
 }
@@ -9656,41 +10617,213 @@ impl OutboundTransport for P2pOutboundTransport {
     }
 }
 
-fn spawn_relay_reconnect(runtime: &ClientRuntime) -> JoinHandle<()> {
+fn apply_relay_reconnect_outcome(runtime: &mut ClientRuntime, outcome: RelayReconnectOutcome) {
+    let now = Instant::now();
+    match outcome {
+        RelayReconnectOutcome::Connected => {
+            runtime.relay_reconnect_failures = 0;
+            runtime.relay_reconnect_next_at = None;
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            {
+                runtime.relay_recovery_path = PathRecoveryState::Connected;
+            }
+        }
+        RelayReconnectOutcome::SkippedNoEndpoints
+        | RelayReconnectOutcome::SkippedMembershipBlocked => {
+            runtime.relay_reconnect_failures = 0;
+            runtime.relay_reconnect_next_at = None;
+        }
+        RelayReconnectOutcome::SkippedCooldown { retry_after_ms } => {
+            let wait = Duration::from_millis(
+                retry_after_ms.clamp(500, RELAY_SELECTION_SWITCH_COOLDOWN_MS),
+            );
+            runtime.relay_reconnect_next_at = Some(now + wait);
+        }
+        RelayReconnectOutcome::Failed => {
+            let delay = relay_reconnect_backoff(runtime.relay_reconnect_failures);
+            runtime.relay_reconnect_failures = runtime.relay_reconnect_failures.saturating_add(1);
+            runtime.relay_reconnect_next_at = Some(now + delay);
+            if runtime.relay_reconnect_failures == 3 {
+                tracing::warn!(
+                    diagnostic_id = "relay.selection.backoff",
+                    failures = runtime.relay_reconnect_failures,
+                    next_retry_secs = delay.as_secs(),
+                    "QUIC Relay 连续连接失败，已延长重试间隔；请确认客户端到 Relay 地址的 UDP 入站未被防火墙或 NAT 阻断"
+                );
+            }
+        }
+    }
+}
+
+async fn schedule_relay_reconnect_if_needed(runtime: &mut ClientRuntime) {
+    if runtime.outbound.relay_handle().await.is_some() || runtime.relay_reconnect_task.is_some() {
+        return;
+    }
+    if runtime.assigned_ips.relay_ipv6().is_none() {
+        runtime.relay_reconnect_failures = 0;
+        runtime.relay_reconnect_next_at = None;
+        return;
+    }
+    if runtime.signaling.relay_endpoints().await.is_empty() {
+        runtime.relay_reconnect_failures = 0;
+        runtime.relay_reconnect_next_at = None;
+        return;
+    }
+    let now = Instant::now();
+    if runtime
+        .relay_reconnect_next_at
+        .is_some_and(|next_at| now < next_at)
+    {
+        return;
+    }
+    let membership_blocked = match (runtime.node_state.as_ref(), runtime.network_id.as_ref()) {
+        (Some(state), Some(network_id)) => {
+            let snapshot = state.snapshot().await;
+            relay_membership_blocks_connection(&snapshot, &runtime.identity, network_id)
+        }
+        _ => false,
+    };
+    if membership_blocked {
+        // A member that is still joining the network cannot receive a
+        // Relay grant. Do not let this expected state poison the
+        // reconnect backoff; try again as soon as membership becomes active.
+        runtime.relay_reconnect_failures = 0;
+        runtime.relay_reconnect_next_at = None;
+        return;
+    }
+    // Ensure host bypass routes cover every candidate relay IP *before* opening
+    // the QUIC socket so handshakes never loop into the TUN under global proxy.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    sync_linux_relay_bypasses(runtime).await;
+
+    if runtime.outbound.begin_relay_reconnect().await {
+        runtime.relay_reconnect_task = Some(spawn_relay_reconnect(runtime));
+    }
+}
+
+async fn reconcile_relay_endpoints_update(
+    runtime: &mut ClientRuntime,
+    latest_endpoints: Vec<RelayEndpoint>,
+) {
+    // Abort any in-flight reconnect task targeting outdated endpoints/pins so
+    // it cannot install a withdrawn relay or poison the new endpoint's backoff.
+    if let Some(task) = runtime.relay_reconnect_task.take() {
+        task.abort();
+        runtime.outbound.finish_relay_reconnect();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    {
+        let mut addrs: Vec<SocketAddr> = latest_endpoints.iter().map(|ep| ep.addr).collect();
+        if let Some(current) = runtime.outbound.relay_handle().await {
+            if latest_endpoints.contains(&current.endpoint) && !addrs.contains(&current.endpoint.addr)
+            {
+                addrs.push(current.endpoint.addr);
+            }
+        }
+        if let Err(error) = runtime
+            .route_manager
+            .add_peer_bypasses("@relay-endpoints", &addrs)
+            .await
+        {
+            tracing::warn!("无法同步 QUIC 中继物理网络旁路: {error:#}");
+        }
+    }
+
+    runtime
+        .relay_selection
+        .write()
+        .await
+        .sync_endpoints_and_reset_cooldowns(&latest_endpoints);
+
+    if let Some(current) = runtime.outbound.relay_handle().await {
+        if !latest_endpoints.contains(&current.endpoint) {
+            tracing::info!(
+                relay_id = %current.relay_id,
+                "当前 QUIC 中继端点已下线或证书指纹已变更，立即切换连接"
+            );
+            if let Some(removed) = runtime.outbound.clear_relay(current.generation).await {
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                {
+                    runtime.relay_recovery_path = PathRecoveryState::Disconnected;
+                }
+                removed.client.close().await;
+            }
+        }
+    }
+
+    runtime.relay_reconnect_failures = 0;
+    runtime.relay_reconnect_next_at = None;
+    if !latest_endpoints.is_empty() {
+        schedule_relay_reconnect_if_needed(runtime).await;
+    }
+}
+
+fn spawn_relay_reconnect(runtime: &ClientRuntime) -> JoinHandle<RelayReconnectOutcome> {
     let signaling = runtime.signaling.clone();
     let identity = runtime.identity.clone();
-    let assigned_ip = runtime.assigned_ip;
+    let relay_ip = runtime.assigned_ips.relay_ipv6();
     let outbound = runtime.outbound.clone();
     let network_id = runtime.network_id.clone();
     let node_state = runtime.node_state.clone();
     let relay_selection = runtime.relay_selection.clone();
 
     tokio::spawn(async move {
+        let Some(relay_ip) = relay_ip else {
+            outbound.finish_relay_reconnect();
+            return RelayReconnectOutcome::SkippedNoEndpoints;
+        };
         let snapshot = match node_state.as_ref() {
             Some(state) => Some(state.snapshot().await),
             None => None,
         };
-        let relay = connect_quic_relay(
+        let outcome = match connect_quic_relay_detailed(
             signaling.as_ref(),
             &identity,
-            assigned_ip,
+            relay_ip,
             network_id.as_ref(),
             snapshot.as_ref(),
             relay_selection.as_ref(),
         )
-        .await;
-        if let Some(relay) = relay {
-            match outbound
-                .install_relay(relay.client, relay.relay_id, relay.provider_node_id)
-                .await
-            {
-                Ok(Some(previous)) => previous.client.close().await,
-                Ok(None) => {}
-                Err(relay) => relay.close().await,
+        .await
+        {
+            RelayConnectResult::Connected(relay) => {
+                match outbound
+                    .install_relay(
+                        relay.client,
+                        relay.relay_id,
+                        relay.provider_node_id,
+                        relay.endpoint,
+                    )
+                    .await
+                {
+                    Ok(Some(previous)) => {
+                        previous.client.close().await;
+                        RelayReconnectOutcome::Connected
+                    }
+                    Ok(None) => RelayReconnectOutcome::Connected,
+                    Err(relay) => {
+                        relay.close().await;
+                        RelayReconnectOutcome::Failed
+                    }
+                }
             }
-        }
+            RelayConnectResult::NoEndpoints => RelayReconnectOutcome::SkippedNoEndpoints,
+            RelayConnectResult::NoGrants => RelayReconnectOutcome::SkippedMembershipBlocked,
+            RelayConnectResult::Cooldown { retry_after_ms } => {
+                RelayReconnectOutcome::SkippedCooldown { retry_after_ms }
+            }
+            RelayConnectResult::Failed => RelayReconnectOutcome::Failed,
+        };
         outbound.finish_relay_reconnect();
+        outcome
     })
+}
+
+fn relay_grant_within_hard_cutoff(expires_at_unix_ms: u64, now_unix_ms: u64) -> bool {
+    let cutoff_ms =
+        u64::try_from(RELAY_MEMBER_GRANT_HARD_CUTOFF.as_millis()).unwrap_or(u64::MAX);
+    now_unix_ms.saturating_add(cutoff_ms) >= expires_at_unix_ms
 }
 
 fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
@@ -9699,6 +10832,7 @@ fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
     let outbound = runtime.outbound.clone();
     let network_id = runtime.network_id.clone();
     let node_state = runtime.node_state.clone();
+    let relay_selection = runtime.relay_selection.clone();
 
     tokio::spawn(async move {
         let Some(relay) = outbound.relay_handle().await else {
@@ -9706,6 +10840,8 @@ fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
         };
         let generation = relay.generation;
         let current = relay.client.current_member_grant().await;
+        let now = unix_time_ms();
+        let must_fail_closed = relay_grant_within_hard_cutoff(current.expires_at_unix_ms, now);
 
         let snapshot = match node_state.as_ref() {
             Some(state) => Some(state.snapshot().await),
@@ -9740,20 +10876,11 @@ fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
             return;
         };
 
-        let endpoints = signaling.relay_endpoints().await;
-        let grants = issue_relay_member_grants(
-            &endpoints,
-            &identity,
-            network_id,
-            snapshot,
-            unix_time_ms(),
-        )
-        .await;
-        let Some(renewed) = renewed_relay_grant(&grants, &current).cloned() else {
+        if relay_membership_blocks_connection(snapshot, &identity, network_id) {
             tracing::warn!(
-                diagnostic_id = "relay.grant.renewal_denied",
+                diagnostic_id = "relay.grant.renewal_membership_revoked",
                 provider_node_id = %current.provider_node_id,
-                "没有取得延长有效期的 Relay 使用授权，移除当前失效连接"
+                "本机成员关系已无权访问网络资源，立即关闭 QUIC Relay 连接"
             );
             if outbound
                 .clear_relay_with_recovery(generation)
@@ -9761,6 +10888,68 @@ fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
                 .is_some()
             {
                 relay.client.close().await;
+            }
+            return;
+        }
+
+        let endpoints = signaling.relay_endpoints().await;
+        let provider_advertised = endpoints
+            .iter()
+            .any(|ep| ep.provider_node_id.as_ref() == Some(&current.provider_node_id));
+        if !provider_advertised {
+            if must_fail_closed {
+                // Fail closed near expiry when signaling no longer advertises
+                // this relay provider rather than re-injecting a stale cached
+                // endpoint to self-renew past expiry.
+                tracing::warn!(
+                    diagnostic_id = "relay.grant.renewal_provider_unavailable",
+                    provider_node_id = %current.provider_node_id,
+                    "临近过期且信令未通告该 Relay 端点，按 fail-closed 断开当前中继连接"
+                );
+                if outbound
+                    .clear_relay_with_recovery(generation)
+                    .await
+                    .is_some()
+                {
+                    relay.client.close().await;
+                }
+            } else {
+                tracing::debug!(
+                    diagnostic_id = "relay.grant.renewal_deferred_no_endpoints",
+                    provider_node_id = %current.provider_node_id,
+                    "信令暂未通告该 Relay 端点，保留尚在有效期内的 QUIC Relay 连接并稍后重试续签"
+                );
+            }
+            return;
+        }
+        let grants = issue_relay_member_grants(
+            &endpoints,
+            &identity,
+            network_id,
+            snapshot,
+            now,
+        )
+        .await;
+        let Some(renewed) = renewed_relay_grant(&grants, &current).cloned() else {
+            if must_fail_closed {
+                tracing::warn!(
+                    diagnostic_id = "relay.grant.renewal_denied",
+                    provider_node_id = %current.provider_node_id,
+                    "临近过期仍未取得延长有效期的 Relay 使用授权，移除当前失效连接"
+                );
+                if outbound
+                    .clear_relay_with_recovery(generation)
+                    .await
+                    .is_some()
+                {
+                    relay.client.close().await;
+                }
+            } else {
+                tracing::warn!(
+                    diagnostic_id = "relay.grant.renewal_deferred",
+                    provider_node_id = %current.provider_node_id,
+                    "暂未取得新的 Relay 使用授权，保留当前有效连接并在下次周期重试"
+                );
             }
             return;
         };
@@ -9778,33 +10967,61 @@ fn spawn_relay_grant_renewal(runtime: &ClientRuntime) -> JoinHandle<()> {
                 "Relay 使用授权已在现有连接上续签"
             ),
             Ok(Err(error)) => {
-                tracing::warn!(
-                    diagnostic_id = "relay.grant.renewal_failed",
-                    provider_node_id = %renewed.provider_node_id,
-                    error = %error,
-                    "Relay 使用授权续签被拒绝，移除当前连接并等待自愈重连"
-                );
-                if outbound
-                    .clear_relay_with_recovery(generation)
-                    .await
-                    .is_some()
-                {
-                    relay.client.close().await;
+                let error_text = error.to_string();
+                let explicit_server_rejection = error_text.contains("授权更新被拒绝")
+                    || error_text.contains("授权更新失败");
+                let transport_closed = relay.client.is_closed();
+                if explicit_server_rejection || transport_closed || must_fail_closed {
+                    relay_selection
+                        .write()
+                        .await
+                        .mark_failure(&relay.relay_id, unix_time_ms());
+                    tracing::warn!(
+                        diagnostic_id = "relay.grant.renewal_failed",
+                        provider_node_id = %renewed.provider_node_id,
+                        transport_closed,
+                        explicit_server_rejection,
+                        error = %error,
+                        "Relay 使用授权续签被拒绝、连接已断开或临近过期，移除当前连接并等待自愈重连"
+                    );
+                    if outbound
+                        .clear_relay_with_recovery(generation)
+                        .await
+                        .is_some()
+                    {
+                        relay.client.close().await;
+                    }
+                } else {
+                    tracing::warn!(
+                        diagnostic_id = "relay.grant.renewal_retry_later",
+                        provider_node_id = %renewed.provider_node_id,
+                        error = %error,
+                        "Relay 使用授权续签发生瞬时传输错误，当前授权仍有效，稍后重试"
+                    );
                 }
             }
             Err(_) => {
-                tracing::warn!(
-                    diagnostic_id = "relay.grant.renewal_timeout",
-                    provider_node_id = %renewed.provider_node_id,
-                    timeout = ?RELAY_AUTHORIZATION_UPDATE_TIMEOUT,
-                    "Relay 使用授权续签超时，移除当前连接并等待自愈重连"
-                );
-                if outbound
-                    .clear_relay_with_recovery(generation)
-                    .await
-                    .is_some()
-                {
-                    relay.client.close().await;
+                if must_fail_closed {
+                    tracing::warn!(
+                        diagnostic_id = "relay.grant.renewal_timeout",
+                        provider_node_id = %renewed.provider_node_id,
+                        timeout = ?RELAY_AUTHORIZATION_UPDATE_TIMEOUT,
+                        "Relay 使用授权临近过期且续签超时，移除当前连接并等待自愈重连"
+                    );
+                    if outbound
+                        .clear_relay_with_recovery(generation)
+                        .await
+                        .is_some()
+                    {
+                        relay.client.close().await;
+                    }
+                } else {
+                    tracing::warn!(
+                        diagnostic_id = "relay.grant.renewal_timeout_retry_later",
+                        provider_node_id = %renewed.provider_node_id,
+                        timeout = ?RELAY_AUTHORIZATION_UPDATE_TIMEOUT,
+                        "Relay 使用授权续签超时，当前授权尚在有效期内，保留连接并稍后重试"
+                    );
                 }
             }
         }
@@ -9943,7 +11160,8 @@ async fn handle_signaling_event(
         }
 
         SignalingEvent::ExitNodeRegions { .. }
-        | SignalingEvent::AdminRemoteNodeControl { .. } => {}
+        | SignalingEvent::AdminRemoteNodeControl { .. }
+        | SignalingEvent::RelayEndpointsUpdated { .. } => {}
 
         SignalingEvent::Error { code, message } => {
             tracing::error!("信令错误 {}: {}", code, message);
@@ -9980,9 +11198,8 @@ async fn remove_offline_peer(
     Some(removed_peer)
 }
 
-/// Whether an actually removed peer is the Exit target from this runtime's
-/// configuration. The configured target accepts either a client ID or one of
-/// the peer's virtual IP addresses, matching route resolution semantics.
+/// Whether an actually removed peer is the configured or active/pending Exit
+/// target. Accepts `client_id`, canonical `node_*` `NodeId`, or virtual IPv4/IPv6.
 fn peer_is_configured_exit(peer: &PeerInfo, configured_exit_node: Option<&str>) -> bool {
     let Some(target) = configured_exit_node
         .map(str::trim)
@@ -9997,15 +11214,28 @@ fn peer_is_configured_exit(peer: &PeerInfo, configured_exit_node: Option<&str>) 
     if let Ok(ipv4) = target.parse::<Ipv4Addr>() {
         return peer.virtual_ips.ipv4 == Some(ipv4);
     }
-    peer.client_id == target
+    if let Ok(node_id) = NodeId::parse(target) {
+        return NodeId::from_public_key(&peer.public_key) == node_id;
+    }
+    let normalized = target.strip_prefix("node_").unwrap_or(target);
+    peer.client_id == target || peer.client_id == normalized
 }
 
 fn request_exit_recovery_on_offline(
     sender: &RuntimeRecoveryTriggerSender,
     removed_peer: Option<&PeerInfo>,
     configured_exit_node: Option<&str>,
+    active_exit: Option<&NodeId>,
+    pending_exit: Option<&NodeId>,
 ) {
-    if !removed_peer.is_some_and(|peer| peer_is_configured_exit(peer, configured_exit_node)) {
+    let matches_exit = removed_peer.is_some_and(|peer| {
+        if peer_is_configured_exit(peer, configured_exit_node) {
+            return true;
+        }
+        let removed_node_id = NodeId::from_public_key(&peer.public_key);
+        active_exit == Some(&removed_node_id) || pending_exit == Some(&removed_node_id)
+    });
+    if !matches_exit {
         return;
     }
     if !sender.try_trigger(RecoveryTrigger::ExitDisconnected) {

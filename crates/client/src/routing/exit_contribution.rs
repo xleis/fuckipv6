@@ -13,6 +13,7 @@ use fuckipv6_common::domain::{
     NetworkMemberDirectory, NodeId, NodeLocalAccessPolicy,
 };
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// A roster older than this is not safe evidence for an owner restriction.
 pub(crate) const EXIT_MEMBER_DIRECTORY_MAX_AGE_MS: u64 = 90_000;
@@ -111,8 +112,17 @@ impl ExitContributionRuntimeDenial {
 /// Stateful, per-network Exit admission gate. It never reads configuration
 /// files on the packet path; policy and roster updates are pushed by the
 /// runtime control plane.
-#[derive(Debug)]
+///
+/// Cloning shares the underlying state so the L4 `ExitProxyServer` enforces
+/// the exact same live authorization, revocation, time-window, and quota
+/// accounting as the main event loop.
+#[derive(Debug, Clone)]
 pub(crate) struct ExitContributionGate {
+    inner: Arc<Mutex<ExitContributionGateInner>>,
+}
+
+#[derive(Debug)]
+struct ExitContributionGateInner {
     owner_node_id: NodeId,
     network_id: Option<NetworkId>,
     network_context: Option<ExitContributionNetworkContext>,
@@ -129,44 +139,54 @@ pub(crate) struct ExitContributionGate {
 impl ExitContributionGate {
     pub(crate) fn new(owner_node_id: NodeId, network_id: Option<NetworkId>) -> Self {
         Self {
-            owner_node_id,
-            network_id,
-            network_context: None,
-            policy: None,
-            member_directory: None,
-            member_directory_received_at_unix_ms: None,
-            authorization_requests: BTreeMap::new(),
-            usage_period_started_at_unix_ms: 0,
-            bytes_forwarded: 0,
-            bandwidth_window_started_at_unix_ms: None,
-            bandwidth_window_bytes: 0,
+            inner: Arc::new(Mutex::new(ExitContributionGateInner {
+                owner_node_id,
+                network_id,
+                network_context: None,
+                policy: None,
+                member_directory: None,
+                member_directory_received_at_unix_ms: None,
+                authorization_requests: BTreeMap::new(),
+                usage_period_started_at_unix_ms: 0,
+                bytes_forwarded: 0,
+                bandwidth_window_started_at_unix_ms: None,
+                bandwidth_window_bytes: 0,
+            })),
         }
+    }
+
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, ExitContributionGateInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Replace the authoritative owner policy. A revision or content change
     /// starts new local usage accounting so a newly configured quota cannot be
     /// charged for Exit traffic forwarded before it was activated.
     pub(crate) fn replace_policy(&mut self, policy: Option<NodeLocalAccessPolicy>) {
-        if self.policy == policy {
+        let mut inner = self.lock_inner();
+        if inner.policy == policy {
             return;
         }
-        self.policy = policy;
-        self.reset_usage();
+        inner.policy = policy;
+        inner.reset_usage();
     }
 
     /// Replace the signed network terms that authorize Exit contribution. A
     /// missing context is never equivalent to permission.
     pub(crate) fn replace_network_context(&mut self, context: ExitContributionNetworkContext) {
-        self.network_context = Some(context);
+        self.lock_inner().network_context = Some(context);
     }
 
     pub(crate) fn has_network_context(&self) -> bool {
-        self.network_context.is_some()
+        self.lock_inner().network_context.is_some()
     }
 
     pub(crate) fn clear_network_context(&mut self) {
-        self.network_context = None;
-        self.clear_authorization_requests();
+        let mut inner = self.lock_inner();
+        inner.network_context = None;
+        inner.authorization_requests.clear();
     }
 
     pub(crate) fn replace_member_directory(
@@ -174,31 +194,53 @@ impl ExitContributionGate {
         directory: NetworkMemberDirectory,
         received_at_unix_ms: u64,
     ) -> Result<(), ExitContributionRuntimeDenial> {
-        let network_id = self
+        let mut inner = self.lock_inner();
+        let network_id = inner
             .network_id
             .as_ref()
             .ok_or(ExitContributionRuntimeDenial::MissingNetworkContext)?;
         if directory.network_id != *network_id {
             return Err(ExitContributionRuntimeDenial::MemberDirectoryUnavailable);
         }
-        self.member_directory = Some(directory);
-        self.member_directory_received_at_unix_ms = Some(received_at_unix_ms);
+        inner.member_directory = Some(directory);
+        inner.member_directory_received_at_unix_ms = Some(received_at_unix_ms);
         Ok(())
     }
 
     pub(crate) fn clear_member_directory(&mut self) {
-        self.member_directory = None;
-        self.member_directory_received_at_unix_ms = None;
+        let mut inner = self.lock_inner();
+        inner.member_directory = None;
+        inner.member_directory_received_at_unix_ms = None;
     }
 
     pub(crate) fn clear_authorization_requests(&mut self) {
-        self.authorization_requests.clear();
+        self.lock_inner().authorization_requests.clear();
     }
 
     /// Check one authenticated Exit request without consuming quota. Call
     /// [`record_forwarded`](Self::record_forwarded) only after every remaining
     /// forwarding authorization succeeds.
     pub(crate) fn authorize(
+        &self,
+        requester_node_id: &NodeId,
+        now_unix_ms: u64,
+    ) -> Result<ExitContributionAccessDecision, ExitContributionRuntimeDenial> {
+        self.lock_inner().authorize(requester_node_id, now_unix_ms)
+    }
+
+    /// Account bytes that were accepted by every Exit forwarding check.
+    pub(crate) fn record_forwarded(&mut self, bytes: usize, now_unix_ms: u64) {
+        self.record_forwarded_shared(bytes, now_unix_ms);
+    }
+
+    /// Shared-reference variant for concurrent L4 `ExitProxyServer` sessions.
+    pub(crate) fn record_forwarded_shared(&self, bytes: usize, now_unix_ms: u64) {
+        self.lock_inner().record_forwarded(bytes, now_unix_ms);
+    }
+}
+
+impl ExitContributionGateInner {
+    fn authorize(
         &self,
         requester_node_id: &NodeId,
         now_unix_ms: u64,
@@ -298,7 +340,7 @@ impl ExitContributionGate {
     }
 
     /// Account bytes that were accepted by every Exit forwarding check.
-    pub(crate) fn record_forwarded(&mut self, bytes: usize, now_unix_ms: u64) {
+    fn record_forwarded(&mut self, bytes: usize, now_unix_ms: u64) {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
         let quit_period_start = self
             .policy
@@ -349,13 +391,15 @@ impl ExitContributionGate {
         let observed_bandwidth_kbps = self
             .bandwidth_window_started_at_unix_ms
             .and_then(|started_at| {
-                let elapsed_ms = now_unix_ms.saturating_sub(started_at);
-                (elapsed_ms > 0 && elapsed_ms < EXIT_BANDWIDTH_WINDOW_MS).then(|| {
-                    self.bandwidth_window_bytes
-                        .saturating_mul(8)
-                        .checked_div(elapsed_ms)
-                        .unwrap_or(u64::MAX)
-                })
+                let raw_elapsed_ms = now_unix_ms.saturating_sub(started_at);
+                (self.bandwidth_window_bytes > 0 && raw_elapsed_ms < EXIT_BANDWIDTH_WINDOW_MS)
+                    .then(|| {
+                        let elapsed_ms = raw_elapsed_ms.max(1);
+                        self.bandwidth_window_bytes
+                            .saturating_mul(8)
+                            .checked_div(elapsed_ms)
+                            .unwrap_or(u64::MAX)
+                    })
             })
             .unwrap_or(0);
         ExitContributionUsage {

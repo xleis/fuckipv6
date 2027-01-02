@@ -7,44 +7,70 @@ use super::protocol::{
 };
 use super::sniff::{sniff_domain, sniff_required_len, MAX_SNIFF_BYTES};
 use honk_netstack::{
-    AcceptOpts, Config, CongestionControl, ExcludeSet, FlowId, Mode, Ready, Refuse, Rx, Stack,
-    StreamError,
+    AcceptOpts, AcceptWhen, Config, CongestionControl, ExcludeSet, FlowId, Keepalive, Mode, Ready,
+    Refuse, Rx, Stack, StreamError,
 };
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-const INBOUND_PKT_QUEUE: usize = 2048;
+const INBOUND_PKT_QUEUE: usize = 4096;
 const TCP_CMD_QUEUE: usize = 4096;
-const UDP_REPLY_QUEUE: usize = 1024;
+const UDP_REPLY_QUEUE: usize = 2048;
 const PER_FLOW_UPSTREAM_QUEUE: usize = 64;
+/// Bound per-flow downstream buffering (`32 * 16 KiB = 512 KiB`) so slow local
+/// readers apply TCP backpressure to the Exit stream instead of growing memory
+/// without bound.
+const PER_FLOW_DOWNSTREAM_PERMITS: usize = 32;
 const SNIFF_WAIT: Duration = Duration::from_millis(80);
 const UPSTREAM_DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+const HALF_CLOSE_WAIT: Duration = Duration::from_secs(30);
 const UDP_SESSION_IDLE: Duration = Duration::from_secs(60);
+const UDP_IDLE_POLL: Duration = Duration::from_secs(5);
+const TCP_KEEPALIVE: Keepalive = Keepalive {
+    idle: Duration::from_secs(60),
+    interval: Duration::from_secs(15),
+    probes: 4,
+};
+
+struct InboundProxyPacket {
+    exit_ip: Option<IpAddr>,
+    packet: Vec<u8>,
+}
 
 enum TcpFromUpstream {
-    Data(FlowId, Vec<u8>),
+    Complete(FlowId),
+    Refuse(FlowId),
+    Data(FlowId, Vec<u8>, OwnedSemaphorePermit),
     Eof(FlowId),
     Abort(FlowId),
     WakeRx(FlowId),
 }
 
 struct TcpFlowBridge {
+    exit_ip: IpAddr,
+    deferred_pending: bool,
     to_upstream: Option<mpsc::Sender<Vec<u8>>>,
-    pending_to_stack: VecDeque<Vec<u8>>,
+    rx_paused: Arc<AtomicBool>,
+    local_eof: bool,
+    pending_to_stack: VecDeque<(Vec<u8>, OwnedSemaphorePermit)>,
     pending_offset: usize,
     upstream_eof: bool,
+    shutdown_sent: bool,
+    downstream_sem: Arc<Semaphore>,
 }
 
 /// Handle owned by `ClientRuntime` to feed outbound proxy packets into
 /// `honk-netstack` and dynamically update the active Exit Node's virtual IP.
 pub struct HonkProxyBridge {
-    pkt_tx: mpsc::Sender<Vec<u8>>,
+    pkt_tx: mpsc::Sender<InboundProxyPacket>,
     exit_ip_tx: watch::Sender<Option<IpAddr>>,
     task: JoinHandle<()>,
 }
@@ -66,15 +92,44 @@ impl HonkProxyBridge {
     }
 
     /// Update the active Exit Node's virtual LAN IP (e.g. `10.73.93.1` or `fd6f:...`).
+    ///
+    /// Changing the Exit IP or clearing it (`None`) immediately aborts stale
+    /// flows and drops UDP relay sessions bound to the previous Exit so
+    /// applications fail fast and reconnect through the new Exit.
     pub fn set_exit_ip(&self, ip: Option<IpAddr>) {
         if *self.exit_ip_tx.borrow() != ip {
             let _ = self.exit_ip_tx.send(ip);
         }
     }
 
-    /// Feed one outbound IPv4/IPv6 packet from the TUN device into `honk-netstack`.
+    /// Feed one outbound IPv4/IPv6 packet from the TUN device into `honk-netstack`
+    /// using the currently active Exit IP.
     pub fn ingest(&self, packet: Vec<u8>) {
-        let _ = self.pkt_tx.try_send(packet);
+        if self
+            .pkt_tx
+            .try_send(InboundProxyPacket {
+                exit_ip: None,
+                packet,
+            })
+            .is_err()
+        {
+            tracing::debug!("honk_proxy 入站队列已满，丢弃数据包");
+        }
+    }
+
+    /// Feed one outbound IPv4/IPv6 packet explicitly targeted at a specific Exit
+    /// virtual IP (used by per-flow `TrafficPolicy` rules targeting secondary Exits).
+    pub fn ingest_for_exit(&self, exit_ip: IpAddr, packet: Vec<u8>) {
+        if self
+            .pkt_tx
+            .try_send(InboundProxyPacket {
+                exit_ip: Some(exit_ip),
+                packet,
+            })
+            .is_err()
+        {
+            tracing::debug!(%exit_ip, "honk_proxy 定向 Exit 入站队列已满，丢弃数据包");
+        }
     }
 }
 
@@ -86,9 +141,9 @@ impl Drop for HonkProxyBridge {
 
 async fn run_stack_loop(
     mtu: u16,
-    mut pkt_rx: mpsc::Receiver<Vec<u8>>,
+    mut pkt_rx: mpsc::Receiver<InboundProxyPacket>,
     tun_tx: mpsc::Sender<Vec<u8>>,
-    exit_ip_rx: watch::Receiver<Option<IpAddr>>,
+    mut exit_ip_rx: watch::Receiver<Option<IpAddr>>,
 ) {
     let mut secret = [0u8; 32];
     let _ = getrandom::fill(&mut secret);
@@ -108,48 +163,78 @@ async fn run_stack_loop(
         mpsc::channel::<(SocketAddr, SocketAddr, Vec<u8>)>(UDP_REPLY_QUEUE);
 
     let mut tcp_flows: HashMap<FlowId, TcpFlowBridge> = HashMap::new();
-    let mut udp_sessions: HashMap<SocketAddr, mpsc::Sender<(SocketAddr, Vec<u8>)>> = HashMap::new();
+    let mut udp_sessions: HashMap<(IpAddr, SocketAddr), mpsc::Sender<(SocketAddr, Vec<u8>)>> =
+        HashMap::new();
     let mut tx_buf = vec![0u8; 65536];
+    let mut current_default_exit: Option<IpAddr> = *exit_ip_rx.borrow();
 
     loop {
         let next_timeout = stack.poll_timeout();
         tokio::select! {
-            biased;
+            changed = exit_ip_rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let next_exit = *exit_ip_rx.borrow_and_update();
+                if next_exit != current_default_exit {
+                    let prev_exit = current_default_exit;
+                    current_default_exit = next_exit;
+                    // Tear down sessions bound to the old Exit (or all sessions
+                    // when proxy is disabled / fail-closed).
+                    if next_exit.is_none() {
+                        udp_sessions.clear();
+                        let stale_ids: Vec<FlowId> = tcp_flows.keys().copied().collect();
+                        for id in stale_ids {
+                            abort_tcp_flow(&mut stack, &mut tcp_flows, id);
+                        }
+                    } else if let Some(old_ip) = prev_exit {
+                        udp_sessions.retain(|(exit_ip, _), _| *exit_ip != old_ip);
+                        let stale_ids: Vec<FlowId> = tcp_flows
+                            .iter()
+                            .filter(|(_, flow)| flow.exit_ip == old_ip)
+                            .map(|(id, _)| *id)
+                            .collect();
+                        for id in stale_ids {
+                            abort_tcp_flow(&mut stack, &mut tcp_flows, id);
+                        }
+                    }
+                    drain_stack_tx(&mut stack, Instant::now(), &mut tx_buf, &tun_tx);
+                }
+            }
 
             maybe_pkt = pkt_rx.recv() => {
                 let Some(first_pkt) = maybe_pkt else {
                     break;
                 };
                 let now = Instant::now();
-                process_rx_packet(
+                process_inbound_packet(
                     &mut stack,
                     now,
-                    &first_pkt,
+                    first_pkt,
+                    current_default_exit,
+                    &mut tcp_flows,
                     &mut udp_sessions,
-                    &exit_ip_rx,
+                    &tcp_cmd_tx,
                     &udp_reply_tx,
                 );
                 // Drain a small batch (up to 64 packets) at the same timestamp.
                 for _ in 0..63 {
                     match pkt_rx.try_recv() {
-                        Ok(pkt) => process_rx_packet(
+                        Ok(pkt) => process_inbound_packet(
                             &mut stack,
                             now,
-                            &pkt,
+                            pkt,
+                            current_default_exit,
+                            &mut tcp_flows,
                             &mut udp_sessions,
-                            &exit_ip_rx,
+                            &tcp_cmd_tx,
                             &udp_reply_tx,
                         ),
                         Err(_) => break,
                     }
                 }
-                accept_pending_tcp(
-                    &mut stack,
-                    &mut tcp_flows,
-                    &exit_ip_rx,
-                    &tcp_cmd_tx,
-                );
                 drain_stack_events(&mut stack, &mut tcp_flows);
+                service_due_timeout(&mut stack, &mut tcp_flows);
                 drain_stack_tx(&mut stack, Instant::now(), &mut tx_buf, &tun_tx);
             }
 
@@ -165,6 +250,7 @@ async fn run_stack_loop(
                     }
                 }
                 drain_stack_events(&mut stack, &mut tcp_flows);
+                service_due_timeout(&mut stack, &mut tcp_flows);
                 drain_stack_tx(&mut stack, Instant::now(), &mut tx_buf, &tun_tx);
             }
 
@@ -181,6 +267,7 @@ async fn run_stack_loop(
                         Err(_) => break,
                     }
                 }
+                service_due_timeout(&mut stack, &mut tcp_flows);
                 drain_stack_tx(&mut stack, Instant::now(), &mut tx_buf, &tun_tx);
             }
 
@@ -194,6 +281,16 @@ async fn run_stack_loop(
     }
 }
 
+fn service_due_timeout(stack: &mut Stack, tcp_flows: &mut HashMap<FlowId, TcpFlowBridge>) {
+    if let Some(deadline) = stack.poll_timeout() {
+        let now = Instant::now();
+        if now >= deadline {
+            stack.handle_timeout(now);
+            drain_stack_events(stack, tcp_flows);
+        }
+    }
+}
+
 async fn sleep_until_opt(deadline: Option<Instant>) {
     match deadline {
         Some(t) => tokio::time::sleep_until(tokio::time::Instant::from_std(t)).await,
@@ -201,20 +298,32 @@ async fn sleep_until_opt(deadline: Option<Instant>) {
     }
 }
 
-fn process_rx_packet(
+#[allow(clippy::too_many_arguments)]
+fn process_inbound_packet(
     stack: &mut Stack,
     now: Instant,
-    packet: &[u8],
-    udp_sessions: &mut HashMap<SocketAddr, mpsc::Sender<(SocketAddr, Vec<u8>)>>,
-    exit_ip_rx: &watch::Receiver<Option<IpAddr>>,
+    inbound: InboundProxyPacket,
+    default_exit: Option<IpAddr>,
+    tcp_flows: &mut HashMap<FlowId, TcpFlowBridge>,
+    udp_sessions: &mut HashMap<(IpAddr, SocketAddr), mpsc::Sender<(SocketAddr, Vec<u8>)>>,
+    tcp_cmd_tx: &mpsc::Sender<TcpFromUpstream>,
     udp_reply_tx: &mpsc::Sender<(SocketAddr, SocketAddr, Vec<u8>)>,
 ) {
+    let resolved_exit = inbound.exit_ip.or(default_exit);
+    let packet = &inbound.packet;
     match stack.receive(now, packet) {
         Rx::Transparent {
             src, dst, payload, ..
         } => {
-            if let Some(bytes) = packet.get(payload) {
-                forward_udp_datagram(src, dst, bytes.to_vec(), udp_sessions, exit_ip_rx, udp_reply_tx);
+            if let (Some(exit_ip), Some(bytes)) = (resolved_exit, packet.get(payload)) {
+                forward_udp_datagram(
+                    exit_ip,
+                    src,
+                    dst,
+                    bytes.to_vec(),
+                    udp_sessions,
+                    udp_reply_tx,
+                );
             }
         }
         Rx::TransparentOwned {
@@ -224,8 +333,15 @@ fn process_rx_packet(
             payload,
             ..
         } => {
-            if let Some(bytes) = owned.get(payload) {
-                forward_udp_datagram(src, dst, bytes.to_vec(), udp_sessions, exit_ip_rx, udp_reply_tx);
+            if let (Some(exit_ip), Some(bytes)) = (resolved_exit, owned.get(payload)) {
+                forward_udp_datagram(
+                    exit_ip,
+                    src,
+                    dst,
+                    bytes.to_vec(),
+                    udp_sessions,
+                    udp_reply_tx,
+                );
             }
         }
         Rx::TransparentSplit {
@@ -236,14 +352,14 @@ fn process_rx_packet(
             ..
         } => {
             let chunk_size = usize::from(size).max(1);
-            if let Some(bytes) = packet.get(payload) {
+            if let (Some(exit_ip), Some(bytes)) = (resolved_exit, packet.get(payload)) {
                 for chunk in bytes.chunks(chunk_size) {
                     forward_udp_datagram(
+                        exit_ip,
                         src,
                         dst,
                         chunk.to_vec(),
                         udp_sessions,
-                        exit_ip_rx,
                         udp_reply_tx,
                     );
                 }
@@ -251,30 +367,63 @@ fn process_rx_packet(
         }
         Rx::Consumed | Rx::Datagram { .. } | Rx::Dropped(_) => {}
     }
+
+    // Drain any SYN queued by this specific packet immediately so it inherits
+    // the exact `resolved_exit` selected for this packet.
+    accept_pending_tcp(stack, tcp_flows, resolved_exit, tcp_cmd_tx);
+}
+
+fn should_sniff_tcp_port(original_dst: SocketAddr) -> bool {
+    // Only sniff TLS SNI / HTTP Host on standard web ports over IPv4.
+    // Non-web ports use Deferred SYN-ACK (eliminating 80ms delay for
+    // server-first protocols like SSH/MySQL and preserving exact ECONNREFUSED).
+    // IPv6 destinations also use Deferred SYN-ACK with raw SocketAddr so
+    // Happy Eyeballs and IPv6 Exit validation cannot falsely succeed via IPv4.
+    original_dst.is_ipv4() && matches!(original_dst.port(), 80 | 443 | 8080 | 8443)
 }
 
 fn accept_pending_tcp(
     stack: &mut Stack,
     tcp_flows: &mut HashMap<FlowId, TcpFlowBridge>,
-    exit_ip_rx: &watch::Receiver<Option<IpAddr>>,
+    exit_ip: Option<IpAddr>,
     tcp_cmd_tx: &mpsc::Sender<TcpFromUpstream>,
 ) {
     while let Some(syn) = stack.poll_accept() {
-        let Some(exit_ip) = *exit_ip_rx.borrow() else {
+        let Some(exit_ip) = exit_ip else {
             stack.tcp_refuse(syn.id, Refuse::Rst);
             continue;
         };
-        if stack.tcp_accept(syn.id, AcceptOpts::default()).is_err() {
+        let sniff_enabled = should_sniff_tcp_port(syn.original_dst);
+        let opts = AcceptOpts {
+            when: if sniff_enabled {
+                AcceptWhen::Now
+            } else {
+                AcceptWhen::Deferred {
+                    deadline: UPSTREAM_DIAL_TIMEOUT,
+                }
+            },
+            max_mss: None,
+            keepalive: Some(TCP_KEEPALIVE),
+        };
+        if stack.tcp_accept(syn.id, opts).is_err() {
             continue;
         }
         let (to_upstream_tx, to_upstream_rx) = mpsc::channel::<Vec<u8>>(PER_FLOW_UPSTREAM_QUEUE);
+        let rx_paused = Arc::new(AtomicBool::new(false));
+        let downstream_sem = Arc::new(Semaphore::new(PER_FLOW_DOWNSTREAM_PERMITS));
         tcp_flows.insert(
             syn.id,
             TcpFlowBridge {
+                exit_ip,
+                deferred_pending: !sniff_enabled,
                 to_upstream: Some(to_upstream_tx),
+                rx_paused: Arc::clone(&rx_paused),
+                local_eof: false,
                 pending_to_stack: VecDeque::new(),
                 pending_offset: 0,
                 upstream_eof: false,
+                shutdown_sent: false,
+                downstream_sem: Arc::clone(&downstream_sem),
             },
         );
         let cmd_tx = tcp_cmd_tx.clone();
@@ -282,77 +431,136 @@ fn accept_pending_tcp(
             syn.id,
             syn.original_dst,
             exit_ip,
+            sniff_enabled,
             to_upstream_rx,
+            rx_paused,
+            downstream_sem,
             cmd_tx,
         ));
     }
 }
 
-fn drain_stack_events(stack: &mut Stack, tcp_flows: &mut HashMap<FlowId, TcpFlowBridge>) {
-    while let Some((id, ready)) = stack.poll_event() {
-        let mut remove_flow = false;
-        if let Some(flow) = tcp_flows.get_mut(&id) {
-            if ready.contains(Ready::READABLE) {
-                loop {
-                    match stack.tcp_peek_rx(id, 16 * 1024) {
-                        Ok((_, 0, eof)) => {
+fn close_tcp_flow(stack: &mut Stack, tcp_flows: &mut HashMap<FlowId, TcpFlowBridge>, id: FlowId) {
+    if let Some(flow) = tcp_flows.remove(&id) {
+        flow.downstream_sem.close();
+        if flow.deferred_pending {
+            stack.tcp_refuse(id, Refuse::Rst);
+        } else {
+            stack.tcp_close(id);
+        }
+    }
+}
+
+fn abort_tcp_flow(stack: &mut Stack, tcp_flows: &mut HashMap<FlowId, TcpFlowBridge>, id: FlowId) {
+    if let Some(flow) = tcp_flows.remove(&id) {
+        flow.downstream_sem.close();
+        if flow.deferred_pending {
+            stack.tcp_refuse(id, Refuse::Rst);
+        } else {
+            stack.tcp_abort(id);
+        }
+    }
+}
+
+/// Returns `true` when the flow is fully closed or errored and should be removed.
+fn drain_rx_to_upstream(stack: &mut Stack, id: FlowId, flow: &mut TcpFlowBridge) -> bool {
+    loop {
+        match stack.tcp_peek_rx(id, 16 * 1024) {
+            Ok((_, 0, eof)) => {
+                if eof || flow.local_eof {
+                    flow.local_eof = true;
+                    flow.to_upstream = None;
+                }
+                flow.rx_paused.store(false, Ordering::Release);
+                break;
+            }
+            Ok((parts, count, eof)) => {
+                let total_len: usize = parts[..count].iter().map(|s| s.len()).sum();
+                let mut data = Vec::with_capacity(total_len);
+                for slice in &parts[..count] {
+                    data.extend_from_slice(slice);
+                }
+                if let Some(tx) = &flow.to_upstream {
+                    match tx.try_send(data) {
+                        Ok(()) => {
+                            let _ = stack.tcp_consume_rx(id, total_len);
                             if eof {
+                                flow.local_eof = true;
                                 flow.to_upstream = None;
+                                flow.rx_paused.store(false, Ordering::Release);
+                                break;
                             }
-                            break;
                         }
-                        Ok((parts, count, _eof)) => {
-                            let total_len: usize = parts[..count].iter().map(|s| s.len()).sum();
-                            let mut data = Vec::with_capacity(total_len);
-                            for slice in &parts[..count] {
-                                data.extend_from_slice(slice);
-                            }
-                            if let Some(tx) = &flow.to_upstream {
-                                match tx.try_send(data) {
-                                    Ok(()) => {
-                                        let _ = stack.tcp_consume_rx(id, total_len);
-                                    }
-                                    Err(mpsc::error::TrySendError::Full(_)) => {
-                                        // Backpressure: leave bytes in honk-netstack rx ring.
-                                        break;
-                                    }
-                                    Err(mpsc::error::TrySendError::Closed(_)) => {
-                                        remove_flow = true;
-                                        break;
-                                    }
-                                }
-                            } else {
+                        Err(mpsc::error::TrySendError::Full(unsent)) => {
+                            flow.rx_paused.store(true, Ordering::Release);
+                            // Re-check once after publishing `rx_paused = true` so
+                            // we cannot race with `writer_task` draining the channel.
+                            if tx.capacity() > 0 && tx.try_send(unsent).is_ok() {
                                 let _ = stack.tcp_consume_rx(id, total_len);
+                                if eof {
+                                    flow.local_eof = true;
+                                    flow.to_upstream = None;
+                                    flow.rx_paused.store(false, Ordering::Release);
+                                    break;
+                                }
+                                continue;
                             }
-                        }
-                        Err(StreamError::WouldBlock) => break,
-                        Err(_) => {
-                            remove_flow = true;
+                            if eof {
+                                flow.local_eof = true;
+                            }
                             break;
                         }
+                        Err(mpsc::error::TrySendError::Closed(_)) => {
+                            flow.to_upstream = None;
+                            return true;
+                        }
+                    }
+                } else {
+                    let _ = stack.tcp_consume_rx(id, total_len);
+                    if eof {
+                        break;
                     }
                 }
             }
+            Err(StreamError::WouldBlock) => {
+                flow.rx_paused.store(false, Ordering::Release);
+                break;
+            }
+            Err(_) => return true,
+        }
+    }
+    flow.upstream_eof && flow.pending_to_stack.is_empty() && flow.to_upstream.is_none()
+}
 
-            if ready.contains(Ready::READ_CLOSED) {
-                // Local client sent FIN -> close upstream write half.
-                flow.to_upstream = None;
+fn drain_stack_events(stack: &mut Stack, tcp_flows: &mut HashMap<FlowId, TcpFlowBridge>) {
+    while let Some((id, ready)) = stack.poll_event() {
+        let mut remove_flow = false;
+        let mut abort_flow = false;
+        if let Some(flow) = tcp_flows.get_mut(&id) {
+            if ready.contains(Ready::READABLE) || ready.contains(Ready::READ_CLOSED) {
+                if ready.contains(Ready::READ_CLOSED) {
+                    flow.local_eof = true;
+                }
+                if drain_rx_to_upstream(stack, id, flow) {
+                    remove_flow = true;
+                }
             }
 
-            if ready.contains(Ready::WRITABLE) {
+            if !remove_flow && ready.contains(Ready::WRITABLE) {
                 if !flush_pending_to_stack(stack, id, flow) {
                     remove_flow = true;
                 }
             }
 
             if ready.contains(Ready::ERROR) {
-                remove_flow = true;
+                abort_flow = true;
             }
         }
 
-        if remove_flow {
-            tcp_flows.remove(&id);
-            stack.tcp_close(id);
+        if abort_flow {
+            abort_tcp_flow(stack, tcp_flows, id);
+        } else if remove_flow {
+            close_tcp_flow(stack, tcp_flows, id);
         }
     }
 }
@@ -363,88 +571,77 @@ fn handle_tcp_cmd(
     cmd: TcpFromUpstream,
 ) {
     match cmd {
-        TcpFromUpstream::Data(id, data) => {
+        TcpFromUpstream::Complete(id) => {
+            let mut failed = false;
             if let Some(flow) = tcp_flows.get_mut(&id) {
-                if !data.is_empty() {
-                    flow.pending_to_stack.push_back(data);
-                    if !flush_pending_to_stack(stack, id, flow) {
-                        tcp_flows.remove(&id);
-                        stack.tcp_close(id);
+                if flow.deferred_pending {
+                    flow.deferred_pending = false;
+                    if stack.tcp_complete(id).is_err() {
+                        failed = true;
                     }
                 }
+            }
+            if failed {
+                abort_tcp_flow(stack, tcp_flows, id);
+            }
+        }
+        TcpFromUpstream::Refuse(id) => {
+            abort_tcp_flow(stack, tcp_flows, id);
+        }
+        TcpFromUpstream::Data(id, data, permit) => {
+            let mut remove = false;
+            if let Some(flow) = tcp_flows.get_mut(&id) {
+                if !data.is_empty() {
+                    flow.pending_to_stack.push_back((data, permit));
+                    if !flush_pending_to_stack(stack, id, flow) {
+                        remove = true;
+                    }
+                }
+            }
+            if remove {
+                close_tcp_flow(stack, tcp_flows, id);
             }
         }
         TcpFromUpstream::Eof(id) => {
+            let mut remove = false;
             if let Some(flow) = tcp_flows.get_mut(&id) {
                 flow.upstream_eof = true;
                 if !flush_pending_to_stack(stack, id, flow) {
-                    tcp_flows.remove(&id);
-                    stack.tcp_close(id);
+                    remove = true;
                 }
+            }
+            if remove {
+                close_tcp_flow(stack, tcp_flows, id);
             }
         }
         TcpFromUpstream::Abort(id) => {
-            if tcp_flows.remove(&id).is_some() {
-                stack.tcp_abort(id);
-            }
+            abort_tcp_flow(stack, tcp_flows, id);
         }
         TcpFromUpstream::WakeRx(id) => {
+            let mut remove = false;
             if let Some(flow) = tcp_flows.get_mut(&id) {
-                let mut remove_flow = false;
-                loop {
-                    match stack.tcp_peek_rx(id, 16 * 1024) {
-                        Ok((_, 0, eof)) => {
-                            if eof {
-                                flow.to_upstream = None;
-                            }
-                            break;
-                        }
-                        Ok((parts, count, _eof)) => {
-                            let total_len: usize = parts[..count].iter().map(|s| s.len()).sum();
-                            let mut data = Vec::with_capacity(total_len);
-                            for slice in &parts[..count] {
-                                data.extend_from_slice(slice);
-                            }
-                            if let Some(tx) = &flow.to_upstream {
-                                match tx.try_send(data) {
-                                    Ok(()) => {
-                                        let _ = stack.tcp_consume_rx(id, total_len);
-                                    }
-                                    Err(mpsc::error::TrySendError::Full(_)) => break,
-                                    Err(mpsc::error::TrySendError::Closed(_)) => {
-                                        remove_flow = true;
-                                        break;
-                                    }
-                                }
-                            } else {
-                                let _ = stack.tcp_consume_rx(id, total_len);
-                            }
-                        }
-                        Err(StreamError::WouldBlock) => break,
-                        Err(_) => {
-                            remove_flow = true;
-                            break;
-                        }
-                    }
+                if drain_rx_to_upstream(stack, id, flow) {
+                    remove = true;
                 }
-                if remove_flow {
-                    tcp_flows.remove(&id);
-                    stack.tcp_close(id);
-                }
+            }
+            if remove {
+                close_tcp_flow(stack, tcp_flows, id);
             }
         }
     }
 }
 
-/// Returns `false` if the flow encountered a fatal error and should be closed.
+/// Returns `false` if the flow completed bidirectional close or hit a fatal error
+/// and should be closed & removed from `tcp_flows`.
 fn flush_pending_to_stack(stack: &mut Stack, id: FlowId, flow: &mut TcpFlowBridge) -> bool {
-    while let Some(front) = flow.pending_to_stack.front() {
+    while let Some((front, _)) = flow.pending_to_stack.front() {
         let slice = &front[flow.pending_offset..];
         match stack.tcp_write(id, slice) {
             Ok(0) => return true,
             Ok(written) => {
                 flow.pending_offset += written;
                 if flow.pending_offset >= front.len() {
+                    // Popping drops the `OwnedSemaphorePermit`, releasing downstream backpressure.
                     flow.pending_to_stack.pop_front();
                     flow.pending_offset = 0;
                 }
@@ -454,7 +651,10 @@ fn flush_pending_to_stack(stack: &mut Stack, id: FlowId, flow: &mut TcpFlowBridg
         }
     }
     if flow.upstream_eof {
-        let _ = stack.tcp_shutdown(id);
+        if !flow.shutdown_sent {
+            let _ = stack.tcp_shutdown(id);
+            flow.shutdown_sent = true;
+        }
         if flow.to_upstream.is_none() {
             return false;
         }
@@ -471,8 +671,8 @@ fn emit_udp_reply(
     tun_tx: &mpsc::Sender<Vec<u8>>,
 ) {
     if let Ok(n) = stack.udp_send_from(remote_src, client_dst, payload, tx_buf) {
-        if n > 0 {
-            let _ = tun_tx.try_send(tx_buf[..n].to_vec());
+        if n > 0 && tun_tx.try_send(tx_buf[..n].to_vec()).is_err() {
+            tracing::debug!("honk_proxy 回写 TUN 队列已满，丢弃 UDP 回包");
         }
     }
 }
@@ -484,43 +684,60 @@ fn drain_stack_tx(
     tun_tx: &mpsc::Sender<Vec<u8>>,
 ) {
     while let Some(n) = stack.poll_transmit(now, tx_buf) {
-        if n > 0 {
-            let _ = tun_tx.try_send(tx_buf[..n].to_vec());
+        if n > 0 && tun_tx.try_send(tx_buf[..n].to_vec()).is_err() {
+            tracing::debug!("honk_proxy 回写 TUN 队列已满，丢弃 TCP 分段");
         }
     }
     let _ = stack.take_tx_wakeup();
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_tcp_upstream(
     id: FlowId,
     original_dst: SocketAddr,
     exit_ip: IpAddr,
+    sniff_enabled: bool,
     mut to_upstream_rx: mpsc::Receiver<Vec<u8>>,
+    rx_paused: Arc<AtomicBool>,
+    downstream_sem: Arc<Semaphore>,
     cmd_tx: mpsc::Sender<TcpFromUpstream>,
 ) {
-    // Wait briefly for initial client bytes to sniff TLS SNI / HTTP Host.
-    let mut initial = Vec::with_capacity(1024);
-    let sniff_deadline = tokio::time::Instant::now() + SNIFF_WAIT;
-    while initial.len() < MAX_SNIFF_BYTES {
-        let required = sniff_required_len(&initial);
-        if !initial.is_empty() && initial.len() >= required {
-            break;
+    let mut initial = Vec::new();
+    let target = if sniff_enabled {
+        // Wait briefly for initial client bytes to sniff TLS SNI / HTTP Host.
+        initial.reserve(1024);
+        let sniff_deadline = tokio::time::Instant::now() + SNIFF_WAIT;
+        while initial.len() < MAX_SNIFF_BYTES {
+            let required = sniff_required_len(&initial);
+            if !initial.is_empty() && initial.len() >= required {
+                break;
+            }
+            match timeout(
+                sniff_deadline.saturating_duration_since(tokio::time::Instant::now()),
+                to_upstream_rx.recv(),
+            )
+            .await
+            {
+                Ok(Some(chunk)) => initial.extend_from_slice(&chunk),
+                Ok(None) => break,
+                Err(_) => break,
+            }
         }
-        match timeout(
-            sniff_deadline.saturating_duration_since(tokio::time::Instant::now()),
-            to_upstream_rx.recv(),
-        )
-        .await
-        {
-            Ok(Some(chunk)) => initial.extend_from_slice(&chunk),
-            Ok(None) => break,
-            Err(_) => break,
+        if rx_paused.swap(false, Ordering::AcqRel) {
+            let _ = cmd_tx.send(TcpFromUpstream::WakeRx(id)).await;
         }
-    }
+        match sniff_domain(&initial) {
+            Some(domain) => TargetAddr::Domain(domain, original_dst.port()),
+            None => TargetAddr::Socket(original_dst),
+        }
+    } else {
+        TargetAddr::Socket(original_dst)
+    };
 
-    let target = match sniff_domain(&initial) {
-        Some(domain) => TargetAddr::Domain(domain, original_dst.port()),
-        None => TargetAddr::Socket(original_dst),
+    let fail_cmd = if sniff_enabled {
+        TcpFromUpstream::Abort(id)
+    } else {
+        TcpFromUpstream::Refuse(id)
     };
 
     let exit_addr = SocketAddr::new(exit_ip, EXIT_L4_PROXY_PORT);
@@ -531,26 +748,30 @@ async fn run_tcp_upstream(
         }
         Ok(Err(error)) => {
             tracing::debug!(exit = %exit_addr, target = ?target, error = %error, "连接虚拟网 Exit L4 代理失败");
-            let _ = cmd_tx.send(TcpFromUpstream::Abort(id)).await;
+            let _ = cmd_tx.send(fail_cmd).await;
             return;
         }
         Err(_) => {
             tracing::debug!(exit = %exit_addr, target = ?target, "连接虚拟网 Exit L4 代理超时");
-            let _ = cmd_tx.send(TcpFromUpstream::Abort(id)).await;
+            let _ = cmd_tx.send(fail_cmd).await;
             return;
         }
     };
 
     if write_tcp_connect_req(&mut stream, &target).await.is_err() {
-        let _ = cmd_tx.send(TcpFromUpstream::Abort(id)).await;
+        let _ = cmd_tx.send(fail_cmd).await;
         return;
     }
     match timeout(UPSTREAM_DIAL_TIMEOUT, read_status_reply(&mut stream)).await {
         Ok(Ok(STATUS_OK)) => {}
         _ => {
-            let _ = cmd_tx.send(TcpFromUpstream::Abort(id)).await;
+            let _ = cmd_tx.send(fail_cmd).await;
             return;
         }
+    }
+
+    if !sniff_enabled && cmd_tx.send(TcpFromUpstream::Complete(id)).await.is_err() {
+        return;
     }
 
     if !initial.is_empty() && stream.write_all(&initial).await.is_err() {
@@ -560,28 +781,59 @@ async fn run_tcp_upstream(
 
     let (mut reader, mut writer) = stream.into_split();
     let wake_tx = cmd_tx.clone();
+    let writer_failed = Arc::new(Notify::new());
+    let writer_failed_signal = Arc::clone(&writer_failed);
     let writer_task = tokio::spawn(async move {
+        if rx_paused.swap(false, Ordering::AcqRel)
+            && wake_tx.send(TcpFromUpstream::WakeRx(id)).await.is_err()
+        {
+            return;
+        }
         while let Some(chunk) = to_upstream_rx.recv().await {
             if writer.write_all(&chunk).await.is_err() {
-                break;
+                writer_failed_signal.notify_one();
+                return;
             }
-            if to_upstream_rx.is_empty() {
-                let _ = wake_tx.try_send(TcpFromUpstream::WakeRx(id));
+            if to_upstream_rx.len() <= PER_FLOW_UPSTREAM_QUEUE / 2
+                && rx_paused.swap(false, Ordering::AcqRel)
+                && wake_tx.send(TcpFromUpstream::WakeRx(id)).await.is_err()
+            {
+                return;
             }
         }
         let _ = writer.shutdown().await;
     });
 
     let mut read_buf = vec![0u8; 16 * 1024];
+    let mut clean_eof = false;
     loop {
-        match reader.read(&mut read_buf).await {
+        let permit = tokio::select! {
+            _ = writer_failed.notified() => {
+                let _ = cmd_tx.send(TcpFromUpstream::Abort(id)).await;
+                break;
+            }
+            permit = downstream_sem.clone().acquire_owned() => match permit {
+                Ok(p) => p,
+                Err(_) => break,
+            },
+        };
+        let read_res = tokio::select! {
+            _ = writer_failed.notified() => {
+                let _ = cmd_tx.send(TcpFromUpstream::Abort(id)).await;
+                break;
+            }
+            res = reader.read(&mut read_buf) => res,
+        };
+        match read_res {
             Ok(0) => {
+                drop(permit);
+                clean_eof = true;
                 let _ = cmd_tx.send(TcpFromUpstream::Eof(id)).await;
                 break;
             }
             Ok(n) => {
                 if cmd_tx
-                    .send(TcpFromUpstream::Data(id, read_buf[..n].to_vec()))
+                    .send(TcpFromUpstream::Data(id, read_buf[..n].to_vec(), permit))
                     .await
                     .is_err()
                 {
@@ -589,25 +841,39 @@ async fn run_tcp_upstream(
                 }
             }
             Err(_) => {
+                drop(permit);
                 let _ = cmd_tx.send(TcpFromUpstream::Abort(id)).await;
                 break;
             }
         }
     }
-    writer_task.abort();
+
+    if clean_eof {
+        // Preserve TCP half-close: let local client finish sending remaining
+        // outbound data before closing the upstream write half.
+        let mut writer_task = writer_task;
+        if timeout(HALF_CLOSE_WAIT, &mut writer_task).await.is_err() {
+            writer_task.abort();
+        }
+    } else {
+        writer_task.abort();
+    }
 }
 
 fn forward_udp_datagram(
+    exit_ip: IpAddr,
     client_src: SocketAddr,
     dst: SocketAddr,
     payload: Vec<u8>,
-    udp_sessions: &mut HashMap<SocketAddr, mpsc::Sender<(SocketAddr, Vec<u8>)>>,
-    exit_ip_rx: &watch::Receiver<Option<IpAddr>>,
+    udp_sessions: &mut HashMap<(IpAddr, SocketAddr), mpsc::Sender<(SocketAddr, Vec<u8>)>>,
     udp_reply_tx: &mpsc::Sender<(SocketAddr, SocketAddr, Vec<u8>)>,
 ) {
-    if let Some(tx) = udp_sessions.get(&client_src) {
+    let key = (exit_ip, client_src);
+    if let Some(tx) = udp_sessions.get(&key) {
         if !tx.is_closed() {
-            let _ = tx.try_send((dst, payload));
+            if tx.try_send((dst, payload)).is_err() {
+                tracing::debug!(%client_src, %dst, "honk_proxy UDP 会话上行队列已满，丢弃数据报");
+            }
             return;
         }
     }
@@ -615,12 +881,9 @@ fn forward_udp_datagram(
     if udp_sessions.len() > 256 {
         udp_sessions.retain(|_, tx| !tx.is_closed());
     }
-    let Some(exit_ip) = *exit_ip_rx.borrow() else {
-        return;
-    };
     let (tx, rx) = mpsc::channel::<(SocketAddr, Vec<u8>)>(64);
     let _ = tx.try_send((dst, payload));
-    udp_sessions.insert(client_src, tx);
+    udp_sessions.insert(key, tx);
     let reply_tx = udp_reply_tx.clone();
     tokio::spawn(run_udp_session(client_src, exit_ip, rx, reply_tx));
 }
@@ -647,9 +910,16 @@ async fn run_udp_session(
         _ => return,
     }
 
+    let started_at = Instant::now();
+    let last_activity_ms = Arc::new(AtomicU64::new(0));
+    let reader_closed = Arc::new(Notify::new());
+
     let (mut reader, mut writer) = stream.into_split();
+    let recv_activity = Arc::clone(&last_activity_ms);
+    let recv_closed = Arc::clone(&reader_closed);
     let recv_task = tokio::spawn(async move {
         while let Ok((remote_src, payload)) = read_udp_frame(&mut reader).await {
+            recv_activity.store(started_at.elapsed().as_millis() as u64, Ordering::Release);
             if reply_tx
                 .send((remote_src, client_src, payload))
                 .await
@@ -658,14 +928,32 @@ async fn run_udp_session(
                 break;
             }
         }
+        recv_closed.notify_one();
     });
 
-    while let Ok(Some((dst, payload))) = timeout(UDP_SESSION_IDLE, rx.recv()).await {
-        if write_udp_frame(&mut writer, dst, &payload).await.is_err() {
-            break;
-        }
-        if writer.flush().await.is_err() {
-            break;
+    let idle_limit_ms = UDP_SESSION_IDLE.as_millis() as u64;
+    loop {
+        tokio::select! {
+            _ = reader_closed.notified() => break,
+            recv = timeout(UDP_IDLE_POLL, rx.recv()) => match recv {
+                Ok(Some((dst, payload))) => {
+                    last_activity_ms.store(started_at.elapsed().as_millis() as u64, Ordering::Release);
+                    if write_udp_frame(&mut writer, dst, &payload).await.is_err() {
+                        break;
+                    }
+                    if writer.flush().await.is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    let now_ms = started_at.elapsed().as_millis() as u64;
+                    let last_ms = last_activity_ms.load(Ordering::Acquire);
+                    if now_ms.saturating_sub(last_ms) >= idle_limit_ms {
+                        break;
+                    }
+                }
+            },
         }
     }
     recv_task.abort();

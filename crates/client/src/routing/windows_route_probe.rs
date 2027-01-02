@@ -15,7 +15,29 @@ use super::windows_route::{
     ROUTE_METRIC_TUN,
 };
 
-const PROBE_HOST: &str = "www.youtube.com";
+struct ProbeTarget {
+    host: &'static str,
+    dns_v4: Ipv4Addr,
+    dns_v6: &'static str,
+}
+
+const PROBE_TARGETS: &[ProbeTarget] = &[
+    ProbeTarget {
+        host: "www.youtube.com",
+        dns_v4: Ipv4Addr::new(1, 1, 1, 1),
+        dns_v6: "2606:4700:4700::1111",
+    },
+    ProbeTarget {
+        host: "www.cloudflare.com",
+        dns_v4: Ipv4Addr::new(8, 8, 8, 8),
+        dns_v6: "2001:4860:4860::8888",
+    },
+    ProbeTarget {
+        host: "www.baidu.com",
+        dns_v4: Ipv4Addr::new(223, 5, 5, 5),
+        dns_v6: "2400:3200::1",
+    },
+];
 const PROBE_PORT: u16 = 443;
 const DNS_TIMEOUT: Duration = Duration::from_millis(2_500);
 const TCP_TIMEOUT: Duration = Duration::from_millis(2_500);
@@ -31,11 +53,11 @@ pub(crate) enum ProbeFamily {
 }
 
 impl ProbeFamily {
-    fn dns_server(self) -> SocketAddr {
+    fn dns_server(self, target: &ProbeTarget) -> SocketAddr {
         match self {
-            Self::V4 => SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53),
+            Self::V4 => SocketAddr::new(IpAddr::V4(target.dns_v4), 53),
             Self::V6 => SocketAddr::new(
-                IpAddr::V6("2606:4700:4700::1111".parse().expect("valid DNS IPv6")),
+                IpAddr::V6(target.dns_v6.parse().expect("valid DNS IPv6")),
                 53,
             ),
         }
@@ -135,9 +157,33 @@ async fn probe_family(
     interface_luid: u64,
     interface_index: u32,
 ) -> Result<()> {
+    let mut last_error = None;
+    for target in PROBE_TARGETS {
+        match probe_family_target(family, interface_luid, interface_index, target).await {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                tracing::debug!(
+                    ?family,
+                    host = target.host,
+                    error = %format!("{error:#}"),
+                    "Windows Exit 数据路径探针候选失败，尝试下一个候选目标"
+                );
+                last_error = Some(error);
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| anyhow!("Windows Exit 数据路径探针无可用候选")))
+}
+
+async fn probe_family_target(
+    family: ProbeFamily,
+    interface_luid: u64,
+    interface_index: u32,
+    target: &ProbeTarget,
+) -> Result<()> {
     let mut routes = ProbeRoutes::new(interface_luid, interface_index);
-    routes.ensure(family.dns_server().ip())?;
-    let address = query_youtube_address(family).await?;
+    routes.ensure(family.dns_server(target).ip())?;
+    let address = query_target_address(family, target).await?;
     routes.ensure(address)?;
 
     let probe = async {
@@ -147,13 +193,13 @@ async fn probe_family(
             .with_context(|| format!("经 Windows TUN 连接 {destination} 超时"))?
             .with_context(|| format!("经 Windows TUN 无法连接 {destination}"))?;
         let connector = youtube_tls_connector()?;
-        let server_name = ServerName::try_from(PROBE_HOST)
-            .context("YouTube TLS SNI 无效")?
+        let server_name = ServerName::try_from(target.host)
+            .with_context(|| format!("探针 TLS SNI 无效: {}", target.host))?
             .to_owned();
         timeout(TLS_TIMEOUT, connector.connect(server_name, tcp))
             .await
-            .with_context(|| format!("经 Windows TUN 与 {PROBE_HOST} 完成 TLS 握手超时"))?
-            .context("经 Windows TUN 与 YouTube TLS 握手或证书校验失败")?;
+            .with_context(|| format!("经 Windows TUN 与 {} 完成 TLS 握手超时", target.host))?
+            .with_context(|| format!("经 Windows TUN 与 {} TLS 握手或证书校验失败", target.host))?;
         Ok::<(), anyhow::Error>(())
     }
     .await;
@@ -237,13 +283,13 @@ impl Drop for ProbeRoutes {
     }
 }
 
-async fn query_youtube_address(family: ProbeFamily) -> Result<IpAddr> {
-    let (transaction_id, query) = build_dns_query(family)?;
+async fn query_target_address(family: ProbeFamily, target: &ProbeTarget) -> Result<IpAddr> {
+    let (transaction_id, query) = build_dns_query(family, target.host)?;
     let socket = UdpSocket::bind(family.any_bind())
         .await
         .with_context(|| format!("无法绑定 {family:?} Exit DNS 探针 socket"))?;
     socket
-        .connect(family.dns_server())
+        .connect(family.dns_server(target))
         .await
         .context("无法连接 Exit DNS 探针目标")?;
 
@@ -261,7 +307,7 @@ async fn query_youtube_address(family: ProbeFamily) -> Result<IpAddr> {
         .with_context(|| format!("经 Exit 的 {family:?} DNS 响应无效"))
 }
 
-fn build_dns_query(family: ProbeFamily) -> Result<([u8; 2], Vec<u8>)> {
+fn build_dns_query(family: ProbeFamily, host: &str) -> Result<([u8; 2], Vec<u8>)> {
     let mut transaction_id = [0u8; 2];
     getrandom::fill(&mut transaction_id).context("无法生成 Exit DNS 事务 ID")?;
     let mut query = Vec::with_capacity(64);
@@ -271,9 +317,9 @@ fn build_dns_query(family: ProbeFamily) -> Result<([u8; 2], Vec<u8>)> {
     query.extend_from_slice(&0u16.to_be_bytes());
     query.extend_from_slice(&0u16.to_be_bytes());
     query.extend_from_slice(&0u16.to_be_bytes());
-    for label in PROBE_HOST.split('.') {
+    for label in host.split('.') {
         if label.is_empty() || label.len() > 63 {
-            bail!("YouTube 探针域名标签无效");
+            bail!("探针域名标签无效");
         }
         query.push(label.len() as u8);
         query.extend_from_slice(label.as_bytes());

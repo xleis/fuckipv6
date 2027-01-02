@@ -16,11 +16,15 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::time::{timeout, Instant};
 
-const ROUTE_PROTOCOL: &str = "99";
+// Use a dedicated route protocol distinct from `LinuxPeerRouteManager` (`99`)
+// so flushing stale Exit return routes never wipes Mesh peer host routes.
+const ROUTE_PROTOCOL: &str = "98";
 const IPTABLES_WAIT_SECONDS: &str = "5";
 const MAX_STALE_JUMP_RULES: usize = 32;
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(1);
-const ROLLBACK_TIMEOUT: Duration = Duration::from_secs(4);
+// Exceed `IPTABLES_WAIT_SECONDS` (5s) so normal xtables lock contention is not
+// prematurely killed before iptables finishes acquiring the lock.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
+const ROLLBACK_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Whether the legacy Linux kernel forwarding/NAT data plane can run here.
 /// Hosts without iptables (for example nftables-only OpenWrt) use the L4 Exit
@@ -148,6 +152,7 @@ pub struct LinuxExitForwarder {
     drain_rules: Vec<IptablesRule>,
     ipv4_forward_changed: bool,
     ipv6_forward_changed: bool,
+    ipv6_accept_ra_restore: Option<(String, String)>,
     cleaned: bool,
     runner: Arc<dyn ExitCommandRunner>,
 }
@@ -201,6 +206,7 @@ impl LinuxExitForwarder {
             drain_rules: Vec::new(),
             ipv4_forward_changed: false,
             ipv6_forward_changed: false,
+            ipv6_accept_ra_restore: None,
             cleaned: false,
             runner,
         };
@@ -508,7 +514,19 @@ impl LinuxExitForwarder {
     async fn install_forwarding(&mut self) -> Result<()> {
         self.ipv4_forward_changed =
             ensure_sysctl(self.runner.as_ref(), "/proc/sys/net/ipv4/ip_forward")?;
-        if self.external_v6_interface.is_some() {
+        if let Some(interface) = self.external_v6_interface.clone() {
+            // Preserve SLAAC/RA default IPv6 routing on the egress interface
+            // before enabling global IPv6 forwarding (`accept_ra=1` stops
+            // accepting RAs once forwarding=1).
+            let ra_path = format!("/proc/sys/net/ipv6/conf/{interface}/accept_ra");
+            if let Ok(prev) = self.runner.read_file(&ra_path) {
+                let trimmed = prev.trim().to_string();
+                if trimmed != "2" {
+                    if self.runner.write_file(&ra_path, b"2\n").is_ok() {
+                        self.ipv6_accept_ra_restore = Some((ra_path, trimmed));
+                    }
+                }
+            }
             self.ipv6_forward_changed = ensure_sysctl(
                 self.runner.as_ref(),
                 "/proc/sys/net/ipv6/conf/all/forwarding",
@@ -539,29 +557,71 @@ impl LinuxExitForwarder {
         )
         .await?;
 
-        if let Some(interface) = self.external_v6_interface.as_deref() {
-            self.run_iptables(
-                "ip6tables",
-                Some("filter"),
-                &["-N", self.forward_chain.as_str()],
-            )
-            .await?;
-            self.run_iptables("ip6tables", Some("nat"), &["-N", self.nat_chain.as_str()])
+        if let Some(interface) = self.external_v6_interface.clone() {
+            let v6_setup: Result<()> = async {
+                self.run_iptables(
+                    "ip6tables",
+                    Some("filter"),
+                    &["-N", self.forward_chain.as_str()],
+                )
                 .await?;
-            self.install_terminal_drops("ip6tables").await?;
-            self.run_iptables(
-                "ip6tables",
-                Some("filter"),
-                &["-I", "FORWARD", "1", "-j", self.forward_chain.as_str()],
-            )
-            .await?;
-            self.run_iptables(
-                "ip6tables",
-                Some("nat"),
-                &["-I", "POSTROUTING", "1", "-j", self.nat_chain.as_str()],
-            )
-            .await?;
-            tracing::info!("Exit Node IPv6 出口网卡: {} (NAT66 已启用)", interface);
+                self.run_iptables("ip6tables", Some("nat"), &["-N", self.nat_chain.as_str()])
+                    .await?;
+                self.install_terminal_drops("ip6tables").await?;
+                self.run_iptables(
+                    "ip6tables",
+                    Some("filter"),
+                    &["-I", "FORWARD", "1", "-j", self.forward_chain.as_str()],
+                )
+                .await?;
+                self.run_iptables(
+                    "ip6tables",
+                    Some("nat"),
+                    &["-I", "POSTROUTING", "1", "-j", self.nat_chain.as_str()],
+                )
+                .await?;
+                Ok(())
+            }
+            .await;
+            match v6_setup {
+                Ok(()) => {
+                    tracing::info!("Exit Node IPv6 出口网卡: {} (NAT66 已启用)", interface);
+                }
+                Err(error) => {
+                    // Gracefully degrade to IPv4-only when the kernel lacks
+                    // `ip6table_nat` instead of tearing down IPv4 Exit forwarding.
+                    tracing::warn!(
+                        %interface,
+                        error = %format!("{error:#}"),
+                        "Exit Node 初始化 IPv6 NAT66 失败，将自动降级为 IPv4-only 转发"
+                    );
+                    let _ = self
+                        .run_iptables("ip6tables", Some("filter"), &["-F", self.forward_chain.as_str()])
+                        .await;
+                    let _ = self
+                        .run_iptables("ip6tables", Some("filter"), &["-X", self.forward_chain.as_str()])
+                        .await;
+                    let _ = self
+                        .run_iptables("ip6tables", Some("nat"), &["-F", self.nat_chain.as_str()])
+                        .await;
+                    let _ = self
+                        .run_iptables("ip6tables", Some("nat"), &["-X", self.nat_chain.as_str()])
+                        .await;
+                    if self.ipv6_forward_changed {
+                        let _ = restore_sysctl(
+                            self.runner.as_ref(),
+                            "/proc/sys/net/ipv6/conf/all/forwarding",
+                        );
+                        self.ipv6_forward_changed = false;
+                    }
+                    if let Some((path, prev)) = self.ipv6_accept_ra_restore.take() {
+                        let _ = self
+                            .runner
+                            .write_file(&path, format!("{prev}\n").as_bytes());
+                    }
+                    self.external_v6_interface = None;
+                }
+            }
         } else {
             tracing::info!("Exit Node 未发现 IPv6 默认出口，公网 IPv6 转发不可用");
         }
@@ -694,6 +754,12 @@ impl LinuxExitForwarder {
         } else if self.ipv6_forward_changed {
             failures.push("恢复 IPv6 转发开关超过总期限，状态已保留".to_string());
         }
+        if let Some((path, prev)) = self.ipv6_accept_ra_restore.take() {
+            if let Err(error) = self.runner.write_file(&path, format!("{prev}\n").as_bytes()) {
+                failures.push(format!("恢复 IPv6 accept_ra 失败: {error:#}"));
+                self.ipv6_accept_ra_restore = Some((path, prev));
+            }
+        }
 
         if failures.is_empty() {
             self.cleaned = true;
@@ -772,6 +838,12 @@ impl LinuxExitForwarder {
             ) {
                 Ok(()) => self.ipv6_forward_changed = false,
                 Err(error) => failures.push(format!("恢复 IPv6 转发开关失败: {error:#}")),
+            }
+        }
+        if let Some((path, prev)) = self.ipv6_accept_ra_restore.take() {
+            if let Err(error) = self.runner.write_file(&path, format!("{prev}\n").as_bytes()) {
+                failures.push(format!("恢复 IPv6 accept_ra 失败: {error:#}"));
+                self.ipv6_accept_ra_restore = Some((path, prev));
             }
         }
 

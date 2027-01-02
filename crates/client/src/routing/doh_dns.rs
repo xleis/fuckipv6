@@ -78,6 +78,7 @@ async fn run_udp(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let socket = Arc::new(socket);
+    let concurrency = Arc::new(tokio::sync::Semaphore::new(256));
     let mut buffer = vec![0u8; DNS_MESSAGE_LIMIT];
     loop {
         tokio::select! {
@@ -89,11 +90,16 @@ async fn run_udp(
                 if length == 0 {
                     continue;
                 }
+                let Ok(permit) = concurrency.clone().try_acquire_owned() else {
+                    tracing::debug!("DoH UDP 并发查询达上限，丢弃新查询");
+                    continue;
+                };
                 let query = buffer[..length].to_vec();
                 let socket = socket.clone();
                 let client = client.clone();
                 let upstreams = upstreams.clone();
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let response = resolve_query(&client, &upstreams, &query)
                         .await
                         .unwrap_or_else(|error| {
@@ -115,6 +121,7 @@ async fn run_tcp(
     upstreams: Vec<String>,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let concurrency = Arc::new(tokio::sync::Semaphore::new(128));
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
@@ -122,9 +129,15 @@ async fn run_tcp(
                 let Ok((stream, _)) = result else {
                     continue;
                 };
+                let Ok(permit) = concurrency.clone().try_acquire_owned() else {
+                    continue;
+                };
                 let client = client.clone();
                 let upstreams = upstreams.clone();
-                tokio::spawn(handle_tcp_connection(stream, client, upstreams));
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    handle_tcp_connection(stream, client, upstreams).await;
+                });
             }
         }
     }
@@ -135,30 +148,40 @@ async fn handle_tcp_connection(
     client: reqwest::Client,
     upstreams: Vec<String>,
 ) {
-    let mut length_bytes = [0u8; 2];
-    if stream.read_exact(&mut length_bytes).await.is_err() {
-        return;
+    const TCP_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+    const MAX_QUERIES_PER_CONN: usize = 32;
+
+    for _ in 0..MAX_QUERIES_PER_CONN {
+        let mut length_bytes = [0u8; 2];
+        match tokio::time::timeout(TCP_IDLE_TIMEOUT, stream.read_exact(&mut length_bytes)).await {
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+        let length = u16::from_be_bytes(length_bytes) as usize;
+        if length == 0 || length > DNS_MESSAGE_LIMIT {
+            break;
+        }
+        let mut query = vec![0u8; length];
+        match tokio::time::timeout(TCP_IDLE_TIMEOUT, stream.read_exact(&mut query)).await {
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+        let response = resolve_query(&client, &upstreams, &query)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::debug!("DoH TCP DNS 查询失败: {error:#}");
+                servfail_response(&query).unwrap_or_default()
+            });
+        if response.is_empty() || response.len() > DNS_MESSAGE_LIMIT {
+            break;
+        }
+        let mut frame = Vec::with_capacity(2 + response.len());
+        frame.extend_from_slice(&(response.len() as u16).to_be_bytes());
+        frame.extend_from_slice(&response);
+        if stream.write_all(&frame).await.is_err() {
+            break;
+        }
     }
-    let length = u16::from_be_bytes(length_bytes) as usize;
-    if length == 0 {
-        return;
-    }
-    let mut query = vec![0u8; length];
-    if stream.read_exact(&mut query).await.is_err() {
-        return;
-    }
-    let response = resolve_query(&client, &upstreams, &query)
-        .await
-        .unwrap_or_else(|error| {
-            tracing::debug!("DoH TCP DNS 查询失败: {error:#}");
-            servfail_response(&query).unwrap_or_default()
-        });
-    if response.is_empty() || response.len() > DNS_MESSAGE_LIMIT {
-        return;
-    }
-    let response_len = (response.len() as u16).to_be_bytes();
-    let _ = stream.write_all(&response_len).await;
-    let _ = stream.write_all(&response).await;
     let _ = stream.shutdown().await;
 }
 

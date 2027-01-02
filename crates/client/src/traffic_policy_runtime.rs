@@ -518,8 +518,29 @@ fn hard_constraints_from_snapshot(snapshot: &NodeSnapshot) -> TrafficRoutingHard
         if network.routing_mode == NodeRoutingMode::MeshOnly {
             continue;
         }
-        if let Some(raw_exit) = network.exit_node.as_deref() {
-            if let Ok(exit_id) = NodeId::parse(raw_exit) {
+        if let Some(raw_exit) = network.exit_node.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let parsed_exit = NodeId::parse(raw_exit)
+                .ok()
+                .or_else(|| NodeId::parse(&format!("node_{raw_exit}")).ok())
+                .or_else(|| {
+                    snapshot
+                        .peers
+                        .iter()
+                        .find(|peer| {
+                            peer.network_name == network.network_name
+                                && (peer.peer_id == raw_exit
+                                    || peer
+                                        .virtual_ipv4
+                                        .is_some_and(|ip| ip.to_string() == raw_exit)
+                                    || peer.virtual_ipv6.to_string() == raw_exit)
+                        })
+                        .and_then(|peer| {
+                            NodeId::parse(&peer.peer_id)
+                                .ok()
+                                .or_else(|| NodeId::parse(&format!("node_{}", peer.peer_id)).ok())
+                        })
+                });
+            if let Some(exit_id) = parsed_exit {
                 configured_exits.insert(exit_id);
             }
         }

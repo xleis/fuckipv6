@@ -9,21 +9,41 @@ use instant_acme::{
     NewAccount, NewOrder, OrderStatus, RetryPolicy,
 };
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const EXPLICIT_STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
+const INFERRED_STARTUP_TIMEOUT: Duration = Duration::from_secs(12);
+const DNS_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(3);
 const RENEWAL_TIMEOUT: Duration = Duration::from_secs(90);
 const RENEW_BEFORE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const RETRY_DELAY: Duration = Duration::from_secs(6 * 60 * 60);
+
+const NON_PUBLIC_HOST_SUFFIXES: &[&str] = &[
+    ".local",
+    ".localhost",
+    ".localdomain",
+    ".invalid",
+    ".test",
+    ".example",
+    ".internal",
+    ".novalocal",
+    ".lan",
+    ".home",
+    ".home.arpa",
+    ".corp",
+    ".intranet",
+    ".localnet",
+    ".private",
+];
 
 pub(super) struct AutomaticTls {
     pub claim: PublicClaimConfig,
     bind: IpAddr,
     directory: PathBuf,
+    explicit_origin: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -34,32 +54,31 @@ struct Certificate {
 
 impl AutomaticTls {
     pub(super) fn discover(bind: SocketAddr, config_dir: &Path) -> Result<Option<Self>> {
-        let host = match public_claim::optional_env(public_claim::ENV_WEBUI_PUBLIC_ORIGIN)? {
-            Some(origin) => {
-                let (url, _, _) = public_claim::parse_origin(&origin)?;
-                if let Some(port) = url.port() {
-                    ensure!(port == bind.port(), "公网 origin 端口与 WebUI 监听端口不同");
+        let (host, explicit_origin) =
+            match public_claim::optional_env(public_claim::ENV_WEBUI_PUBLIC_ORIGIN)? {
+                Some(origin) => {
+                    let (url, _, _) = public_claim::parse_origin(&origin)?;
+                    ensure!(
+                        url.port_or_known_default() == Some(bind.port()),
+                        "公网 origin 端口与 WebUI 监听端口不同"
+                    );
+                    (
+                        url.host_str().context("公网 origin 缺少域名")?.to_owned(),
+                        true,
+                    )
                 }
-                url.host_str().context("公网 origin 缺少域名")?.to_owned()
-            }
-            None => match hostname::get()?.into_string() {
-                Ok(host) if host.contains('.') => host,
-                _ => return Ok(None),
-            },
-        };
+                None => match hostname::get()?.into_string() {
+                    Ok(host) if host.contains('.') => (host, false),
+                    _ => return Ok(None),
+                },
+            };
         let host = host.trim_end_matches('.');
+        let lower = host.to_ascii_lowercase();
         if !host.contains('.')
-            || host.eq_ignore_ascii_case("localhost.localdomain")
-            || [
-                ".local",
-                ".localhost",
-                ".localdomain",
-                ".invalid",
-                ".test",
-                ".example",
-            ]
-            .iter()
-            .any(|suffix| host.to_ascii_lowercase().ends_with(suffix))
+            || lower == "localhost.localdomain"
+            || NON_PUBLIC_HOST_SUFFIXES
+                .iter()
+                .any(|suffix| lower.ends_with(suffix))
             || host.parse::<IpAddr>().is_ok()
         {
             return Ok(None);
@@ -70,6 +89,7 @@ impl AutomaticTls {
             claim,
             bind: bind.ip(),
             directory,
+            explicit_origin,
         }))
     }
 
@@ -85,7 +105,12 @@ impl AutomaticTls {
                 Err(error) => tracing::warn!(%error, "自动 TLS 证书缓存不可用"),
             }
         }
-        tokio::time::timeout(STARTUP_TIMEOUT, self.issue())
+        let startup_timeout = if self.explicit_origin {
+            EXPLICIT_STARTUP_TIMEOUT
+        } else {
+            INFERRED_STARTUP_TIMEOUT
+        };
+        tokio::time::timeout(startup_timeout, self.issue())
             .await
             .context("自动 TLS 签发启动超时")?
     }
@@ -140,9 +165,24 @@ impl AutomaticTls {
     }
 
     async fn issue(&self) -> Result<(RustlsConfig, SystemTime)> {
-        let listener = TcpListener::bind(SocketAddr::new(self.bind, 80))
-            .await
-            .context("ACME HTTP-01 无法监听 TCP 80")?;
+        let listener = super::bind_dual_stack_tcp(
+            SocketAddr::new(self.bind, 80),
+            self.bind == IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        )
+        .context("ACME HTTP-01 无法监听 TCP 80")?;
+        // 发起 ACME 订单前先快速确认域名能解析到至少一个公网地址，
+        // 避免云主机默认内网 FQDN 每次启动都向 Let's Encrypt 无效请求并阻塞超时。
+        let resolved = tokio::time::timeout(
+            DNS_PREFLIGHT_TIMEOUT,
+            tokio::net::lookup_host((self.claim.host(), 80)),
+        )
+        .await
+        .context("自动 TLS 域名 DNS 预检超时")?
+        .context("自动 TLS 域名无法解析")?;
+        ensure!(
+            resolved.into_iter().any(|addr| is_globally_routable(addr.ip())),
+            "自动 TLS 域名未解析到公网地址，跳过 ACME 签发"
+        );
         std::fs::create_dir_all(&self.directory)?;
         let account_path = self.directory.join("account.json");
         let builder = Account::builder()?;
@@ -219,6 +259,28 @@ impl AutomaticTls {
             &Zeroizing::new(serde_json::to_vec(&cert)?),
         )?;
         Ok(valid)
+    }
+}
+
+fn is_globally_routable(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64))
+        }
+        IpAddr::V6(v6) => {
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local())
+        }
     }
 }
 

@@ -315,36 +315,62 @@ pub(crate) async fn start_service_webui(
         (None, _) => None,
     };
     let addr = config.socket_addr();
+    let fallback_to_v4 =
+        std::env::var_os(ENV_WEBUI_BIND).is_none() && addr.ip() == IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED);
+    let owner_config = ConfigManager::new().context("无法读取节点所有者配置目录")?;
+    let mut renewal = None;
+
     let (local_addr, listener) = if desktop_operator.is_some() {
         (addr, None)
+    } else if addr.port() != 0 {
+        if config.is_remote() && public_claim.is_none() {
+            match AutomaticTls::discover(addr, owner_config.config_dir()) {
+                Ok(Some(automatic)) => match automatic.load_or_issue().await {
+                    Ok((tls, expires)) => {
+                        public_claim = Some(Arc::new(automatic.claim.clone()));
+                        rustls_config = Some(tls.clone());
+                        renewal = Some((automatic, tls, expires));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "自动 TLS 不可用，改用公网 HTTP");
+                    }
+                },
+                Ok(None) => tracing::info!("没有可供自动签发的公网域名，使用 HTTP"),
+                Err(error) => tracing::warn!(%error, "自动 TLS 配置不可用，改用公网 HTTP"),
+            }
+        }
+        if addr.ip().is_loopback() {
+            anyhow::bail!("WebUI 拒绝绑定回环地址 {addr}；不存在回环监听例外");
+        }
+        let listener = bind_dual_stack_tcp(addr, fallback_to_v4)
+            .with_context(|| format!("WebUI 无法监听 {addr}"))?;
+        let local_addr = listener.local_addr().context("读取 WebUI 监听地址失败")?;
+        (local_addr, Some(listener))
     } else {
         if addr.ip().is_loopback() {
             anyhow::bail!("WebUI 拒绝绑定回环地址 {addr}；不存在回环监听例外");
         }
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
+        let listener = bind_dual_stack_tcp(addr, fallback_to_v4)
             .with_context(|| format!("WebUI 无法监听 {addr}"))?;
         let local_addr = listener.local_addr().context("读取 WebUI 监听地址失败")?;
+        if config.is_remote() && public_claim.is_none() {
+            match AutomaticTls::discover(local_addr, owner_config.config_dir()) {
+                Ok(Some(automatic)) => match automatic.load_or_issue().await {
+                    Ok((tls, expires)) => {
+                        public_claim = Some(Arc::new(automatic.claim.clone()));
+                        rustls_config = Some(tls.clone());
+                        renewal = Some((automatic, tls, expires));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "自动 TLS 不可用，改用公网 HTTP");
+                    }
+                },
+                Ok(None) => tracing::info!("没有可供自动签发的公网域名，使用 HTTP"),
+                Err(error) => tracing::warn!(%error, "自动 TLS 配置不可用，改用公网 HTTP"),
+            }
+        }
         (local_addr, Some(listener))
     };
-    let owner_config = ConfigManager::new().context("无法读取节点所有者配置目录")?;
-    let mut renewal = None;
-    if config.is_remote() && public_claim.is_none() {
-        match AutomaticTls::discover(local_addr, owner_config.config_dir()) {
-            Ok(Some(automatic)) => match automatic.load_or_issue().await {
-                Ok((tls, expires)) => {
-                    public_claim = Some(Arc::new(automatic.claim.clone()));
-                    rustls_config = Some(tls.clone());
-                    renewal = Some((automatic, tls, expires));
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "自动 TLS 不可用，改用公网 HTTP");
-                }
-            },
-            Ok(None) => tracing::info!("没有可供自动签发的公网域名，使用 HTTP"),
-            Err(error) => tracing::warn!(%error, "自动 TLS 配置不可用，改用公网 HTTP"),
-        }
-    }
     let owner_security = OwnerSecurityService::open(
         &owner_config,
         local_addr.port(),
@@ -482,6 +508,73 @@ pub(crate) async fn start_service_webui(
     });
 
     Ok(handle)
+}
+
+pub(super) fn bind_dual_stack_tcp(
+    addr: SocketAddr,
+    fallback_to_v4: bool,
+) -> std::io::Result<tokio::net::TcpListener> {
+    match bind_tcp_socket(addr) {
+        Ok(listener) => Ok(listener),
+        Err(error)
+            if fallback_to_v4
+                && addr.ip() == IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
+                && is_ipv6_unavailable_error(&error) =>
+        {
+            let v4_addr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), addr.port());
+            tracing::warn!(
+                %error,
+                ipv6_addr = %addr,
+                fallback_addr = %v4_addr,
+                "当前主机不支持 IPv6 监听，回退到 IPv4 通配地址"
+            );
+            bind_tcp_socket(v4_addr)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn bind_tcp_socket(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+
+    let domain = match addr {
+        SocketAddr::V4(_) => Domain::IPV4,
+        SocketAddr::V6(_) => Domain::IPV6,
+    };
+    let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_reuse_address(true)?;
+    if matches!(addr, SocketAddr::V6(v6) if v6.ip().is_unspecified()) {
+        // 显式关闭 IPV6_V6ONLY，确保 Windows 以及开启 bindv6only=1 的 Linux
+        // 主机均能通过单个 [::]:port 套接字同时接受 IPv4 与 IPv6 连接。
+        if let Err(error) = socket.set_only_v6(false) {
+            tracing::warn!(%error, %addr, "无法开启 IPv6/IPv4 双栈模式，继续尝试监听");
+        }
+    }
+    socket.bind(&addr.into())?;
+    socket.listen(1024)?;
+    socket.set_nonblocking(true)?;
+    tokio::net::TcpListener::from_std(socket.into())
+}
+
+fn is_ipv6_unavailable_error(error: &std::io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::Unsupported
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(
+        error.raw_os_error(),
+        Some(libc::EAFNOSUPPORT | libc::EPROTONOSUPPORT | libc::ENOPROTOOPT)
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(10047 | 10043 | 10049)) {
+        return true;
+    }
+    false
 }
 
 fn public_http_url(addr: SocketAddr) -> String {

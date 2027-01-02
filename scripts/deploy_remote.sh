@@ -90,7 +90,19 @@ if ! command -v curl >/dev/null 2>&1; then
     echo "curl is required to verify WebUI availability" >&2
     exit 1
 fi
-curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${webui_port}/" >/dev/null
+webui_ok=0
+for _ in $(seq 1 10); do
+    if curl --fail --silent --max-time 3 "http://127.0.0.1:${webui_port}/" >/dev/null 2>&1 \
+        || curl --fail --silent --insecure --max-time 3 "https://127.0.0.1:${webui_port}/" >/dev/null 2>&1; then
+        webui_ok=1
+        break
+    fi
+    sleep 1
+done
+if [[ "$webui_ok" -ne 1 ]]; then
+    echo "WebUI did not respond over HTTP or HTTPS on port ${webui_port}" >&2
+    exit 1
+fi
 
 echo "服务、实际二进制和 WebUI 已验证"
 REMOTESCRIPT

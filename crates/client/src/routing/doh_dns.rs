@@ -80,9 +80,11 @@ async fn run_udp(
     let socket = Arc::new(socket);
     let concurrency = Arc::new(tokio::sync::Semaphore::new(256));
     let mut buffer = vec![0u8; DNS_MESSAGE_LIMIT];
+    let mut inflight = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
+            Some(_) = inflight.join_next(), if !inflight.is_empty() => {}
             result = socket.recv_from(&mut buffer) => {
                 let Ok((length, peer)) = result else {
                     continue;
@@ -98,7 +100,7 @@ async fn run_udp(
                 let socket = socket.clone();
                 let client = client.clone();
                 let upstreams = upstreams.clone();
-                tokio::spawn(async move {
+                inflight.spawn(async move {
                     let _permit = permit;
                     let response = resolve_query(&client, &upstreams, &query)
                         .await
@@ -113,6 +115,8 @@ async fn run_udp(
             }
         }
     }
+    inflight.abort_all();
+    while inflight.join_next().await.is_some() {}
 }
 
 async fn run_tcp(
@@ -122,9 +126,11 @@ async fn run_tcp(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let concurrency = Arc::new(tokio::sync::Semaphore::new(128));
+    let mut inflight = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
+            Some(_) = inflight.join_next(), if !inflight.is_empty() => {}
             result = listener.accept() => {
                 let Ok((stream, _)) = result else {
                     continue;
@@ -134,13 +140,15 @@ async fn run_tcp(
                 };
                 let client = client.clone();
                 let upstreams = upstreams.clone();
-                tokio::spawn(async move {
+                inflight.spawn(async move {
                     let _permit = permit;
                     handle_tcp_connection(stream, client, upstreams).await;
                 });
             }
         }
     }
+    inflight.abort_all();
+    while inflight.join_next().await.is_some() {}
 }
 
 async fn handle_tcp_connection(

@@ -358,9 +358,6 @@ impl DohDnsGuard {
         let deadline = Instant::now() + total_timeout;
         let _ = self.shutdown.send(true);
         let mut failures = Vec::new();
-        for task in &self.tasks {
-            task.abort();
-        }
         while !self.tasks.is_empty() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {

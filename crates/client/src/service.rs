@@ -354,7 +354,7 @@ impl ServiceManager {
             println!("已安装并启动桌面系统服务；使用指定的用户打开桌面客户端");
         } else {
             println!(
-                "已安装并启动 fuckipv6 {} 服务；WebUI 访问地址和首次密码文件请查看服务日志",
+                "已安装并启动 fuckipv6 {} 服务；WebUI 访问地址请查看服务日志",
                 scope_name(self.layout.scope)
             );
         }

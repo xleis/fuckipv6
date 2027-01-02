@@ -390,10 +390,7 @@ pub(crate) async fn start_service_webui(
                 Arc::new(MutationRateLimiter::default()),
                 Some(owner_config.clone()),
             )
-            .layer(middleware::from_fn_with_state(
-                local_addr.port(),
-                verify_public_http_origin,
-            )),
+            .layer(middleware::from_fn(verify_public_http_origin)),
         )
     } else {
         None
@@ -674,7 +671,8 @@ async fn require_api_auth(
             Ok(session) => session,
             Err(_) => return unauthorized_response("节点所有者会话无效或已过期"),
         };
-        if is_mutation && !local_mutation_has_same_origin(&state, &request) {
+        let requires_same_origin = is_mutation || request.headers().contains_key(header::UPGRADE);
+        if requires_same_origin && !local_mutation_has_same_origin(&state, &request) {
             return forbidden_response("拒绝跨站状态变更请求：Origin 或 Sec-Fetch-Site 校验失败");
         }
         if is_mutation {
@@ -1354,12 +1352,10 @@ fn authorize_public_request(
 }
 
 async fn verify_public_http_origin(
-    State(port): State<u16>,
     mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
     let result = public_claim::direct_http_origin(
-        port,
         request.headers(),
         request_is_mutation(&request)
             || request.uri().path() == "/ws"

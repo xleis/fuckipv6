@@ -211,16 +211,19 @@ impl PublicClaimConfig {
                         "X-Forwarded-For 必须是受信代理覆盖后的单个客户端 IP",
                     ));
                 }
-                IpAddr::from_str(forwarded_for).map_err(|_| {
-                    PublicClaimRejection::BadRequest(
-                        "X-Forwarded-For 必须是受信代理覆盖后的单个客户端 IP",
-                    )
-                })?
+                IpAddr::from_str(forwarded_for)
+                    .map(|ip| ip.to_canonical())
+                    .map_err(|_| {
+                        PublicClaimRejection::BadRequest(
+                            "X-Forwarded-For 必须是受信代理覆盖后的单个客户端 IP",
+                        )
+                    })?
             }
             PublicClaimExposure::DirectTls => peer,
         };
 
-        if matches!(method, &Method::GET | &Method::HEAD | &Method::OPTIONS) {
+        let is_upgrade = headers.contains_key(header::UPGRADE);
+        if matches!(method, &Method::GET | &Method::HEAD | &Method::OPTIONS) && !is_upgrade {
             return Ok(client_ip);
         }
 
@@ -279,7 +282,6 @@ pub(super) fn parse_origin(origin: &str) -> anyhow::Result<(Url, String, String)
 }
 
 pub(super) fn direct_http_origin(
-    port: u16,
     headers: &HeaderMap,
     require_origin: bool,
 ) -> Result<Url, PublicClaimRejection> {
@@ -288,27 +290,43 @@ pub(super) fn direct_http_origin(
             "直接 HTTP 模式拒绝代理转发头",
         ));
     }
-    let invalid_host = PublicClaimRejection::BadRequest("WebUI Host 无效或端口不匹配");
+    let invalid_host = PublicClaimRejection::BadRequest("WebUI Host 无效");
     let host = single_header(headers, header::HOST.as_str())?;
     let authority = host
         .parse::<axum::http::uri::Authority>()
         .map_err(|_| invalid_host)?;
+    if authority.port_u16() == Some(0) {
+        return Err(invalid_host);
+    }
     let origin = Url::parse(&format!("http://{host}")).map_err(|_| invalid_host)?;
-    if authority.port_u16().unwrap_or(80) != port
-        || origin.port_or_known_default() != Some(port)
+    let expected_port = authority.port_u16().unwrap_or(80);
+    if origin.scheme() != "http"
+        || origin.port_or_known_default() != Some(expected_port)
         || !origin
             .host_str()
-            .is_some_and(|name| name.eq_ignore_ascii_case(authority.host()))
+            .is_some_and(|name| hosts_match_semantically(name, authority.host()))
         || !origin.username().is_empty()
         || origin.password().is_some()
         || origin.path() != "/"
+        || origin.query().is_some()
+        || origin.fragment().is_some()
         || origin.host_str().is_some_and(|name| name.len() > 253)
     {
         return Err(invalid_host);
     }
     if require_origin || headers.contains_key(header::ORIGIN) {
         let request_origin = single_header(headers, header::ORIGIN.as_str())?;
-        if request_origin != origin.origin().ascii_serialization() {
+        let parsed_origin = Url::parse(request_origin)
+            .map_err(|_| PublicClaimRejection::Forbidden("WebUI 拒绝跨站请求"))?;
+        if parsed_origin.scheme() != "http"
+            || !parsed_origin.username().is_empty()
+            || parsed_origin.password().is_some()
+            || parsed_origin.path() != "/"
+            || parsed_origin.query().is_some()
+            || parsed_origin.fragment().is_some()
+            || parsed_origin.origin().ascii_serialization()
+                != origin.origin().ascii_serialization()
+        {
             return Err(PublicClaimRejection::Forbidden("WebUI 拒绝跨站请求"));
         }
     }
@@ -319,6 +337,31 @@ pub(super) fn direct_http_origin(
         return Err(PublicClaimRejection::Forbidden("WebUI 拒绝跨站请求"));
     }
     Ok(origin)
+}
+
+fn hosts_match_semantically(parsed_host: &str, authority_host: &str) -> bool {
+    if parsed_host.eq_ignore_ascii_case(authority_host) {
+        return true;
+    }
+    let Some(parsed_v6) = parsed_host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+    else {
+        return false;
+    };
+    let Some(authority_v6) = authority_host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+    else {
+        return false;
+    };
+    match (
+        std::net::Ipv6Addr::from_str(parsed_v6),
+        std::net::Ipv6Addr::from_str(authority_v6),
+    ) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
 }
 
 pub(super) fn has_forwarding_headers(headers: &HeaderMap) -> bool {
@@ -347,21 +390,31 @@ fn single_header<'a>(
 ) -> Result<&'a str, PublicClaimRejection> {
     let mut values = headers.get_all(name).iter();
     let Some(value) = values.next() else {
-        return Err(PublicClaimRejection::BadRequest(
-            "受信 HTTPS 代理缺少必要的转发头",
-        ));
+        return Err(match name {
+            "host" => PublicClaimRejection::BadRequest("请求缺少 Host 头"),
+            "origin" => PublicClaimRejection::Forbidden("请求缺少 Origin 头"),
+            _ => PublicClaimRejection::BadRequest("受信 HTTPS 代理缺少必要的转发头"),
+        });
     };
     if values.next().is_some() {
-        return Err(PublicClaimRejection::BadRequest(
-            "代理转发头存在重复值，拒绝公网认领",
-        ));
+        return Err(match name {
+            "host" => PublicClaimRejection::BadRequest("请求包含重复的 Host 头"),
+            "origin" => PublicClaimRejection::Forbidden("请求包含重复的 Origin 头"),
+            _ => PublicClaimRejection::BadRequest("代理转发头存在重复值，拒绝公网认领"),
+        });
     }
     let value = value
         .to_str()
-        .map_err(|_| PublicClaimRejection::BadRequest("代理转发头不是有效 UTF-8"))?
+        .map_err(|_| match name {
+            "host" | "origin" => PublicClaimRejection::BadRequest("请求头不是有效 UTF-8"),
+            _ => PublicClaimRejection::BadRequest("代理转发头不是有效 UTF-8"),
+        })?
         .trim();
     if value.is_empty() || value.contains('\r') || value.contains('\n') {
-        return Err(PublicClaimRejection::BadRequest("代理转发头为空或格式无效"));
+        return Err(match name {
+            "host" | "origin" => PublicClaimRejection::BadRequest("请求头为空或格式无效"),
+            _ => PublicClaimRejection::BadRequest("代理转发头为空或格式无效"),
+        });
     }
     Ok(value)
 }

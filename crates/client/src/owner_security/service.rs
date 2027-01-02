@@ -415,7 +415,7 @@ impl OwnerSecurityService {
                 if hash.is_none() && previous.is_none() {
                     store.insert_passwordless_session(stored)?;
                 } else {
-                    store.insert_session(stored)?;
+                    store.insert_session_evicting_oldest(stored)?;
                 }
                 Ok(())
             })

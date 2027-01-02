@@ -48,7 +48,7 @@
 - 建议具有稳定的公网 IPv4/IPv6 地址或可转发端口；
 - 开放 TCP `6666`（WebSocket 信令）；
 - 开放 UDP `6667`（QUIC 中继）；
-- 无桌面 WebUI 默认在 TCP `41868` 监听双栈对外地址（IPv4 与 IPv6），不存在回环监听例外；Tauri 桌面后端通过受账户限制的 Unix socket 或 Windows 命名管道提供界面，不绑定回环 TCP；
+- 无桌面 WebUI 默认在 TCP `41868` 监听双栈对外地址（IPv4 与 IPv6），不存在回环监听例外；Tauri 桌面服务通过受账户限制的 Unix socket 或 Windows 命名管道连接，桌面 WebView 桥接同样监听双栈对外地址并校验一次性随机 token，不绑定回环地址；
 - 如果网络服务位于 NAT 后，应配置 TCP/UDP 端口映射。
 
 IPv6 普及后，普通成员之间可以优先使用公网 IPv6 直连；但信令、NAT 穿透和中继仍可能需要可达端点。不要把“每个设备都有公网 IPv6”当作所有网络环境都已成立的假设。
@@ -594,7 +594,7 @@ sudo ./scripts/test-lifecycle-cleanup-netns.sh
 - [ ] 仅安装了 `fuckipv6` 一个用户程序；
 - [ ] systemd/launchd 中只有 `fuckipv6.service` 或 `cc.xlei.fuckipv6`；
 - [ ] 网络通过 `fk://` 票据或统一节点配置加入；
-- [ ] 桌面后端与 IPC 仅监听回环，已验证公网 WebUI 的所有者登录和实际传输方式；
+- [ ] WebUI 与桌面 WebView 桥接均未绑定回环地址，已验证公网 WebUI 的所有者登录和实际传输方式；
 - [ ] 身份与配置已纳入加密备份；
 - [ ] 日志、Peer 路径、路由和 Exit Node 策略已检查；
 - [ ] 桌面客户端使用 Tauri 外壳，并绑定到当前桌面用户的系统服务；

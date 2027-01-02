@@ -418,9 +418,11 @@ pub async fn start(port: u16) -> Result<tauri::Url, String> {
     let service_authority = format!("127.0.0.1:{service_port}");
     let service_origin = format!("http://{service_authority}");
 
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+    // 桌面 WebView 桥接不得绑定回环地址：使用 IPv6 双栈通配地址，
+    // 同时仍接受本机通过 127.0.0.1 发起的请求。访问仍受一次性随机 token 校验保护。
+    let listener = TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port))
         .await
-        .map_err(|_| "无法打开本机桌面端口。请关闭旧版客户端，或检查端口是否被占用。")?;
+        .map_err(|_| "无法打开桌面桥接端口。请关闭旧版客户端，或检查端口是否被占用。")?;
     let mut secret = [0; 32];
     getrandom::fill(&mut secret).map_err(|_| "无法生成桌面会话凭据")?;
     let mut token = String::with_capacity(secret.len() * 2);

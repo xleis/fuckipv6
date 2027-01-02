@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
 
@@ -13,6 +14,30 @@ use fuckipv6_common::{
 
 use super::inbound_queue::InboundQueueSender;
 
+/// Hard cap on concurrently tracked onion relay circuits to prevent memory DoS.
+const MAX_ONION_CIRCUITS: usize = 256;
+/// Idle circuits older than this are evicted before rejecting new requests.
+const ONION_CIRCUIT_IDLE_TTL: Duration = Duration::from_secs(600);
+
+/// Tracked onion circuit state bound to its creator peer.
+#[derive(Debug, Clone)]
+pub struct OnionCircuitEntry {
+    pub key: [u8; 32],
+    /// `None` for locally-registered circuits; `Some(client_id)` for circuits
+    /// created by a registered mesh peer.
+    pub owner_client_id: Option<Arc<str>>,
+    pub last_used: Instant,
+}
+
+/// Validated onion forward request returned to `P2pEngine` so the next-hop
+/// endpoint can be verified against registered mesh peers before sending.
+#[derive(Debug, Clone)]
+pub(crate) struct OnionForwardRequest {
+    pub next_hop_client_id: String,
+    pub target_endpoint: SocketAddr,
+    pub encoded_datagram: Vec<u8>,
+}
+
 /// P2P 覆盖网络统一管理器 (集成了 3-Hop 洋葱多跳中继、Kademlia DHT 路由表与存储、Blake3 分块传输及端到端加密消息)
 #[allow(clippy::type_complexity)]
 pub struct P2pOverlay {
@@ -22,8 +47,8 @@ pub struct P2pOverlay {
     pub local_ip: Arc<RwLock<Option<IpAddr>>>,
     /// 本节点 Kademlia NodeId
     pub local_node_id: NodeId,
-    /// 洋葱电路路由状态表：circuit_id -> hop 共享会话密钥
-    pub onion_circuits: Arc<RwLock<HashMap<u64, [u8; 32]>>>,
+    /// 洋葱电路路由状态表：circuit_id -> 受容量与归属约束的会话条目
+    pub onion_circuits: Arc<RwLock<HashMap<u64, OnionCircuitEntry>>>,
     /// Kademlia DHT 256 桶路由表
     pub dht_routing: Arc<RwLock<DhtRoutingTable>>,
     /// DHT 本地分布式键值存储
@@ -94,34 +119,79 @@ impl P2pOverlay {
 
     /// 登记或协商一条洋葱中继跳数密钥
     pub async fn register_onion_circuit(&self, circuit_id: u64, shared_key: [u8; 32]) {
-        self.onion_circuits
-            .write()
-            .await
-            .insert(circuit_id, shared_key);
+        let now = Instant::now();
+        let mut circuits = self.onion_circuits.write().await;
+        Self::prune_idle_circuits(&mut circuits, now);
+        if circuits.len() >= MAX_ONION_CIRCUITS && !circuits.contains_key(&circuit_id) {
+            tracing::warn!(
+                circuit_id,
+                max = MAX_ONION_CIRCUITS,
+                "洋葱电路表已达上限，拒绝注册新电路"
+            );
+            return;
+        }
+        circuits.insert(
+            circuit_id,
+            OnionCircuitEntry {
+                key: shared_key,
+                owner_client_id: None,
+                last_used: now,
+            },
+        );
         tracing::info!("洋葱中继电路 #{} 共享密钥已注册就绪", circuit_id);
     }
 
-    /// 处理收到的洋葱协议信元
+    fn prune_idle_circuits(circuits: &mut HashMap<u64, OnionCircuitEntry>, now: Instant) {
+        circuits.retain(|_, entry| {
+            now.saturating_duration_since(entry.last_used) < ONION_CIRCUIT_IDLE_TTL
+        });
+    }
+
+    /// 处理收到的洋葱协议信元（调用方必须已校验 `src_addr` 属于已注册的 Mesh 节点）。
+    ///
+    /// 若剥离外层后需要转发到下一跳，返回 `Some(OnionForwardRequest)` 供调用方
+    /// 校验目标端点同样属于已注册的 Mesh 节点后再发送，防止开放 UDP 转发。
     pub(crate) async fn handle_onion_cell(
         &self,
         cell: OnionCell,
+        source_client_id: &Arc<str>,
         src_addr: SocketAddr,
         socket: &UdpSocket,
         _incoming_tx: &InboundQueueSender,
-    ) {
+    ) -> Option<OnionForwardRequest> {
+        let now = Instant::now();
         match cell {
             OnionCell::RelayData {
                 circuit_id,
                 onion_payload,
             } => {
                 let shared_key = {
-                    let map = self.onion_circuits.read().await;
-                    map.get(&circuit_id).copied()
+                    let mut map = self.onion_circuits.write().await;
+                    match map.get_mut(&circuit_id) {
+                        Some(entry)
+                            if entry.owner_client_id.as_ref() == Some(source_client_id)
+                                && now.saturating_duration_since(entry.last_used)
+                                    < ONION_CIRCUIT_IDLE_TTL =>
+                        {
+                            entry.last_used = now;
+                            Some(entry.key)
+                        }
+                        Some(_) => {
+                            tracing::warn!(
+                                circuit_id,
+                                peer = %source_client_id,
+                                "拒绝非电路归属节点或已过期洋葱电路 #{} 的中继数据",
+                                circuit_id
+                            );
+                            return None;
+                        }
+                        None => None,
+                    }
                 };
 
                 let Some(key) = shared_key else {
                     tracing::warn!("收到未知洋葱电路 #{} 的中继数据，直接丢弃", circuit_id);
-                    return;
+                    return None;
                 };
 
                 match peel_onion_layer(&key, &onion_payload) {
@@ -131,18 +201,17 @@ impl P2pOverlay {
                         inner_payload,
                     }) => {
                         if let Some(target_endpoint) = next_hop.endpoint {
-                            tracing::debug!(
-                                "洋葱中继: 成功剥离一层外皮，向下一跳 {} 转发电路 #{} 的数据",
-                                target_endpoint,
-                                next_circuit_id
-                            );
                             let relay_cell = OnionCell::RelayData {
                                 circuit_id: next_circuit_id,
                                 onion_payload: inner_payload,
                             };
                             let datagram = P2pDatagram::onion(relay_cell);
                             if let Ok(encoded) = codec::encode(&datagram) {
-                                let _ = socket.send_to(&encoded, target_endpoint).await;
+                                return Some(OnionForwardRequest {
+                                    next_hop_client_id: next_hop.client_id,
+                                    target_endpoint,
+                                    encoded_datagram: encoded,
+                                });
                             }
                         } else {
                             tracing::warn!(
@@ -172,6 +241,7 @@ impl P2pOverlay {
                         tracing::warn!("洋葱中继解密剥离失败 (密文被篡改或私钥不匹配): {:#}", e);
                     }
                 }
+                None
             }
             OnionCell::Create {
                 circuit_id,
@@ -182,7 +252,36 @@ impl P2pOverlay {
                     let relay_secret = identity.x25519_secret();
                     match derive_relay_key(&relay_secret, &client_public_key, 1) {
                         Ok(key) => {
-                            self.onion_circuits.write().await.insert(circuit_id, key);
+                            {
+                                let mut circuits = self.onion_circuits.write().await;
+                                Self::prune_idle_circuits(&mut circuits, now);
+                                if let Some(existing) = circuits.get(&circuit_id) {
+                                    if existing.owner_client_id.as_ref() != Some(source_client_id) {
+                                        tracing::warn!(
+                                            circuit_id,
+                                            peer = %source_client_id,
+                                            "拒绝覆盖其他节点占用的洋葱电路 ID"
+                                        );
+                                        return None;
+                                    }
+                                } else if circuits.len() >= MAX_ONION_CIRCUITS {
+                                    tracing::warn!(
+                                        circuit_id,
+                                        peer = %source_client_id,
+                                        max = MAX_ONION_CIRCUITS,
+                                        "洋葱电路表已达上限，拒绝新建电路"
+                                    );
+                                    return None;
+                                }
+                                circuits.insert(
+                                    circuit_id,
+                                    OnionCircuitEntry {
+                                        key,
+                                        owner_client_id: Some(Arc::clone(source_client_id)),
+                                        last_used: now,
+                                    },
+                                );
+                            }
                             let resp = OnionCell::Created {
                                 circuit_id,
                                 relay_public_key: identity.x25519_public().to_bytes(),
@@ -198,6 +297,7 @@ impl P2pOverlay {
                         }
                     }
                 }
+                None
             }
             OnionCell::Created {
                 circuit_id,
@@ -208,6 +308,7 @@ impl P2pOverlay {
                     circuit_id,
                     &relay_public_key[..4]
                 );
+                None
             }
             OnionCell::Extend {
                 circuit_id,
@@ -218,7 +319,36 @@ impl P2pOverlay {
                 if let Some(identity) = identity_opt {
                     let relay_secret = identity.x25519_secret();
                     if let Ok(key) = derive_relay_key(&relay_secret, &client_ephemeral_key, 2) {
-                        self.onion_circuits.write().await.insert(circuit_id, key);
+                        {
+                            let mut circuits = self.onion_circuits.write().await;
+                            Self::prune_idle_circuits(&mut circuits, now);
+                            if let Some(existing) = circuits.get(&circuit_id) {
+                                if existing.owner_client_id.as_ref() != Some(source_client_id) {
+                                    tracing::warn!(
+                                        circuit_id,
+                                        peer = %source_client_id,
+                                        "拒绝扩展其他节点占用的洋葱电路 ID"
+                                    );
+                                    return None;
+                                }
+                            } else if circuits.len() >= MAX_ONION_CIRCUITS {
+                                tracing::warn!(
+                                    circuit_id,
+                                    peer = %source_client_id,
+                                    max = MAX_ONION_CIRCUITS,
+                                    "洋葱电路表已达上限，拒绝扩展电路"
+                                );
+                                return None;
+                            }
+                            circuits.insert(
+                                circuit_id,
+                                OnionCircuitEntry {
+                                    key,
+                                    owner_client_id: Some(Arc::clone(source_client_id)),
+                                    last_used: now,
+                                },
+                            );
+                        }
                         let resp = OnionCell::Extended {
                             circuit_id,
                             relay_ephemeral_key: identity.x25519_public().to_bytes(),
@@ -234,6 +364,7 @@ impl P2pOverlay {
                         );
                     }
                 }
+                None
             }
             OnionCell::Extended {
                 circuit_id,
@@ -244,10 +375,24 @@ impl P2pOverlay {
                     circuit_id,
                     &relay_ephemeral_key[..4]
                 );
+                None
             }
             OnionCell::Destroy { circuit_id, reason } => {
-                self.onion_circuits.write().await.remove(&circuit_id);
-                tracing::info!("洋葱电路 #{} 已拆除: {}", circuit_id, reason);
+                let mut circuits = self.onion_circuits.write().await;
+                if circuits
+                    .get(&circuit_id)
+                    .is_some_and(|entry| entry.owner_client_id.as_ref() == Some(source_client_id))
+                {
+                    circuits.remove(&circuit_id);
+                    tracing::info!("洋葱电路 #{} 已拆除: {}", circuit_id, reason);
+                } else {
+                    tracing::debug!(
+                        circuit_id,
+                        peer = %source_client_id,
+                        "忽略非归属节点的洋葱电路拆除请求"
+                    );
+                }
+                None
             }
         }
     }

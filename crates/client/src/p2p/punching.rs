@@ -343,19 +343,37 @@ fn ip_equal(left: IpAddr, right: IpAddr) -> bool {
 
 async fn resolve_stun_servers(servers: &[String]) -> Result<Vec<SocketAddr>> {
     let mut addresses = Vec::new();
+    let mut last_error = None;
 
     for server in servers {
-        let resolved = lookup_host(server)
-            .await
-            .with_context(|| format!("无法解析 STUN 服务器 `{server}`"))?;
-        for address in resolved {
-            if !addresses.contains(&address) {
-                addresses.push(address);
+        for attempt in 0..3 {
+            match lookup_host(server).await {
+                Ok(resolved) => {
+                    for address in resolved {
+                        if !addresses.contains(&address) {
+                            addresses.push(address);
+                        }
+                    }
+                    break;
+                }
+                Err(error) => {
+                    last_error = Some(
+                        anyhow::Error::new(error)
+                            .context(format!("无法解析 STUN 服务器 `{server}`")),
+                    );
+                    if attempt < 2 {
+                        tokio::time::sleep(Duration::from_millis(150 * (attempt + 1) as u64))
+                            .await;
+                    }
+                }
             }
         }
     }
 
     if addresses.is_empty() {
+        if let Some(error) = last_error {
+            return Err(error);
+        }
         anyhow::bail!("没有可用的 STUN 服务器地址");
     }
 

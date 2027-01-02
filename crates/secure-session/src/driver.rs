@@ -554,6 +554,18 @@ impl InitiatorHandshake {
         Ok(())
     }
 
+    /// Authenticate the responder's signature on an `ACCEPT` that may carry a
+    /// different epoch than our `HELLO`, returning the peer's signed epoch.
+    pub fn verify_authenticated_accept_epoch(
+        &self,
+        accept: &Accept,
+        issued_at: u64,
+    ) -> Result<u16, DriverError> {
+        Ok(self
+            .handshake
+            .verify_authenticated_accept_epoch(accept, issued_at)?)
+    }
+
     /// Complete from a decoded `ACCEPT` wire frame and return the canonical
     /// `CONFIRM` frame required by the responder.
     ///

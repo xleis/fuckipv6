@@ -186,9 +186,41 @@ struct PeerConnection {
     active_endpoint: Option<SocketAddr>,
     tcp_link: Option<Arc<TcpLink>>,
     tcp_probe_link: Option<Arc<TcpLink>>,
+    tcp_dial_state: Arc<PeerTcpDialState>,
     udp_probe: Arc<UdpProbeState>,
     health: Arc<PeerHealth>,
     secure: Arc<SecurePeerState>,
+}
+
+const TCP_DIAL_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+struct PeerTcpDialState {
+    dial_lock: Mutex<()>,
+    cooldown_until: StdMutex<Option<Instant>>,
+    in_flight: AtomicBool,
+}
+
+impl PeerTcpDialState {
+    fn is_in_cooldown(&self) -> bool {
+        self.cooldown_until
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn record_failure(&self) {
+        if let Ok(mut guard) = self.cooldown_until.lock() {
+            *guard = Some(Instant::now() + TCP_DIAL_FAILURE_COOLDOWN);
+        }
+    }
+
+    fn clear_cooldown(&self) {
+        if let Ok(mut guard) = self.cooldown_until.lock() {
+            *guard = None;
+        }
+    }
 }
 
 impl PeerConnection {
@@ -509,7 +541,7 @@ pub struct P2pEngine {
     cookie_key: Arc<CookieKey>,
     fallback_threshold: Arc<RwLock<FallbackThreshold>>,
     quic_mesh: Arc<RwLock<Option<super::quic::QuicP2pMesh>>>,
-    tcp_connect_lock: Arc<Mutex<()>>,
+    // Per-peer TCP dial locks now live on `PeerConnection::tcp_dial_state`.
     pub overlay: Arc<super::overlay::P2pOverlay>,
 }
 
@@ -682,7 +714,7 @@ impl P2pEngine {
             cookie_key,
             fallback_threshold: Arc::new(RwLock::new(FallbackThreshold::default())),
             quic_mesh: Arc::new(RwLock::new(None)),
-            tcp_connect_lock: Arc::new(Mutex::new(())),
+            // Per-peer TCP dial locks live on `PeerConnection::tcp_dial_state`.
             overlay,
         };
         engine.start_tcp_accept_loop(tcp_listener);
@@ -718,11 +750,6 @@ impl P2pEngine {
         self.register_child_task(task);
     }
 
-    async fn ensure_tcp_link(&self, client_id: &str) -> Result<Arc<TcpLink>> {
-        self.ensure_tcp_link_for_channel(client_id, TcpChannel::Data)
-            .await
-    }
-
     async fn ensure_tcp_probe_link(&self, client_id: &str) -> Result<Arc<TcpLink>> {
         self.ensure_tcp_link_for_channel(client_id, TcpChannel::Probe)
             .await
@@ -737,12 +764,7 @@ impl P2pEngine {
             return Ok(link);
         }
 
-        let _connect = self.tcp_connect_lock.lock().await;
-        if let Some(link) = self.tcp_link_for_channel(client_id, channel).await {
-            return Ok(link);
-        }
-
-        let (endpoints, secure, health) = {
+        let (endpoints, secure, health, dial_state) = {
             let connections = self.connections.read().await;
             let connection = connections
                 .get(client_id)
@@ -751,8 +773,22 @@ impl P2pEngine {
                 connection.endpoints.clone(),
                 connection.secure.clone(),
                 connection.health.clone(),
+                connection.tcp_dial_state.clone(),
             )
         };
+        if dial_state.is_in_cooldown() {
+            anyhow::bail!("对等节点 {client_id} TCP 拨号处于失败冷却期，直接回退中继");
+        }
+
+        // Per-peer dial lock replaces the global `tcp_connect_lock` so dialing
+        // one unreachable NAT peer never stalls unrelated peers.
+        let _connect = dial_state.dial_lock.lock().await;
+        if let Some(link) = self.tcp_link_for_channel(client_id, channel).await {
+            return Ok(link);
+        }
+        if dial_state.is_in_cooldown() {
+            anyhow::bail!("对等节点 {client_id} TCP 拨号处于失败冷却期，直接回退中继");
+        }
 
         // Authenticate the session before opening a TCP stream. Otherwise a
         // connect attempt can succeed and immediately leave a half-open peer
@@ -777,7 +813,11 @@ impl P2pEngine {
                 }
             }
         }
-        let (stream, endpoint) = connected.context("所有对等节点 TCP 地址均不可达")?;
+        let Some((stream, endpoint)) = connected else {
+            dial_state.record_failure();
+            anyhow::bail!("所有对等节点 TCP 地址均不可达");
+        };
+        dial_state.clear_cooldown();
         stream
             .set_nodelay(true)
             .context("无法设置 P2P TCP_NODELAY")?;
@@ -860,6 +900,7 @@ impl P2pEngine {
             let mut client_id = expected_client_id;
             let mut route = None;
             let mut link = initial_link;
+            let mut data_link_registered = false;
             let mut auth_failures = 0u32;
 
             loop {
@@ -946,19 +987,20 @@ impl P2pEngine {
                     client_id = Some(authenticated_id);
                     route = Some(authenticated.route.clone());
                     if !authenticated.payload.is_empty() {
-                        // The empty sealed frame above proves session
-                        // authentication but does not identify whether this
-                        // stream is the business or low-latency probe channel.
-                        // The first meaningful frame is the reliable channel
-                        // signal; classify from that, not from accept order.
-                        engine
-                            .register_authenticated_inbound_tcp_link(
-                                client_id.as_ref().expect("authenticated client id"),
-                                &authenticated.secure,
-                                link.as_ref().expect("authenticated TCP link"),
-                                TcpChannel::Data,
-                            )
-                            .await;
+                        // Register the data channel link once per stream instead
+                        // of taking the global `connections.write()` lock on
+                        // every single inbound TCP packet.
+                        if !data_link_registered {
+                            engine
+                                .register_authenticated_inbound_tcp_link(
+                                    client_id.as_ref().expect("authenticated client id"),
+                                    &authenticated.secure,
+                                    link.as_ref().expect("authenticated TCP link"),
+                                    TcpChannel::Data,
+                                )
+                                .await;
+                            data_link_registered = true;
+                        }
                         let payload_len = authenticated.payload.len();
                         let delivered =
                             engine
@@ -1451,6 +1493,7 @@ impl P2pEngine {
             endpoints,
             tcp_link: None,
             tcp_probe_link: None,
+            tcp_dial_state: Arc::new(PeerTcpDialState::default()),
             udp_probe: Arc::new(UdpProbeState::new()),
             health: Arc::new(PeerHealth::new(HEALTH_WINDOW_SIZE)),
             secure: secure.clone(),
@@ -1495,8 +1538,10 @@ impl P2pEngine {
                     ip_idx.remove(&ip);
                 }
             }
-            ip_idx.insert(IpAddr::V6(peer_info.virtual_ip), client_key.clone());
-            if let Some(v6) = peer_info.virtual_ips.ipv6 {
+            if !peer_info.virtual_ip.is_unspecified() {
+                ip_idx.insert(IpAddr::V6(peer_info.virtual_ip), client_key.clone());
+            }
+            if let Some(v6) = peer_info.virtual_ips.ipv6.filter(|ip| !ip.is_unspecified()) {
                 ip_idx.insert(IpAddr::V6(v6), client_key.clone());
             }
             if let Some(v4) = peer_info.virtual_ips.ipv4 {
@@ -1527,7 +1572,7 @@ impl P2pEngine {
             .virtual_ips
             .primary_ip()
             .unwrap_or(IpAddr::V6(peer_info.virtual_ip));
-        self.start_endpoint_probing(client_id.clone(), primary_ip);
+        self.start_endpoint_probing(client_id.clone(), primary_ip, secure.clone());
         if secure.is_initiator() {
             let task = spawn_secure_initiator(
                 self.socket()?,
@@ -1590,6 +1635,9 @@ impl P2pEngine {
                 match connections.get_mut(&client_id) {
                     Some(connection) if Arc::ptr_eq(&connection.secure, &previous) => {
                         connection.secure = secure.clone();
+                        connection.tcp_link = None;
+                        connection.tcp_probe_link = None;
+                        connection.tcp_dial_state.clear_cooldown();
                         true
                     }
                     _ => false,
@@ -1725,6 +1773,10 @@ impl P2pEngine {
                 format!("无法通过信令向节点 {client_id} 发送 Secure Session v2 rekey 提交探针")
             })?;
         }
+        let establishes_handshake = confirmed
+            || actions
+                .iter()
+                .any(|action| action.kind == "ACCEPT" || action.kind == "CONFIRM");
         for action in actions {
             tracing::debug!(
                 "通过信令发送 Secure Session v2 {} 到 {} (节点 {})",
@@ -1746,7 +1798,7 @@ impl P2pEngine {
                 )
             })?;
         }
-        if secure.is_established().await {
+        if establishes_handshake && secure.is_established().await {
             tracing::info!("Secure Session v2 已通过信令中继与节点 {} 建立", client_id);
         }
         Ok(())
@@ -1836,6 +1888,41 @@ impl P2pEngine {
         Ok(InboundPayload::from_bytes(plaintext))
     }
 
+    /// Resolve the canonical virtual IPv6 addresses used by the QUIC relay.
+    ///
+    /// Dual-stack and IPv6-only peers register on the relay with their primary
+    /// IPv6 overlay address; IPv4-only peers register with `ipv4.to_ipv6_mapped()`
+    /// so every peer still has a unique relay identity without colliding on `::`.
+    pub(crate) async fn relay_overlay_addresses(
+        &self,
+        dst_ip: IpAddr,
+    ) -> Option<(Ipv6Addr, Ipv6Addr)> {
+        let src_ip = match (*self.local_ip.read().await)? {
+            IpAddr::V6(ip) if !ip.is_unspecified() => ip,
+            IpAddr::V4(ip) => ip.to_ipv6_mapped(),
+            IpAddr::V6(_) => return None,
+        };
+        let dst_ip = match dst_ip {
+            IpAddr::V6(ip) if !ip.is_unspecified() => ip,
+            IpAddr::V6(_) => return None,
+            IpAddr::V4(ip) => {
+                let client_id = self.ip_index.read().await.get(&IpAddr::V4(ip)).cloned()?;
+                let connections = self.connections.read().await;
+                let connection = connections.get(client_id.as_ref())?;
+                connection
+                    .peer_info
+                    .virtual_ips
+                    .relay_ipv6()
+                    .or_else(|| {
+                        (!connection.peer_info.virtual_ip.is_unspecified())
+                            .then_some(connection.peer_info.virtual_ip)
+                    })
+                    .unwrap_or_else(|| ip.to_ipv6_mapped())
+            }
+        };
+        Some((src_ip, dst_ip))
+    }
+
     /// Try a direct P2P transport and return the already-sealed packet when a
     /// fallback transport is needed.
     ///
@@ -1897,7 +1984,7 @@ impl P2pEngine {
             anyhow::bail!("No connection to peer {}", dst_ip);
         };
 
-        let (secure, health, mut tcp_link, mut tcp_probe_link, udp_probe) = {
+        let (secure, health, tcp_link, tcp_probe_link, udp_probe) = {
             let connections = self.connections.read().await;
             connections.get(client_id.as_ref()).map(|connection| {
                 (
@@ -1912,15 +1999,18 @@ impl P2pEngine {
         .ok_or_else(|| anyhow::anyhow!("No connection to peer {dst_ip}"))?;
 
         if udp_probe.requires_tcp_fallback() {
-            // Prefer an already-open data link to waiting for a fresh probe
-            // dial. The background probes can establish the separate channel.
+            // Never block the packet hot path on a multi-second TCP dial
+            // against an unreachable NAT peer: trigger an asynchronous
+            // background dial (subject to per-peer failure cooldown) and let
+            // this packet fall back to QUIC relay immediately.
             if interactive && tcp_probe_link.is_none() && tcp_link.is_none() {
-                tcp_probe_link = self.ensure_tcp_probe_link(client_id.as_ref()).await.ok();
-                if tcp_probe_link.is_none() {
-                    tcp_link = self.ensure_tcp_link(client_id.as_ref()).await.ok();
-                }
+                self.trigger_background_tcp_dial(client_id.to_string(), TcpChannel::Probe)
+                    .await;
+                self.trigger_background_tcp_dial(client_id.to_string(), TcpChannel::Data)
+                    .await;
             } else if !interactive && tcp_link.is_none() {
-                tcp_link = self.ensure_tcp_link(client_id.as_ref()).await.ok();
+                self.trigger_background_tcp_dial(client_id.to_string(), TcpChannel::Data)
+                    .await;
             }
         }
 
@@ -1989,6 +2079,21 @@ impl P2pEngine {
             });
         }
 
+        // Signaling-bootstrapped sessions record a synthetic port-zero peer
+        // address (`[virtual_ip]:0`) until direct UDP authenticates a real
+        // transport endpoint. Never send UDP datagrams to port 0 (which on
+        // Linux can loop back into the peer's TUN route); hand the sealed
+        // packet directly to Relay / signaling fallback.
+        if destination.port() == 0 {
+            drop(session);
+            return Ok(InPlaceSendOutcome::SealedForFallback {
+                encoded_len,
+                error: anyhow::anyhow!(
+                    "P2P 尚未认证真实 UDP 端点（占位地址 {destination}），直接回退中继"
+                ),
+            });
+        }
+
         let socket = self.socket()?;
         match socket
             .send_to(
@@ -2042,12 +2147,16 @@ impl P2pEngine {
                 connection.secure.clone(),
                 connection.health.clone(),
                 connection.udp_probe.requires_tcp_fallback(),
-                IpAddr::V6(connection.peer_info.virtual_ip),
+                connection
+                    .peer_info
+                    .virtual_ips
+                    .primary_ip()
+                    .unwrap_or(IpAddr::V6(connection.peer_info.virtual_ip)),
             )
         };
-        if tcp_required {
-            // UDP probing 判定直连不可用：统一走逐包路径，由它在已认证的 TCP
-            // 通道可用时承载，否则产出 SealedForFallback 交给 Relay/信令。
+        if tcp_required || !secure.has_direct_udp_endpoint().await {
+            // UDP probing 判定直连不可用，或会话仅通过信令完成握手、尚未认证
+            // 真实非零端口 UDP 端点：走逐包路径直接交给已认证 TCP 或 Relay。
             return Ok(None);
         }
         if let IpAddr::V6(dst_v6) = dst_ip {
@@ -2082,6 +2191,23 @@ impl P2pEngine {
         batch: PreparedUdpBatch,
         packets: &[&[u8]],
     ) -> Vec<Result<InPlaceSendOutcome>> {
+        if batch.destination.port() == 0 {
+            let destination = batch.destination;
+            drop(batch);
+            return packets
+                .iter()
+                .map(|packet| {
+                    self.udp_batch_stats.record_fallback_packet();
+                    Ok(InPlaceSendOutcome::SealedForFallback {
+                        encoded_len: packet.len(),
+                        error: anyhow::anyhow!(
+                            "P2P 尚未认证真实 UDP 端点（占位地址 {destination}），直接回退中继"
+                        ),
+                    })
+                })
+                .collect();
+        }
+
         let send = async {
             let socket = self.socket()?;
             Ok::<_, anyhow::Error>(
@@ -2206,16 +2332,23 @@ impl P2pEngine {
     }
 
     /// Resolve the canonical worker key for both addresses of one peer.
-    /// Revalidate ownership since the IP index and connection table can change.
+    /// Dual-stack / IPv6 peers use their virtual IPv6; IPv4-only peers map
+    /// their virtual IPv4 via `::ffff:a.b.c.d` so distinct IPv4-only peers
+    /// never collide on `::` in the outbound worker map.
     pub(crate) async fn mesh_peer_key_by_ip(&self, ip: IpAddr) -> Option<Ipv6Addr> {
         let client_id = self.ip_index.read().await.get(&ip).cloned()?;
         let connections = self.connections.read().await;
         let peer = &connections.get(client_id.as_ref())?.peer_info;
         let matches = match ip {
-            IpAddr::V6(ipv6) => peer.virtual_ip == ipv6,
+            IpAddr::V6(ipv6) => !ipv6.is_unspecified() && peer.virtual_ip == ipv6,
             IpAddr::V4(ipv4) => peer.virtual_ips.ipv4 == Some(ipv4),
         };
-        matches.then_some(peer.virtual_ip)
+        if !matches {
+            return None;
+        }
+        peer.virtual_ips
+            .relay_ipv6()
+            .or_else(|| (!peer.virtual_ip.is_unspecified()).then_some(peer.virtual_ip))
     }
 
     /// Resolve only the identity fields needed for inbound source validation.
@@ -2258,8 +2391,8 @@ impl P2pEngine {
     }
 
     /// Resolve the configured Exit Node without materializing every `PeerInfo`.
-    /// IP-form targets use the existing O(1) virtual-IP index; Client ID targets
-    /// use the connection map directly.
+    /// Accepts virtual IPv6, virtual IPv4, `client_id`, or canonical `node_*`
+    /// `NodeId` strings.
     pub(crate) async fn resolve_exit_peer(
         &self,
         configured_target: Option<&str>,
@@ -2282,17 +2415,22 @@ impl P2pEngine {
             return (peer.peer_info.virtual_ips.ipv4 == Some(ipv4))
                 .then_some(peer.peer_info.virtual_ip);
         }
+        if let Ok(node_id) = NodeId::parse(target) {
+            if let Some(ip) = self.resolve_exit_peer_by_node_id(&node_id).await {
+                return Some(ip);
+            }
+        }
 
-        self.connections
-            .read()
-            .await
+        let normalized = target.strip_prefix("node_").unwrap_or(target);
+        let connections = self.connections.read().await;
+        connections
             .get(target)
+            .or_else(|| connections.get(normalized))
             .map(|connection| connection.peer_info.virtual_ip)
     }
 
-    /// Resolve an administrator-selected Exit by its stable NodeId. The index
-    /// is maintained with peer registration/removal so packet routing never
-    /// scans every connection to enforce an Exit policy.
+    /// Resolve an administrator-selected Exit by its stable NodeId into its
+    /// IPv6 virtual address (retained for legacy IPv6 callers).
     pub(crate) async fn resolve_exit_peer_by_node_id(&self, node_id: &NodeId) -> Option<Ipv6Addr> {
         let client_id = self.node_index.read().await.get(node_id).cloned()?;
         let connections = self.connections.read().await;
@@ -2302,21 +2440,90 @@ impl P2pEngine {
         Some(peer.peer_info.virtual_ip)
     }
 
-    /// Resolve an Exit Node's preferred virtual LAN IP (IPv4 preferred, IPv6 fallback)
-    /// for dialing its internal L4 Exit Proxy server over the encrypted mesh.
-    pub(crate) async fn resolve_exit_peer_virtual_ip(&self, node_id: &NodeId) -> Option<IpAddr> {
+    /// Resolve a configured Exit target (IPv4, IPv6, `client_id`, or `node_*`
+    /// `NodeId`) directly to its stable `NodeId` without routing through
+    /// `virtual_ip` (so IPv4-only networks where `virtual_ip == ::` work reliably).
+    pub(crate) async fn resolve_exit_node_id(&self, configured_target: Option<&str>) -> Option<NodeId> {
+        let target = configured_target?.trim();
+        if target.is_empty() {
+            return None;
+        }
+
+        if let Ok(ipv6) = target.parse::<Ipv6Addr>() {
+            let client_id = self.ip_index.read().await.get(&IpAddr::V6(ipv6)).cloned()?;
+            let connections = self.connections.read().await;
+            let peer = connections.get(client_id.as_ref())?;
+            return Some(NodeId::from_public_key(&peer.peer_info.public_key));
+        }
+        if let Ok(ipv4) = target.parse::<Ipv4Addr>() {
+            let client_id = self.ip_index.read().await.get(&IpAddr::V4(ipv4)).cloned()?;
+            let connections = self.connections.read().await;
+            let peer = connections.get(client_id.as_ref())?;
+            return Some(NodeId::from_public_key(&peer.peer_info.public_key));
+        }
+        if let Ok(node_id) = NodeId::parse(target) {
+            let client_id = self.node_index.read().await.get(&node_id).cloned()?;
+            let connections = self.connections.read().await;
+            let peer = connections.get(client_id.as_ref())?;
+            let actual = NodeId::from_public_key(&peer.peer_info.public_key);
+            return (actual == node_id).then_some(actual);
+        }
+
+        let normalized = target.strip_prefix("node_").unwrap_or(target);
+        let connections = self.connections.read().await;
+        connections
+            .get(target)
+            .or_else(|| connections.get(normalized))
+            .map(|connection| NodeId::from_public_key(&connection.peer_info.public_key))
+    }
+
+    /// Resolve an administrator-selected Exit by its stable NodeId into a
+    /// non-unspecified virtual `IpAddr` (working in IPv4-only, IPv6-only, and
+    /// dual-stack networks alike).
+    pub(crate) async fn resolve_exit_peer_ip_by_node_id(&self, node_id: &NodeId) -> Option<IpAddr> {
         let client_id = self.node_index.read().await.get(node_id).cloned()?;
         let connections = self.connections.read().await;
         let peer = connections
             .get(client_id.as_ref())
             .filter(|peer| NodeId::from_public_key(&peer.peer_info.public_key) == *node_id)?;
-        Some(
-            peer.peer_info
-                .virtual_ips
-                .ipv4
-                .map(IpAddr::V4)
-                .unwrap_or_else(|| IpAddr::V6(peer.peer_info.virtual_ip)),
-        )
+        if !peer.peer_info.virtual_ip.is_unspecified() {
+            Some(IpAddr::V6(peer.peer_info.virtual_ip))
+        } else {
+            peer.peer_info.virtual_ips.primary_ip()
+        }
+    }
+
+    /// Resolve an Exit Node's preferred virtual LAN IP for dialing its internal
+    /// L4 Exit Proxy server over the encrypted mesh, matching the local node's
+    /// assigned virtual address families so IPv6-only clients do not dial an
+    /// unreachable IPv4 address.
+    pub(crate) async fn resolve_exit_peer_virtual_ip(
+        &self,
+        node_id: &NodeId,
+        local_assigned_ips: &VirtualIps,
+    ) -> Option<IpAddr> {
+        let client_id = self.node_index.read().await.get(node_id).cloned()?;
+        let connections = self.connections.read().await;
+        let peer = connections
+            .get(client_id.as_ref())
+            .filter(|peer| NodeId::from_public_key(&peer.peer_info.public_key) == *node_id)?;
+        let peer_v4 = peer.peer_info.virtual_ips.ipv4.map(IpAddr::V4);
+        let peer_v6 = peer
+            .peer_info
+            .virtual_ips
+            .ipv6
+            .filter(|ip| !ip.is_unspecified())
+            .or_else(|| {
+                (!peer.peer_info.virtual_ip.is_unspecified()).then_some(peer.peer_info.virtual_ip)
+            })
+            .map(IpAddr::V6);
+        if local_assigned_ips.ipv4.is_some() && peer_v4.is_some() {
+            peer_v4
+        } else if local_assigned_ips.ipv6.is_some() && peer_v6.is_some() {
+            peer_v6
+        } else {
+            None
+        }
     }
 
     /// Resolve a registered peer by either its IPv4 or IPv6 virtual address.
@@ -2357,7 +2564,8 @@ impl P2pEngine {
                 .await
                 .get(id.as_ref())
                 .is_some_and(|conn| {
-                    conn.active_endpoint.is_some() || conn.authenticated_tcp_endpoint().is_some()
+                    conn.authenticated_tcp_endpoint().is_some()
+                        || (conn.active_endpoint.is_some() && !conn.udp_probe.requires_tcp_fallback())
                 })
         } else {
             false
@@ -2379,9 +2587,11 @@ impl P2pEngine {
             .await
             .get(client_id.as_ref())
             .and_then(|connection| {
-                connection
-                    .authenticated_tcp_endpoint()
-                    .or(connection.active_endpoint)
+                connection.authenticated_tcp_endpoint().or_else(|| {
+                    (!connection.udp_probe.requires_tcp_fallback())
+                        .then_some(connection.active_endpoint)
+                        .flatten()
+                })
             })
     }
 
@@ -2510,13 +2720,23 @@ impl P2pEngine {
 
         let deadline = Instant::now() + timeout;
         loop {
-            let health = self.peer_health(&peer_info.virtual_ip).await?;
+            let health = {
+                let connections = self.connections.read().await;
+                connections
+                    .get(client_id.as_ref())
+                    .map(|conn| conn.health.snapshot(now_micros(), PROBE_RESPONSE_GRACE, &threshold))
+            }?;
             if health.probes_acked > before_acked {
                 let (tcp_endpoint, udp_endpoint) = {
                     let connection = self.connections.read().await;
                     connection
                         .get(client_id.as_ref())
-                        .map(|conn| (conn.authenticated_tcp_endpoint(), conn.active_endpoint))
+                        .map(|conn| {
+                            let udp = (!conn.udp_probe.requires_tcp_fallback())
+                                .then_some(conn.active_endpoint)
+                                .flatten();
+                            (conn.authenticated_tcp_endpoint(), udp)
+                        })
                         .unwrap_or((None, active_endpoint))
                 };
                 let active_endpoint = tcp_endpoint.or(udp_endpoint);
@@ -2535,7 +2755,12 @@ impl P2pEngine {
                     let connection = self.connections.read().await;
                     connection
                         .get(client_id.as_ref())
-                        .map(|conn| (conn.authenticated_tcp_endpoint(), conn.active_endpoint))
+                        .map(|conn| {
+                            let udp = (!conn.udp_probe.requires_tcp_fallback())
+                                .then_some(conn.active_endpoint)
+                                .flatten();
+                            (conn.authenticated_tcp_endpoint(), udp)
+                        })
                         .unwrap_or((None, active_endpoint))
                 };
                 let active_endpoint = tcp_endpoint.or(udp_endpoint);
@@ -2552,7 +2777,42 @@ impl P2pEngine {
         }
     }
 
-    fn start_endpoint_probing(&self, client_id: String, _peer_primary_ip: IpAddr) {
+    async fn trigger_background_tcp_dial(&self, client_id: String, channel: TcpChannel) {
+        let dial_state = {
+            let connections = self.connections.read().await;
+            connections
+                .get(&client_id)
+                .map(|conn| conn.tcp_dial_state.clone())
+        };
+        let Some(dial_state) = dial_state else {
+            return;
+        };
+        if dial_state.is_in_cooldown() {
+            return;
+        }
+        if dial_state
+            .in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let engine = self.clone();
+        let task = tokio::spawn(async move {
+            let _ = engine
+                .ensure_tcp_link_for_channel(&client_id, channel)
+                .await;
+            dial_state.in_flight.store(false, Ordering::Release);
+        });
+        self.register_child_task(task);
+    }
+
+    fn start_endpoint_probing(
+        &self,
+        client_id: String,
+        _peer_primary_ip: IpAddr,
+        secure: Arc<SecurePeerState>,
+    ) {
         let engine = self.clone();
         let task = tokio::spawn(async move {
             let mut attempts = 0usize;
@@ -2569,6 +2829,11 @@ impl P2pEngine {
                     let Some(conn) = connections.get(&client_id) else {
                         return;
                     };
+                    if !Arc::ptr_eq(&conn.secure, &secure) {
+                        // Peer registration was replaced; terminate this old
+                        // probe loop so it never corrupts the new connection.
+                        return;
+                    }
                     (
                         conn.endpoints.clone(),
                         P2pDatagram::ping(src_ip),
@@ -2584,7 +2849,19 @@ impl P2pEngine {
                     return;
                 };
 
+                let was_unavailable = udp_probe.requires_tcp_fallback();
                 observe_udp_probe_interval(&udp_probe, &mut last_udp_pongs, &mut udp_misses);
+                if !was_unavailable && udp_probe.requires_tcp_fallback() {
+                    // Direct UDP path failed: clear stale `active_endpoint` so
+                    // new NAT-mapped ports are accepted by `peer_accepts_probe_source`
+                    // and Exit recovery accurately detects relay dependency.
+                    let mut connections = engine.connections.write().await;
+                    if let Some(conn) = connections.get_mut(&client_id) {
+                        if Arc::ptr_eq(&conn.secure, &secure) {
+                            conn.active_endpoint = None;
+                        }
+                    }
+                }
 
                 // UDP remains the preferred data path. Keep probing it after a
                 // TCP fallback has been established so recovery automatically
@@ -2636,6 +2913,7 @@ impl P2pEngine {
             .child_tasks
             .lock()
             .expect("P2P child task registry poisoned");
+        tasks.retain(|existing| !existing.is_finished());
         if self.shutdown_started.load(Ordering::Acquire) {
             task.abort();
         } else {
@@ -2880,11 +3158,31 @@ fn spawn_secure_initiator(
                         )
                         .await
                     } else {
-                        socket
+                        let udp_res = socket
                             .send_to(&action.frame, dual_stack_send_endpoint(action.destination))
                             .await
                             .map(|_| ())
-                            .map_err(anyhow::Error::from)
+                            .map_err(anyhow::Error::from);
+                        // Also mirror CONFIRM over signaling during retries so
+                        // one-way UDP / NAT port change cannot deadlock rekey.
+                        if let Some(peer_virtual_ip) = {
+                            let connections = connections.read().await;
+                            connections.get(&client_id).and_then(|connection| {
+                                connection.peer_info.virtual_ips.primary_ip().or_else(|| {
+                                    (!connection.peer_info.virtual_ip.is_unspecified())
+                                        .then_some(IpAddr::V6(connection.peer_info.virtual_ip))
+                                })
+                            })
+                        } {
+                            let _ = send_secure_control_via_signaling(
+                                &control_signaling,
+                                &local_ip,
+                                SocketAddr::new(peer_virtual_ip, 0),
+                                &action.frame,
+                            )
+                            .await;
+                        }
+                        udp_res
                     };
                     if let Err(error) = send_result {
                         tracing::debug!(
@@ -2980,14 +3278,17 @@ fn canonical_udp_endpoint(endpoint: SocketAddr) -> SocketAddr {
 }
 
 fn peer_ips(peer: &PeerInfo) -> Vec<IpAddr> {
-    let mut ips = vec![IpAddr::V6(peer.virtual_ip)];
-    if let Some(v6) = peer.virtual_ips.ipv6 {
+    let mut ips = Vec::with_capacity(2);
+    if !peer.virtual_ip.is_unspecified() {
+        ips.push(IpAddr::V6(peer.virtual_ip));
+    }
+    if let Some(v6) = peer.virtual_ips.ipv6.filter(|ip| !ip.is_unspecified()) {
         let ip = IpAddr::V6(v6);
         if !ips.contains(&ip) {
             ips.push(ip);
         }
     }
-    if let Some(v4) = peer.virtual_ips.ipv4 {
+    if let Some(v4) = peer.virtual_ips.ipv4.filter(|ip| !ip.is_unspecified()) {
         let ip = IpAddr::V4(v4);
         if !ips.contains(&ip) {
             ips.push(ip);
@@ -3041,6 +3342,65 @@ async fn peer_accepts_probe_source(
                     .iter()
                     .any(|candidate| candidate.ip() == endpoint.ip()))
     })
+}
+
+fn connection_matches_udp_endpoint(connection: &PeerConnection, canonical: SocketAddr) -> bool {
+    connection
+        .active_endpoint
+        .map(canonical_udp_endpoint)
+        .is_some_and(|active| active == canonical)
+        || connection
+            .endpoints
+            .iter()
+            .copied()
+            .map(canonical_udp_endpoint)
+            .any(|candidate| candidate == canonical)
+}
+
+/// Look up the registered mesh peer that owns UDP source `addr`.
+async fn registered_peer_for_udp_source(
+    connections: &Arc<RwLock<HashMap<String, PeerConnection>>>,
+    addr: SocketAddr,
+) -> Option<Arc<str>> {
+    let canonical = canonical_udp_endpoint(addr);
+    let connections = connections.read().await;
+    connections.iter().find_map(|(client_id, connection)| {
+        connection_matches_udp_endpoint(connection, canonical)
+            .then(|| Arc::<str>::from(client_id.as_str()))
+    })
+}
+
+/// Validate an onion next-hop target: refuse loopback/unspecified/link-local/
+/// multicast addresses and require the target to match a currently registered
+/// mesh peer endpoint so this node can never be abused as an open UDP relay.
+async fn validated_onion_forward_target(
+    connections: &Arc<RwLock<HashMap<String, PeerConnection>>>,
+    next_hop_client_id: &str,
+    target_endpoint: SocketAddr,
+) -> Option<SocketAddr> {
+    let canonical = canonical_udp_endpoint(target_endpoint);
+    let ip = canonical.ip();
+    if ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_multicast()
+        || match ip {
+            IpAddr::V4(v4) => v4.is_link_local() || v4.is_broadcast(),
+            IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+        }
+    {
+        return None;
+    }
+    let connections = connections.read().await;
+    let allowed = if next_hop_client_id.is_empty() {
+        connections
+            .values()
+            .any(|connection| connection_matches_udp_endpoint(connection, canonical))
+    } else {
+        connections
+            .get(next_hop_client_id)
+            .is_some_and(|connection| connection_matches_udp_endpoint(connection, canonical))
+    };
+    allowed.then(|| dual_stack_send_endpoint(canonical))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3424,10 +3784,18 @@ async fn dispatch_udp_batch(
                         continue;
                     }
                     payload.truncate(plaintext_len);
+                    // Release oversized 64 KiB GRO buffers back to the receive
+                    // pool immediately for ordinary packets so `inbound_queue`
+                    // retained-byte budgets are not inflated by 64 KiB per ACK.
+                    let compact_payload = if plaintext_len <= 2048 && payload.retained_len() >= 8192 {
+                        InboundPayload::from_vec(payload.as_slice().to_vec())
+                    } else {
+                        payload
+                    };
                     accepted.push(InboundPacket::AuthenticatedPlaintext {
                         src_ip: route.src_ip,
                         peer: route.peer.clone(),
-                        payload,
+                        payload: compact_payload,
                     });
                 }
                 Err(error) => {
@@ -3438,7 +3806,23 @@ async fn dispatch_udp_batch(
                 }
             }
         }
-        let delivered_bytes = incoming_tx.send_batch_wait(accepted).await;
+        // Bound the wait so a stalled TUN writer can never freeze the shared
+        // UDP receiver loop and starve Secure Session handshakes / rekeys / pings.
+        let delivered_bytes = match tokio::time::timeout(
+            Duration::from_millis(5),
+            incoming_tx.send_batch_wait(accepted),
+        )
+        .await
+        {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                tracing::debug!(
+                    peer = %route.peer.client_id,
+                    "UDP 入站数据队列拥塞超过 5ms，释放接收循环以保障控制帧及时处理"
+                );
+                0
+            }
+        };
         if delivered_bytes > 0 {
             route.health.record_payload(delivered_bytes);
         }
@@ -3571,6 +3955,10 @@ async fn dispatch_secure_control(
                     }
                 }
             }
+            let establishes_handshake = confirmed
+                || actions
+                    .iter()
+                    .any(|action| action.kind == "ACCEPT" || action.kind == "CONFIRM");
             for action in actions {
                 tracing::debug!(
                     "发送 Secure Session v2 {} 到 {} (节点 {})",
@@ -3590,7 +3978,7 @@ async fn dispatch_secure_control(
                     );
                 }
             }
-            if secure.is_established().await {
+            if establishes_handshake && secure.is_established().await {
                 tracing::info!("Secure Session v2 已与节点 {} 建立", client_id);
             }
         }
@@ -3795,14 +4183,59 @@ async fn dispatch_p2p_datagram(
             }
         }
         P2pDatagram::Onion(cell) => {
-            overlay
-                .handle_onion_cell(cell, addr, socket, incoming_tx)
-                .await;
+            let Some(source_client_id) = registered_peer_for_udp_source(connections, addr).await
+            else {
+                tracing::debug!(
+                    src = %addr,
+                    "拒绝来自未注册外部端点的洋葱协议信元"
+                );
+                return;
+            };
+            if let Some(forward) = overlay
+                .handle_onion_cell(cell, &source_client_id, addr, socket, incoming_tx)
+                .await
+            {
+                if let Some(target) = validated_onion_forward_target(
+                    connections,
+                    &forward.next_hop_client_id,
+                    forward.target_endpoint,
+                )
+                .await
+                {
+                    tracing::debug!(
+                        target = %target,
+                        next_hop = %forward.next_hop_client_id,
+                        "洋葱中继: 校验下一跳属于已注册 Mesh 节点，执行转发"
+                    );
+                    let _ = socket.send_to(&forward.encoded_datagram, target).await;
+                } else {
+                    tracing::warn!(
+                        src = %source_client_id,
+                        next_hop = %forward.next_hop_client_id,
+                        target = %forward.target_endpoint,
+                        "拒绝洋葱中继向未注册或禁止的目标端点转发"
+                    );
+                }
+            }
         }
         P2pDatagram::Dht(msg) => {
+            if registered_peer_for_udp_source(connections, addr)
+                .await
+                .is_none()
+            {
+                tracing::debug!(src = %addr, "拒绝来自未注册外部端点的 DHT 消息");
+                return;
+            }
             overlay.handle_dht_message(msg, addr, socket).await;
         }
         P2pDatagram::Transfer(msg) => {
+            if registered_peer_for_udp_source(connections, addr)
+                .await
+                .is_none()
+            {
+                tracing::debug!(src = %addr, "拒绝来自未注册外部端点的 Transfer 消息");
+                return;
+            }
             overlay.handle_transfer_message(msg, addr, socket).await;
         }
         P2pDatagram::DirectMessage(msg) => {

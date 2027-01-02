@@ -342,6 +342,34 @@ impl ClassicInitiator {
         &self.hello
     }
 
+    /// Cryptographically verify that `accept` was signed by the expected
+    /// responder for this exact `HELLO`, returning the responder's chosen
+    /// `epoch` even when it differs from `self.requested_epoch`.
+    pub fn verify_authenticated_accept_epoch(
+        &self,
+        accept: &Accept,
+        now: u64,
+    ) -> Result<u16, HandshakeError> {
+        validate_accept_matches_hello(&self.hello, accept)?;
+        validate_timestamp(accept.issued_at, now)?;
+        if accept.session_id == [0; SESSION_ID_LEN] {
+            return Err(HandshakeError::InvalidSessionId);
+        }
+        validate_ephemeral_public(&accept.responder_ephemeral_public, "responder")?;
+        if accept.epoch == 0 {
+            return Err(HandshakeError::AcceptMismatch);
+        }
+        let hello_hash = self.hello.signing_hash();
+        let accept_hash = accept.signing_hash(&hello_hash, &self.hello.signature);
+        verify_signature(
+            &self.expected_responder,
+            &accept_hash,
+            &accept.signature,
+            "responder",
+        )?;
+        Ok(accept.epoch)
+    }
+
     /// Validate and finish the handshake using a responder `ACCEPT`.
     ///
     /// `now` is Unix time in seconds from the initiator's trusted clock.

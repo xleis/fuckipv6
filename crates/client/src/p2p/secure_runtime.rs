@@ -418,6 +418,9 @@ struct SecureState {
     responder: Option<ClassicResponder>,
     pending_initiator: Option<PendingInitiator>,
     pending_responder: Option<PendingResponder>,
+    /// Minimum epoch learned from a cryptographically authenticated responder
+    /// `ACCEPT` after an epoch mismatch (e.g. one side restarted or reset).
+    epoch_floor: Option<u16>,
 }
 
 pub(crate) struct SecurePeerState {
@@ -466,10 +469,19 @@ impl SecurePeerState {
         // The shared P2P runtime currently tracks one primary virtual address
         // per peer (`P2pEngine::local_ip`). Bind the same canonical address on
         // both sides instead of hashing the remote's full dual-stack metadata
-        // while hashing only our local primary address. Otherwise two peers
-        // with different `PeerInfo::virtual_ips` populate the transcript
-        // asymmetrically and reject each other's HELLO.
-        let peer_virtual_ips = [IpAddr::V6(peer.virtual_ip)];
+        // while hashing only our local primary address. Dual-stack and
+        // IPv6-only peers keep `virtual_ip` (IPv6); IPv4-only peers fall back
+        // to their assigned IPv4 so both sides match `configure_local_ips`.
+        let peer_primary_ip = if !peer.virtual_ip.is_unspecified() {
+            IpAddr::V6(peer.virtual_ip)
+        } else {
+            peer.virtual_ips
+                .ipv6
+                .map(IpAddr::V6)
+                .or_else(|| peer.virtual_ips.ipv4.map(IpAddr::V4))
+                .unwrap_or(IpAddr::V6(peer.virtual_ip))
+        };
+        let peer_virtual_ips = [peer_primary_ip];
         let local_virtual_ips = [local_virtual_ip];
 
         let initiator = local_identity.verifying_key().as_bytes() < expected_peer.as_bytes();
@@ -628,6 +640,13 @@ impl SecurePeerState {
         !state.revoked && state.driver.is_some() && state.active_generation_confirmed
     }
 
+    /// Whether the session has authenticated a real UDP peer address (non-zero
+    /// port) rather than a synthetic signaling-only port-zero placeholder.
+    pub(crate) async fn has_direct_udp_endpoint(&self) -> bool {
+        let state = self.lock_state(SecureLockOperation::Diagnostics).await;
+        !state.revoked && state.authenticated_peer.is_some_and(|addr| addr.port() != 0)
+    }
+
     /// Prevent new session work and wait for already admitted session work.
     ///
     /// Callers performing transport I/O must hold this permission until the
@@ -709,7 +728,10 @@ impl SecurePeerState {
             return Ok(None);
         }
         let now = unix_timestamp()?;
-        let epoch = next_epoch(state.driver.as_ref())?;
+        let base_epoch = next_epoch(state.driver.as_ref())?;
+        let epoch = state
+            .epoch_floor
+            .map_or(base_epoch, |floor| base_epoch.max(floor));
         if let Some(pending) = state.pending_initiator.as_ref() {
             if pending.epoch == epoch
                 && now.saturating_sub(pending.issued_at) < HELLO_REFRESH_AFTER.as_secs()
@@ -832,7 +854,20 @@ impl SecurePeerState {
             }
             ControlMessage::HelloWithCookie(retry) => {
                 if !self.initiator {
-                    return self.accept_hello_with_cookie(&mut state, source, retry);
+                    let hello = retry.hello.clone();
+                    return match self.accept_hello_with_cookie(&mut state, source, retry) {
+                        Ok(actions) => Ok(actions),
+                        Err(SecureRuntimeError::Cookie(error)) => {
+                            tracing::debug!(
+                                peer_identity = %hex_prefix(self.expected_peer.as_bytes()),
+                                %source,
+                                error = %error,
+                                "Secure Session v2 重试 HELLO 的 cookie 无效，重新发送 COOKIE_CHALLENGE"
+                            );
+                            self.challenge_hello(source, hello)
+                        }
+                        Err(error) => Err(error),
+                    };
                 }
                 Err(SecureRuntimeError::UnexpectedFrame {
                     expected: "COOKIE_CHALLENGE, ACCEPT or CONFIRM",
@@ -864,6 +899,41 @@ impl SecurePeerState {
                     state.pending_initiator = None;
                     return Err(HandshakeAdmissionError::Expired.into());
                 }
+                if accept.accept.epoch != pending.epoch {
+                    // Check whether the peer sent a cryptographically valid
+                    // ACCEPT for this HELLO with a different epoch (e.g. one
+                    // peer restarted or reconnected half-open). Self-heal by
+                    // aligning the next HELLO epoch instead of deadlocking.
+                    if let Ok(remote_epoch) = pending
+                        .handshake
+                        .verify_authenticated_accept_epoch(&accept.accept, pending.issued_at)
+                    {
+                        if remote_epoch > pending.epoch {
+                            tracing::info!(
+                                peer_identity = %hex_prefix(self.expected_peer.as_bytes()),
+                                local_requested = pending.epoch,
+                                remote_epoch,
+                                "检测到对端 Secure Session v2 epoch 领先，自动对齐至对端 epoch 重试握手"
+                            );
+                            state.epoch_floor = Some(remote_epoch);
+                            state.pending_initiator = None;
+                        } else if remote_epoch == 1 && pending.epoch > 1 {
+                            tracing::info!(
+                                peer_identity = %hex_prefix(self.expected_peer.as_bytes()),
+                                local_requested = pending.epoch,
+                                "检测到对端 Secure Session v2 已重置回 epoch 1，重置本地会话以重新收敛"
+                            );
+                            state.driver = None;
+                            state.active_generation_confirmed = false;
+                            state.active_since = None;
+                            state.initial_confirm = None;
+                            state.staged_initiator = None;
+                            state.epoch_floor = None;
+                            state.pending_initiator = None;
+                        }
+                    }
+                    return Err(HandshakeError::AcceptMismatch.into());
+                }
                 if let Some(active) = state.driver.as_ref() {
                     if active.epoch().is_some_and(|epoch| pending.epoch <= epoch) {
                         return Err(SecureRuntimeError::EpochRollback);
@@ -886,6 +956,7 @@ impl SecurePeerState {
                 if driver.epoch() != Some(pending.epoch) {
                     return Err(SecureRuntimeError::EpochRollback);
                 }
+                state.epoch_floor = None;
                 let confirmation = InitiatorConfirmation {
                     accept_frame: accept,
                     confirm_frame: confirm.encode(),
@@ -1003,19 +1074,21 @@ impl SecurePeerState {
             return Err(SecureRuntimeError::UntrustedControlSource { actual: source });
         }
         let now = Instant::now();
-        let Some(pending) = state.pending_initiator.as_mut() else {
-            return Err(SecureRuntimeError::UnexpectedFrame { expected: "HELLO" });
+        let (hello, expires_at) = {
+            let Some(pending) = state.pending_initiator.as_ref() else {
+                return Err(SecureRuntimeError::UnexpectedFrame { expected: "HELLO" });
+            };
+            (pending.hello.clone(), pending.expires_at)
         };
-        if now >= pending.expires_at {
+        if now >= expires_at {
             state.pending_initiator = None;
             return Err(HandshakeAdmissionError::Expired.into());
         }
         let frame = HelloWithCookieFrame {
-            hello: pending.hello.clone(),
+            hello,
             cookie: challenge.cookie,
         }
         .encode();
-        pending.hello_frame = frame.clone();
         Ok(vec![SecureControlAction {
             destination: source,
             frame,
@@ -1551,11 +1624,12 @@ fn open_with_driver_core(
         }
     }
 
+    prune_retired_generations(state, now);
     let epoch = DataHeader::decode(packet).map_err(DriverError::Data)?.epoch;
     let retired = state
         .retired
         .iter()
-        .position(|retired| retired.epoch == epoch);
+        .position(|retired| retired.epoch == epoch && now < retired.discard_at);
     if let Some(index) = retired {
         #[cfg(debug_assertions)]
         update_epoch_race_diagnostics(|diagnostics| {
@@ -1647,6 +1721,14 @@ fn prune_state(state: &mut SecureState, now: Instant) {
         .is_some_and(|confirmation| now >= confirmation.expires_at)
     {
         state.initial_confirm = None;
+        // If the initial epoch-1 handshake was never confirmed by responder
+        // traffic before timing out, drop the unconfirmed driver immediately
+        // instead of stalling for 60s and then requesting epoch 2 against a
+        // responder still expecting epoch 1.
+        if !state.active_generation_confirmed {
+            state.driver = None;
+            state.active_since = None;
+        }
     }
     if state
         .staged_initiator

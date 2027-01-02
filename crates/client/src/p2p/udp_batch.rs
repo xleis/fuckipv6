@@ -514,7 +514,7 @@ mod linux {
                 break;
             };
             if message.msg_hdr.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
-                break;
+                continue;
             }
             let stride = if scratch.gro {
                 gro_stride(&message.msg_hdr)
@@ -553,10 +553,11 @@ mod linux {
         let mut ends = [0; super::MAX_UDP_BATCH_SIZE];
         let mut start = 0;
         let mut count = 0;
+        let max_gso_stride = if endpoint.is_ipv6() { 1452 } else { 1472 };
         while start < packets.len() {
             let stride = packets[start].len();
             let mut end = start + 1;
-            if offload && (1..=1472).contains(&stride) {
+            if offload && (1..=max_gso_stride).contains(&stride) {
                 let max_segs = 64.min(65_507 / stride);
                 while end < packets.len() && end - start < max_segs && packets[end].len() == stride
                 {

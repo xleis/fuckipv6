@@ -5,14 +5,14 @@
 //! and cleanup only removes resources recorded by this manager.
 
 use anyhow::{Context, Result};
-use fuckipv6_common::{ExitNodeConfig, VirtualIps};
+use fuckipv6_common::{ExitNodeCapabilities, ExitNodeConfig, VirtualIps};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::net::IpAddr;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::time::{timeout, Instant};
 
@@ -21,6 +21,17 @@ const IPTABLES_WAIT_SECONDS: &str = "5";
 const MAX_STALE_JUMP_RULES: usize = 32;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(1);
 const ROLLBACK_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Whether the legacy Linux kernel forwarding/NAT data plane can run here.
+/// Hosts without iptables (for example nftables-only OpenWrt) use the L4 Exit
+/// proxy instead, which does not install kernel forwarding or NAT rules.
+pub fn kernel_forwarder_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let capabilities = ExitNodeCapabilities::detect();
+        capabilities.ipv4_forwarding && capabilities.nat && capabilities.cleanup
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IptablesRule {

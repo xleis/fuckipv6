@@ -64,7 +64,7 @@ IPv6 普及后，普通成员之间可以优先使用公网 IPv6 直连；但信
 | `香港出口1000M` | 45.39.198.48（`root@45.39.198.48`，Debian 13） | `fuckipv6.service`，`/opt/fuckipv6/fuckipv6 --options-file /etc/fuckipv6/service.json --config-dir /etc/fuckipv6`，drop-in `/etc/systemd/system/fuckipv6.service.d/10-local-admin.conf` | `home` 网络成员兼 Exit Node（`fuckipv6 exit enable`），节点 `node_QJ9BQuLHojvxxvLaXt0_IhYaHurws4O005SbXg_gKwU`，虚拟 `10.1.1.4` / `fd6f:738d:8193::4`，WebUI 对外监听双栈 TCP `41868`（不再设置回环绑定） |
 | 本机 | archlinux | `fuckipv6.service` + 桌面用户 Tauri | 开发与日常使用节点 |
 
-`香港出口1000M` 主机需要 `iptables`（`apt-get install -y iptables`）才能通过 Exit 能力检查；drop-in 中的 `CAP_SYS_PTRACE` 用于让服务节点读取 CLI 进程的网络命名空间，使 `fuckipv6` 子命令能通过本地 IPC 连接该服务。在该主机上调用 CLI 时显式设置 `FUCKIPV6_RUNTIME_DIR=/run/fuckipv6` 和 `FUCKIPV6_CONFIG_DIR=/etc/fuckipv6`，否则 CLI 会在 `/root/.config/fuckipv6` 下另起一份用户节点。
+`香港出口1000M` 主机的 Exit 数据面使用 L4 出口代理，不再强制要求安装 `iptables`；主机存在 `iptables`、`ip` 与 `ip_forward` 时保留旧内核转发路径（需要时可 `apt-get install -y iptables`）。nftables-only 主机（例如 OpenWrt 25）无需安装 iptables 即可通过 Exit 能力检查并使用 L4 出口代理。drop-in 中的 `CAP_SYS_PTRACE` 用于让服务节点读取 CLI 进程的网络命名空间，使 `fuckipv6` 子命令能通过本地 IPC 连接该服务。在该主机上调用 CLI 时显式设置 `FUCKIPV6_RUNTIME_DIR=/run/fuckipv6` 和 `FUCKIPV6_CONFIG_DIR=/etc/fuckipv6`，否则 CLI 会在 `/root/.config/fuckipv6` 下另起一份用户节点。
 
 每次发布都按 `AGENTS.md` 的交付流程把这台节点更新到同一提交：上传静态二进制到 `/opt/fuckipv6/fuckipv6`（0755）→ `systemctl restart fuckipv6.service` → 核对 `systemctl show -p MainPID`、`fuckipv6 exit status` 与 `home` 网络在线状态；保留 `/etc/fuckipv6`、节点身份和 drop-in，不重装身份。
 

@@ -251,6 +251,8 @@ impl fmt::Display for ExitNodeUnsupportedReason {
 /// installs no kernel forwarding or NAT rules; on Windows it adds only narrow
 /// inbound firewall rules for its listener. The forwarding, NAT and cleanup
 /// fields therefore remain false on Windows, macOS and unsupported platforms.
+/// On Linux they are informational: systems without iptables (for example
+/// nftables-only OpenWrt) still support Exit through the L4 proxy.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub struct ExitNodeCapabilities {
     pub schema_version: u16,
@@ -382,12 +384,6 @@ fn detect_linux_exit_node_capabilities() -> ExitNodeCapabilities {
     }
     if !ip_available {
         unsupported_reasons.push(ExitNodeUnsupportedReason::RoutingToolUnavailable);
-    }
-    if !iptables_available {
-        unsupported_reasons.push(ExitNodeUnsupportedReason::IptablesUnavailable);
-    }
-    if !ipv4_forwarding {
-        unsupported_reasons.push(ExitNodeUnsupportedReason::Ipv4ForwardingUnavailable);
     }
 
     ExitNodeCapabilities {

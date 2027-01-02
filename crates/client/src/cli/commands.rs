@@ -62,7 +62,7 @@ use crate::routing::exit_readiness::{
     decode_exit_readiness_frame, is_exit_readiness_frame, ExitReadinessFrame,
 };
 #[cfg(target_os = "linux")]
-use crate::routing::linux_exit::LinuxExitForwarder;
+use crate::routing::linux_exit::{kernel_forwarder_available, LinuxExitForwarder};
 #[cfg(target_os = "linux")]
 use crate::routing::linux_peer_route::LinuxPeerRouteManager;
 #[cfg(target_os = "linux")]
@@ -1877,7 +1877,9 @@ pub(crate) async fn prepare_client_runtime_ext(
                 return Err(error).context("安装节点物理网络旁路失败");
             }
         }
-        let exit_forwarder = if effective_exit_enabled {
+        let exit_forwarder = if !kernel_forwarder_available() {
+            Ok(None)
+        } else if effective_exit_enabled {
             LinuxExitForwarder::install(&effective_exit_config, tun.name()).await
         } else {
             LinuxExitForwarder::purge_stale(tun.name())
@@ -5158,6 +5160,26 @@ fn local_exit_effective(owner_enabled: bool, _network_allowed: bool) -> bool {
     owner_enabled
 }
 
+/// Whether the Exit data plane must use only the L4 proxy server.
+///
+/// Linux keeps the legacy kernel forwarding/NAT path when its tools are
+/// present. nftables-only hosts such as OpenWrt skip that path and use the L4
+/// Exit proxy, which needs neither iptables nor kernel forwarding rules.
+fn local_exit_l4_only() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        !kernel_forwarder_available()
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        false
+    }
+}
+
 /// Convert the authoritative local Exit projection into the only availability
 /// evidence the Coordinator may expose. A configured or declared Exit is never
 /// healthy until the data plane is enabled and healthy; reason codes are stable
@@ -5229,18 +5251,27 @@ fn local_exit_runtime_stage(
 fn local_exit_runtime_status(runtime: &ClientRuntime) -> ipc::LocalExitRuntimeStatus {
     let network_allowed = true;
     let effective = local_exit_effective(runtime.local_exit_enabled, network_allowed);
-    #[cfg(target_os = "linux")]
-    let (has_forwarder, draining, active_clients, total_clients) = runtime
-        .exit_forwarder
-        .as_ref()
-        .map_or((false, false, 0, 0), |forwarder| {
-            (
-                true,
-                forwarder.is_draining(),
-                forwarder.active_clients(),
-                forwarder.total_clients(),
-            )
-        });
+#[cfg(target_os = "linux")]
+    let (has_forwarder, draining, active_clients, total_clients) = if local_exit_l4_only() {
+        (
+            effective && runtime.exit_proxy_server.is_listening(),
+            false,
+            0,
+            0,
+        )
+    } else {
+        runtime
+            .exit_forwarder
+            .as_ref()
+            .map_or((false, false, 0, 0), |forwarder| {
+                (
+                    true,
+                    forwarder.is_draining(),
+                    forwarder.active_clients(),
+                    forwarder.total_clients(),
+                )
+            })
+    };
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let (has_forwarder, draining, active_clients, total_clients) = (
         effective && runtime.exit_proxy_server.is_listening(),
@@ -5389,11 +5420,19 @@ async fn apply_runtime_local_exit_capability(
     runtime: &mut ClientRuntime,
     enabled: bool,
 ) -> std::result::Result<ipc::LocalExitRuntimeStatus, RuntimeControlError> {
+    let l4_only = local_exit_l4_only();
     #[cfg(target_os = "linux")]
-    let (has_forwarder, draining) = runtime
-        .exit_forwarder
-        .as_ref()
-        .map_or((false, false), |forwarder| (true, forwarder.is_draining()));
+    let (has_forwarder, draining) = if l4_only {
+        (
+            runtime.local_exit_enabled && runtime.exit_proxy_server.is_listening(),
+            false,
+        )
+    } else {
+        runtime
+            .exit_forwarder
+            .as_ref()
+            .map_or((false, false), |forwarder| (true, forwarder.is_draining()))
+    };
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let (has_forwarder, draining) = (
         runtime.local_exit_enabled && runtime.exit_proxy_server.is_listening(),
@@ -5431,7 +5470,8 @@ async fn apply_runtime_local_exit_capability(
     let effective = local_exit_effective(enabled, network_allowed);
 
     #[cfg(target_os = "linux")]
-    if !enabled {
+    if !l4_only {
+        if !enabled {
         let drain_error = match runtime.exit_forwarder.as_mut() {
             Some(forwarder) => forwarder.begin_drain().await.err(),
             None => None,
@@ -5522,21 +5562,24 @@ async fn apply_runtime_local_exit_capability(
         clear_local_exit_runtime_problem(runtime);
         runtime.exit_node_manager.set_enabled(false);
     }
+    }
 
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    if effective {
-        if !runtime.exit_proxy_server.is_listening() {
-            let message = "共享上网所需的 L4 代理未监听虚拟局域网地址".to_string();
-            runtime.local_exit_runtime_problem = Some(
-                NodeProblem::new(NodeProblemCode::Unavailable, message.clone()).retryable(false),
-            );
-            return Err(RuntimeControlError::Unavailable(message));
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    if l4_only {
+        if effective {
+            if !runtime.exit_proxy_server.is_listening() {
+                let message = "共享上网所需的 L4 代理未监听虚拟局域网地址".to_string();
+                runtime.local_exit_runtime_problem = Some(
+                    NodeProblem::new(NodeProblemCode::Unavailable, message.clone())
+                        .retryable(false),
+                );
+                return Err(RuntimeControlError::Unavailable(message));
+            }
         }
         clear_local_exit_runtime_problem(runtime);
-        runtime.exit_node_manager.set_enabled(true);
-    } else {
-        clear_local_exit_runtime_problem(runtime);
-        runtime.exit_node_manager.set_enabled(false);
+        runtime
+            .exit_node_manager
+            .set_enabled(effective && runtime.exit_proxy_server.is_listening());
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
@@ -5564,6 +5607,9 @@ fn unix_time_ms() -> u64 {
 
 #[cfg(target_os = "linux")]
 fn local_exit_accepts_inbound(runtime: &ClientRuntime) -> bool {
+    if local_exit_l4_only() {
+        return runtime.local_exit_enabled && runtime.exit_proxy_server.is_listening();
+    }
     runtime.local_exit_enabled
         || runtime
             .exit_forwarder
@@ -5674,16 +5720,22 @@ async fn apply_runtime_routing(
     // Node keeps its current resources until persistence succeeds, so a failed
     // config write can leave the old runtime completely untouched.
     #[cfg(target_os = "linux")]
-    let exit_action = exit_forwarding_action(
-        effective_exit_enabled,
-        runtime.exit_forwarder.is_some(),
-        runtime
-            .exit_forwarder
-            .as_ref()
-            .is_some_and(LinuxExitForwarder::is_draining),
-    );
+    let l4_only = local_exit_l4_only();
     #[cfg(target_os = "linux")]
-    let mut staged_exit_forwarder = if exit_action == ExitForwardingAction::Install {
+    let exit_action = if l4_only {
+        ExitForwardingAction::Keep
+    } else {
+        exit_forwarding_action(
+            effective_exit_enabled,
+            runtime.exit_forwarder.is_some(),
+            runtime
+                .exit_forwarder
+                .as_ref()
+                .is_some_and(LinuxExitForwarder::is_draining),
+        )
+    };
+    #[cfg(target_os = "linux")]
+    let mut staged_exit_forwarder = if !l4_only && exit_action == ExitForwardingAction::Install {
         let mut effective_exit_config = updated_config.exit_node.clone();
         effective_exit_config.enabled = true;
         let forwarder =
@@ -5750,7 +5802,8 @@ async fn apply_runtime_routing(
     refresh_linux_recovery_paths(runtime).await;
 
     #[cfg(target_os = "linux")]
-    match exit_action {
+    if !l4_only {
+        match exit_action {
         ExitForwardingAction::Install => {
             runtime.exit_forwarder = staged_exit_forwarder.take();
             clear_local_exit_runtime_problem(runtime);
@@ -5814,10 +5867,16 @@ async fn apply_runtime_routing(
             clear_local_exit_runtime_problem(runtime);
         }
         ExitForwardingAction::Keep => {}
+        }
     }
 
     #[cfg(target_os = "linux")]
-    {
+    if l4_only {
+        runtime.exit_drain_deadline = None;
+        runtime
+            .exit_node_manager
+            .set_enabled(effective_exit_enabled && runtime.exit_proxy_server.is_listening());
+    } else {
         if runtime
             .exit_forwarder
             .as_ref()
@@ -6361,13 +6420,20 @@ async fn exit_readiness_request_authorized(
     }
     #[cfg(target_os = "linux")]
     {
-        let Some(forwarder) = runtime.exit_forwarder.as_ref() else {
-            tracing::debug!("Exit 转发器尚未安装，拒绝 readiness 探测");
-            return false;
-        };
-        if forwarder.is_draining() {
-            tracing::debug!("Exit 转发器正在排空，拒绝新会话 readiness 探测");
-            return false;
+        if local_exit_l4_only() {
+            if !runtime.exit_proxy_server.is_listening() {
+                tracing::debug!("Linux L4 Exit 代理未监听，拒绝 readiness 探测");
+                return false;
+            }
+        } else {
+            let Some(forwarder) = runtime.exit_forwarder.as_ref() else {
+                tracing::debug!("Exit 转发器尚未安装，拒绝 readiness 探测");
+                return false;
+            };
+            if forwarder.is_draining() {
+                tracing::debug!("Exit 转发器正在排空，拒绝新会话 readiness 探测");
+                return false;
+            }
         }
     }
     #[cfg(target_os = "windows")]
@@ -7296,7 +7362,13 @@ async fn admit_inbound_packet(
         #[cfg(target_os = "linux")]
         {
             let Some(forwarder) = runtime.exit_forwarder.as_mut() else {
-                tracing::warn!("Exit Node 已启用但转发器尚未安装，丢弃数据包");
+                if local_exit_l4_only() {
+                    tracing::debug!(
+                        "当前使用 L4 Exit 代理，不转发未进入代理的原始数据包: {target_dst}"
+                    );
+                } else {
+                    tracing::warn!("Exit Node 已启用但转发器尚未安装，丢弃数据包");
+                }
                 return None;
             };
             if !forwarder.supports(target_dst) {

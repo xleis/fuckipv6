@@ -1,4 +1,4 @@
-import { apiRequest, AuthenticationError, requestJson, rotateOwnerSession, withNodeReadDeadline } from "./client";
+import { apiRequest, AuthenticationError, HttpError, requestJson, rotateOwnerSession, withNodeReadDeadline } from "./client";
 
 export type OwnerSession = {
   authenticated: boolean;
@@ -11,8 +11,14 @@ export const SESSION_QUERY_KEY = ["owner-session"] as const;
 
 export function ownerPasswordErrorKey(error: unknown): string {
   if (error instanceof AuthenticationError) return "owner_auth.session.expired";
-  if (error instanceof Error) {
-    switch (error.message) {
+  const code =
+    error instanceof HttpError
+      ? (error.payload as { code?: unknown } | null)?.code
+      : error instanceof Error
+        ? error.message
+        : undefined;
+  if (typeof code === "string") {
+    switch (code) {
       case "incorrect_password": return "owner_auth.password.incorrect";
       case "invalid_password": return "owner_auth.password.invalid";
       case "rate_limited": return "owner_auth.password.rate_limited";
@@ -29,20 +35,22 @@ export type LanguageSettings = {
 
 export async function loadOwnerSession(): Promise<OwnerSession> {
   const { response, payload } = await withNodeReadDeadline(signal =>
-    requestJson<OwnerSession>("/api/v1/auth/session", { signal }),
+    requestJson<OwnerSession & { error?: string; message?: string; code?: string }>("/api/v1/auth/session", { signal }),
   );
-  if (!response.ok) throw new Error(`Unable to read owner session (HTTP ${response.status})`);
+  if (!response.ok) throw new HttpError(response.status, payload as never);
   if (!payload || typeof payload.authenticated !== "boolean") throw new Error("Owner session response is invalid");
   if (!payload.authenticated && payload.passwordless_login) return loginWithPassword();
   return payload;
 }
 
 async function passwordRequest(path: string, method: string, body: object): Promise<OwnerSession> {
-  const { response, payload } = await requestJson<OwnerSession & { code?: string }>(path, {
+  const { response, payload } = await requestJson<OwnerSession & { code?: string; error?: string; message?: string }>(path, {
     method,
     body: JSON.stringify(body),
   });
-  if (!response.ok || !payload) throw new Error(payload?.code || `HTTP ${response.status}`);
+  if (!response.ok || !payload) {
+    throw new HttpError(response.status, payload as never);
+  }
   return payload;
 }
 

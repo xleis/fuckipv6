@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { writeClipboardText } from "../clipboard";
 import {
   ArrowLeft,
   Ban,
@@ -2930,7 +2931,7 @@ export function MessagePage({
                     type="button"
                     onClick={() => {
                       setCtxMenu(null);
-                      void navigator.clipboard?.writeText(body).then(() => notify(t("message.copied"))).catch(() => {});
+                      void writeClipboardText(body).then(() => notify(t("message.copied"))).catch(() => {});
                     }}
                   >
                     <CopyIcon size={14} />

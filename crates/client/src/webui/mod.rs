@@ -239,6 +239,8 @@ fn create_app_web_router_with_mutation_limiter(
         .route("/assets/app.js", get(handle_node_app_js))
         .route("/assets/app.css", get(handle_node_app_css))
         .route("/assets/snapshot-worker.js", get(handle_snapshot_worker_js))
+        .route("/assets/audio-worklet.js", get(handle_audio_worklet_js))
+        .route("/assets/{name}", get(handle_embedded_asset))
         .merge(protected);
     if let Some(owner_routes) = owner_routes {
         app = app.merge(owner_routes);
@@ -913,14 +915,15 @@ struct SecurityHeadersState {
 }
 
 const HSTS_VALUE: &str = "max-age=31536000; includeSubDomains";
-const PRODUCT_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const PRODUCT_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 async fn apply_security_headers(
     State(state): State<SecurityHeadersState>,
     request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    let secured = request_uses_https_transport(&state, &request);
+    let (https_transport, use_hsts) = request_https_transport(&state, &request);
+    let emit_coop = https_transport || request_host_is_trustworthy_localhost(&request);
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(
@@ -933,15 +936,17 @@ async fn apply_security_headers(
         "permissions-policy",
         HeaderValue::from_static("camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"),
     );
-    headers.insert(
-        "cross-origin-opener-policy",
-        HeaderValue::from_static("same-origin"),
-    );
+    if emit_coop {
+        headers.insert(
+            "cross-origin-opener-policy",
+            HeaderValue::from_static("same-origin"),
+        );
+    }
     headers.insert(
         "cross-origin-resource-policy",
         HeaderValue::from_static("same-origin"),
     );
-    if secured {
+    if use_hsts {
         headers.insert(
             "strict-transport-security",
             HeaderValue::from_static(HSTS_VALUE),
@@ -950,22 +955,44 @@ async fn apply_security_headers(
     response
 }
 
-fn request_uses_https_transport(
+fn request_https_transport(
     state: &SecurityHeadersState,
     request: &axum::extract::Request,
-) -> bool {
+) -> (bool, bool) {
     let Some(public_claim) = &state.public_claim else {
-        return false;
+        return (false, false);
     };
     if public_claim.direct_tls() {
-        return public_claim.use_hsts();
+        return (true, public_claim.use_hsts());
     }
     let Some(ConnectInfo(remote)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
+        return (false, false);
+    };
+    let authorized = public_claim
+        .authorize(remote.ip(), request.method(), request.headers())
+        .is_ok();
+    (authorized, authorized && public_claim.use_hsts())
+}
+
+fn request_host_is_trustworthy_localhost(request: &axum::extract::Request) -> bool {
+    let Some(host) = single_header_value(request.headers(), header::HOST.as_str()) else {
         return false;
     };
-    public_claim
-        .authorize(remote.ip(), request.method(), request.headers())
-        .is_ok()
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    let name = authority.host();
+    name.eq_ignore_ascii_case("localhost")
+        || name.to_ascii_lowercase().ends_with(".localhost")
+        || name
+            .strip_prefix('[')
+            .and_then(|value| value.strip_suffix(']'))
+            .and_then(|value| value.parse::<std::net::Ipv6Addr>().ok())
+            .is_some_and(|ip| ip.is_loopback())
+        || name
+            .parse::<std::net::Ipv4Addr>()
+            .ok()
+            .is_some_and(|ip| ip.is_loopback())
 }
 
 fn render_product_html(template: &'static str) -> Response {
@@ -1061,6 +1088,32 @@ async fn handle_snapshot_worker_js() -> impl IntoResponse {
         ],
         node_surface::NODE_SNAPSHOT_WORKER_JS,
     )
+}
+
+async fn handle_audio_worklet_js() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        node_surface::NODE_AUDIO_WORKLET_JS,
+    )
+}
+
+async fn handle_embedded_asset(
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    if let Some(svg) = node_surface::embedded_flag_svg(&name) {
+        return (
+            [
+                (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            svg,
+        )
+            .into_response();
+    }
+    StatusCode::NOT_FOUND.into_response()
 }
 
 async fn handle_node_app_css() -> impl IntoResponse {

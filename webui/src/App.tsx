@@ -265,7 +265,21 @@ function nodeReadError(locale: Locale, error: unknown): string {
   ) {
     return label(locale, "state.error.read_timeout");
   }
-  return errorMessage(locale);
+  const base = errorMessage(locale);
+  if (error instanceof HttpError) {
+    const detail = error.message.trim();
+    const statusText = `HTTP ${error.status}`;
+    const summary =
+      detail && detail !== statusText ? `${statusText}: ${detail}` : statusText;
+    return locale === "zh-CN" ? `${base}（${summary}）` : `${base} (${summary})`;
+  }
+  if (error instanceof Error && error.message.trim()) {
+    const detail = error.message.trim();
+    if (detail !== base) {
+      return locale === "zh-CN" ? `${base}（${detail}）` : `${base} (${detail})`;
+    }
+  }
+  return base;
 }
 
 function resolveLocale(preference: LanguagePreference | undefined): Locale {
@@ -2208,7 +2222,7 @@ export function App(): JSX.Element {
         <FatalScreen
           locale={locale}
           title={label(locale, "owner_auth.session.auth_failed")}
-          detail={errorMessage(locale)}
+          detail={nodeReadError(locale, sessionRecoveryError)}
           onRetry={startSessionRecovery}
         />
       );

@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Select } from "./select";
+import { writeClipboardText } from "../clipboard";
 import {
   AlertTriangle,
   Archive,
@@ -2120,7 +2121,7 @@ export function FilesPage({
                 onClick={() => {
                   const p = ctxMenu.row!.path;
                   setCtxMenu(null);
-                  void navigator.clipboard?.writeText(p).catch(() => {});
+                  void writeClipboardText(p).catch(() => {});
                 }}
               >
                 <Copy size={14} />

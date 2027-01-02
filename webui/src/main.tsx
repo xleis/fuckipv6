@@ -2,6 +2,7 @@ import brandMark from "../../crates/client/assets/icons/brand-mark.svg?inline";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { WorkspaceMenu } from "./components/workspace-menu";
+import { isDesktopShell } from "./components/message-media";
 import { App } from "./App";
 import { initAppearance, initFontScale } from "./appearance";
 import { initBackground } from "./background";
@@ -21,8 +22,13 @@ window.addEventListener("keydown", (event) => {
   if (key === "f5" || (modifier && key === "r")) {
     const refresh = document.querySelector<HTMLButtonElement>("[data-workspace-refresh]");
     if (refresh) { event.preventDefault(); if (!event.repeat) refresh.click(); }
-  } else if (key === "f12" || (modifier && (["p", "s", "u"].includes(key) ||
-      (event.shiftKey && ["i", "j", "c"].includes(key))))) {
+  } else if (
+    isDesktopShell() &&
+    (key === "f12" ||
+      (modifier &&
+        (["p", "s", "u"].includes(key) ||
+          (event.shiftKey && ["i", "j", "c"].includes(key)))))
+  ) {
     event.preventDefault();
   }
 });

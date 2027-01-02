@@ -7,6 +7,7 @@ import { Ban, Copy, LocateFixed, Minus, Plus, Shield, UserMinus, Wifi } from "lu
 import { newIdempotencyKey, nextRequestId, sendCommand } from "../api/client";
 import { label, problemTextWithRecovery } from "../contract/invariants";
 import { tr } from "../i18n";
+import { writeClipboardText } from "../clipboard";
 import {
   NODE_CONTRACT_SCHEMA_VERSION,
   type CapabilityKind,
@@ -1496,9 +1497,15 @@ function NetworkTopologyCanvas({
                   type="button"
                   onClick={() => {
                     setNodeCtx(null);
-                    void navigator.clipboard?.writeText(addrs[0]).catch(() => {});
-                    setCtxNotice(isZh ? `已复制地址 ${addrs[0]}` : `Copied ${addrs[0]}`);
-                    window.setTimeout(() => setCtxNotice(null), 2500);
+                    void writeClipboardText(addrs[0])
+                      .then(() => {
+                        setCtxNotice(isZh ? `已复制地址 ${addrs[0]}` : `Copied ${addrs[0]}`);
+                        window.setTimeout(() => setCtxNotice(null), 2500);
+                      })
+                      .catch(() => {
+                        setCtxNotice(isZh ? "复制地址失败" : "Failed to copy address");
+                        window.setTimeout(() => setCtxNotice(null), 2500);
+                      });
                   }}
                 >
                   <Copy size={14} />

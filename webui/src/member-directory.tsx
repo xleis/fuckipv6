@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Select } from "./components/select";
+import { writeClipboardText } from "./clipboard";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ReasonSelect } from "./components/form-options";
 import {
@@ -401,7 +402,7 @@ export function MemberDirectoryCard({
 
   async function exportView(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(
+      await writeClipboardText(
         exportMemberDirectory(
           filteredMembers,
           locale,

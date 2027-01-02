@@ -5,6 +5,7 @@ import {
   Search, TextSelect, Trash2, type LucideIcon,
 } from "lucide-react";
 import { t } from "../i18n";
+import { canReadClipboard, readClipboardText, writeClipboardText } from "../clipboard";
 
 type Action = {
   label: string;
@@ -42,12 +43,12 @@ function editActions(editor: Editor): Action[] {
   const actions: Action[] = [];
   if (!secret) {
     if (editable) actions.push({ label: t(language, "menu.cut"), icon: Scissors, disabled: !selected,
-      run: async () => { await navigator.clipboard.writeText(selected); replace(""); } });
+      run: async () => { await writeClipboardText(selected); replace(""); } });
     actions.push({ label: t(language, "common.copy"), icon: Copy, disabled: !selected,
-      run: () => navigator.clipboard.writeText(selected) });
+      run: () => writeClipboardText(selected) });
   }
-  if (editable) actions.push({ label: t(language, "menu.paste"), icon: ClipboardPaste,
-    run: async () => { const text = await navigator.clipboard.readText(); if (text) replace(text); } });
+  if (editable && canReadClipboard()) actions.push({ label: t(language, "menu.paste"), icon: ClipboardPaste,
+    run: async () => { const text = await readClipboardText(); if (text) replace(text); } });
   actions.push({ label: t(language, "menu.select_all"), icon: TextSelect, disabled: !original,
     run: () => { editor.focus({ preventScroll: true }); editor.select(); } });
   return actions;
@@ -65,7 +66,7 @@ function actionsFor(target: Element): Action[] {
   const language = locale();
   const actions: Action[] = [];
   function copy(value?: string, key = "common.copy") {
-    if (value) actions.push({ label: t(language, key), icon: Copy, run: () => navigator.clipboard.writeText(value) });
+    if (value) actions.push({ label: t(language, key), icon: Copy, run: () => writeClipboardText(value) });
   }
   function command(button: HTMLButtonElement | null, key: string, icon: LucideIcon, danger = false) {
     if (!button) return;

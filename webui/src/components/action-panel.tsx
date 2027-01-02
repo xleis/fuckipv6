@@ -1,4 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { writeClipboardText } from "../clipboard";
 import {
   AlertTriangle,
   Ban,
@@ -1156,30 +1157,8 @@ function InvitationCodeCard({
   async function copyLink(): Promise<void> {
     if (!invitationLink) return;
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(invitationLink);
-        setCopyNotice(label(locale, "invitations.link_copied"));
-        return;
-      }
-    } catch {
-      // Fallback to execCommand below for non-HTTPS desktop webviews.
-    }
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = invitationLink;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      const copied = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      setCopyNotice(
-        label(
-          locale,
-          copied ? "invitations.link_copied" : "invitations.link_copy_failed",
-        ),
-      );
+      await writeClipboardText(invitationLink);
+      setCopyNotice(label(locale, "invitations.link_copied"));
     } catch {
       setCopyNotice(label(locale, "invitations.link_copy_failed"));
     }

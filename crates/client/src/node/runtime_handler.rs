@@ -4883,15 +4883,39 @@ async fn refresh_embedded_services(state: &NodeStateStore, services: &EmbeddedSe
                         .any(|live| live.network_name == service.network_name)
             });
             for service in &runtime_services {
-                let projected = super::NodeEmbeddedServiceSnapshot::running_from_embedded(service);
+                let mut projected =
+                    super::NodeEmbeddedServiceSnapshot::running_from_embedded(service);
                 if let Some(existing) = snapshot
                     .embedded_services
                     .iter_mut()
                     .find(|existing| existing.network_name == projected.network_name)
                 {
-                    if existing.status == super::NodeEmbeddedServiceStatus::Running
-                        && previous_services.contains(existing)
-                    {
+                    // Protect in-flight Relay Starting/Stopping command transitions from
+                    // being overwritten by the periodic 1s telemetry poll, while still
+                    // allowing a previously timed-out Failed entry to recover once live.
+                    let relay_transitioning = matches!(
+                        existing.relay_status,
+                        super::NodeEmbeddedServiceStatus::Starting
+                            | super::NodeEmbeddedServiceStatus::Stopping
+                    );
+                    let can_refresh = !relay_transitioning
+                        && ((existing.status == super::NodeEmbeddedServiceStatus::Running
+                            && previous_services.contains(existing))
+                            || existing.status == super::NodeEmbeddedServiceStatus::Failed);
+                    if can_refresh {
+                        // Preserve `observed_at_unix_ms` when all meaningful health
+                        // fields are identical so `update_if_changed` does not fire
+                        // full topology recomputations & StateChanged broadcasts every 1s.
+                        if let (Some(prev_health), Some(next_health)) = (
+                            existing.relay_health.as_ref(),
+                            projected.relay_health.as_mut(),
+                        ) {
+                            let mut normalized_next = next_health.clone();
+                            normalized_next.observed_at_unix_ms = prev_health.observed_at_unix_ms;
+                            if normalized_next == *prev_health {
+                                next_health.observed_at_unix_ms = prev_health.observed_at_unix_ms;
+                            }
+                        }
                         *existing = projected;
                     }
                 } else {

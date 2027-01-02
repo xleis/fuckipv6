@@ -21,7 +21,7 @@ use fuckipv6_coordinator::{
     signaling::session::SessionManager,
 };
 use std::io::ErrorKind as IoErrorKind;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::task::JoinHandle;
@@ -342,7 +342,7 @@ impl EmbeddedCoordinator {
             .await
             .context("无法加载节点持久黑名单")?;
 
-        let signaling_bind = format!("0.0.0.0:{}", request.signaling_port);
+        let signaling_bind = format!("[::]:{}", request.signaling_port);
         let mut signaling_server =
             SignalingServer::new_with_manager(signaling_bind, session_manager.clone())
                 .with_invitation_store(invitation_store)
@@ -360,6 +360,7 @@ impl EmbeddedCoordinator {
             .context("无法绑定内嵌信令服务")?;
         let actual_signaling_addr = signaling_server.local_addr()?;
         let relay_directory = signaling_server.relay_endpoint_directory();
+        relay_directory.set_state(request.relay_enabled, None, Vec::new());
 
         // Runtime-owned services supply the node-wide persisted public key so
         // recreating a service keeps the invitation identity stable. Direct
@@ -369,17 +370,11 @@ impl EmbeddedCoordinator {
             None => Identity::generate()?.public_key_bytes(),
         };
 
-        // 确定票据暴露的接入地址
+        // 确定票据暴露的接入地址（兼容裸 IPv6、[IPv6]、host:port 及 ws:///wss://）
         let actual_signaling_port = actual_signaling_addr.port();
-        let ticket_endpoint = if let Some(host) = request.external_host.as_deref() {
-            if host.contains(':') {
-                host.to_string()
-            } else {
-                format!("{host}:{actual_signaling_port}")
-            }
-        } else {
-            // 本机探测默认地址
-            format!("127.0.0.1:{actual_signaling_port}")
+        let ticket_endpoint = match request.external_host.as_deref() {
+            Some(host) => format_external_signaling_endpoint(host, actual_signaling_port),
+            None => format!("127.0.0.1:{actual_signaling_port}"),
         };
 
         let mut ticket = NetworkTicket::new(host_pubkey, ticket_endpoint, network_name);
@@ -518,9 +513,8 @@ impl EmbeddedCoordinator {
             return Ok(addr);
         }
 
-        let relay_bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), self.relay_bind_port);
-        let relay_server = match RelayServer::bind_with_generated_certificate(
-            relay_bind,
+        let relay_server = match RelayServer::bind_dual_stack_with_generated_certificate(
+            self.relay_bind_port,
             self.session_manager.clone(),
             self.relay_policy_authority.clone(),
         ) {
@@ -533,28 +527,38 @@ impl EmbeddedCoordinator {
         };
         let actual_relay_addr = relay_server.local_addr();
         let relay_pin = relay_server.certificate().public_key_pin;
-        let advertised_relay_addr =
-            match resolve_relay_advertisement(self.external_host.as_deref(), actual_relay_addr)
-                .await
-            {
-                Ok(addr) => addr,
-                Err(error) => {
-                    let failure = relay_start_failure(error);
-                    self.relay_health = Some((*failure.health).clone());
-                    drop(relay_server);
-                    return Err(failure);
-                }
-            };
-        let relay_endpoint = RelayEndpoint {
-            addr: advertised_relay_addr,
+        let advertised_addrs = match resolve_relay_advertisements(
+            self.external_host.as_deref(),
+            actual_relay_addr,
+            relay_server.supports_ipv4(),
+            relay_server.supports_ipv6(),
+        )
+        .await
+        {
+            Ok(addrs) => addrs,
+            Err(error) => {
+                let failure = relay_start_failure(error);
+                self.relay_health = Some((*failure.health).clone());
+                drop(relay_server);
+                return Err(failure);
+            }
+        };
+        let mut endpoints = advertised_addrs.into_iter().map(|addr| RelayEndpoint {
+            addr,
             server_name: "fuckipv6.local".to_string(),
             public_key_pin: relay_pin,
             provider_node_id: Some(self.relay_provider_node_id.clone()),
-        };
+        });
+        let primary = endpoints.next();
+        let additional: Vec<RelayEndpoint> = endpoints.collect();
 
         let run_server = relay_server.clone();
         let relay_task = tokio::spawn(async move { run_server.run().await });
-        self.relay_directory.set_primary(Some(relay_endpoint));
+        self.relay_directory
+            .set_state(true, primary.clone(), additional.clone());
+        self.session_manager
+            .broadcast_relay_endpoints(primary, additional)
+            .await;
         self.relay_server = Some(relay_server);
         self.relay_task = Some(relay_task);
         self.relay_addr = Some(actual_relay_addr);
@@ -566,9 +570,13 @@ impl EmbeddedCoordinator {
     /// Withdraw this node's Relay endpoint, stop accepting new sessions, close
     /// existing QUIC sessions, and release the listener before returning.
     pub async fn disable_relay(&mut self) -> Result<(), RelayLifecycleError> {
-        self.relay_directory.set_primary(None);
+        self.relay_directory.set_state(false, None, Vec::new());
+        self.session_manager
+            .broadcast_relay_endpoints(None, Vec::new())
+            .await;
         let Some(server) = self.relay_server.take() else {
             self.relay_addr = None;
+            self.relay_health = None;
             return Ok(());
         };
 
@@ -816,44 +824,159 @@ fn spawn_candidate_renewal(
     })
 }
 
-async fn resolve_relay_advertisement(
+fn strip_scheme_and_path(raw: &str) -> (Option<&str>, &str) {
+    let trimmed = raw.trim();
+    for scheme in ["ws://", "wss://", "http://", "https://"] {
+        if let Some(rest) = trimmed.strip_prefix(scheme) {
+            let authority = rest.split('/').next().unwrap_or(rest).trim();
+            return (Some(scheme), authority);
+        }
+    }
+    let authority = trimmed.split('/').next().unwrap_or(trimmed).trim();
+    (None, authority)
+}
+
+fn format_external_signaling_endpoint(raw_host: &str, default_port: u16) -> String {
+    let (scheme, authority) = strip_scheme_and_path(raw_host);
+    let formatted_authority = if let Ok(sock) = authority.parse::<SocketAddr>() {
+        sock.to_string()
+    } else if let Ok(ip) = authority.parse::<IpAddr>() {
+        SocketAddr::new(ip, default_port).to_string()
+    } else if let Some(inner) = authority
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        format!("[{inner}]:{default_port}")
+    } else if let Some((host_part, port_part)) = authority.rsplit_once(':') {
+        if !host_part.contains(':') && port_part.parse::<u16>().is_ok() {
+            authority.to_string()
+        } else {
+            format!("{authority}:{default_port}")
+        }
+    } else {
+        format!("{authority}:{default_port}")
+    };
+    match scheme {
+        Some("wss://") => format!("wss://{formatted_authority}"),
+        Some("ws://") => format!("ws://{formatted_authority}"),
+        _ => formatted_authority,
+    }
+}
+
+fn ip_advertisement_priority(ip: IpAddr) -> u8 {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback() || v4.is_unspecified() {
+                3
+            } else if v4.is_link_local() {
+                2
+            } else if v4.is_private() || v4.is_documentation() {
+                1
+            } else {
+                0
+            }
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() {
+                3
+            } else if v6.is_unicast_link_local() {
+                2
+            } else if v6.is_unique_local() {
+                1
+            } else {
+                0
+            }
+        }
+    }
+}
+
+async fn resolve_relay_advertisements(
     external_host: Option<&str>,
     bound_addr: SocketAddr,
-) -> Result<SocketAddr> {
-    let Some(host) = external_host else {
-        return Ok(bound_addr);
+    supports_ipv4: bool,
+    supports_ipv6: bool,
+) -> Result<Vec<SocketAddr>> {
+    let relay_port = bound_addr.port();
+    let Some(raw_host) = external_host.map(str::trim).filter(|host| !host.is_empty()) else {
+        return Ok(vec![bound_addr]);
     };
 
-    if let Ok(addr) = host.parse::<SocketAddr>() {
-        return Ok(addr);
+    // Strip any optional scheme (`ws://`, `wss://`, `http://`, `https://`) and
+    // path, then discard any embedded signaling port so the Relay always
+    // advertises its actual bound UDP port.
+    let (_, authority) = strip_scheme_and_path(raw_host);
+    if authority.is_empty() {
+        anyhow::bail!("中继外部主机名不能为空: {raw_host}");
     }
 
-    let bracketed_ip = host
-        .strip_prefix('[')
-        .and_then(|host| host.strip_suffix(']'))
-        .and_then(|host| host.parse::<IpAddr>().ok());
-    if let Some(ip) = host.parse::<IpAddr>().ok().or(bracketed_ip) {
-        return Ok(SocketAddr::new(ip, bound_addr.port()));
-    }
-
-    let explicit_port = host
-        .rsplit_once(':')
-        .is_some_and(|(_, port)| port.parse::<u16>().is_ok());
-    let addresses = if explicit_port {
-        tokio::net::lookup_host(host)
-            .await
-            .map(|addresses| addresses.collect::<Vec<_>>())
+    let candidates: Vec<SocketAddr> = if let Ok(addr) = authority.parse::<SocketAddr>() {
+        vec![SocketAddr::new(addr.ip().to_canonical(), relay_port)]
+    } else if let Some(ip) = authority
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| {
+            authority
+                .strip_prefix('[')
+                .and_then(|host| host.strip_suffix(']'))
+                .and_then(|host| host.parse::<IpAddr>().ok())
+        })
+    {
+        vec![SocketAddr::new(ip.to_canonical(), relay_port)]
     } else {
-        tokio::net::lookup_host((host, bound_addr.port()))
+        let host_without_port = match authority.rsplit_once(':') {
+            Some((host_part, port_part))
+                if !host_part.contains(':') && port_part.parse::<u16>().is_ok() =>
+            {
+                host_part
+            }
+            _ => authority,
+        };
+        let host_without_port = host_without_port
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host_without_port);
+        tokio::net::lookup_host((host_without_port, relay_port))
             .await
-            .map(|addresses| addresses.collect::<Vec<_>>())
-    }
-    .with_context(|| format!("无法解析中继外部主机 {host}"))?;
+            .with_context(|| format!("无法解析中继外部主机 {raw_host}"))?
+            .map(|addr| SocketAddr::new(addr.ip().to_canonical(), relay_port))
+            .collect()
+    };
 
-    addresses
-        .into_iter()
-        .next()
-        .with_context(|| format!("中继外部主机 {host} 没有可用地址"))
+    let mut ipv4 = Vec::new();
+    let mut ipv6 = Vec::new();
+    for addr in candidates {
+        match addr {
+            SocketAddr::V4(_) if supports_ipv4 => {
+                if !ipv4.contains(&addr) {
+                    ipv4.push(addr);
+                }
+            }
+            SocketAddr::V6(_) if supports_ipv6 => {
+                if !ipv6.contains(&addr) {
+                    ipv6.push(addr);
+                }
+            }
+            _ => {}
+        }
+    }
+    // Prefer globally routable public addresses ahead of private/link-local/loopback
+    // records (e.g. split-horizon DNS or `/etc/hosts` entries).
+    ipv4.sort_by_key(|addr| ip_advertisement_priority(addr.ip()));
+    ipv6.sort_by_key(|addr| ip_advertisement_priority(addr.ip()));
+
+    let mut advertised = Vec::new();
+    if let Some(first_v4) = ipv4.into_iter().next() {
+        advertised.push(first_v4);
+    }
+    if let Some(first_v6) = ipv6.into_iter().next() {
+        advertised.push(first_v6);
+    }
+    if advertised.is_empty() {
+        anyhow::bail!(
+            "中继外部主机 {raw_host} 没有与当前监听地址族 ({bound_addr}, ipv4={supports_ipv4}, ipv6={supports_ipv6}) 匹配的可用地址"
+        );
+    }
+    Ok(advertised)
 }
 
 impl Drop for EmbeddedCoordinator {
@@ -865,7 +988,7 @@ impl Drop for EmbeddedCoordinator {
         if let Some(task) = self.signaling_task.take() {
             task.abort();
         }
-        self.relay_directory.set_primary(None);
+        self.relay_directory.set_state(false, None, Vec::new());
         if let Some(task) = self.relay_task.take() {
             task.abort();
         }

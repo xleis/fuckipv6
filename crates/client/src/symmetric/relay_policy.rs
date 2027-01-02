@@ -1,13 +1,16 @@
 //! Production Relay policy assembly for an embedded Coordinator.
 //!
 //! The Relay server deliberately knows only a trusted policy authority. This
-//! adapter re-reads the durable network roster for every decision so membership
-//! revocation takes effect without restarting the listener. The ACL / Policy
-//! subsystem has been removed: referencing a network's members is enough to
-//! authorize Relay use, bounded by the provider's default limits.
+//! adapter reads the durable network roster with a short bounded cache so a
+//! busy data plane does not re-read and re-parse files for every packet, while
+//! membership revocation still takes effect within a fraction of a second and
+//! without restarting the listener. The ACL / Policy subsystem has been
+//! removed: referencing a network's members is enough to authorize Relay use,
+//! bounded by the provider's default limits.
 
 use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use fuckipv6_common::domain::{
@@ -17,7 +20,9 @@ use fuckipv6_common::domain::{
 use fuckipv6_coordinator::relay::server::{RelayAuthorizationUnavailable, RelayPolicyAuthority};
 
 use crate::config_manager::ConfigManager;
-use crate::policy_transaction::PolicySnapshot;
+use crate::policy_transaction::{PolicySnapshot, PolicyTransactionStore};
+
+const RELAY_POLICY_CACHE_TTL: Duration = Duration::from_millis(250);
 
 /// Conservative limits used until an owner or network policy authors a
 /// stricter/looser explicit value. The runtime additionally enforces hard
@@ -35,22 +40,49 @@ fn default_provider_limits() -> RelayLimitPolicy {
     }
 }
 
-/// Relay authorization backed by this node's durable configuration.
+/// Relay authorization backed by this node's durable configuration and
+/// persisted `PolicyTransactionStore` limits.
 #[derive(Clone)]
 pub(crate) struct DurableRelayPolicyAuthority {
     configs: ConfigManager,
+    policy_store: PolicyTransactionStore,
+    fallback_snapshot: PolicySnapshot,
     network_name: String,
+    reload_lock: Arc<Mutex<()>>,
+    state: Arc<Mutex<PolicyAuthorityState>>,
+}
+
+#[derive(Default)]
+struct PolicyAuthorityState {
+    cached: Option<CachedPolicy>,
+    /// Monotonic policy snapshot tracked across reloads so wall-clock skew or
+    /// same-millisecond roster mutations can never roll back `revision` or
+    /// mutate policy content under an unchanged revision.
+    last_policy: Option<RelayAccessPolicy>,
+    last_record_version: (u64, u64),
+    last_member_fingerprint: u64,
+}
+
+struct CachedPolicy {
+    record: NetworkRecord,
+    policy: RelayAccessPolicy,
+    loaded_at: Instant,
 }
 
 impl DurableRelayPolicyAuthority {
     pub(crate) fn new(
         configs: ConfigManager,
         network_name: impl Into<String>,
-        _fallback_snapshot: PolicySnapshot,
+        fallback_snapshot: PolicySnapshot,
     ) -> Self {
+        let policy_store = PolicyTransactionStore::new(configs.config_dir().to_path_buf());
         Self {
             configs,
+            policy_store,
+            fallback_snapshot,
             network_name: network_name.into(),
+            reload_lock: Arc::new(Mutex::new(())),
+            state: Arc::new(Mutex::new(PolicyAuthorityState::default())),
         }
     }
 
@@ -62,8 +94,73 @@ impl DurableRelayPolicyAuthority {
     }
 
     fn load_policy_at(&self, now: u64) -> Result<(NetworkRecord, RelayAccessPolicy)> {
+        let checked_at = Instant::now();
+        if let Ok(state) = self.state.lock() {
+            if let Some(cached) = state.cached.as_ref() {
+                if checked_at.saturating_duration_since(cached.loaded_at) < RELAY_POLICY_CACHE_TTL {
+                    return Ok((cached.record.clone(), cached.policy.clone()));
+                }
+            }
+        }
+
+        // Serialize disk reloads so two concurrent readers cannot race with
+        // stale/fresh roster versions and assign a higher revision to an older
+        // roster snapshot.
+        let _reload_guard = self
+            .reload_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Relay 策略重载锁已损坏"))?;
+        let reloaded_at = Instant::now();
+        if let Ok(state) = self.state.lock() {
+            if let Some(cached) = state.cached.as_ref() {
+                if reloaded_at.saturating_duration_since(cached.loaded_at) < RELAY_POLICY_CACHE_TTL
+                {
+                    return Ok((cached.record.clone(), cached.policy.clone()));
+                }
+            }
+        }
+
         let record = self.load_record()?;
-        policy_from_record(&self.configs, &record, now)
+        let policy_snapshot = self
+            .policy_store
+            .current_snapshot(&self.fallback_snapshot)
+            .unwrap_or_else(|error| {
+                tracing::debug!(%error, "读取持久化 Relay 策略事务快照失败，回退默认配额");
+                self.fallback_snapshot.clone()
+            });
+        let effective_now = now.max(now_unix_ms().unwrap_or(now));
+        let (_, mut policy) =
+            policy_from_record(&self.configs, &record, &policy_snapshot, effective_now)?;
+        let record_version = (record.revision, record.policy_revision);
+        let member_fingerprint = roster_fingerprint(&record);
+        if let Ok(mut state) = self.state.lock() {
+            if let Some(previous) = state.last_policy.as_ref() {
+                let same_content = same_policy_content(previous, &policy)
+                    && record_version == state.last_record_version
+                    && member_fingerprint == state.last_member_fingerprint;
+                if same_content {
+                    policy.revision = previous.revision;
+                    policy.updated_at_unix_ms = previous.updated_at_unix_ms;
+                } else {
+                    policy.revision = policy
+                        .revision
+                        .max(previous.revision.saturating_add(1))
+                        .max(1);
+                    policy.updated_at_unix_ms = policy
+                        .updated_at_unix_ms
+                        .max(previous.updated_at_unix_ms);
+                }
+            }
+            state.last_policy = Some(policy.clone());
+            state.last_record_version = record_version;
+            state.last_member_fingerprint = member_fingerprint;
+            state.cached = Some(CachedPolicy {
+                record: record.clone(),
+                policy: policy.clone(),
+                loaded_at: reloaded_at,
+            });
+        }
+        Ok((record, policy))
     }
 }
 
@@ -98,6 +195,7 @@ impl RelayPolicyAuthority for DurableRelayPolicyAuthority {
 fn policy_from_record(
     configs: &ConfigManager,
     record: &NetworkRecord,
+    policy_snapshot: &PolicySnapshot,
     now: u64,
 ) -> Result<(NetworkRecord, RelayAccessPolicy)> {
     let identity = configs
@@ -109,13 +207,32 @@ fn policy_from_record(
     }
 
     let provider_role = network_role(record, &provider_node_id);
-    let limits = default_provider_limits();
+    let mut limits = default_provider_limits();
+    let mut limit_sources = vec![RelayLimitSource::ProviderDefault];
+    let network_acl = policy_snapshot
+        .network_acls
+        .iter()
+        .find(|acl| acl.network_id == record.network_id)
+        .cloned();
+    if let Some(acl) = network_acl.as_ref() {
+        if let Ok(merged) = limits.intersection(&acl.relay_limits) {
+            limits = merged;
+            limit_sources.push(RelayLimitSource::NetworkAcl);
+        }
+    }
+    let local_access_policy = policy_snapshot.local_policy.clone();
+    if let Some(local) = local_access_policy.as_ref() {
+        if let Ok(merged) = limits.intersection(&local.relay_limits) {
+            limits = merged;
+            limit_sources.push(RelayLimitSource::NodeLocal);
+        }
+    }
     let provider = RelayMemberPolicyContext {
         role: provider_role,
         membership_active: true,
         recent_reauthentication: false,
         local_rules: Vec::new(),
-        local_access_policy: None,
+        local_access_policy,
         limits: limits.clone(),
     };
 
@@ -130,15 +247,35 @@ fn policy_from_record(
         provider,
         existing_session_policy: Default::default(),
         revision: relay_policy_revision(record),
-        updated_at_unix_ms: record.updated_at_unix_ms,
+        updated_at_unix_ms: record.updated_at_unix_ms.min(now),
         network_rules: Vec::new(),
-        network_acl: None,
+        network_acl,
         members,
-        limits: limits.clone(),
-        limit_sources: vec![RelayLimitSource::ProviderDefault],
+        limits,
+        limit_sources,
     };
     policy.validate_at(now).context("组装后的 Relay 策略无效")?;
     Ok((record.clone(), policy))
+}
+
+fn same_policy_content(left: &RelayAccessPolicy, right: &RelayAccessPolicy) -> bool {
+    left.network_id == right.network_id
+        && left.provider_node_id == right.provider_node_id
+        && left.provider == right.provider
+        && left.existing_session_policy == right.existing_session_policy
+        && left.network_rules == right.network_rules
+        && left.network_acl == right.network_acl
+        && left.members == right.members
+        && left.limits == right.limits
+        && left.limit_sources == right.limit_sources
+}
+
+/// Derive a monotonic base revision from durable revision counters. Wall-clock
+/// timestamps are deliberately excluded here because NTP step-backs would cause
+/// revision rollbacks; content-change tracking in `DurableRelayPolicyAuthority`
+/// advances the revision monotonically whenever the assembled policy changes.
+fn relay_policy_revision(record: &NetworkRecord) -> u64 {
+    record.revision.max(record.policy_revision).max(1)
 }
 
 fn network_role(record: &NetworkRecord, node_id: &NodeId) -> NetworkRole {
@@ -151,17 +288,28 @@ fn network_role(record: &NetworkRecord, node_id: &NodeId) -> NetworkRole {
     }
 }
 
-/// The Relay listener rejects a policy whose content changed without its
-/// revision advancing. `NetworkRecord::revision` only tracks signed profile
-/// updates; roster-only mutations (member admission, administrator changes)
-/// merely advance the roster mutation clock. Fold that clock into the derived
-/// revision so every policy change is visible as a new revision.
-fn relay_policy_revision(record: &NetworkRecord) -> u64 {
-    record
-        .revision
-        .max(record.policy_revision)
-        .max(record.updated_at_unix_ms)
-        .max(1)
+fn roster_fingerprint(record: &NetworkRecord) -> u64 {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(record.owner.as_str().as_bytes());
+    hasher.update(&[0]);
+    let mut admins: Vec<&str> = record
+        .administrators
+        .iter()
+        .map(|id| id.as_str())
+        .collect();
+    admins.sort_unstable();
+    for admin in admins {
+        hasher.update(admin.as_bytes());
+        hasher.update(&[1]);
+    }
+    let mut members: Vec<&str> = record.members.iter().map(|id| id.as_str()).collect();
+    members.sort_unstable();
+    for member in members {
+        hasher.update(member.as_bytes());
+        hasher.update(&[2]);
+    }
+    let hash = hasher.finalize();
+    u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8-byte prefix"))
 }
 
 fn now_unix_ms() -> Result<u64> {

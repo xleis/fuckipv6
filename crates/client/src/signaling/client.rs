@@ -88,10 +88,17 @@ fn signaling_websocket_config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_SIGNALING_MESSAGE_SIZE))
 }
 
+/// Bounded outbound queue for data-plane `RelayPacket` frames on the signaling
+/// WebSocket so heavy fallback traffic cannot grow memory without bound or
+/// starve signaling heartbeats and control messages.
+const SIGNALING_RELAY_OUTBOUND_QUEUE_CAPACITY: usize = 256;
+const SIGNALING_WRITE_TIMEOUT: Duration = Duration::from_secs(6);
+
 /// 信令客户端
 pub struct SignalingClient {
     registered_node_id: NodeId,
     tx: mpsc::UnboundedSender<OutboundMessage>,
+    relay_tx: mpsc::Sender<SignalingMessage>,
     event_rx: Arc<RwLock<mpsc::UnboundedReceiver<SignalingEvent>>>,
     assigned_ip_rx: watch::Receiver<Option<Ipv6Addr>>,
     assigned_virtual_ips_rx: watch::Receiver<Option<VirtualIps>>,
@@ -100,6 +107,7 @@ pub struct SignalingClient {
     known_peers_rx: watch::Receiver<Vec<PeerInfo>>,
     shutdown_tx: watch::Sender<bool>,
     reconnect: Arc<tokio::sync::Notify>,
+    connected: Arc<AtomicBool>,
     heartbeat: SignalingHeartbeat,
     task: StdMutex<Option<JoinHandle<()>>>,
     governance: Arc<MemberGovernanceResponseHub>,
@@ -1423,6 +1431,7 @@ struct RegistrationIdentity {
 
 struct ConnectionConfig {
     reconnect: Arc<tokio::sync::Notify>,
+    connected: Arc<AtomicBool>,
     heartbeat: SignalingHeartbeat,
     url: String,
     registration: RegistrationIdentity,
@@ -1435,6 +1444,7 @@ struct ConnectionConfig {
 
 struct ConnectionRuntime<'a> {
     outbound_rx: &'a mut mpsc::UnboundedReceiver<OutboundMessage>,
+    relay_outbound_rx: &'a mut mpsc::Receiver<SignalingMessage>,
     pending_outbound: &'a mut Vec<SignalingMessage>,
     channels: ConnectionChannels<'a>,
     shutdown_rx: &'a mut watch::Receiver<bool>,
@@ -1492,6 +1502,8 @@ impl SignalingClient {
         candidate_endpoints: Vec<SocketAddr>,
     ) -> Result<Self> {
         let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
+        let (relay_outbound_tx, relay_outbound_rx) =
+            mpsc::channel(SIGNALING_RELAY_OUTBOUND_QUEUE_CAPACITY);
         let (event_tx, event_rx) = mpsc::unbounded_channel::<SignalingEvent>();
         let (assigned_ip_tx, assigned_ip_rx) = watch::channel(None);
         let (assigned_virtual_ips_tx, assigned_virtual_ips_rx) = watch::channel(None);
@@ -1513,8 +1525,10 @@ impl SignalingClient {
 
         let registered_node_id = NodeId::from_public_key(&registration.public_key);
         let heartbeat = SignalingHeartbeat::new();
+        let connected = Arc::new(AtomicBool::new(false));
         let connection_config = ConnectionConfig {
             reconnect: Arc::new(tokio::sync::Notify::new()),
+            connected: connected.clone(),
             heartbeat: heartbeat.clone(),
             url: normalize_ws_url(url),
             registration,
@@ -1529,6 +1543,7 @@ impl SignalingClient {
         let task = tokio::spawn(connection_manager(
             connection_config,
             outbound_rx,
+            relay_outbound_rx,
             event_tx,
             assigned_ip_tx,
             assigned_virtual_ips_tx,
@@ -1546,6 +1561,7 @@ impl SignalingClient {
         let client = Self {
             registered_node_id,
             tx: outbound_tx,
+            relay_tx: relay_outbound_tx,
             event_rx: Arc::new(RwLock::new(event_rx)),
             assigned_ip_rx,
             assigned_virtual_ips_rx,
@@ -1554,6 +1570,7 @@ impl SignalingClient {
             known_peers_rx,
             shutdown_tx,
             reconnect,
+            connected,
             heartbeat,
             task: StdMutex::new(Some(task)),
             governance,
@@ -1597,6 +1614,17 @@ impl SignalingClient {
 
     /// 发送消息
     pub fn send(&self, msg: SignalingMessage) -> Result<()> {
+        if matches!(msg, SignalingMessage::RelayPacket { .. }) {
+            return match self.relay_tx.try_send(msg) {
+                Ok(()) => Ok(()),
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    anyhow::bail!("signaling relay outbound queue is full")
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    anyhow::bail!("signaling relay outbound channel is closed")
+                }
+            };
+        }
         self.tx.send(OutboundMessage {
             message: msg,
             dispatch: None,
@@ -2532,6 +2560,12 @@ impl SignalingClient {
     }
 
     fn signaling_link_healthy(&self) -> bool {
+        if !self.connected.load(Ordering::Acquire) {
+            // Already reconnecting/backing off: never spam `request_reconnect()`
+            // here, which would bypass exponential backoff or abort an
+            // in-progress WebSocket handshake.
+            return false;
+        }
         if self.heartbeat.elapsed() < SIGNALING_HEARTBEAT_TIMEOUT {
             return true;
         }
@@ -2578,6 +2612,7 @@ impl Drop for SignalingClient {
 async fn connection_manager(
     config: ConnectionConfig,
     mut outbound_rx: mpsc::UnboundedReceiver<OutboundMessage>,
+    mut relay_outbound_rx: mpsc::Receiver<SignalingMessage>,
     event_tx: mpsc::UnboundedSender<SignalingEvent>,
     assigned_ip_tx: watch::Sender<Option<Ipv6Addr>>,
     assigned_virtual_ips_tx: watch::Sender<Option<VirtualIps>>,
@@ -2630,23 +2665,34 @@ async fn connection_manager(
         let mut immediate_reconnect = false;
         match connection {
             Ok((ws_stream, _)) => {
+                // Consume any stale reconnect permit queued before the new
+                // WebSocket finished handshaking so it does not tear down the
+                // freshly established connection immediately.
+                let _ = tokio::time::timeout(Duration::ZERO, config.reconnect.notified()).await;
+                config.connected.store(true, Ordering::Release);
                 tokio::select! {
                     _ = handle_connected_signaling(
                     ws_stream,
                     &config,
                     &mut state,
                     &mut outbound_rx,
+                    &mut relay_outbound_rx,
                     &mut pending_outbound,
                     channels,
                     &mut shutdown_rx,
                     ) => {},
                     _ = config.reconnect.notified() => {
+                        config.connected.store(false, Ordering::Release);
+                        pending_outbound.clear();
                         notify_disconnected(channels, "network path changed".into());
                         immediate_reconnect = true;
                     }
                 }
+                config.connected.store(false, Ordering::Release);
             }
             Err(e) => {
+                config.connected.store(false, Ordering::Release);
+                pending_outbound.clear();
                 tracing::warn!("连接协调服务器失败: {:?}", e);
                 notify_disconnected(channels, format!("{:?}", e));
             }
@@ -2674,11 +2720,13 @@ async fn connection_manager(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_connected_signaling<S>(
     ws_stream: tokio_tungstenite::WebSocketStream<S>,
     config: &ConnectionConfig,
     state: &mut ConnectionState,
     outbound_rx: &mut mpsc::UnboundedReceiver<OutboundMessage>,
+    relay_outbound_rx: &mut mpsc::Receiver<SignalingMessage>,
     pending_outbound: &mut Vec<SignalingMessage>,
     channels: ConnectionChannels<'_>,
     shutdown_rx: &mut watch::Receiver<bool>,
@@ -2690,12 +2738,19 @@ async fn handle_connected_signaling<S>(
     config.heartbeat.mark();
 
     if state.has_connected_once {
+        // Every caller that enqueued RPCs before or during the disconnect has
+        // already received `Disconnected` or `TimedOut`. Drain stale queued
+        // messages so failed mutations are never ghost-replayed after reconnect.
+        pending_outbound.clear();
+        while outbound_rx.try_recv().is_ok() {}
+        while relay_outbound_rx.try_recv().is_ok() {}
         let _ = channels.event_tx.send(SignalingEvent::Reconnected);
     }
     state.has_connected_once = true;
 
     let mut runtime = ConnectionRuntime {
         outbound_rx,
+        relay_outbound_rx,
         pending_outbound,
         channels,
         shutdown_rx,
@@ -2713,6 +2768,8 @@ async fn handle_connected_signaling<S>(
     )
     .await
     {
+        config.connected.store(false, Ordering::Release);
+        runtime.pending_outbound.clear();
         tracing::warn!("信令通信链路中断: {:?}", e);
         notify_disconnected(channels, format!("{:?}", e));
     }
@@ -2736,6 +2793,7 @@ fn notify_disconnected(channels: ConnectionChannels<'_>, reason: String) {
         .fail_pending(AdminRecoveryControlError::Disconnected);
     let _ = channels.assigned_ip_tx.send(None);
     let _ = channels.relay_endpoint_tx.send(None);
+    let _ = channels.relay_endpoints_tx.send(Vec::new());
     let _ = channels
         .event_tx
         .send(SignalingEvent::Disconnected { reason });
@@ -2778,9 +2836,15 @@ where
 
     loop {
         tokio::select! {
+            biased;
+
             _ = runtime.shutdown_rx.changed() => {
                 if *runtime.shutdown_rx.borrow() {
-                    let _ = ws_sender.send(Message::Close(None)).await;
+                    let _ = tokio::time::timeout(
+                        SIGNALING_WRITE_TIMEOUT,
+                        ws_sender.send(Message::Close(None)),
+                    )
+                    .await;
                     return Ok(());
                 }
             }
@@ -2814,6 +2878,15 @@ where
 
                 handle_ws_message(ws_msg, &mut ws_sender, runtime, assigned_ips, heartbeat).await?;
             }
+
+            maybe_relay_msg = runtime.relay_outbound_rx.recv() => {
+                let Some(msg) = maybe_relay_msg else {
+                    return Ok(());
+                };
+                // Data-plane relay packets are best-effort: never buffer failed
+                // writes into the unbounded `pending_outbound` control queue.
+                send_signaling_message(&mut ws_sender, msg).await?;
+            }
         }
     }
 }
@@ -2840,9 +2913,12 @@ where
             .await
             .context("scoped signaling write timed out")??;
         }
-    } else if let Err(error) = send_signaling_message(ws_sender, message.clone()).await {
-        pending_outbound.push(message);
-        return Err(error);
+    } else {
+        // Never buffer a failed RPC into `pending_outbound`: disconnect
+        // immediately fails callers with `Disconnected`, so replaying on
+        // reconnect would execute mutations that already reported failure.
+        let _ = pending_outbound;
+        send_signaling_message(ws_sender, message).await?;
     }
     Ok(())
 }
@@ -2869,9 +2945,9 @@ where
         }
         Ok(Message::Ping(data)) => {
             heartbeat.mark();
-            ws_sender
-                .send(Message::Pong(data))
+            tokio::time::timeout(SIGNALING_WRITE_TIMEOUT, ws_sender.send(Message::Pong(data)))
                 .await
+                .context("signaling pong timed out")?
                 .context("failed to send signaling pong")?;
         }
         Ok(Message::Pong(_)) | Ok(Message::Text(_)) => {
@@ -2916,10 +2992,13 @@ where
     let data = codec::encode(&msg).context("failed to serialize signaling message")?;
     validate_signaling_message_len(data.len())
         .context("serialized signaling message exceeds the configured limit")?;
-    ws_sender
-        .send(Message::Binary(data.into()))
-        .await
-        .context("failed to send signaling message")?;
+    tokio::time::timeout(
+        SIGNALING_WRITE_TIMEOUT,
+        ws_sender.send(Message::Binary(data.into())),
+    )
+    .await
+    .context("signaling message write timed out")?
+    .context("failed to send signaling message")?;
     Ok(())
 }
 
@@ -2950,6 +3029,21 @@ fn handle_incoming_message(
         }
         Some((*assigned_ip, ips))
     } else {
+        if let SignalingMessage::RelayEndpointsUpdated {
+            relay_endpoint,
+            relay_endpoints,
+        } = &msg
+        {
+            let _ = channels.relay_endpoint_tx.send(relay_endpoint.clone());
+            let all_relays =
+                RelayEndpoint::combine_relay_endpoints(relay_endpoint.as_ref(), relay_endpoints);
+            let _ = channels.relay_endpoints_tx.send(all_relays);
+            if let Some(endpoint) = relay_endpoint {
+                tracing::info!("收到协调端推送的 QUIC 中继服务端点更新: {}", endpoint.addr);
+            } else {
+                tracing::info!("收到协调端推送的 QUIC 中继服务端点撤回通知");
+            }
+        }
         None
     };
 
@@ -2963,24 +3057,53 @@ fn handle_incoming_message(
         let _ = channels.assigned_ip_tx.send(Some(assigned_ip));
     }
 
-    if channels.governance.route(&msg) {
-        return Ok(());
-    }
-
-    if channels.invitations.route(&msg) {
-        return Ok(());
-    }
-
-    if channels.network_join_previews.route(&msg) {
-        return Ok(());
-    }
-
-    if channels.coordinator_candidates.route(&msg) {
-        return Ok(());
-    }
-
-    if channels.admin_recoveries.route(&msg) {
-        return Ok(());
+    // Data-plane relay and secure-control errors on the shared WebSocket must
+    // never hijack unrelated in-flight control-plane RPC hubs.
+    let is_data_plane_error = matches!(
+        &msg,
+        SignalingMessage::Error { message, .. }
+            if message.contains("Relay forwarding")
+                || message.contains("signaling relay")
+                || message.contains("Relay source")
+                || message.contains("Relay destination")
+                || message.contains("Secure control")
+                || message.contains("secure control")
+    );
+    if !is_data_plane_error {
+        // When an uncorrelated `Error` arrives while multiple hubs have pending
+        // requests, route by message hint first to avoid cross-hub misfires.
+        if let SignalingMessage::Error { message, .. } = &msg {
+            let lower = message.to_ascii_lowercase();
+            if lower.contains("invitation") && channels.invitations.route(&msg) {
+                return Ok(());
+            }
+            if lower.contains("recovery") && channels.admin_recoveries.route(&msg) {
+                return Ok(());
+            }
+            if (lower.contains("candidate") || lower.contains("election") || lower.contains("term"))
+                && channels.coordinator_candidates.route(&msg)
+            {
+                return Ok(());
+            }
+            if lower.contains("preview") && channels.network_join_previews.route(&msg) {
+                return Ok(());
+            }
+        }
+        if channels.governance.route(&msg) {
+            return Ok(());
+        }
+        if channels.invitations.route(&msg) {
+            return Ok(());
+        }
+        if channels.network_join_previews.route(&msg) {
+            return Ok(());
+        }
+        if channels.coordinator_candidates.route(&msg) {
+            return Ok(());
+        }
+        if channels.admin_recoveries.route(&msg) {
+            return Ok(());
+        }
     }
 
     if let Some(event) = signaling_message_to_event(msg) {
@@ -3025,7 +3148,24 @@ fn build_register_message(
     candidate_endpoints: &[SocketAddr],
     requested_ips: Option<&VirtualIps>,
 ) -> SignalingMessage {
-    let timestamp = current_timestamp_secs();
+    // Ensure consecutive rapid reconnects within the same wall-clock second
+    // still produce distinct signatures for server replay protection.
+    static LAST_REGISTER_TS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now_secs = current_timestamp_secs();
+    let timestamp = loop {
+        let prev = LAST_REGISTER_TS.load(Ordering::Acquire);
+        let next = if prev >= now_secs && prev.saturating_sub(now_secs) < 60 {
+            prev.saturating_add(1)
+        } else {
+            now_secs
+        };
+        if LAST_REGISTER_TS
+            .compare_exchange_weak(prev, next, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            break next;
+        }
+    };
     let challenge = match requested_ips {
         Some(ips) => SignalingMessage::register_challenge_with_ips(
             &registration.client_id,
@@ -3127,6 +3267,14 @@ fn signaling_message_to_event(msg: SignalingMessage) -> Option<SignalingEvent> {
             // CLI data-plane handoff. Cloning shares the immutable allocation;
             // only a uniquely owned frame may later be converted in place for AEAD.
             payload,
+        }),
+
+        SignalingMessage::RelayEndpointsUpdated {
+            relay_endpoint,
+            relay_endpoints,
+        } => Some(SignalingEvent::RelayEndpointsUpdated {
+            relay_endpoint,
+            relay_endpoints,
         }),
 
         SignalingMessage::SecureControlPacket {
@@ -3270,6 +3418,12 @@ pub enum SignalingEvent {
         src_ip: IpAddr,
         dst_ip: IpAddr,
         payload: Bytes,
+    },
+
+    /// 协调端主动推送的最新 QUIC 中继端点列表
+    RelayEndpointsUpdated {
+        relay_endpoint: Option<RelayEndpoint>,
+        relay_endpoints: Vec<RelayEndpoint>,
     },
 
     /// A Secure Session v2 handshake control frame relayed by the Coordinator.

@@ -1635,9 +1635,13 @@ fn service_diagnostic(snapshot: &NodeSnapshot, layer: NodeDiagnosticLayer) -> Di
             },
         );
     }
+    let layer_status = |service: &NodeEmbeddedServiceSnapshot| match layer {
+        NodeDiagnosticLayer::Relay => service.relay_status,
+        _ => service.status,
+    };
     if services
         .iter()
-        .any(|service| service.status == NodeEmbeddedServiceStatus::Failed)
+        .any(|service| layer_status(service) == NodeEmbeddedServiceStatus::Failed)
     {
         return DiagnosticResult::failed(
             if layer == NodeDiagnosticLayer::Coordinator {
@@ -1648,27 +1652,22 @@ fn service_diagnostic(snapshot: &NodeSnapshot, layer: NodeDiagnosticLayer) -> Di
             "diagnostic.suggestion.restart_node",
         );
     }
-    let running_address_present = services.iter().any(|service| {
-        service.status == NodeEmbeddedServiceStatus::Running
-            && match layer {
-                NodeDiagnosticLayer::Coordinator => service.signaling_addr.is_some(),
-                NodeDiagnosticLayer::Relay => service.relay_addr.is_some(),
-                _ => false,
-            }
-    });
-    if running_address_present {
+    if services
+        .iter()
+        .all(|service| layer_status(service) == NodeEmbeddedServiceStatus::Stopped)
+    {
         return DiagnosticResult::new(
-            NodeDiagnosticState::Passed,
+            NodeDiagnosticState::NotTested,
             if layer == NodeDiagnosticLayer::Coordinator {
-                "diagnostic.coordinator.passed"
+                "diagnostic.coordinator.not_running"
             } else {
-                "diagnostic.relay.passed"
+                "diagnostic.relay.not_running"
             },
         );
     }
     if services.iter().any(|service| {
         matches!(
-            service.status,
+            layer_status(service),
             NodeEmbeddedServiceStatus::Starting | NodeEmbeddedServiceStatus::Stopping
         )
     }) {
@@ -1678,6 +1677,24 @@ fn service_diagnostic(snapshot: &NodeSnapshot, layer: NodeDiagnosticLayer) -> Di
                 "diagnostic.coordinator.transitioning"
             } else {
                 "diagnostic.relay.transitioning"
+            },
+        );
+    }
+    let running_address_present = services
+        .iter()
+        .filter(|service| layer_status(service) == NodeEmbeddedServiceStatus::Running)
+        .all(|service| match layer {
+            NodeDiagnosticLayer::Coordinator => service.signaling_addr.is_some(),
+            NodeDiagnosticLayer::Relay => service.relay_addr.is_some(),
+            _ => false,
+        });
+    if running_address_present {
+        return DiagnosticResult::new(
+            NodeDiagnosticState::Passed,
+            if layer == NodeDiagnosticLayer::Coordinator {
+                "diagnostic.coordinator.passed"
+            } else {
+                "diagnostic.relay.passed"
             },
         );
     }
@@ -5743,9 +5760,13 @@ impl NetworkRuntimeActor {
                     match self.services.enable_relay(&network.name).await {
                         Ok(updated) => updated,
                         Err(error) => {
-                            return Err(self
+                            // Keep signaling and the network data plane operational
+                            // when only the embedded Relay listener fails (e.g. port
+                            // conflict) so the owner can disable or retry Relay via UI.
+                            let _ = self
                                 .project_embedded_service_start_failure(&network.name, error)
-                                .await);
+                                .await;
+                            return Ok(());
                         }
                     }
                 } else {
@@ -5777,7 +5798,7 @@ impl NetworkRuntimeActor {
         .with_relay_enabled(network.relay_enabled);
         let request = match network.external_host.clone() {
             Some(host) => request.with_external_host(host),
-            None => request.with_external_host("127.0.0.1"),
+            None => request,
         };
         let request = match network.ip_pool.clone() {
             Some(pool) => request.with_ip_pool(pool),
@@ -5794,6 +5815,33 @@ impl NetworkRuntimeActor {
         }
         let service = match timeout(remaining, self.services.start(request)).await {
             Ok(Ok(service)) => service,
+            Ok(Err(error)) if matches!(&error, EmbeddedServiceError::RelayStartFailed { .. }) => {
+                // Signaling succeeded while Relay bind failed; project the
+                // degraded Relay state and allow the network's data plane to
+                // start so the owner is never deadlocked out of disabling Relay.
+                tracing::warn!(
+                    network = %network.name,
+                    %error,
+                    "内嵌信令恢复成功但 QUIC Relay 启动失败，保留信令与数据面启动以便控制面恢复"
+                );
+                let _ = self
+                    .project_embedded_service_start_failure(&network.name, error)
+                    .await;
+                if let Ok(Some(running)) = self.services.list().await.map(|list| {
+                    list.into_iter()
+                        .find(|entry| entry.network_name == network.name)
+                }) {
+                    let _ = self.configs.set_embedded_service_metadata(
+                        &network.name,
+                        running.signaling_addr.port(),
+                        network.relay_port,
+                        network.relay_enabled,
+                        network.external_host.clone(),
+                        network.ip_pool.clone(),
+                    );
+                }
+                return Ok(());
+            }
             Ok(Err(error)) => {
                 return Err(self
                     .project_embedded_service_start_failure(&network.name, error)
@@ -6080,7 +6128,13 @@ impl NetworkRuntimeActor {
         )?;
 
         let config_snapshot = runtime_metadata::network_config_snapshot(&spec.name, &spec.config);
-        let initial_roles = roles_from_config(&spec.config);
+        let relay_role_enabled = self
+            .configs
+            .list_networks()
+            .ok()
+            .and_then(|networks| networks.into_iter().find(|n| n.name == spec.name))
+            .is_some_and(|n| n.owns_embedded_services && n.relay_enabled);
+        let initial_roles = roles_from_config(&spec.config, relay_role_enabled);
         self.record_network_config(config_snapshot.clone()).await;
         self.record_network(NodeNetworkSnapshot {
             name: spec.name.clone(),
@@ -6273,7 +6327,7 @@ impl NetworkRuntimeActor {
         .with_host_public_key(host_public_key);
         let service_request = match command.external_host.clone() {
             Some(host) => service_request.with_external_host(host),
-            None => service_request.with_external_host("127.0.0.1"),
+            None => service_request,
         };
         self.mark_embedded_service_status(&command.name, NodeEmbeddedServiceStatus::Starting)
             .await;
@@ -6363,7 +6417,7 @@ impl NetworkRuntimeActor {
                 assigned_ipv4: None,
                 p2p_listen_addr: None,
                 uptime_secs: 0,
-                roles: roles_from_config(&config),
+                roles: roles_from_config(&config, service.relay_addr.is_some()),
                 peer_count: 0,
                 devices: None,
                 last_disconnected_at_unix_ms: None,
@@ -6659,6 +6713,72 @@ impl NetworkRuntimeActor {
             )
             .await;
             return Err(RuntimeControlError::Invalid(message));
+        }
+
+        // Only one network may own host-wide proxy routes / DoH DNS at a time.
+        // Before enabling proxy mode on this network, gracefully switch any
+        // other active proxy network back to `mesh_only` so OS routes and
+        // global DNS guards never collide across networks.
+        if command.mode != NodeRoutingMode::MeshOnly {
+            let snapshot_networks = self.state.snapshot().await.configuration.networks;
+            let conflicting: Vec<_> = snapshot_networks
+                .into_iter()
+                .filter(|cfg| {
+                    cfg.network_name != network_name
+                        && cfg.routing_mode != NodeRoutingMode::MeshOnly
+                        && self.sessions.contains_key(&cfg.network_name)
+                })
+                .collect();
+            for other in conflicting {
+                if let Some(other_control) = self
+                    .sessions
+                    .get(&other.network_name)
+                    .map(|session| session.routing_control.clone())
+                {
+                    let deactivate = NodeUpdateRoutingCommand {
+                        network_name: other.network_name.clone(),
+                        mode: NodeRoutingMode::MeshOnly,
+                        exit_node: other.exit_node.clone(),
+                        is_exit_node: other.exit_node_enabled,
+                        direct_cidrs: Some(other.direct_cidrs.clone()),
+                        proxy_cidrs: Some(other.proxy_cidrs.clone()),
+                    };
+                    match request_runtime_routing_update(
+                        &other_control,
+                        &deactivate,
+                        self.timeouts.routing_update,
+                    )
+                    .await
+                    {
+                        Ok(updated) => {
+                            let mode_enum = match updated.mode.as_str() {
+                                "BypassMainland" | "bypass_mainland" => {
+                                    NodeRoutingMode::BypassMainland
+                                }
+                                "GlobalProxy" | "global_proxy" => NodeRoutingMode::GlobalProxy,
+                                _ => NodeRoutingMode::MeshOnly,
+                            };
+                            let mut next_cfg = other.clone();
+                            next_cfg.routing_mode = mode_enum;
+                            next_cfg.exit_node = updated.exit_node;
+                            next_cfg.exit_node_enabled = updated.is_exit_node;
+                            self.record_network_config(next_cfg).await;
+                            tracing::info!(
+                                previous_network = %other.network_name,
+                                next_network = %network_name,
+                                "开启新网络代理前已自动将原代理网络切回 MeshOnly 以避免路由冲突"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                previous_network = %other.network_name,
+                                error = %describe_routing_request_failure(&error),
+                                "自动关闭原代理网络失败，继续尝试更新目标网络路由"
+                            );
+                        }
+                    }
+                }
+            }
         }
 
         let result = match request_runtime_routing_update(
@@ -6998,12 +7118,6 @@ impl NetworkRuntimeActor {
         command: NodeSetNetworkRoleCommand,
     ) -> Result<RoleUpdateResult, RuntimeControlError> {
         let network_name = command.network_name.clone();
-        if !self.sessions.contains_key(&network_name) {
-            return Err(RuntimeControlError::NotFound(format!(
-                "网络未运行: {network_name}"
-            )));
-        }
-
         let persisted = self
             .configs
             .list_networks()
@@ -7107,6 +7221,9 @@ impl NetworkRuntimeActor {
             }
         };
 
+        let previous_relay_running = previous_relay.relay_status
+            == NodeEmbeddedServiceStatus::Running
+            && previous_relay.relay_addr.is_some();
         let relay_port = updated
             .relay_addr
             .map(|addr| addr.port())
@@ -7115,11 +7232,23 @@ impl NetworkRuntimeActor {
             self.configs
                 .set_embedded_relay_intent(&network_name, command.enabled, relay_port)
         {
-            let rollback = self
-                .rollback_relay_runtime(&network_name, !command.enabled)
+            let rollback = if previous_relay_running != command.enabled {
+                self.rollback_relay_runtime(&network_name, previous_relay_running)
+                    .await
+            } else {
+                Ok(())
+            };
+            if rollback.is_ok() {
+                self.restore_relay_projection(&network_name, &previous_relay)
+                    .await;
+            } else {
+                self.record_embedded_relay_status(
+                    &network_name,
+                    NodeEmbeddedServiceStatus::Failed,
+                    None,
+                )
                 .await;
-            self.restore_relay_projection(&network_name, &previous_relay)
-                .await;
+            }
             return Err(match rollback {
                 Ok(()) => RuntimeControlError::Persistence(format!(
                     "网络 [{network_name}] 的 Relay owner intent 持久化失败: {error:#}；运行态已回滚"
@@ -7134,9 +7263,12 @@ impl NetworkRuntimeActor {
             .publish_network_roles(&network_name, desired_roles.clone())
             .await
         {
-            let runtime_rollback = self
-                .rollback_relay_runtime(&network_name, !command.enabled)
-                .await;
+            let runtime_rollback = if previous_relay_running != command.enabled {
+                self.rollback_relay_runtime(&network_name, previous_relay_running)
+                    .await
+            } else {
+                Ok(())
+            };
             let persistence_rollback = self.configs.set_embedded_relay_intent(
                 &network_name,
                 persisted.relay_enabled,
@@ -7144,8 +7276,17 @@ impl NetworkRuntimeActor {
             );
             self.restore_role_projection(previous_config, previous_roles.clone())
                 .await;
-            self.restore_relay_projection(&network_name, &previous_relay)
+            if runtime_rollback.is_ok() {
+                self.restore_relay_projection(&network_name, &previous_relay)
+                    .await;
+            } else {
+                self.record_embedded_relay_status(
+                    &network_name,
+                    NodeEmbeddedServiceStatus::Failed,
+                    None,
+                )
                 .await;
+            }
             return Err(match (runtime_rollback, persistence_rollback) {
                 (Ok(()), Ok(())) => RuntimeControlError::Persistence(format!(
                     "网络 [{network_name}] 的 Relay 角色共享快照发布失败；运行态、owner intent 和角色已回滚"
@@ -8049,8 +8190,6 @@ impl NetworkRuntimeActor {
             }
         }
         self.forget_network(network_name).await;
-        self.mark_embedded_service_status(network_name, NodeEmbeddedServiceStatus::Failed)
-            .await;
     }
 
     async fn stop_embedded_service(&self, network_name: &str) {
@@ -8791,8 +8930,18 @@ fn parse_join_target(target: &str) -> Result<(String, String), RuntimeControlErr
         ));
     }
 
-    let coordinator_url = if target.contains(':') {
+    let coordinator_url = if target.parse::<SocketAddr>().is_ok() {
         format!("ws://{target}")
+    } else if let Ok(ip) = target.parse::<std::net::IpAddr>() {
+        format!("ws://{}", SocketAddr::new(ip, 6666))
+    } else if let Some(inner) = target.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        format!("ws://[{inner}]:6666")
+    } else if let Some((host_part, port_part)) = target.rsplit_once(':') {
+        if !host_part.contains(':') && port_part.parse::<u16>().is_ok() {
+            format!("ws://{target}")
+        } else {
+            format!("ws://{target}:6666")
+        }
     } else {
         format!("ws://{target}:6666")
     };
@@ -9318,8 +9467,11 @@ fn runtime_routing_mode_name(mode: NodeRoutingMode) -> &'static str {
     }
 }
 
-fn roles_from_config(config: &ClientConfig) -> Vec<NodeNetworkRole> {
+fn roles_from_config(config: &ClientConfig, relay_enabled: bool) -> Vec<NodeNetworkRole> {
     let mut roles = vec![NodeNetworkRole::Member];
+    if relay_enabled {
+        roles.push(NodeNetworkRole::Relay);
+    }
     if config.exit_node.enabled {
         roles.push(NodeNetworkRole::ExitNode);
     }

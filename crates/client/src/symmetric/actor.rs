@@ -133,7 +133,7 @@ impl From<&EmbeddedCoordinator> for EmbeddedServiceSnapshot {
             public_coordinator_url: coordinator
                 .external_host
                 .as_ref()
-                .map(|_| format!("ws://{}", coordinator.ticket.endpoint)),
+                .map(|_| coordinator.ticket.websocket_url()),
             relay_addr: coordinator.relay_addr,
             relay_health: None,
             relay_authorization: None,

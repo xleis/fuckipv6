@@ -3,17 +3,19 @@ use bytes::Bytes;
 use fuckipv6_common::{
     build_quic_server_config_with_client_certificate_authorizer,
     domain::{
-        NodeId, RelayAccessPolicy, RelayAuthorizationAuditSnapshot, RelayAuthorizationDecision,
-        RelayExistingSessionPolicy, RelayGovernanceAction, RelayGovernanceAuditSnapshot,
-        RelayGovernanceEvent, RelayHealthSnapshot, RelayHealthStatus, RelayLifecycleState,
-        RelayLimitPolicy, RelayMeasurementState, RelayMemberGrant, RelayReachabilityState,
-        RelayUsageSnapshot,
+        EffectiveAccessReason, NodeId, RelayAccessPolicy, RelayAuthorizationAuditSnapshot,
+        RelayAuthorizationDecision, RelayAuthorizationDiagnostic,
+        RelayAuthorizationSourceDiagnostic, RelayExistingSessionPolicy, RelayGovernanceAction,
+        RelayGovernanceAuditSnapshot, RelayGovernanceEvent, RelayHealthSnapshot, RelayHealthStatus,
+        RelayLifecycleState, RelayLimitPolicy, RelayMeasurementState, RelayMemberGrant,
+        RelayReachabilityState, RelayUsageSnapshot, MAX_RELAY_AUTHORIZATION_DIAGNOSTICS,
     },
     export_quic_relay_channel_binding, generate_self_signed_quic_certificate, recv_relay_message,
     send_relay_message, verify_quic_client_identity_binding, ClientId, ErrorCode, Identity,
-    QuicCertificate, RelayMessage, RelayRegistrationBinding, MAX_SIGNALING_RELAY_PAYLOAD_SIZE,
+    QuicCertificate, RelayMessage, RelayRegistrationBinding, VirtualIps,
+    MAX_QUIC_RELAY_PACKET_PAYLOAD_SIZE,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -29,6 +31,12 @@ const MAX_RELAY_CONNECTION_TASKS: usize = 512;
 const MAX_RELAY_STREAM_TASKS: usize = 4096;
 const MAX_RELAY_GOVERNANCE_EVENTS: usize = 256;
 const RELAY_CONNECTION_LIFECYCLE_INTERVAL: Duration = Duration::from_secs(1);
+const RELAY_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const RELAY_REGISTER_TIMEOUT: Duration = Duration::from_secs(10);
+const RELAY_STREAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const RELAY_RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+const RELAY_OVERLOAD_REJECT_TIMEOUT: Duration = Duration::from_millis(200);
+const RELAY_FORWARD_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Trusted source of the current Relay policy. Production must inject a source
 /// backed by Coordinator-owned files; a missing or invalid source denies every
@@ -67,6 +75,7 @@ impl std::error::Error for RelayAuthorizationUnavailable {}
 #[derive(Clone)]
 pub struct RelayServer {
     bind_addr: SocketAddr,
+    dual_stack: bool,
     endpoint: quinn::Endpoint,
     session_manager: Arc<SessionManager>,
     policy_authority: Arc<dyn RelayPolicyAuthority>,
@@ -186,17 +195,26 @@ enum RelayStreamRequest {
 struct TokenBucket {
     tokens: u64,
     last_refill: Instant,
+    unaccounted_nanos: u128,
     rate_bytes_per_sec: u64,
     burst_bytes: u64,
 }
 
 impl TokenBucket {
+    fn burst_for_rate(rate_bytes_per_sec: u64) -> u64 {
+        // Low-bandwidth limits must still allow at least one legal protocol
+        // packet to accumulate enough tokens; otherwise every MTU-sized packet
+        // is permanently rejected with 429 RateLimited.
+        rate_bytes_per_sec.max(MAX_QUIC_RELAY_PACKET_PAYLOAD_SIZE as u64)
+    }
+
     fn new(rate_bytes_per_sec: u64) -> Self {
         let rate_bytes_per_sec = rate_bytes_per_sec.max(1);
-        let burst_bytes = rate_bytes_per_sec;
+        let burst_bytes = Self::burst_for_rate(rate_bytes_per_sec);
         Self {
             tokens: burst_bytes,
             last_refill: Instant::now(),
+            unaccounted_nanos: 0,
             rate_bytes_per_sec,
             burst_bytes,
         }
@@ -209,7 +227,7 @@ impl TokenBucket {
         }
         self.refill();
         self.rate_bytes_per_sec = rate_bytes_per_sec;
-        self.burst_bytes = rate_bytes_per_sec;
+        self.burst_bytes = Self::burst_for_rate(rate_bytes_per_sec);
         self.tokens = self.tokens.min(self.burst_bytes);
     }
 
@@ -223,18 +241,30 @@ impl TokenBucket {
     }
 
     fn refill(&mut self) {
-        let elapsed = self.last_refill.elapsed();
+        const NANOS_PER_SEC: u128 = 1_000_000_000;
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(self.last_refill);
         if elapsed.is_zero() {
             return;
         }
+        self.last_refill = now;
 
-        let refill = (elapsed.as_secs_f64() * self.rate_bytes_per_sec as f64) as u64;
+        let total_nanos = self.unaccounted_nanos.saturating_add(elapsed.as_nanos());
+        let rate = u128::from(self.rate_bytes_per_sec);
+        let scaled = total_nanos.saturating_mul(rate);
+        let refill = scaled / NANOS_PER_SEC;
         if refill == 0 {
+            self.unaccounted_nanos = total_nanos;
             return;
         }
 
-        self.tokens = self.tokens.saturating_add(refill).min(self.burst_bytes);
-        self.last_refill = Instant::now();
+        let consumed_nanos = (refill.saturating_mul(NANOS_PER_SEC)) / rate;
+        self.unaccounted_nanos = total_nanos.saturating_sub(consumed_nanos);
+        let refill_u64 = u64::try_from(refill).unwrap_or(u64::MAX);
+        self.tokens = self.tokens.saturating_add(refill_u64).min(self.burst_bytes);
+        if self.tokens == self.burst_bytes {
+            self.unaccounted_nanos = 0;
+        }
     }
 }
 
@@ -253,6 +283,7 @@ struct MemberUsage {
     reserved_bytes: AtomicU64,
     rejected_packets: AtomicU64,
     rejected_connections: AtomicU64,
+    applied_quota_reset_at_unix_ms: AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -287,8 +318,9 @@ struct QuotaReservation {
 
 impl QuotaReservation {
     fn commit(mut self) {
-        saturating_sub_u64(&self.state.metrics.reserved_bytes, self.bytes);
-        saturating_sub_u64(&self.member.reserved_bytes, self.bytes);
+        // Increment `forwarded_bytes` before releasing `reserved_bytes` so
+        // concurrent `forwarded + reserved` cap checks can never undercount
+        // bytes in flight and overshoot `max_bytes`.
         self.state
             .metrics
             .forwarded_bytes
@@ -301,6 +333,8 @@ impl QuotaReservation {
             .forwarded_bytes
             .fetch_add(self.bytes, Ordering::AcqRel);
         self.member.forwarded_packets.fetch_add(1, Ordering::AcqRel);
+        saturating_sub_u64(&self.state.metrics.reserved_bytes, self.bytes);
+        saturating_sub_u64(&self.member.reserved_bytes, self.bytes);
         self.state
             .metrics
             .forwarding_observed
@@ -361,14 +395,14 @@ impl RelayServer {
             &certificate,
             session_manager.client_certificate_authorizer(),
         )?;
-        let endpoint = quinn::Endpoint::server(server_config, bind_addr)
-            .with_context(|| format!("无法启动 QUIC 中继服务: {bind_addr}"))?;
+        let (endpoint, dual_stack) = bind_quic_relay_endpoint(server_config, bind_addr)?;
         let bind_addr = endpoint
             .local_addr()
             .context("无法读取 QUIC 中继监听地址")?;
 
         Ok(Self {
             bind_addr,
+            dual_stack,
             endpoint,
             session_manager,
             policy_authority,
@@ -387,8 +421,84 @@ impl RelayServer {
         Self::bind(bind_addr, session_manager, policy_authority, certificate)
     }
 
+    /// Bind a dual-stack `[::]:port` QUIC relay socket when the host supports
+    /// IPv6, falling back to `0.0.0.0:port` only when IPv6 itself is
+    /// unavailable (preserving real `AddrInUse` / `PermissionDenied` failures).
+    pub fn bind_dual_stack_with_generated_certificate(
+        port: u16,
+        session_manager: Arc<SessionManager>,
+        policy_authority: Arc<dyn RelayPolicyAuthority>,
+    ) -> Result<Self> {
+        let certificate = generate_self_signed_quic_certificate(vec!["fuckipv6.local".to_string()])
+            .context("无法生成 QUIC 中继证书")?;
+        let ipv6_addr = SocketAddr::new(std::net::IpAddr::V6(Ipv6Addr::UNSPECIFIED), port);
+        match Self::bind(
+            ipv6_addr,
+            session_manager.clone(),
+            policy_authority.clone(),
+            certificate.clone(),
+        ) {
+            Ok(server) if server.dual_stack => Ok(server),
+            Ok(ipv6_only_server) => {
+                // If the platform refused dual-stack on `[::]`, prefer an
+                // IPv4 listener when IPv4 is available; if IPv4 bind fails
+                // (e.g. IPv6-only host), re-bind and keep the IPv6 listener.
+                let bound_port = ipv6_only_server.local_addr().port();
+                drop(ipv6_only_server);
+                let ipv4_addr = SocketAddr::new(
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                    bound_port,
+                );
+                match Self::bind(
+                    ipv4_addr,
+                    session_manager.clone(),
+                    policy_authority.clone(),
+                    certificate.clone(),
+                ) {
+                    Ok(ipv4_server) => Ok(ipv4_server),
+                    Err(ipv4_err) => {
+                        tracing::debug!(
+                            "QUIC 中继 IPv4 回退监听失败，保留仅 IPv6 监听: {ipv4_err:#}"
+                        );
+                        let retry_ipv6 = SocketAddr::new(
+                            std::net::IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                            bound_port,
+                        );
+                        Self::bind(retry_ipv6, session_manager, policy_authority, certificate)
+                    }
+                }
+            }
+            Err(error) => {
+                let fatal_io = error
+                    .chain()
+                    .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+                    .is_some_and(|io_err| {
+                        matches!(
+                            io_err.kind(),
+                            std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+                        )
+                    });
+                if fatal_io {
+                    return Err(error);
+                }
+                tracing::debug!("QUIC 中继双栈绑定失败，回退仅 IPv4 监听: {error:#}");
+                let ipv4_addr =
+                    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), port);
+                Self::bind(ipv4_addr, session_manager, policy_authority, certificate)
+            }
+        }
+    }
+
     pub fn local_addr(&self) -> SocketAddr {
         self.bind_addr
+    }
+
+    pub fn supports_ipv4(&self) -> bool {
+        self.bind_addr.is_ipv4() || self.dual_stack
+    }
+
+    pub fn supports_ipv6(&self) -> bool {
+        self.bind_addr.is_ipv6()
     }
 
     pub fn certificate(&self) -> &QuicCertificate {
@@ -494,7 +604,7 @@ impl RelayServer {
                 .map_err(anyhow::Error::new),
             Err(error) => Err(error),
         };
-        let (limits, limit_sources, reason, audit, error) = match authorization {
+        let (limits, limit_sources, reason, mut audit, error) = match authorization {
             Ok((policy, audit)) => {
                 let reason = (!policy.provider_decision(now).allowed)
                     .then_some("relay.authorization_denied");
@@ -523,6 +633,83 @@ impl RelayServer {
                 )
             }
         };
+        if let Some(audit) = audit.as_mut() {
+            let active_grants: Vec<(NodeId, RelayMemberGrant)> = {
+                let clients = self.state.clients.read().await;
+                let mut by_node = BTreeMap::new();
+                for client in clients.values() {
+                    by_node
+                        .entry(client.node_id.clone())
+                        .or_insert_with(|| client.member_grant.clone());
+                }
+                by_node.into_iter().collect()
+            };
+            if !active_grants.is_empty() {
+                let mut decisions: BTreeMap<NodeId, RelayAuthorizationDiagnostic> = audit
+                    .decisions
+                    .drain(..)
+                    .map(|decision| (decision.node_id.clone(), decision))
+                    .collect();
+                for (node_id, grant) in active_grants {
+                    if decisions.contains_key(&node_id) {
+                        continue;
+                    }
+                    match self.policy_authority.authorize_grant(&grant, now) {
+                        Ok((_, decision)) => {
+                            decisions.insert(
+                                node_id.clone(),
+                                RelayAuthorizationDiagnostic {
+                                    node_id,
+                                    allowed: decision.allowed,
+                                    provider: RelayAuthorizationSourceDiagnostic::from(
+                                        &decision.provider,
+                                    ),
+                                    consumer: decision
+                                        .consumer
+                                        .as_ref()
+                                        .map(RelayAuthorizationSourceDiagnostic::from),
+                                    final_reason: decision.final_reason,
+                                },
+                            );
+                        }
+                        Err(err) => {
+                            tracing::debug!(
+                                node_id = %node_id,
+                                error = %err,
+                                "活跃 Relay 客户端授权诊断失败，标记为未授权"
+                            );
+                            let denial_reason = if grant.validate_at(now).is_err() {
+                                EffectiveAccessReason::AuthorizationExpired
+                            } else {
+                                EffectiveAccessReason::InvalidPolicy
+                            };
+                            decisions.insert(
+                                node_id.clone(),
+                                RelayAuthorizationDiagnostic {
+                                    node_id,
+                                    allowed: false,
+                                    provider: RelayAuthorizationSourceDiagnostic {
+                                        allowed: false,
+                                        reason: denial_reason,
+                                        layer: None,
+                                        network_acl_revision: 0,
+                                        local_policy_revision: 0,
+                                        reauthentication_satisfied: false,
+                                    },
+                                    consumer: None,
+                                    final_reason: Some(denial_reason),
+                                },
+                            );
+                        }
+                    }
+                }
+                audit.truncated |= decisions.len() > MAX_RELAY_AUTHORIZATION_DIAGNOSTICS;
+                audit.decisions = decisions
+                    .into_values()
+                    .take(MAX_RELAY_AUTHORIZATION_DIAGNOSTICS)
+                    .collect();
+            }
+        }
         if let Ok(mut last_issue) = self.state.authorization_issue.lock() {
             if *last_issue != reason {
                 match reason {
@@ -538,6 +725,9 @@ impl RelayServer {
         let listener_open = self.state.listener_open.load(Ordering::Acquire);
         let last_forwarded_at_unix_ms =
             nonzero_atomic(&self.state.metrics.last_forwarded_at_unix_ms);
+        let observed_at_unix_ms = now
+            .max(now_unix_ms())
+            .max(last_forwarded_at_unix_ms.unwrap_or(0));
         let lifecycle = if listener_open {
             RelayLifecycleState::Running
         } else {
@@ -567,7 +757,7 @@ impl RelayServer {
             limits,
             limit_sources,
             usage,
-            now,
+            observed_at_unix_ms,
             reason.map(str::to_owned),
         );
         if self.state.connection_tasks.available_permits() == 0
@@ -593,68 +783,127 @@ impl RelayServer {
         (health, audit)
     }
 
-    async fn load_policy(&self, now_unix_ms: u64) -> Result<RelayAccessPolicy> {
-        let policy = self
+    async fn load_policy(&self, now_unix_ms_arg: u64) -> Result<RelayAccessPolicy> {
+        let mut policy = self
             .policy_authority
             .current_policy()
             .context("无法读取可信 Relay 策略")?;
+        let effective_now = now_unix_ms_arg.max(now_unix_ms());
         policy
-            .validate_at(now_unix_ms)
+            .validate_at(effective_now)
             .context("Relay 策略校验失败")?;
-        if policy.updated_at_unix_ms > now_unix_ms {
+        if policy.updated_at_unix_ms > effective_now {
             anyhow::bail!("Relay 策略更新时间位于未来，拒绝使用");
         }
 
-        {
-            let mut baseline = self
-                .state
-                .policy_baseline
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Relay 策略基线锁已损坏"))?;
-            if let Some(previous) = baseline.as_ref() {
-                if policy.revision < previous.revision {
-                    anyhow::bail!(
-                        "Relay 策略 revision 回退: {} < {}",
-                        policy.revision,
-                        previous.revision
-                    );
+        // If another task advanced `policy_baseline` while we were reading the
+        // policy outside the mutex, re-read once to converge on the latest
+        // monotonic revision instead of falsely rejecting a concurrent update.
+        let mut retried_revision_race = false;
+        loop {
+            let needs_retry = {
+                let mut baseline = self
+                    .state
+                    .policy_baseline
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Relay 策略基线锁已损坏"))?;
+                if let Some(previous) = baseline.as_ref() {
+                    if policy.revision < previous.revision {
+                        if !retried_revision_race {
+                            true
+                        } else {
+                            anyhow::bail!(
+                                "Relay 策略 revision 回退: {} < {}",
+                                policy.revision,
+                                previous.revision
+                            );
+                        }
+                    } else if policy.revision == previous.revision && policy != *previous {
+                        anyhow::bail!("Relay 策略同一 revision 内容发生变化: {}", policy.revision);
+                    } else {
+                        if policy.revision > previous.revision {
+                            let auth_changed = relay_authorization_policy_changed(previous, &policy);
+                            let quota_changed = relay_quota_policy_changed(previous, &policy);
+                            if auth_changed || !quota_changed {
+                                record_policy_governance(
+                                    &self.state,
+                                    RelayGovernanceAction::AuthorizationChanged,
+                                    "relay.authorization.policy_changed",
+                                    previous.revision,
+                                    policy.revision,
+                                );
+                            }
+                            if quota_changed {
+                                record_policy_governance(
+                                    &self.state,
+                                    RelayGovernanceAction::QuotaChanged,
+                                    "relay.quota.policy_changed",
+                                    previous.revision,
+                                    policy.revision,
+                                );
+                            }
+                            *baseline = Some(policy.clone());
+                            self.state
+                                .policy_revision
+                                .store(policy.revision, Ordering::Release);
+                        }
+                        false
+                    }
+                } else {
+                    *baseline = Some(policy.clone());
+                    self.state
+                        .policy_revision
+                        .store(policy.revision, Ordering::Release);
+                    false
                 }
-                if policy.revision == previous.revision && policy != *previous {
-                    anyhow::bail!("Relay 策略同一 revision 内容发生变化: {}", policy.revision);
-                }
+            };
+            if !needs_retry {
+                break;
             }
-            if baseline
-                .as_ref()
-                .is_some_and(|previous| policy.revision > previous.revision)
-            {
-                let previous = baseline.as_ref().expect("checked above");
-                if relay_authorization_policy_changed(previous, &policy) {
-                    record_policy_governance(
-                        &self.state,
-                        RelayGovernanceAction::AuthorizationChanged,
-                        "relay.authorization.policy_changed",
-                        previous.revision,
-                        policy.revision,
-                    );
-                }
-                if relay_quota_policy_changed(previous, &policy) {
-                    record_policy_governance(
-                        &self.state,
-                        RelayGovernanceAction::QuotaChanged,
-                        "relay.quota.policy_changed",
-                        previous.revision,
-                        policy.revision,
-                    );
-                }
+            retried_revision_race = true;
+            policy = self
+                .policy_authority
+                .current_policy()
+                .context("无法重新读取可信 Relay 策略")?;
+            let retry_now = effective_now.max(now_unix_ms());
+            policy
+                .validate_at(retry_now)
+                .context("Relay 策略校验失败")?;
+            if policy.updated_at_unix_ms > retry_now {
+                anyhow::bail!("Relay 策略更新时间位于未来，拒绝使用");
             }
-            *baseline = Some(policy.clone());
-            self.state
-                .policy_revision
-                .store(policy.revision, Ordering::Release);
         }
 
-        self.apply_quota_window(now_unix_ms, &policy.limits).await;
+        self.apply_quota_window(effective_now, &policy.limits).await;
         Ok(policy)
+    }
+
+    fn apply_member_quota_window(
+        &self,
+        member: &MemberUsage,
+        now_unix_ms: u64,
+        member_limits: &RelayLimitPolicy,
+    ) {
+        let Some(reset_at) = member_limits.quota_reset_at_unix_ms else {
+            return;
+        };
+        if now_unix_ms < reset_at {
+            return;
+        }
+        let prev = member
+            .applied_quota_reset_at_unix_ms
+            .load(Ordering::Acquire);
+        if prev >= reset_at {
+            return;
+        }
+        if member
+            .applied_quota_reset_at_unix_ms
+            .compare_exchange(prev, reset_at, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            member.forwarded_bytes.store(0, Ordering::Release);
+            member.forwarded_packets.store(0, Ordering::Release);
+        }
     }
 
     async fn apply_quota_window(&self, now_unix_ms: u64, limits: &RelayLimitPolicy) {
@@ -725,11 +974,13 @@ impl RelayServer {
         node_id: &NodeId,
         member: Arc<MemberUsage>,
         bytes: usize,
+        now_unix_ms: u64,
         global_limits: &RelayLimitPolicy,
         member_limits: &RelayLimitPolicy,
     ) -> std::result::Result<QuotaReservation, String> {
         let bytes = u64::try_from(bytes).map_err(|_| "relay packet size overflow".to_string())?;
         let _window = self.state.quota_window.lock().await;
+        self.apply_member_quota_window(&member, now_unix_ms, member_limits);
         let global_forwarded = self.state.metrics.forwarded_bytes.load(Ordering::Acquire);
         let global_reserved = self.state.metrics.reserved_bytes.load(Ordering::Acquire);
         let member_forwarded = member.forwarded_bytes.load(Ordering::Acquire);
@@ -791,7 +1042,9 @@ impl RelayServer {
             if !self.state.listener_open.load(Ordering::Acquire) {
                 break;
             }
-            let drain = self.state.drain.clone().read_owned().await;
+            let Ok(drain) = self.state.drain.clone().try_read_owned() else {
+                break;
+            };
             if !self.state.listener_open.load(Ordering::Acquire) {
                 break;
             }
@@ -800,14 +1053,19 @@ impl RelayServer {
                 let _permit = permit;
                 let _drain = drain;
                 let remote_addr = incoming.remote_address();
-                match incoming.await {
-                    Ok(connection) => {
+                match tokio::time::timeout(RELAY_HANDSHAKE_TIMEOUT, incoming).await {
+                    Ok(Ok(connection)) => {
                         if let Err(err) = server.handle_connection(connection).await {
                             tracing::warn!("QUIC 中继连接处理失败 {remote_addr}: {err:#}");
                         }
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         tracing::warn!("QUIC 中继握手失败 {remote_addr}: {err:#}");
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            "QUIC 中继握手超时 ({RELAY_HANDSHAKE_TIMEOUT:?}) {remote_addr}"
+                        );
                     }
                 }
             });
@@ -824,11 +1082,41 @@ impl RelayServer {
         let registered = self
             .register_relay_connection_stream(&connection, connection_id)
             .await?;
+        let mut disconnect_rx = self.session_manager.subscribe_relay_disconnects();
         let mut lifecycle = tokio::time::interval(RELAY_CONNECTION_LIFECYCLE_INTERVAL);
         lifecycle.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
             tokio::select! {
+                disconnect = disconnect_rx.recv() => {
+                    match disconnect {
+                        Ok(client_id) if client_id == registered.client_id => {
+                            tracing::info!(
+                                client_id = %registered.client_id,
+                                virtual_ip = %registered.virtual_ip,
+                                "收到信令注销/撤权事件，立即关闭 QUIC 中继连接"
+                            );
+                            connection.close(0u32.into(), b"signaling session disconnected");
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            if let Err(error) = self
+                                .enforce_connection_lifecycle(&registered, connection_id)
+                                .await
+                            {
+                                tracing::warn!(
+                                    client_id = %registered.client_id,
+                                    error = %error,
+                                    "QUIC 中继连接踢线通知滞后且复检失败，主动关闭连接"
+                                );
+                                connection.close(0u32.into(), b"relay authorization lifecycle");
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
+                    }
+                }
                 _ = lifecycle.tick() => {
                     if let Err(error) = self
                         .enforce_connection_lifecycle(&registered, connection_id)
@@ -842,6 +1130,17 @@ impl RelayServer {
                         );
                         connection.close(0u32.into(), b"relay authorization lifecycle");
                         break;
+                    }
+                }
+                dgram = connection.read_datagram() => {
+                    match dgram {
+                        Ok(bytes) => {
+                            self.handle_incoming_datagram(&registered, connection_id, bytes).await;
+                        }
+                        Err(err) => {
+                            tracing::debug!("QUIC 中继连接 datagram 读取结束 {}: {err:#}", registered.client_id);
+                            break;
+                        }
                     }
                 }
                 stream = connection.accept_bi() => {
@@ -907,10 +1206,27 @@ impl RelayServer {
         {
             anyhow::bail!("Relay 客户端已不是当前数据面成员");
         }
+        self.verify_online_peer_lease(
+            &client.client_id,
+            registered.virtual_ip,
+            &client.public_key,
+        )
+        .await
+        .context("Relay 客户端信令在线租约已失效")?;
 
-        let policy = self.load_policy(now).await?;
+        let mut policy = self.load_policy(now).await?;
         match policy.existing_session_policy {
-            RelayExistingSessionPolicy::Continue => {}
+            RelayExistingSessionPolicy::Continue => {
+                if client
+                    .effective_limits
+                    .max_session_duration_secs
+                    .is_some_and(|limit| {
+                        client.registered_at.elapsed() >= Duration::from_secs(limit)
+                    })
+                {
+                    anyhow::bail!("Relay 会话时长配额已耗尽");
+                }
+            }
             RelayExistingSessionPolicy::Reauthorize => {
                 let (authorized_policy, decision) = self
                     .policy_authority
@@ -925,7 +1241,14 @@ impl RelayServer {
                             .unwrap_or_else(|| "unknown".into())
                     );
                 }
-                if authorized_policy.revision != policy.revision
+                if authorized_policy.revision > policy.revision {
+                    // The authority's short policy cache may have rolled over
+                    // between `load_policy` and `authorize_grant`. Refresh the
+                    // baseline so a routine roster update does not drop active
+                    // sessions.
+                    policy = self.load_policy(now).await?;
+                }
+                if authorized_policy.revision < policy.revision
                     || authorized_policy.network_id != policy.network_id
                     || authorized_policy.provider_node_id != policy.provider_node_id
                 {
@@ -967,13 +1290,21 @@ impl RelayServer {
         connection: &quinn::Connection,
         connection_id: usize,
     ) -> Result<RegisteredRelayClient> {
-        let (mut send, mut recv) = connection
-            .accept_bi()
-            .await
-            .context("QUIC 中继注册流打开失败")?;
-        let (stream_id, message) = recv_relay_message(&mut recv)
-            .await
-            .context("QUIC 中继注册消息读取失败")?;
+        let (mut send, _recv, stream_id, message) = tokio::time::timeout(
+            RELAY_REGISTER_TIMEOUT,
+            async {
+                let (send, mut recv) = connection
+                    .accept_bi()
+                    .await
+                    .context("QUIC 中继注册流打开失败")?;
+                let (stream_id, message) = recv_relay_message(&mut recv)
+                    .await
+                    .context("QUIC 中继注册消息读取失败")?;
+                Ok::<_, anyhow::Error>((send, recv, stream_id, message))
+            },
+        )
+        .await
+        .context("等待 QUIC 中继注册超时")??;
         if stream_id != RELAY_REGISTER_STREAM_ID {
             anyhow::bail!("QUIC 中继注册 stream_id 无效: {}", stream_id);
         }
@@ -987,7 +1318,13 @@ impl RelayServer {
                     accepted: true,
                     message: "registered".to_string(),
                 };
-                send_relay_message(&mut send, RELAY_REGISTER_STREAM_ID, &ack).await?;
+                if let Err(err) =
+                    send_relay_message_with_timeout(&mut send, RELAY_REGISTER_STREAM_ID, &ack).await
+                {
+                    self.unregister_if_current(registered.virtual_ip, connection_id)
+                        .await;
+                    return Err(err.context("QUIC 中继注册响应发送失败，已回滚注册状态"));
+                }
                 Ok(registered)
             }
             Err(err) => {
@@ -995,7 +1332,7 @@ impl RelayServer {
                     accepted: false,
                     message: err.to_string(),
                 };
-                if send_relay_message(&mut send, RELAY_REGISTER_STREAM_ID, &ack)
+                if send_relay_message_with_timeout(&mut send, RELAY_REGISTER_STREAM_ID, &ack)
                     .await
                     .is_ok()
                 {
@@ -1029,7 +1366,11 @@ impl RelayServer {
                 "QUIC 中继数据流任务达到上限，拒绝: {}",
                 registered.client_id
             );
-            self.reject_overloaded_stream(send).await;
+            let _ = tokio::time::timeout(
+                RELAY_OVERLOAD_REJECT_TIMEOUT,
+                self.reject_overloaded_stream(send),
+            )
+            .await;
             let member = self.member_usage(&registered.node_id).await;
             record_rejected_packet(&self.state, &member);
             record_governance(
@@ -1049,7 +1390,12 @@ impl RelayServer {
         if !self.state.listener_open.load(Ordering::Acquire) {
             return false;
         }
-        let drain = self.state.drain.clone().read_owned().await;
+        // `handle_connection` already holds one `drain` read guard. Re-entering
+        // `read_owned().await` on Tokio's write-preferring RwLock would deadlock
+        // whenever `shutdown()` queues `drain.write().await` in between.
+        let Ok(drain) = self.state.drain.clone().try_read_owned() else {
+            return false;
+        };
         if !self.state.listener_open.load(Ordering::Acquire) {
             return false;
         }
@@ -1141,6 +1487,19 @@ impl RelayServer {
             );
             anyhow::bail!("Relay 使用方授权公钥与注册身份不一致");
         }
+        if let Err(error) = self.load_policy(now).await {
+            let member_usage = self.member_usage(&node_id).await;
+            record_session_rejection(
+                &self.state,
+                Some(&member_usage),
+                Some(&node_id),
+                "relay.session.policy_unavailable",
+                None,
+                None,
+                None,
+            );
+            return Err(error.context("Relay 策略不可用，拒绝注册"));
+        }
         let (policy, decision) = match self.policy_authority.authorize_grant(&member_grant, now) {
             Ok(result) => result,
             Err(error) => {
@@ -1157,6 +1516,7 @@ impl RelayServer {
                 return Err(error.context("Relay 签名授权校验失败，拒绝注册"));
             }
         };
+        self.apply_quota_window(now, &policy.limits).await;
         if !decision.allowed {
             let member_usage = self.member_usage(&node_id).await;
             record_session_rejection(
@@ -1189,6 +1549,7 @@ impl RelayServer {
             registered_at: Instant::now(),
         };
         let member_usage = self.member_usage(&node_id).await;
+        self.apply_member_quota_window(&member_usage, now, &decision.limits);
         let registration = self.state.registration_gate.lock().await;
         if !self.state.listener_open.load(Ordering::Acquire) {
             record_session_rejection(
@@ -1302,6 +1663,11 @@ impl RelayServer {
                 &self.state.metrics.active_connections,
                 &replaced_member.active_connections,
             );
+            if replaced.connection_id != connection_id {
+                replaced
+                    .connection
+                    .close(0u32.into(), b"relay session replaced");
+            }
         }
         self.state
             .metrics
@@ -1369,17 +1735,35 @@ impl RelayServer {
             anyhow::bail!("节点不是当前数据面成员，拒绝 QUIC 中继注册: {client_id}");
         }
 
+        self.verify_online_peer_lease(client_id, virtual_ip, public_key)
+            .await
+    }
+
+    async fn verify_online_peer_lease(
+        &self,
+        client_id: &ClientId,
+        virtual_ip: Ipv6Addr,
+        public_key: &[u8],
+    ) -> Result<()> {
+        if virtual_ip.is_unspecified() {
+            anyhow::bail!("QUIC 中继虚拟 IP 不能为未指定地址 (::): {client_id}");
+        }
+
         let peer = self
             .session_manager
             .get_peer_info(client_id)
             .await
             .ok_or_else(|| anyhow::anyhow!("客户端未在信令服务注册: {client_id}"))?;
 
-        if peer.virtual_ip != virtual_ip {
+        let expected_relay_ip = peer
+            .virtual_ips
+            .relay_ipv6()
+            .or_else(|| (!peer.virtual_ip.is_unspecified()).then_some(peer.virtual_ip));
+        if expected_relay_ip != Some(virtual_ip) {
             anyhow::bail!(
-                "QUIC 中继虚拟 IP 不匹配: register={}, signaling={}",
+                "QUIC 中继虚拟 IP 不匹配: register={}, expected={:?}",
                 virtual_ip,
-                peer.virtual_ip
+                expected_relay_ip
             );
         }
 
@@ -1397,7 +1781,51 @@ impl RelayServer {
         mut send: quinn::SendStream,
         mut recv: quinn::RecvStream,
     ) -> Result<()> {
-        let request = match self.read_stream_request(&mut recv).await? {
+        // Reserve global & per-member stream concurrency slots immediately so a
+        // slow/stalled sender opening many half-read streams cannot exhaust the
+        // server's stream quota before `validate_packet_request`.
+        let src_usage = self.member_usage(&registered.node_id).await;
+        let initial_member_stream_limit = self
+            .lookup_client(registered.virtual_ip)
+            .await
+            .and_then(|c| c.effective_limits.max_concurrent_streams);
+        let initial_global_stream_limit = self
+            .state
+            .policy_baseline
+            .lock()
+            .ok()
+            .and_then(|b| b.as_ref().and_then(|p| p.limits.max_concurrent_streams));
+        let Ok(_stream_guard) = RelayStreamGuard::acquire(
+            self.state.clone(),
+            src_usage.clone(),
+            initial_global_stream_limit,
+            initial_member_stream_limit,
+        ) else {
+            record_rejected_packet(&self.state, &src_usage);
+            record_governance(
+                &self.state,
+                RelayGovernanceAction::PacketRejected,
+                Some(&registered.node_id),
+                "relay.quota.streams",
+                None,
+                None,
+                None,
+            );
+            let error = RelayMessage::error(
+                ErrorCode::Overloaded,
+                "relay stream concurrency limit exceeded",
+            );
+            let _ = send_relay_message_with_timeout(&mut send, 0, &error).await;
+            return Ok(());
+        };
+
+        let request = match tokio::time::timeout(
+            RELAY_STREAM_REQUEST_TIMEOUT,
+            self.read_stream_request(&mut recv),
+        )
+        .await
+        .context("等待 QUIC 中继数据流请求超时")??
+        {
             Ok(request) => request,
             Err((stream_id, error)) => {
                 self.send_relay_error_response(&mut send, stream_id, error)
@@ -1428,12 +1856,12 @@ impl RelayServer {
                         message: error.to_string(),
                     },
                 };
-                send_relay_message(&mut send, stream_id, &ack).await?;
+                send_relay_message_with_timeout(&mut send, stream_id, &ack).await?;
                 return Ok(());
             }
         };
 
-        let (dst_client, _stream_guard, reservation) = match self
+        let (dst_client, reservation) = match self
             .validate_packet_request(
                 &request,
                 &registered.client_id,
@@ -1458,7 +1886,7 @@ impl RelayServer {
             payload: request.payload,
         };
         if let Err(err) = self
-            .forward_to_client(&dst_client, request.stream_id, &packet)
+            .forward_to_client(&dst_client, request.dst_ip, request.stream_id, &packet)
             .await
         {
             let member = self.member_usage(&registered.node_id).await;
@@ -1476,7 +1904,7 @@ impl RelayServer {
                 ErrorCode::BadGateway,
                 format!("relay forwarding failed: {err:#}"),
             );
-            send_relay_message(&mut send, request.stream_id, &error).await?;
+            send_relay_message_with_timeout(&mut send, request.stream_id, &error).await?;
             return Ok(());
         }
         let last_failure = self
@@ -1497,8 +1925,8 @@ impl RelayServer {
         } = &packet
         {
             self.session_manager.record_relay_connection(
-                (*src_ip).into(),
-                (*dst_ip).into(),
+                VirtualIps::overlay_ip_from_relay_ipv6(*src_ip),
+                VirtualIps::overlay_ip_from_relay_ipv6(*dst_ip),
                 payload.len(),
             );
         }
@@ -1518,9 +1946,113 @@ impl RelayServer {
             accepted: true,
             message: "forwarded".to_string(),
         };
-        send_relay_message(&mut send, request.stream_id, &ack).await?;
+        send_relay_message_with_timeout(&mut send, request.stream_id, &ack).await?;
 
         Ok(())
+    }
+
+    async fn handle_incoming_datagram(
+        &self,
+        registered: &RegisteredRelayClient,
+        src_connection_id: usize,
+        bytes: Bytes,
+    ) {
+        let Some((src_ip, dst_ip, payload)) = fuckipv6_common::quic::decode_relay_datagram(bytes)
+        else {
+            return;
+        };
+        let payload_len = payload.len();
+        let request = RelayPacketRequest {
+            stream_id: 0,
+            src_ip,
+            dst_ip,
+            payload,
+        };
+        let (dst_client, reservation) = match self
+            .validate_packet_request(
+                &request,
+                &registered.client_id,
+                &registered.node_id,
+                &registered.public_key,
+                registered.virtual_ip,
+                src_connection_id,
+            )
+            .await
+        {
+            Ok(validated) => validated,
+            Err(_) => return,
+        };
+
+        let wire_len = fuckipv6_common::quic::QUIC_RELAY_DATAGRAM_HEADER_LEN + payload_len;
+        let sent_via_dgram = dst_client
+            .connection
+            .max_datagram_size()
+            .is_some_and(|max| wire_len <= max)
+            && dst_client
+                .connection
+                .send_datagram(fuckipv6_common::quic::encode_relay_datagram(
+                    request.src_ip,
+                    request.dst_ip,
+                    request.payload.as_ref(),
+                ))
+                .is_ok();
+
+        if sent_via_dgram {
+            let last_failure = self
+                .state
+                .metrics
+                .last_forwarding_failure_at_unix_ms
+                .load(Ordering::Acquire);
+            let last_forwarded = self
+                .state
+                .metrics
+                .last_forwarded_at_unix_ms
+                .load(Ordering::Acquire);
+            reservation.commit();
+            self.session_manager.record_relay_connection(
+                VirtualIps::overlay_ip_from_relay_ipv6(request.src_ip),
+                VirtualIps::overlay_ip_from_relay_ipv6(request.dst_ip),
+                payload_len,
+            );
+            if last_failure > last_forwarded {
+                record_governance(
+                    &self.state,
+                    RelayGovernanceAction::Recovered,
+                    Some(&registered.node_id),
+                    "relay.forwarding.recovered",
+                    None,
+                    None,
+                    None,
+                );
+            }
+        } else {
+            // Destination client does not support QUIC DATAGRAM or PMTU is
+            // smaller; forward asynchronously via the legacy bidi stream path.
+            let server = self.clone();
+            let node_id = registered.node_id.clone();
+            tokio::spawn(async move {
+                let packet = RelayMessage::Packet {
+                    src_ip: request.src_ip,
+                    dst_ip: request.dst_ip,
+                    payload: request.payload,
+                };
+                if server
+                    .forward_to_client(&dst_client, request.dst_ip, 0, &packet)
+                    .await
+                    .is_ok()
+                {
+                    reservation.commit();
+                    server.session_manager.record_relay_connection(
+                        VirtualIps::overlay_ip_from_relay_ipv6(request.src_ip),
+                        VirtualIps::overlay_ip_from_relay_ipv6(request.dst_ip),
+                        payload_len,
+                    );
+                } else {
+                    let member = server.member_usage(&node_id).await;
+                    record_rejected_packet(&server.state, &member);
+                }
+            });
+        }
     }
 
     async fn read_stream_request(
@@ -1585,6 +2117,14 @@ impl RelayServer {
         }
 
         let now = now_unix_ms();
+        self.verify_online_peer(
+            &registered.client_id,
+            registered.virtual_ip,
+            &registered.public_key,
+        )
+        .await
+        .context("Relay 授权更新身份或信令租约校验失败")?;
+        let mut baseline_policy = self.load_policy(now).await?;
         let (policy, decision) = self
             .policy_authority
             .authorize_grant(member_grant, now)
@@ -1598,6 +2138,18 @@ impl RelayServer {
                     .unwrap_or_else(|| "unknown".into())
             );
         }
+        if policy.revision > baseline_policy.revision {
+            baseline_policy = self.load_policy(now).await?;
+        }
+        if policy.revision < baseline_policy.revision
+            || policy.network_id != baseline_policy.network_id
+            || policy.provider_node_id != baseline_policy.provider_node_id
+        {
+            anyhow::bail!("Relay 授权更新上下文与当前策略基线不一致");
+        }
+
+        let member_usage = self.member_usage(&registered.node_id).await;
+        self.apply_member_quota_window(&member_usage, now, &decision.limits);
 
         let registration = self.state.registration_gate.lock().await;
         if !self.state.listener_open.load(Ordering::Acquire) {
@@ -1614,6 +2166,16 @@ impl RelayServer {
             {
                 anyhow::bail!("Relay 连接已被替换，拒绝旧连接更新授权");
             }
+            if matches!(
+                baseline_policy.existing_session_policy,
+                RelayExistingSessionPolicy::Migrate | RelayExistingSessionPolicy::Terminate
+            ) && current.policy_revision != baseline_policy.revision
+            {
+                anyhow::bail!(
+                    "Relay 策略 revision 已变更，拒绝在既有会话上续签（需按 {:?} 策略重新建立连接）",
+                    baseline_policy.existing_session_policy
+                );
+            }
             if member_grant.issued_at_unix_ms < current.member_grant.issued_at_unix_ms
                 || member_grant.expires_at_unix_ms <= current.member_grant.expires_at_unix_ms
                 || member_grant.nonce == current.member_grant.nonce
@@ -1622,7 +2184,7 @@ impl RelayServer {
             }
             current.member_grant = member_grant.clone();
             current.effective_limits = decision.limits.clone();
-            current.policy_revision = policy.revision;
+            current.policy_revision = baseline_policy.revision;
         }
         drop(registration);
 
@@ -1701,8 +2263,7 @@ impl RelayServer {
         src_public_key: &[u8],
         registered_src_ip: Ipv6Addr,
         src_connection_id: usize,
-    ) -> std::result::Result<(RelayClient, RelayStreamGuard, QuotaReservation), Box<RelayMessage>>
-    {
+    ) -> std::result::Result<(RelayClient, QuotaReservation), Box<RelayMessage>> {
         let src_usage = self.member_usage(src_node_id).await;
         let reject = |reason_code: &'static str, message: RelayMessage| {
             record_rejected_packet(&self.state, &src_usage);
@@ -1730,7 +2291,7 @@ impl RelayServer {
             }
         };
 
-        if request.payload.len() > MAX_SIGNALING_RELAY_PAYLOAD_SIZE {
+        if request.payload.len() > MAX_QUIC_RELAY_PACKET_PAYLOAD_SIZE {
             return Err(reject(
                 "relay.packet.payload_too_large",
                 RelayMessage::error(
@@ -1799,6 +2360,19 @@ impl RelayServer {
                 ),
             ));
         }
+        if self
+            .verify_online_peer_lease(src_client_id, registered_src_ip, src_public_key)
+            .await
+            .is_err()
+        {
+            return Err(reject(
+                "relay.packet.source_lease_invalid",
+                RelayMessage::error(
+                    ErrorCode::Forbidden,
+                    "source signaling session or virtual IP lease is no longer active",
+                ),
+            ));
+        }
 
         let Some(dst_client) = self.lookup_client(request.dst_ip).await else {
             return Err(reject(
@@ -1847,9 +2421,44 @@ impl RelayServer {
                 ),
             ));
         }
+        if self
+            .verify_online_peer_lease(
+                &dst_client.client_id,
+                request.dst_ip,
+                &dst_client.public_key,
+            )
+            .await
+            .is_err()
+        {
+            return Err(reject(
+                "relay.packet.destination_lease_invalid",
+                RelayMessage::error(
+                    ErrorCode::NotFound,
+                    "destination signaling session or virtual IP lease is no longer active",
+                ),
+            ));
+        }
 
         let (global_limits, source_limits) = match policy.existing_session_policy {
             RelayExistingSessionPolicy::Continue => {
+                if src_client.member_grant.validate_at(now).is_err() {
+                    return Err(reject(
+                        "relay.packet.source_grant_expired",
+                        RelayMessage::error(
+                            ErrorCode::Forbidden,
+                            "source relay authorization grant has expired",
+                        ),
+                    ));
+                }
+                if dst_client.member_grant.validate_at(now).is_err() {
+                    return Err(reject(
+                        "relay.packet.destination_grant_expired",
+                        RelayMessage::error(
+                            ErrorCode::Forbidden,
+                            "destination relay authorization grant has expired",
+                        ),
+                    ));
+                }
                 if let Some(max_duration) = src_client.effective_limits.max_session_duration_secs {
                     if src_client.registered_at.elapsed() >= Duration::from_secs(max_duration) {
                         return Err(reject(
@@ -1963,39 +2572,86 @@ impl RelayServer {
                 (source_policy.limits, source_decision.limits)
             }
             RelayExistingSessionPolicy::Migrate | RelayExistingSessionPolicy::Terminate => {
-                return Err(reject(
-                    "relay.packet.resumption_required",
-                    RelayMessage::error(
-                        ErrorCode::Forbidden,
-                        "existing relay session policy requires resumption on another Relay",
-                    ),
-                ));
+                if src_client.policy_revision != policy.revision
+                    || dst_client.policy_revision != policy.revision
+                {
+                    return Err(reject(
+                        "relay.packet.resumption_required",
+                        RelayMessage::error(
+                            ErrorCode::Forbidden,
+                            "existing relay session policy requires resumption on another Relay",
+                        ),
+                    ));
+                }
+                if src_client.member_grant.validate_at(now).is_err() {
+                    return Err(reject(
+                        "relay.packet.source_grant_expired",
+                        RelayMessage::error(
+                            ErrorCode::Forbidden,
+                            "source relay authorization grant has expired",
+                        ),
+                    ));
+                }
+                if dst_client.member_grant.validate_at(now).is_err() {
+                    return Err(reject(
+                        "relay.packet.destination_grant_expired",
+                        RelayMessage::error(
+                            ErrorCode::Forbidden,
+                            "destination relay authorization grant has expired",
+                        ),
+                    ));
+                }
+                if let Some(max_duration) = src_client.effective_limits.max_session_duration_secs {
+                    if src_client.registered_at.elapsed() >= Duration::from_secs(max_duration) {
+                        return Err(reject(
+                            "relay.quota.session_duration.source",
+                            RelayMessage::error(
+                                ErrorCode::Forbidden,
+                                "relay session duration limit exceeded",
+                            ),
+                        ));
+                    }
+                }
+                if let Some(max_duration) = dst_client.effective_limits.max_session_duration_secs {
+                    if dst_client.registered_at.elapsed() >= Duration::from_secs(max_duration) {
+                        return Err(reject(
+                            "relay.quota.session_duration.destination",
+                            RelayMessage::error(
+                                ErrorCode::Forbidden,
+                                "destination relay session duration limit exceeded",
+                            ),
+                        ));
+                    }
+                }
+                (policy.limits.clone(), src_client.effective_limits.clone())
             }
         };
 
-        let _stream_guard = match RelayStreamGuard::acquire(
-            self.state.clone(),
-            src_usage.clone(),
+        // Stream slot was already acquired at the start of
+        // `handle_incoming_stream`; re-check against the freshly evaluated
+        // limits in case policy tightened mid-session.
+        if exceeds_limit(
+            self.state.metrics.active_streams.load(Ordering::Acquire),
             global_limits.max_concurrent_streams,
+        ) || exceeds_limit(
+            src_usage.active_streams.load(Ordering::Acquire),
             source_limits.max_concurrent_streams,
         ) {
-            Ok(guard) => guard,
-            Err(()) => {
-                return Err(reject(
-                    "relay.quota.streams",
-                    RelayMessage::error(
-                        ErrorCode::Overloaded,
-                        "relay stream concurrency limit exceeded",
-                    ),
-                ));
-            }
-        };
+            return Err(reject(
+                "relay.quota.streams",
+                RelayMessage::error(
+                    ErrorCode::Overloaded,
+                    "relay stream concurrency limit exceeded",
+                ),
+            ));
+        }
 
         let reservation = match self
             .reserve_packet_bytes(
                 src_node_id,
                 src_usage.clone(),
                 request.payload.len(),
+                now,
                 &global_limits,
                 &source_limits,
             )
@@ -2025,7 +2681,7 @@ impl RelayServer {
             ));
         }
 
-        Ok((dst_client, _stream_guard, reservation))
+        Ok((dst_client, reservation))
     }
 
     async fn send_relay_error_response(
@@ -2034,8 +2690,21 @@ impl RelayServer {
         stream_id: u64,
         error: RelayMessage,
     ) -> Result<()> {
-        send_relay_message(send, stream_id, &error).await?;
-        self.record_forwarding_failure();
+        let server_side_failure = matches!(
+            &error,
+            RelayMessage::Error { code, .. }
+                if *code == ErrorCode::Internal.as_u16()
+                    || *code == ErrorCode::BadGateway.as_u16()
+                    || *code == ErrorCode::Overloaded.as_u16()
+        );
+        send_relay_message_with_timeout(send, stream_id, &error).await?;
+        if server_side_failure {
+            // Only server-side forwarding/internal/overload failures indicate
+            // that the Relay itself is stalled. Client-side rejections (e.g.
+            // 404 peer offline, 400 bad request, 403 forbidden, 429 rate limit)
+            // must not degrade the Relay server's health snapshot.
+            self.record_forwarding_failure();
+        }
         self.session_manager.record_relay_error();
         Ok(())
     }
@@ -2082,43 +2751,65 @@ impl RelayServer {
     async fn forward_to_client(
         &self,
         dst_client: &RelayClient,
+        dst_ip: Ipv6Addr,
         stream_id: u64,
         message: &RelayMessage,
     ) -> Result<()> {
-        let (mut send, mut recv) = dst_client
-            .connection
-            .open_bi()
-            .await
-            .with_context(|| format!("无法打开目标 QUIC 中继流: {}", dst_client.client_id))?;
-        send_relay_message(&mut send, stream_id, message).await?;
+        let transfer = async {
+            let (mut send, mut recv) = match dst_client.connection.open_bi().await {
+                Ok(streams) => streams,
+                Err(err) => {
+                    return Err((
+                        true,
+                        anyhow::Error::new(err).context(format!(
+                            "无法打开目标 QUIC 中继流: {}",
+                            dst_client.client_id
+                        )),
+                    ));
+                }
+            };
+            send_relay_message(&mut send, stream_id, message)
+                .await
+                .map_err(|err| (false, err))?;
 
-        match tokio::time::timeout(Duration::from_secs(3), recv_relay_message(&mut recv)).await {
-            Ok(Ok((_, RelayMessage::RegisterAck { accepted: true, .. }))) => {
+            let (_, response) = recv_relay_message(&mut recv)
+                .await
+                .context("目标客户端 relay 响应读取失败")
+                .map_err(|err| (false, err))?;
+            match response {
+                RelayMessage::RegisterAck { accepted: true, .. } => Ok(()),
+                RelayMessage::Error { code, message } => Err((
+                    false,
+                    anyhow::anyhow!("目标客户端拒绝 relay 包: {code} {message}"),
+                )),
+                other => Err((
+                    false,
+                    anyhow::anyhow!("目标客户端返回了非预期 relay 响应: {other:?}"),
+                )),
+            }
+        };
+
+        match tokio::time::timeout(RELAY_FORWARD_TIMEOUT, transfer).await {
+            Ok(Ok(())) => {
                 self.session_manager.record_relay_forward(match message {
                     RelayMessage::Packet { payload, .. } => payload.len(),
                     _ => 0,
                 });
                 Ok(())
             }
-            Ok(Ok((_, RelayMessage::Error { code, message }))) => {
-                self.record_forwarding_failure();
+            Ok(Err((dst_conn_closed, err))) => {
+                if dst_conn_closed {
+                    self.unregister_if_current(dst_ip, dst_client.connection_id)
+                        .await;
+                }
+                // A single stalled/disconnected destination peer must not mark
+                // the entire Relay server's health as ForwardingStalled.
                 self.session_manager.record_relay_error();
-                anyhow::bail!("目标客户端拒绝 relay 包: {code} {message}")
-            }
-            Ok(Ok((_, other))) => {
-                self.record_forwarding_failure();
-                self.session_manager.record_relay_error();
-                anyhow::bail!("目标客户端返回了非预期 relay 响应: {:?}", other)
-            }
-            Ok(Err(err)) => {
-                self.record_forwarding_failure();
-                self.session_manager.record_relay_error();
-                Err(err).context("目标客户端 relay 响应读取失败")
+                Err(err)
             }
             Err(_) => {
-                self.record_forwarding_failure();
                 self.session_manager.record_relay_error();
-                anyhow::bail!("目标客户端 relay 响应超时")
+                anyhow::bail!("目标客户端 relay 转发超时 ({RELAY_FORWARD_TIMEOUT:?})")
             }
         }
     }
@@ -2132,6 +2823,7 @@ impl RelayServer {
     }
 
     async fn unregister_if_current(&self, virtual_ip: Ipv6Addr, connection_id: usize) {
+        let _registration = self.state.registration_gate.lock().await;
         let removed = {
             let mut clients = self.state.clients.write().await;
             if clients
@@ -2152,6 +2844,19 @@ impl RelayServer {
             tracing::info!("QUIC 中继客户端已注销: {}", virtual_ip);
         }
     }
+}
+
+async fn send_relay_message_with_timeout(
+    send: &mut quinn::SendStream,
+    stream_id: u64,
+    message: &RelayMessage,
+) -> Result<()> {
+    tokio::time::timeout(
+        RELAY_RESPONSE_WRITE_TIMEOUT,
+        send_relay_message(send, stream_id, message),
+    )
+    .await
+    .context("写入 QUIC 中继响应超时")?
 }
 
 fn now_unix_ms() -> u64 {
@@ -2376,6 +3081,43 @@ async fn reset_quota_metrics(state: &RelayState) {
         member.rejected_packets.store(0, Ordering::Release);
         member.rejected_connections.store(0, Ordering::Release);
     }
+}
+
+fn bind_quic_relay_endpoint(
+    server_config: quinn::ServerConfig,
+    bind_addr: SocketAddr,
+) -> Result<(quinn::Endpoint, bool)> {
+    if let SocketAddr::V6(v6_addr) = bind_addr {
+        if v6_addr.ip().is_unspecified() {
+            let socket = socket2::Socket::new(
+                socket2::Domain::IPV6,
+                socket2::Type::DGRAM,
+                Some(socket2::Protocol::UDP),
+            )
+            .with_context(|| format!("无法创建双栈 QUIC 中继 UDP socket: {bind_addr}"))?;
+            let dual_stack = socket.set_only_v6(false).is_ok();
+            socket
+                .set_nonblocking(true)
+                .context("无法设置 QUIC 中继 socket 为非阻塞")?;
+            socket
+                .bind(&bind_addr.into())
+                .with_context(|| format!("无法启动 QUIC 中继服务: {bind_addr}"))?;
+            let std_socket: std::net::UdpSocket = socket.into();
+            let runtime =
+                quinn::default_runtime().context("当前运行环境缺少 QUIC 异步运行时")?;
+            let endpoint = quinn::Endpoint::new(
+                quinn::EndpointConfig::default(),
+                Some(server_config),
+                std_socket,
+                runtime,
+            )
+            .with_context(|| format!("无法初始化双栈 QUIC 中继 endpoint: {bind_addr}"))?;
+            return Ok((endpoint, dual_stack));
+        }
+    }
+    let endpoint = quinn::Endpoint::server(server_config, bind_addr)
+        .with_context(|| format!("无法启动 QUIC 中继服务: {bind_addr}"))?;
+    Ok((endpoint, false))
 }
 
 #[derive(Debug, Clone)]

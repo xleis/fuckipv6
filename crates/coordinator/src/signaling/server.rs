@@ -12,7 +12,7 @@ use fuckipv6_common::domain::{
 };
 use fuckipv6_common::{
     codec, validate_signaling_message_len, validate_signaling_relay_payload_len, CoordinatorConfig,
-    ErrorCode, Identity, RelayEndpoint, SignalingMessage,
+    ErrorCode, Identity, RelayEndpoint, SignalingMessage, MAX_QUIC_RELAY_PACKET_PAYLOAD_SIZE,
     MAX_SIGNALING_MESSAGE_SIZE,
 };
 use futures::{SinkExt, StreamExt};
@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Semaphore};
 use tokio_tungstenite::{
     accept_async_with_config,
     tungstenite::{protocol::WebSocketConfig, Message},
@@ -36,9 +36,19 @@ use super::exit_contribution::ExitContributionRequestStore;
 use super::invitations::{load_trusted_network_record, InvitationStore};
 use super::member_lifecycle::MemberLifecycleStore;
 use super::members::build_member_directory;
-use super::session::SessionManager;
+use super::session::{SessionManager, SignalingRelayForwardOutcome};
 
 const COORDINATOR_EMERGENCY_RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
+/// Bounded per-client queue for data-plane `RelayPacket` frames carried over
+/// signaling WebSockets. Keeping data-plane packets out of the control queue
+/// prevents slow peers from causing OOM or starving signaling heartbeats.
+const SIGNALING_RELAY_QUEUE_CAPACITY: usize = 256;
+const MAX_SIGNALING_CONNECTIONS: usize = 1024;
+const SIGNALING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const SIGNALING_REGISTER_TIMEOUT: Duration = Duration::from_secs(15);
+const SIGNALING_SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const SIGNALING_REGISTER_TIMESTAMP_WINDOW_SECS: u64 = 300;
+const MAX_UNAUTHENTICATED_SIGNALING_FRAMES: usize = 8;
 
 /// Bounded tail of each store's audit log read for one activity-replay request.
 const NETWORK_ACTIVITY_AUDIT_TAIL_LIMIT: usize = 2048;
@@ -51,6 +61,11 @@ fn verify_registration(
     timestamp: u64,
     signature: &[u8],
 ) -> bool {
+    let now_secs = unix_time_ms() / 1_000;
+    if now_secs.abs_diff(timestamp) > SIGNALING_REGISTER_TIMESTAMP_WINDOW_SECS {
+        return false;
+    }
+
     let challenge = match requested_ips {
         Some(ips) => SignalingMessage::register_challenge_with_ips(
             client_id,
@@ -67,38 +82,106 @@ fn verify_registration(
 }
 
 /// Thread-safe relay directory shared by the signaling listener and the
-/// embedded-service lifecycle. The accept loop does not cache it, so a relay
-/// enabled or disabled after signaling starts is reflected by the next
-/// registration response without restarting the coordinator.
-#[derive(Clone, Debug, Default)]
+/// embedded-service lifecycle. All fields live under a single lock with a
+/// monotonic generation counter so readers never observe torn state or
+/// out-of-order `RegisterAck` / `RelayEndpointsUpdated` races.
+#[derive(Clone, Debug)]
 pub struct RelayEndpointDirectory {
-    endpoints: Arc<RwLock<RelayEndpoints>>,
+    state: Arc<RwLock<RelayDirectoryState>>,
 }
 
-#[derive(Clone, Debug, Default)]
-struct RelayEndpoints {
+impl Default for RelayEndpointDirectory {
+    fn default() -> Self {
+        Self {
+            state: Arc::new(RwLock::new(RelayDirectoryState {
+                primary: None,
+                additional: Vec::new(),
+                relay_enabled: true,
+                generation: 0,
+            })),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RelayDirectoryState {
     primary: Option<RelayEndpoint>,
     additional: Vec<RelayEndpoint>,
+    relay_enabled: bool,
+    generation: u64,
 }
 
 impl RelayEndpointDirectory {
+    pub fn set_state(
+        &self,
+        relay_enabled: bool,
+        primary: Option<RelayEndpoint>,
+        additional: Vec<RelayEndpoint>,
+    ) {
+        if let Ok(mut state) = self.state.write() {
+            state.relay_enabled = relay_enabled;
+            state.primary = primary;
+            state.additional = additional;
+            state.generation = state.generation.saturating_add(1);
+        }
+    }
+
     pub fn set_primary(&self, endpoint: Option<RelayEndpoint>) {
-        if let Ok(mut endpoints) = self.endpoints.write() {
-            endpoints.primary = endpoint;
+        if let Ok(mut state) = self.state.write() {
+            state.primary = endpoint;
+            state.generation = state.generation.saturating_add(1);
         }
     }
 
     pub fn set_additional(&self, endpoints: Vec<RelayEndpoint>) {
-        if let Ok(mut current) = self.endpoints.write() {
-            current.additional = endpoints;
+        if let Ok(mut state) = self.state.write() {
+            state.additional = endpoints;
+            state.generation = state.generation.saturating_add(1);
         }
     }
 
-    pub fn snapshot(&self) -> (Option<RelayEndpoint>, Vec<RelayEndpoint>) {
-        self.endpoints
+    pub fn set_relay_enabled(&self, enabled: bool) {
+        if let Ok(mut state) = self.state.write() {
+            state.relay_enabled = enabled;
+            state.generation = state.generation.saturating_add(1);
+        }
+    }
+
+    pub fn is_relay_enabled(&self) -> bool {
+        self.state
             .read()
-            .map(|endpoints| (endpoints.primary.clone(), endpoints.additional.clone()))
+            .map(|state| state.relay_enabled)
+            .unwrap_or(false)
+    }
+
+    pub fn snapshot(&self) -> (Option<RelayEndpoint>, Vec<RelayEndpoint>) {
+        self.state
+            .read()
+            .map(|state| {
+                if state.relay_enabled {
+                    (state.primary.clone(), state.additional.clone())
+                } else {
+                    (None, Vec::new())
+                }
+            })
             .unwrap_or_default()
+    }
+
+    pub fn snapshot_with_generation(&self) -> (u64, Option<RelayEndpoint>, Vec<RelayEndpoint>) {
+        self.state
+            .read()
+            .map(|state| {
+                if state.relay_enabled {
+                    (
+                        state.generation,
+                        state.primary.clone(),
+                        state.additional.clone(),
+                    )
+                } else {
+                    (state.generation, None, Vec::new())
+                }
+            })
+            .unwrap_or((0, None, Vec::new()))
     }
 }
 
@@ -166,10 +249,10 @@ impl SignalingServer {
     }
 
     /// Bind the listening socket immediately so callers can publish the actual
-    /// port before the server task starts. This is required when port `0` is
-    /// used to request an ephemeral port.
+    /// port before the server task starts. Supports dual-stack `[::]:port`
+    /// sockets with IPv4 fallback when IPv6 is unavailable on the host.
     pub async fn bind(mut self) -> Result<Self> {
-        let listener = TcpListener::bind(&self.bind_addr)
+        let listener = bind_signaling_tcp_listener(&self.bind_addr)
             .await
             .with_context(|| format!("无法监听信令服务: {}", self.bind_addr))?;
         self.listener = Some(listener);
@@ -396,13 +479,14 @@ impl SignalingServer {
     pub async fn run_with_shutdown(self, mut shutdown: watch::Receiver<bool>) -> Result<()> {
         let listener = match self.listener {
             Some(listener) => listener,
-            None => TcpListener::bind(&self.bind_addr)
+            None => bind_signaling_tcp_listener(&self.bind_addr)
                 .await
                 .with_context(|| format!("无法监听信令服务: {}", self.bind_addr))?,
         };
         let local_addr = listener.local_addr().context("无法读取信令服务监听地址")?;
         tracing::info!("信令服务器正在监听: {local_addr}");
 
+        let connection_permits = Arc::new(Semaphore::new(MAX_SIGNALING_CONNECTIONS));
         let mut connections = tokio::task::JoinSet::new();
         let mut failures = Vec::new();
         loop {
@@ -419,6 +503,12 @@ impl SignalingServer {
             };
             match accepted {
                 Ok((stream, addr)) => {
+                    let Ok(permit) = connection_permits.clone().try_acquire_owned() else {
+                        tracing::warn!(
+                            "信令并发连接数达到上限 ({MAX_SIGNALING_CONNECTIONS})，拒绝连接: {addr}"
+                        );
+                        continue;
+                    };
                     tracing::info!("新连接来自: {}", addr);
                     let session_manager = self.session_manager.clone();
                     let relay_directory = self.relay_directory.clone();
@@ -436,6 +526,7 @@ impl SignalingServer {
 
                     let connection_shutdown = shutdown.clone();
                     connections.spawn(async move {
+                        let _permit = permit;
                         if let Err(e) = handle_connection(
                             stream,
                             addr,
@@ -462,6 +553,7 @@ impl SignalingServer {
                 }
                 Err(e) => {
                     tracing::error!("接受连接失败: {:?}", e);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
         }
@@ -549,22 +641,55 @@ async fn handle_connection(
 ) -> Result<()> {
     let local_addr = stream.local_addr().ok();
     let ws_stream = tokio::select! {
-        stream = accept_async_with_config(stream, Some(signaling_websocket_config())) => stream,
+        stream = tokio::time::timeout(
+            SIGNALING_HANDSHAKE_TIMEOUT,
+            accept_async_with_config(stream, Some(signaling_websocket_config())),
+        ) => match stream {
+            Ok(result) => result,
+            Err(_) => anyhow::bail!("WebSocket 握手超时: {addr}"),
+        },
         _ = shutdown.wait_for(|stopped| *stopped) => return Ok(()),
     }
     .with_context(|| format!("WebSocket 握手失败: {addr}"))?;
     tracing::info!("WebSocket 连接已建立: {}", addr);
 
     let (tx, rx) = mpsc::unbounded_channel::<Message>();
+    let (relay_tx, relay_rx) = mpsc::channel::<Message>(SIGNALING_RELAY_QUEUE_CAPACITY);
     let mut client_id: Option<String> = None;
     let (ws_sender, mut ws_receiver) = ws_stream.split();
     let receiving = async {
-        while let Some(msg) = ws_receiver.next().await {
+        let register_deadline = tokio::time::Instant::now() + SIGNALING_REGISTER_TIMEOUT;
+        let mut unauthenticated_frames = 0usize;
+        loop {
+            let next_msg = if client_id.is_none() {
+                match tokio::time::timeout_at(register_deadline, ws_receiver.next()).await {
+                    Ok(msg) => msg,
+                    Err(_) => {
+                        tracing::warn!("未注册信令连接超时，主动断开: {addr}");
+                        let _ = tx.send(Message::Close(None));
+                        break;
+                    }
+                }
+            } else {
+                ws_receiver.next().await
+            };
+            let Some(msg) = next_msg else {
+                break;
+            };
+            if client_id.is_none() {
+                unauthenticated_frames += 1;
+                if unauthenticated_frames > MAX_UNAUTHENTICATED_SIGNALING_FRAMES {
+                    tracing::warn!("未认证信令连接发送过多帧，主动断开: {addr}");
+                    let _ = tx.send(Message::Close(None));
+                    break;
+                }
+            }
             if !handle_connection_message(
                 msg,
                 addr,
                 &session_manager,
                 &tx,
+                &relay_tx,
                 &mut client_id,
                 local_addr,
                 &relay_directory,
@@ -588,7 +713,7 @@ async fn handle_connection(
     };
     tokio::select! {
         _ = receiving => {},
-        _ = run_signaling_sender(ws_sender, rx) => {},
+        _ = run_signaling_sender(ws_sender, rx, relay_rx) => {},
         _ = shutdown.wait_for(|stopped| *stopped) => {},
     }
 
@@ -596,14 +721,108 @@ async fn handle_connection(
     Ok(())
 }
 
-async fn run_signaling_sender<S>(mut ws_sender: S, mut rx: mpsc::UnboundedReceiver<Message>)
-where
+async fn bind_signaling_tcp_listener(bind_addr: &str) -> Result<TcpListener> {
+    if let Ok(SocketAddr::V6(v6_addr)) = bind_addr.parse::<SocketAddr>() {
+        if v6_addr.ip().is_unspecified() {
+            let socket = socket2::Socket::new(
+                socket2::Domain::IPV6,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            );
+            match socket {
+                Ok(socket) => {
+                    let _ = socket.set_reuse_address(true);
+                    let dual_stack_ok = socket.set_only_v6(false).is_ok();
+                    let _ = socket.set_nonblocking(true);
+                    match socket.bind(&v6_addr.into()).and_then(|()| socket.listen(1024)) {
+                        Ok(()) => {
+                            let std_listener: std::net::TcpListener = socket.into();
+                            if dual_stack_ok {
+                                return TcpListener::from_std(std_listener)
+                                    .context("无法将双栈信令套接字转换为 Tokio TcpListener");
+                            }
+                            let bound_port = std_listener
+                                .local_addr()
+                                .map(|addr| addr.port())
+                                .unwrap_or(v6_addr.port());
+                            drop(std_listener);
+                            let ipv4_addr =
+                                SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), bound_port);
+                            if let Ok(listener) = TcpListener::bind(ipv4_addr).await {
+                                return Ok(listener);
+                            }
+                            return TcpListener::bind(SocketAddr::new(
+                                std::net::Ipv6Addr::UNSPECIFIED.into(),
+                                bound_port,
+                            ))
+                            .await
+                            .with_context(|| format!("无法监听信令服务: {bind_addr}"));
+                        }
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::AddrInUse
+                                    | std::io::ErrorKind::PermissionDenied
+                            ) =>
+                        {
+                            return Err(err.into());
+                        }
+                        Err(err) => {
+                            tracing::debug!("信令服务双栈绑定失败，回退仅 IPv4 监听: {err:#}");
+                            let ipv4_addr = SocketAddr::new(
+                                std::net::Ipv4Addr::UNSPECIFIED.into(),
+                                v6_addr.port(),
+                            );
+                            return TcpListener::bind(ipv4_addr)
+                                .await
+                                .with_context(|| format!("无法监听信令服务: {ipv4_addr}"));
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::debug!("无法创建 IPv6 信令套接字，回退仅 IPv4 监听: {err:#}");
+                    let ipv4_addr =
+                        SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), v6_addr.port());
+                    return TcpListener::bind(ipv4_addr)
+                        .await
+                        .with_context(|| format!("无法监听信令服务: {ipv4_addr}"));
+                }
+            }
+        }
+    }
+    TcpListener::bind(bind_addr)
+        .await
+        .with_context(|| format!("无法监听信令服务: {bind_addr}"))
+}
+
+async fn run_signaling_sender<S>(
+    mut ws_sender: S,
+    mut control_rx: mpsc::UnboundedReceiver<Message>,
+    mut relay_rx: mpsc::Receiver<Message>,
+) where
     S: futures::Sink<Message> + Unpin + Send + 'static,
     S::Error: std::fmt::Debug,
 {
-    while let Some(msg) = rx.recv().await {
-        if ws_sender.send(msg).await.is_err() {
+    loop {
+        let next = tokio::select! {
+            biased;
+            msg = control_rx.recv() => msg,
+            msg = relay_rx.recv() => match msg {
+                Some(msg) => Some(msg),
+                None => control_rx.recv().await,
+            },
+        };
+        let Some(msg) = next else {
             break;
+        };
+        let is_close = matches!(msg, Message::Close(_));
+        match tokio::time::timeout(SIGNALING_SEND_TIMEOUT, ws_sender.send(msg)).await {
+            Ok(Ok(())) => {
+                if is_close {
+                    break;
+                }
+            }
+            Ok(Err(_)) | Err(_) => break,
         }
     }
 }
@@ -614,6 +833,7 @@ async fn handle_connection_message(
     addr: SocketAddr,
     session_manager: &Arc<SessionManager>,
     tx: &mpsc::UnboundedSender<Message>,
+    relay_tx: &mpsc::Sender<Message>,
     client_id: &mut Option<String>,
     local_addr: Option<SocketAddr>,
     relay_directory: &RelayEndpointDirectory,
@@ -636,6 +856,7 @@ async fn handle_connection_message(
                 addr,
                 session_manager,
                 tx,
+                relay_tx,
                 client_id,
                 local_addr,
                 relay_directory,
@@ -673,6 +894,7 @@ async fn handle_binary_message(
     addr: SocketAddr,
     session_manager: &Arc<SessionManager>,
     tx: &mpsc::UnboundedSender<Message>,
+    relay_tx: &mpsc::Sender<Message>,
     client_id: &mut Option<String>,
     local_addr: Option<SocketAddr>,
     relay_directory: &RelayEndpointDirectory,
@@ -702,6 +924,7 @@ async fn handle_binary_message(
                 &addr,
                 session_manager,
                 tx,
+                relay_tx,
                 client_id,
                 local_addr,
                 relay_directory,
@@ -772,6 +995,7 @@ async fn handle_signaling_message(
     addr: &SocketAddr,
     session_manager: &Arc<SessionManager>,
     tx: &mpsc::UnboundedSender<Message>,
+    relay_tx: &mpsc::Sender<Message>,
     client_id: &mut Option<String>,
     local_addr: Option<SocketAddr>,
     relay_directory: &RelayEndpointDirectory,
@@ -794,6 +1018,7 @@ async fn handle_signaling_message(
                 addr,
                 session_manager,
                 tx,
+                relay_tx,
                 client_id,
                 local_addr,
                 relay_directory,
@@ -818,7 +1043,16 @@ async fn handle_signaling_message(
             dst_ip,
             payload,
         } => {
-            handle_relay_packet(src_ip, dst_ip, payload, session_manager, tx, client_id).await?;
+            handle_relay_packet(
+                src_ip,
+                dst_ip,
+                payload,
+                session_manager,
+                tx,
+                client_id,
+                relay_directory,
+            )
+            .await?;
         }
         SignalingMessage::SecureControlPacket {
             src_ip,
@@ -961,6 +1195,7 @@ async fn handle_signaling_message(
                 session_manager,
                 tx,
                 client_id,
+                relay_directory,
                 member_lifecycle_store,
                 coordinator_candidate_store,
             )
@@ -985,6 +1220,7 @@ async fn handle_signaling_message(
                 tx,
                 client_id,
                 exit_contribution_store,
+                member_lifecycle_store,
             )
             .await?;
         }
@@ -995,6 +1231,7 @@ async fn handle_signaling_message(
                 tx,
                 client_id,
                 exit_contribution_store,
+                member_lifecycle_store,
             )
             .await?;
         }
@@ -1009,6 +1246,7 @@ async fn handle_signaling_message(
                 tx,
                 client_id,
                 exit_contribution_store,
+                member_lifecycle_store,
             )
             .await?;
         }
@@ -1029,6 +1267,7 @@ async fn handle_signaling_message(
                 tx,
                 client_id,
                 exit_contribution_store,
+                member_lifecycle_store,
                 coordinator_candidate_store,
             )
             .await?;
@@ -1046,6 +1285,7 @@ async fn handle_signaling_message(
                 tx,
                 client_id,
                 exit_contribution_store,
+                member_lifecycle_store,
             )
             .await?;
         }
@@ -1056,6 +1296,7 @@ async fn handle_signaling_message(
                 tx,
                 client_id,
                 exit_contribution_store,
+                member_lifecycle_store,
             )
             .await?;
         }
@@ -1612,9 +1853,12 @@ async fn broadcast_coordinator_candidate_status_changed(
     for peer in session_manager.get_all_peers().await {
         let node_id = NodeId::from_public_key(&peer.public_key);
         if recipients.contains(&node_id) {
-            session_manager
+            if let Err(error) = session_manager
                 .send_to_client(&peer.client_id, message.clone())
-                .await?;
+                .await
+            {
+                tracing::debug!(client_id = %peer.client_id, %error, "广播协调器候选状态变更到单个节点失败，继续广播其余节点");
+            }
         }
     }
     Ok(())
@@ -1650,9 +1894,12 @@ async fn broadcast_coordinator_election_changed(
     for peer in session_manager.get_all_peers().await {
         let node_id = NodeId::from_public_key(&peer.public_key);
         if recipients.contains(&node_id) {
-            session_manager
+            if let Err(error) = session_manager
                 .send_to_client(&peer.client_id, message.clone())
-                .await?;
+                .await
+            {
+                tracing::debug!(client_id = %peer.client_id, %error, "广播协调器选举状态变更到单个节点失败，继续广播其余节点");
+            }
         }
     }
     Ok(())
@@ -2888,6 +3135,7 @@ async fn handle_member_lifecycle_change(
     session_manager: &SessionManager,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
+    relay_directory: &RelayEndpointDirectory,
     store: Option<&MemberLifecycleStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
 ) -> Result<()> {
@@ -2931,18 +3179,29 @@ async fn handle_member_lifecycle_change(
         },
     )?;
     let access_revoked = change.access_revoked;
-    broadcast_member_lifecycle_changed(
+    session_manager.invalidate_membership_cache();
+    if let Err(error) = broadcast_member_lifecycle_changed(
         store,
         session_manager,
         &network_id,
         &target_node_id,
         change,
     )
-    .await?;
+    .await
+    {
+        tracing::warn!(%error, "广播成员生命周期变更失败，继续执行会话同步");
+    }
     if access_revoked {
         session_manager
             .disconnect_node_sessions(&target_node_id)
             .await;
+    } else {
+        let (primary, additional) = relay_directory.snapshot();
+        if primary.is_some() || !additional.is_empty() {
+            session_manager
+                .send_relay_endpoints_to_node(&target_node_id, primary, additional)
+                .await;
+        }
     }
     Ok(())
 }
@@ -2958,14 +3217,17 @@ async fn broadcast_member_lifecycle_changed(
     for peer in session_manager.get_all_peers().await {
         let node_id = NodeId::from_public_key(&peer.public_key);
         if recipients.contains(&node_id) {
-            session_manager
+            if let Err(error) = session_manager
                 .send_to_client(
                     &peer.client_id,
                     SignalingMessage::MemberLifecycleChanged {
                         change: change.clone(),
                     },
                 )
-                .await?;
+                .await
+            {
+                tracing::debug!(client_id = %peer.client_id, %error, "推送成员生命周期变更失败，跳过已断开连接");
+            }
         }
     }
     Ok(())
@@ -3173,14 +3435,23 @@ async fn handle_exit_node_region_report(
         )?;
         return Ok(());
     }
-    send_binary(
-        tx,
-        session_manager,
-        SignalingMessage::ExitNodeRegionReportAck {
-            network_id: network_id.clone(),
-            entries: exit_node_regions.entries(&network_id, &record.members),
-        },
-    )
+    let ack = SignalingMessage::ExitNodeRegionReportAck {
+        network_id: network_id.clone(),
+        entries: exit_node_regions.entries(&network_id, &record.members),
+    };
+    send_binary(tx, session_manager, ack.clone())?;
+    for peer in session_manager.get_all_peers().await {
+        if client_id.as_deref() == Some(peer.client_id.as_str()) {
+            continue;
+        }
+        let node_id = NodeId::from_public_key(&peer.public_key);
+        if record.members.contains(&node_id) {
+            let _ = session_manager
+                .send_to_client(&peer.client_id, ack.clone())
+                .await;
+        }
+    }
+    Ok(())
 }
 
 fn require_exit_contribution_store<'a>(
@@ -3262,12 +3533,54 @@ async fn broadcast_exit_contribution_changed(
     for peer in session_manager.get_all_peers().await {
         let node_id = NodeId::from_public_key(&peer.public_key);
         if record.members.contains(&node_id) {
-            session_manager
+            if let Err(error) = session_manager
                 .send_to_client(&peer.client_id, message.clone())
-                .await?;
+                .await
+            {
+                tracing::debug!(client_id = %peer.client_id, %error, "广播出口贡献变更到单个节点失败，继续广播其余节点");
+            }
         }
     }
     Ok(())
+}
+
+fn ensure_active_member_for_exit_contribution(
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
+    network_id: &NetworkId,
+    actor: &NodeId,
+    session_manager: &SessionManager,
+    tx: &mpsc::UnboundedSender<Message>,
+) -> Result<bool> {
+    let Some(store) = member_lifecycle_store else {
+        return Ok(true);
+    };
+    let lifecycle = match store.record(network_id, actor) {
+        Ok(lifecycle) => lifecycle,
+        Err(error) => {
+            tracing::warn!(%error, "读取 Exit 贡献治理成员生命周期失败");
+            send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::protocol_error(
+                    ErrorCode::Forbidden,
+                    "exit_contribution.error.permission_denied",
+                ),
+            )?;
+            return Ok(false);
+        }
+    };
+    if lifecycle.is_some_and(|record| !record.status.grants_network_access()) {
+        send_binary(
+            tx,
+            session_manager,
+            SignalingMessage::protocol_error(
+                ErrorCode::Forbidden,
+                "exit_contribution.error.permission_denied",
+            ),
+        )?;
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3282,6 +3595,7 @@ async fn handle_exit_contribution_submit(
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
     store: Option<&ExitContributionRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
 ) -> Result<()> {
     let Some((actor, _public_key)) =
         authenticated_join_actor(session_manager, tx, client_id).await?
@@ -3291,6 +3605,15 @@ async fn handle_exit_contribution_submit(
     let Some(store) = require_exit_contribution_store(store, session_manager, tx)? else {
         return Ok(());
     };
+    if !ensure_active_member_for_exit_contribution(
+        member_lifecycle_store,
+        &network_id,
+        &actor,
+        session_manager,
+        tx,
+    )? {
+        return Ok(());
+    }
     let request = match store.submit(
         &network_id,
         &actor,
@@ -3326,6 +3649,7 @@ async fn handle_exit_contribution_list(
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
     store: Option<&ExitContributionRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
 ) -> Result<()> {
     let Some((actor, _public_key)) =
         authenticated_join_actor(session_manager, tx, client_id).await?
@@ -3335,6 +3659,15 @@ async fn handle_exit_contribution_list(
     let Some(store) = require_exit_contribution_store(store, session_manager, tx)? else {
         return Ok(());
     };
+    if !ensure_active_member_for_exit_contribution(
+        member_lifecycle_store,
+        &network_id,
+        &actor,
+        session_manager,
+        tx,
+    )? {
+        return Ok(());
+    }
     let requests = match store.list(&network_id, &actor, unix_time_ms()) {
         Ok(requests) => requests,
         Err(error) => {
@@ -3356,6 +3689,7 @@ async fn handle_exit_contribution_status(
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
     store: Option<&ExitContributionRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
 ) -> Result<()> {
     let Some((actor, _public_key)) =
         authenticated_join_actor(session_manager, tx, client_id).await?
@@ -3365,6 +3699,15 @@ async fn handle_exit_contribution_status(
     let Some(store) = require_exit_contribution_store(store, session_manager, tx)? else {
         return Ok(());
     };
+    if !ensure_active_member_for_exit_contribution(
+        member_lifecycle_store,
+        &network_id,
+        &actor,
+        session_manager,
+        tx,
+    )? {
+        return Ok(());
+    }
     let request = match store.status(&network_id, &actor, &request_id, unix_time_ms()) {
         Ok(request) => request,
         Err(error) => {
@@ -3390,6 +3733,7 @@ async fn handle_exit_contribution_review(
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
     store: Option<&ExitContributionRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
     coordinator_candidate_store: Option<&CoordinatorCandidateStore>,
 ) -> Result<()> {
     let Some((actor, _public_key)) =
@@ -3400,6 +3744,15 @@ async fn handle_exit_contribution_review(
     let Some(store) = require_exit_contribution_store(store, session_manager, tx)? else {
         return Ok(());
     };
+    if !ensure_active_member_for_exit_contribution(
+        member_lifecycle_store,
+        &network_id,
+        &actor,
+        session_manager,
+        tx,
+    )? {
+        return Ok(());
+    }
     if guard_emergency_governance_write(
         coordinator_candidate_store,
         &actor,
@@ -3438,6 +3791,7 @@ async fn handle_exit_contribution_review(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_exit_contribution_withdraw(
     network_id: NetworkId,
     request_id: ExitContributionRequestId,
@@ -3446,6 +3800,7 @@ async fn handle_exit_contribution_withdraw(
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
     store: Option<&ExitContributionRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
 ) -> Result<()> {
     let Some((actor, _public_key)) =
         authenticated_join_actor(session_manager, tx, client_id).await?
@@ -3455,6 +3810,15 @@ async fn handle_exit_contribution_withdraw(
     let Some(store) = require_exit_contribution_store(store, session_manager, tx)? else {
         return Ok(());
     };
+    if !ensure_active_member_for_exit_contribution(
+        member_lifecycle_store,
+        &network_id,
+        &actor,
+        session_manager,
+        tx,
+    )? {
+        return Ok(());
+    }
     let request = match store.withdraw(
         &network_id,
         &actor,
@@ -3487,6 +3851,7 @@ async fn handle_exit_contribution_authorization_list(
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
     store: Option<&ExitContributionRequestStore>,
+    member_lifecycle_store: Option<&MemberLifecycleStore>,
 ) -> Result<()> {
     let Some((actor, _public_key)) =
         authenticated_join_actor(session_manager, tx, client_id).await?
@@ -3496,6 +3861,15 @@ async fn handle_exit_contribution_authorization_list(
     let Some(store) = require_exit_contribution_store(store, session_manager, tx)? else {
         return Ok(());
     };
+    if !ensure_active_member_for_exit_contribution(
+        member_lifecycle_store,
+        &network_id,
+        &actor,
+        session_manager,
+        tx,
+    )? {
+        return Ok(());
+    }
     let authorizations = match store.authorization_snapshots(&network_id, &actor, unix_time_ms()) {
         Ok(authorizations) => authorizations,
         Err(error) => {
@@ -3565,9 +3939,12 @@ async fn broadcast_invitation_changed(
     for peer in session_manager.get_all_peers().await {
         let node_id = NodeId::from_public_key(&peer.public_key);
         if recipients.contains(&node_id) {
-            session_manager
+            if let Err(error) = session_manager
                 .send_to_client(&peer.client_id, message.clone())
-                .await?;
+                .await
+            {
+                tracing::debug!(client_id = %peer.client_id, %error, "广播邀请状态变更到单个节点失败，继续广播其余节点");
+            }
         }
     }
     Ok(())
@@ -3972,6 +4349,7 @@ async fn handle_register_message(
     addr: &SocketAddr,
     session_manager: &Arc<SessionManager>,
     tx: &mpsc::UnboundedSender<Message>,
+    relay_tx: &mpsc::Sender<Message>,
     client_id: &mut Option<String>,
     local_addr: Option<SocketAddr>,
     relay_directory: &RelayEndpointDirectory,
@@ -4003,7 +4381,20 @@ async fn handle_register_message(
     ) {
         let error = SignalingMessage::protocol_error(
             ErrorCode::Unauthorized,
-            "Invalid registration signature",
+            "Invalid or expired registration signature",
+        );
+        send_binary(tx, session_manager, error)?;
+        return Ok(());
+    }
+
+    if !session_manager
+        .check_and_record_register_replay(&id, &signature)
+        .await
+    {
+        tracing::warn!("拒绝疑似重放的信令注册请求: {}", id);
+        let error = SignalingMessage::protocol_error(
+            ErrorCode::Unauthorized,
+            "Replayed registration signature rejected",
         );
         send_binary(tx, session_manager, error)?;
         return Ok(());
@@ -4044,8 +4435,16 @@ async fn handle_register_message(
         return Ok(());
     }
 
+    if let Some(previous_id) = client_id.as_ref() {
+        if previous_id != &id {
+            session_manager
+                .unregister_client_if_sender_matches(previous_id, tx)
+                .await;
+        }
+    }
+
     let virtual_ips = session_manager
-        .register_client_with_candidates(
+        .register_client_with_candidates_and_transport(
             id.clone(),
             public_key,
             *addr,
@@ -4054,9 +4453,12 @@ async fn handle_register_message(
             candidate_endpoints,
             requested_ips,
             tx.clone(),
+            Some(relay_tx.clone()),
+            local_addr,
         )
         .await
         .with_context(|| format!("注册客户端失败: {id}"))?;
+    *client_id = Some(id.clone());
 
     let peers = session_manager.get_data_plane_peers().await;
     let peers: Vec<_> = peers
@@ -4075,29 +4477,52 @@ async fn handle_register_message(
         .transpose()?
         .unwrap_or(false);
 
-    let (relay_endpoint, relay_endpoints) = relay_directory.snapshot();
+    let (relay_gen, relay_endpoint, relay_endpoints) = relay_directory.snapshot_with_generation();
+    let resolve_endpoints =
+        |primary: Option<RelayEndpoint>,
+         additional: Vec<RelayEndpoint>|
+         -> (Option<RelayEndpoint>, Vec<RelayEndpoint>) {
+            let resolved_primary = primary.and_then(|endpoint| {
+                endpoint.for_signaling_connection_with_peer(local_addr, Some(*addr))
+            });
+            let resolved_additional = additional
+                .into_iter()
+                .filter_map(|endpoint| {
+                    endpoint.for_signaling_connection_with_peer(local_addr, Some(*addr))
+                })
+                .collect();
+            (resolved_primary, resolved_additional)
+        };
+    let (ack_primary, ack_additional) = if is_data_plane_member {
+        resolve_endpoints(relay_endpoint, relay_endpoints)
+    } else {
+        (None, Vec::new())
+    };
     let response = SignalingMessage::RegisterAck {
         assigned_ip: virtual_ips.primary_ipv6(),
         assigned_ips: Some(virtual_ips),
         network_prefix: ipv6_prefix,
         ipv4_prefix: Some(ipv4_prefix),
         peers,
-        relay_endpoint: is_data_plane_member
-            .then(|| relay_endpoint.map(|endpoint| endpoint.for_signaling_connection(local_addr)))
-            .flatten(),
-        relay_endpoints: if is_data_plane_member {
-            relay_endpoints
-                .iter()
-                .cloned()
-                .map(|endpoint| endpoint.for_signaling_connection(local_addr))
-                .collect()
-        } else {
-            Vec::new()
-        },
+        relay_endpoint: ack_primary,
+        relay_endpoints: ack_additional,
     };
 
     send_binary(tx, session_manager, response)?;
-    *client_id = Some(id.clone());
+
+    if is_data_plane_member {
+        let (latest_gen, latest_primary, latest_additional) =
+            relay_directory.snapshot_with_generation();
+        if latest_gen != relay_gen {
+            let (updated_primary, updated_additional) =
+                resolve_endpoints(latest_primary, latest_additional);
+            let update = SignalingMessage::RelayEndpointsUpdated {
+                relay_endpoint: updated_primary,
+                relay_endpoints: updated_additional,
+            };
+            let _ = send_binary(tx, session_manager, update);
+        }
+    }
 
     tracing::info!("客户端 {} 完成注册流程", id);
     Ok(())
@@ -4220,6 +4645,28 @@ async fn handle_secure_control_packet(
         )?;
         return Ok(());
     };
+    if src_ip == dst_ip || src_ip.is_unspecified() || dst_ip.is_unspecified() {
+        send_binary(
+            tx,
+            session_manager,
+            SignalingMessage::protocol_error(
+                ErrorCode::BadRequest,
+                "Invalid secure control packet endpoints",
+            ),
+        )?;
+        return Ok(());
+    }
+    if payload.is_empty() || payload.len() > MAX_QUIC_RELAY_PACKET_PAYLOAD_SIZE {
+        send_binary(
+            tx,
+            session_manager,
+            SignalingMessage::protocol_error(
+                ErrorCode::BadRequest,
+                "Secure control payload exceeds protocol limit",
+            ),
+        )?;
+        return Ok(());
+    }
 
     let Some(session) = session_manager.get_peer_info(&client_id.to_string()).await else {
         send_binary(
@@ -4243,6 +4690,23 @@ async fn handle_secure_control_packet(
         )?;
         return Ok(());
     }
+    if session_manager
+        .is_registration_revoked_if_configured(client_id, &session.public_key)
+        .await?
+        || session_manager
+            .is_blacklisted(client_id, &session.public_key)
+            .await
+    {
+        send_binary(
+            tx,
+            session_manager,
+            SignalingMessage::protocol_error(
+                ErrorCode::Forbidden,
+                "Secure control source authorization has been revoked or blacklisted",
+            ),
+        )?;
+        return Ok(());
+    }
     if !session_manager.is_data_plane_member(&session.public_key)? {
         send_binary(
             tx,
@@ -4256,7 +4720,38 @@ async fn handle_secure_control_packet(
     }
 
     let packet = SignalingMessage::secure_control_packet(src_ip, dst_ip, payload);
-    session_manager.send_to_virtual_ip(dst_ip, packet).await?;
+    match session_manager
+        .try_send_relay_to_virtual_ip(client_id, dst_ip, packet)
+        .await?
+    {
+        SignalingRelayForwardOutcome::Forwarded => {}
+        SignalingRelayForwardOutcome::DestinationNotFound => {
+            tracing::debug!("安全控制帧目标不在线，丢弃: {src_ip} -> {dst_ip}");
+        }
+        SignalingRelayForwardOutcome::QueueFull => {
+            tracing::debug!("安全控制帧目标队列已满，触发背压丢弃: {src_ip} -> {dst_ip}");
+        }
+        SignalingRelayForwardOutcome::DestinationSelf => {
+            send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::protocol_error(
+                    ErrorCode::BadRequest,
+                    "Refusing secure control packet to self",
+                ),
+            )?;
+        }
+        SignalingRelayForwardOutcome::DestinationForbidden => {
+            send_binary(
+                tx,
+                session_manager,
+                SignalingMessage::protocol_error(
+                    ErrorCode::Forbidden,
+                    "Secure control destination is not authorized",
+                ),
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -4267,7 +4762,18 @@ async fn handle_relay_packet(
     session_manager: &Arc<SessionManager>,
     tx: &mpsc::UnboundedSender<Message>,
     client_id: &Option<String>,
+    relay_directory: &RelayEndpointDirectory,
 ) -> Result<()> {
+    if !relay_directory.is_relay_enabled() {
+        session_manager.record_relay_error();
+        let error = SignalingMessage::protocol_error(
+            ErrorCode::Forbidden,
+            "Relay forwarding is disabled by this node",
+        );
+        send_binary(tx, session_manager, error)?;
+        return Ok(());
+    }
+
     let Some(client_id) = client_id.as_deref() else {
         session_manager.record_relay_error();
         let error = SignalingMessage::protocol_error(
@@ -4277,6 +4783,16 @@ async fn handle_relay_packet(
         send_binary(tx, session_manager, error)?;
         return Ok(());
     };
+
+    if src_ip == dst_ip {
+        session_manager.record_relay_error();
+        let error = SignalingMessage::protocol_error(
+            ErrorCode::BadRequest,
+            "Refusing signaling relay packet to self",
+        );
+        send_binary(tx, session_manager, error)?;
+        return Ok(());
+    }
 
     let Some(session) = session_manager.get_peer_info(&client_id.to_string()).await else {
         session_manager.record_relay_error();
@@ -4302,6 +4818,21 @@ async fn handle_relay_packet(
         send_binary(tx, session_manager, error)?;
         return Ok(());
     }
+    if session_manager
+        .is_registration_revoked_if_configured(client_id, &session.public_key)
+        .await?
+        || session_manager
+            .is_blacklisted(client_id, &session.public_key)
+            .await
+    {
+        session_manager.record_relay_error();
+        let error = SignalingMessage::protocol_error(
+            ErrorCode::Forbidden,
+            "Relay source authorization has been revoked or blacklisted",
+        );
+        send_binary(tx, session_manager, error)?;
+        return Ok(());
+    }
     if !session_manager.is_data_plane_member(&session.public_key)? {
         session_manager.record_relay_error();
         let error = SignalingMessage::protocol_error(
@@ -4312,7 +4843,20 @@ async fn handle_relay_packet(
         return Ok(());
     }
 
-    validate_signaling_relay_payload_len(payload.len())?;
+    if let Err(error) = validate_signaling_relay_payload_len(payload.len()) {
+        session_manager.record_relay_error();
+        let response = SignalingMessage::protocol_error(
+            ErrorCode::BadRequest,
+            format!("Invalid signaling relay payload length: {error}"),
+        );
+        send_binary(tx, session_manager, response)?;
+        return Ok(());
+    }
+    if !session_manager.allow_signaling_relay_rate(client_id, payload.len()) {
+        session_manager.record_relay_error();
+        tracing::debug!("信令中继限速触发，丢弃超速数据包: {client_id}");
+        return Ok(());
+    }
     let payload_len = payload.len();
     let packet = SignalingMessage::RelayPacket {
         src_ip,
@@ -4320,14 +4864,37 @@ async fn handle_relay_packet(
         payload,
     };
 
-    match session_manager.send_to_virtual_ip(dst_ip, packet).await {
-        Ok(()) => {
+    match session_manager
+        .try_send_relay_to_virtual_ip(client_id, dst_ip, packet)
+        .await?
+    {
+        SignalingRelayForwardOutcome::Forwarded => {
             session_manager.record_relay_forward(payload_len);
             session_manager.record_relay_connection(src_ip, dst_ip, payload_len);
         }
-        Err(e) => {
+        SignalingRelayForwardOutcome::DestinationNotFound => {
             session_manager.record_relay_error();
-            return Err(e).with_context(|| format!("信令中继转发失败: {dst_ip}"));
+            tracing::debug!("信令中继目标不在线，丢弃数据包: {src_ip} -> {dst_ip}");
+        }
+        SignalingRelayForwardOutcome::QueueFull => {
+            session_manager.record_relay_error();
+            tracing::debug!("信令中继目标队列已满，触发背压丢包: {src_ip} -> {dst_ip}");
+        }
+        SignalingRelayForwardOutcome::DestinationSelf => {
+            session_manager.record_relay_error();
+            let error = SignalingMessage::protocol_error(
+                ErrorCode::BadRequest,
+                "Refusing signaling relay packet to self",
+            );
+            send_binary(tx, session_manager, error)?;
+        }
+        SignalingRelayForwardOutcome::DestinationForbidden => {
+            session_manager.record_relay_error();
+            let error = SignalingMessage::protocol_error(
+                ErrorCode::Forbidden,
+                "Relay destination is not authorized for data-plane forwarding",
+            );
+            send_binary(tx, session_manager, error)?;
         }
     }
 

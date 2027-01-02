@@ -581,6 +581,16 @@ pub enum SignalingMessage {
         ok: bool,
         message: String,
     },
+
+    /// Coordinator-pushed live QUIC relay endpoint update (e.g. after dynamic
+    /// Relay enable/disable or certificate rotation). Appended last so postcard
+    /// tags remain stable.
+    RelayEndpointsUpdated {
+        #[serde(default)]
+        relay_endpoint: Option<RelayEndpoint>,
+        #[serde(default)]
+        relay_endpoints: Vec<RelayEndpoint>,
+    },
 }
 
 /// Silent administrative action pushed to a target node in the same network.
@@ -626,11 +636,42 @@ impl RelayEndpoint {
     pub fn for_signaling_connection(mut self, local_addr: Option<SocketAddr>) -> Self {
         if self.addr.ip().is_unspecified() {
             if let Some(local_addr) = local_addr {
-                self.addr = SocketAddr::new(local_addr.ip(), self.addr.port());
+                let local_ip = local_addr.ip().to_canonical();
+                // Do not synthesize an IPv6 endpoint for an IPv4-only relay listener.
+                if !(self.addr.is_ipv4() && local_ip.is_ipv6()) {
+                    self.addr = SocketAddr::new(local_ip, self.addr.port());
+                }
             }
         }
 
         self
+    }
+
+    /// Resolve an unspecified relay bind address against the signaling socket's
+    /// local/peer addresses. Returns `None` when the socket address family is
+    /// incompatible with the relay listener or when a reverse proxy produces a
+    /// loopback local address for a non-loopback peer (advertising `127.0.0.1`
+    /// to remote peers would misdirect them to themselves).
+    pub fn for_signaling_connection_with_peer(
+        mut self,
+        local_addr: Option<SocketAddr>,
+        peer_addr: Option<SocketAddr>,
+    ) -> Option<Self> {
+        if self.addr.ip().is_unspecified() {
+            let local_addr = local_addr?;
+            let local_ip = local_addr.ip().to_canonical();
+            if self.addr.is_ipv4() && local_ip.is_ipv6() {
+                return None;
+            }
+            if local_ip.is_loopback()
+                && peer_addr.is_some_and(|peer| !peer.ip().to_canonical().is_loopback())
+            {
+                return None;
+            }
+            self.addr = SocketAddr::new(local_ip, self.addr.port());
+        }
+
+        Some(self)
     }
 
     pub fn combine_relay_endpoints(

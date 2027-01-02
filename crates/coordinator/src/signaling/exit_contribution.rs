@@ -469,10 +469,14 @@ impl ExitContributionRequestStore {
             .content_hash()
             .context("Exit 贡献成员条款内容哈希失败")?;
         let mut candidate = self.load_unlocked()?;
+        let before = serde_json::to_vec(&candidate).ok();
         candidate.expire_and_reconcile(&record, &terms_hash, now_unix_ms)?;
         let result = mutate(&mut candidate, &record, &terms_hash)?;
         candidate.validate()?;
-        self.persist(&candidate)?;
+        let after = serde_json::to_vec(&candidate).ok();
+        if before != after || !self.path.exists() {
+            self.persist(&candidate)?;
+        }
         Ok(result)
     }
 

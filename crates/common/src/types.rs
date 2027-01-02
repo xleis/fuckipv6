@@ -77,6 +77,25 @@ impl VirtualIps {
             .map(IpAddr::V4)
             .or_else(|| self.ipv6.map(IpAddr::V6))
     }
+
+    /// Canonical non-unspecified IPv6 address used to register and route this
+    /// peer on the QUIC relay. Dual-stack and IPv6-only peers keep their
+    /// assigned virtual IPv6; IPv4-only peers map their virtual IPv4 into
+    /// `::ffff:a.b.c.d` so distinct nodes never collide on `::`.
+    pub fn relay_ipv6(&self) -> Option<Ipv6Addr> {
+        self.ipv6
+            .filter(|ip| !ip.is_unspecified())
+            .or_else(|| self.ipv4.map(|ip| ip.to_ipv6_mapped()))
+    }
+
+    /// Convert a QUIC relay IPv6 address back to the peer's canonical overlay
+    /// `IpAddr` (unmapping `::ffff:a.b.c.d` back to `IpAddr::V4`).
+    pub fn overlay_ip_from_relay_ipv6(ip: Ipv6Addr) -> IpAddr {
+        match ip.to_ipv4_mapped() {
+            Some(ipv4) => IpAddr::V4(ipv4),
+            None => IpAddr::V6(ip),
+        }
+    }
 }
 
 /// 对等节点信息
@@ -142,11 +161,14 @@ impl PeerInfo {
 
     /// 检查指定 IP 是否属于该节点
     pub fn matches_ip(&self, ip: IpAddr) -> bool {
+        if ip.is_unspecified() {
+            return false;
+        }
         if self.virtual_ips.contains(ip) {
             return true;
         }
         match ip {
-            IpAddr::V6(v6) => self.virtual_ip == v6,
+            IpAddr::V6(v6) => !self.virtual_ip.is_unspecified() && self.virtual_ip == v6,
             _ => false,
         }
     }

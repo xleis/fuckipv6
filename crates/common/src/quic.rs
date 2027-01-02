@@ -26,6 +26,35 @@ pub const FUCKIPV6_QUIC_ALPN: &[u8] = b"fuckipv6-quic-v1";
 pub const QUIC_RELAY_CHANNEL_BINDING_LABEL: &[u8] = b"fuckipv6-quic-client-cert-binding-v1";
 pub const QUIC_RELAY_CHANNEL_BINDING_CONTEXT: &[u8] = b"relay-register";
 pub const MAX_QUIC_FRAME_SIZE: usize = 64 * 1024;
+/// Largest encrypted payload that still fits in one `RelayMessage::Packet`
+/// frame after postcard encoding: enum tag (1) + two IPv6 addresses (32) +
+/// three-byte payload length varint for large packets (3).
+pub const MAX_QUIC_RELAY_PACKET_PAYLOAD_SIZE: usize = MAX_QUIC_FRAME_SIZE - 36;
+/// RFC 9221 QUIC DATAGRAM fast-path framing for relayed packets:
+/// `[magic: 1][src_ip: 16][dst_ip: 16][encrypted_payload]`.
+pub const QUIC_RELAY_DATAGRAM_MAGIC: u8 = 0x52;
+pub const QUIC_RELAY_DATAGRAM_HEADER_LEN: usize = 1 + 16 + 16;
+
+pub fn encode_relay_datagram(src_ip: Ipv6Addr, dst_ip: Ipv6Addr, payload: &[u8]) -> Bytes {
+    let mut buf = Vec::with_capacity(QUIC_RELAY_DATAGRAM_HEADER_LEN + payload.len());
+    buf.push(QUIC_RELAY_DATAGRAM_MAGIC);
+    buf.extend_from_slice(&src_ip.octets());
+    buf.extend_from_slice(&dst_ip.octets());
+    buf.extend_from_slice(payload);
+    Bytes::from(buf)
+}
+
+pub fn decode_relay_datagram(datagram: Bytes) -> Option<(Ipv6Addr, Ipv6Addr, Bytes)> {
+    if datagram.len() < QUIC_RELAY_DATAGRAM_HEADER_LEN
+        || datagram[0] != QUIC_RELAY_DATAGRAM_MAGIC
+    {
+        return None;
+    }
+    let src_octets: [u8; 16] = datagram[1..17].try_into().ok()?;
+    let dst_octets: [u8; 16] = datagram[17..33].try_into().ok()?;
+    let payload = datagram.slice(QUIC_RELAY_DATAGRAM_HEADER_LEN..);
+    Some((Ipv6Addr::from(src_octets), Ipv6Addr::from(dst_octets), payload))
+}
 
 /// 从当前 TLS 1.3 会话导出 relay 注册使用的 32 字节 channel binding。
 ///
@@ -508,7 +537,10 @@ fn build_quic_server_config_with_client_auth_and_early_data(
     let idle_timeout = quinn::IdleTimeout::try_from(std::time::Duration::from_secs(120))
         .map_err(|e| anyhow::anyhow!("QUIC 空闲超时配置非法: {e}"))?;
     transport.max_concurrent_uni_streams(0_u8.into());
+    transport.max_concurrent_bidi_streams(1024_u32.into());
     transport.max_idle_timeout(Some(idle_timeout));
+    transport.datagram_receive_buffer_size(Some(4 * 1024 * 1024));
+    transport.datagram_send_buffer_size(4 * 1024 * 1024);
     Ok(server_config)
 }
 
@@ -601,9 +633,14 @@ fn finish_pinned_client_config(client_crypto: rustls::ClientConfig) -> Result<qu
         quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(client_crypto)?));
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(std::time::Duration::from_secs(10)));
-    let idle_timeout = quinn::IdleTimeout::try_from(std::time::Duration::from_secs(120))
+    transport.max_concurrent_bidi_streams(1024_u32.into());
+    // 35s covers 3 missed 10s keepalives so idle or receive-only clients detect
+    // dead paths/restarted relays quickly instead of blackholing for 2 minutes.
+    let idle_timeout = quinn::IdleTimeout::try_from(std::time::Duration::from_secs(35))
         .map_err(|e| anyhow::anyhow!("QUIC 客户端空闲超时配置非法: {e}"))?;
     transport.max_idle_timeout(Some(idle_timeout));
+    transport.datagram_receive_buffer_size(Some(4 * 1024 * 1024));
+    transport.datagram_send_buffer_size(4 * 1024 * 1024);
     client_config.transport_config(Arc::new(transport));
 
     Ok(client_config)

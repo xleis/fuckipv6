@@ -5,6 +5,7 @@ use fuckipv6_common::{
     QuicClientCertificateAuthorizer, SignalingMessage, VirtualIps,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -12,18 +13,38 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::{mpsc, Mutex as TokioMutex, RwLock};
+use tokio::sync::{broadcast, mpsc, Mutex as TokioMutex, RwLock};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::blacklist::SharedBlacklistStore;
 use super::revocation::NetworkAuthorizationDirectory;
 
+const DATA_PLANE_MEMBERSHIP_CACHE_TTL: Duration = Duration::from_millis(250);
+const REGISTER_REPLAY_WINDOW: Duration = Duration::from_secs(300);
+const MAX_REGISTER_REPLAY_ENTRIES: usize = 4096;
+const SIGNALING_RELAY_DISCONNECT_CHANNEL_CAPACITY: usize = 256;
+const SIGNALING_RELAY_GLOBAL_BPS: u64 = 16 * 1024 * 1024;
+const SIGNALING_RELAY_PER_CLIENT_BPS: u64 = 2 * 1024 * 1024;
+const SIGNALING_RELAY_BURST_BYTES: u64 = 256 * 1024;
+
 /// 客户端会话
 pub struct ClientSession {
     pub peer_info: PeerInfo,
     pub tx: mpsc::UnboundedSender<Message>,
+    pub relay_tx: Option<mpsc::Sender<Message>>,
+    pub local_addr: Option<SocketAddr>,
+    pub peer_addr: Option<SocketAddr>,
     pub connected_at: Instant,
     pub last_heartbeat: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignalingRelayForwardOutcome {
+    Forwarded,
+    DestinationNotFound,
+    DestinationSelf,
+    DestinationForbidden,
+    QueueFull,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,25 +86,120 @@ pub struct SessionManager {
             >,
         >,
     >,
+    relay_disconnect_tx: broadcast::Sender<ClientId>,
+    recent_register_signatures: StdMutex<HashMap<[u8; 32], (ClientId, Instant)>>,
+    signaling_relay_rate: StdMutex<SignalingRelayRateLimiter>,
 }
 
-/// Data-plane authorization always re-reads the authoritative roster. A
-/// metadata cache (mtime plus length) can retain a revoked member when a file
-/// is atomically replaced within the filesystem timestamp resolution, so this
-/// path deliberately favors fail-closed correctness over a small read cost.
+#[derive(Debug, Default)]
+struct SignalingRelayRateLimiter {
+    global: Option<SimpleRateBucket>,
+    per_client: HashMap<ClientId, SimpleRateBucket>,
+}
+
+#[derive(Debug)]
+struct SimpleRateBucket {
+    tokens: u64,
+    last_refill: Instant,
+    rate_bps: u64,
+    burst_bytes: u64,
+}
+
+impl SimpleRateBucket {
+    fn new(rate_bps: u64, burst_bytes: u64) -> Self {
+        let burst = burst_bytes.max(rate_bps);
+        Self {
+            tokens: burst,
+            last_refill: Instant::now(),
+            rate_bps: rate_bps.max(1),
+            burst_bytes: burst,
+        }
+    }
+
+    fn consume(&mut self, bytes: u64) -> bool {
+        let now = Instant::now();
+        let elapsed_ns = now.saturating_duration_since(self.last_refill).as_nanos();
+        if elapsed_ns > 0 {
+            let add = elapsed_ns
+                .saturating_mul(u128::from(self.rate_bps))
+                / 1_000_000_000;
+            if add > 0 {
+                self.last_refill = now;
+                let add_u64 = u64::try_from(add).unwrap_or(u64::MAX);
+                self.tokens = self.tokens.saturating_add(add_u64).min(self.burst_bytes);
+            }
+        }
+        if self.tokens < bytes {
+            return false;
+        }
+        self.tokens -= bytes;
+        true
+    }
+}
+
+impl SignalingRelayRateLimiter {
+    fn allow(&mut self, client_id: &str, bytes: usize) -> bool {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        if self.per_client.len() > 4096 {
+            let cutoff = Instant::now() - Duration::from_secs(60);
+            self.per_client.retain(|_, b| b.last_refill >= cutoff);
+        }
+        let global = self.global.get_or_insert_with(|| {
+            SimpleRateBucket::new(SIGNALING_RELAY_GLOBAL_BPS, SIGNALING_RELAY_BURST_BYTES * 4)
+        });
+        let client = self
+            .per_client
+            .entry(client_id.to_string())
+            .or_insert_with(|| {
+                SimpleRateBucket::new(SIGNALING_RELAY_PER_CLIENT_BPS, SIGNALING_RELAY_BURST_BYTES)
+            });
+        if !client.consume(bytes) {
+            return false;
+        }
+        global.consume(bytes)
+    }
+}
+
+/// Short-TTL in-memory cache over the Coordinator-owned roster so broadcasts
+/// and data-plane packets do not perform blocking disk I/O per peer/packet
+/// while holding session locks. Explicit `invalidate()` clears the cache
+/// immediately on every local membership mutation.
 #[derive(Debug)]
 struct DataPlaneMembershipAuthority {
     path: PathBuf,
+    cache: StdMutex<Option<(Instant, BTreeSet<NodeId>)>>,
 }
 
 impl DataPlaneMembershipAuthority {
     fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            cache: StdMutex::new(None),
+        }
+    }
+
+    fn invalidate(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = None;
+        }
     }
 
     fn is_member(&self, public_key: &[u8]) -> Result<bool> {
         let node_id = NodeId::from_public_key(public_key);
-        Ok(self.load_members()?.contains(&node_id))
+        let now = Instant::now();
+        if let Ok(guard) = self.cache.lock() {
+            if let Some((loaded_at, members)) = guard.as_ref() {
+                if now.saturating_duration_since(*loaded_at) < DATA_PLANE_MEMBERSHIP_CACHE_TTL {
+                    return Ok(members.contains(&node_id));
+                }
+            }
+        }
+        let members = self.load_members()?;
+        let contains = members.contains(&node_id);
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = Some((Instant::now(), members));
+        }
+        Ok(contains)
     }
 
     fn load_members(&self) -> Result<std::collections::BTreeSet<NodeId>> {
@@ -185,6 +301,9 @@ struct RegistrationInput {
     nat_type: NatType,
     requested_ips: Option<VirtualIps>,
     tx: mpsc::UnboundedSender<Message>,
+    relay_tx: Option<mpsc::Sender<Message>>,
+    local_addr: Option<SocketAddr>,
+    peer_addr: Option<SocketAddr>,
     now: Instant,
     is_auxiliary_control: bool,
 }
@@ -263,10 +382,16 @@ fn consolidate_endpoints(primary: SocketAddr, candidates: &[SocketAddr]) -> Vec<
 }
 
 fn refresh_session(session: &mut ClientSession, input: RegistrationInput) {
+    if !session.tx.same_channel(&input.tx) {
+        let _ = session.tx.send(Message::Close(None));
+    }
     session.peer_info.public_key = input.public_key;
     session.peer_info.endpoints = consolidate_endpoints(input.endpoint, &input.candidate_endpoints);
     session.peer_info.nat_type = input.nat_type;
     session.tx = input.tx;
+    session.relay_tx = input.relay_tx;
+    session.local_addr = input.local_addr;
+    session.peer_addr = input.peer_addr;
     session.last_heartbeat = input.now;
 }
 
@@ -293,6 +418,9 @@ fn build_client_session(input: &RegistrationInput, virtual_ips: VirtualIps) -> C
     ClientSession {
         peer_info,
         tx: input.tx.clone(),
+        relay_tx: input.relay_tx.clone(),
+        local_addr: input.local_addr,
+        peer_addr: input.peer_addr,
         connected_at: input.now,
         last_heartbeat: input.now,
     }
@@ -302,6 +430,8 @@ impl SessionManager {
     /// 创建新的会话管理器
     pub fn new(ip_pool: &str) -> Result<Self> {
         let ip_allocator = IpAllocator::new(ip_pool)?;
+        let (relay_disconnect_tx, _) =
+            broadcast::channel(SIGNALING_RELAY_DISCONNECT_CHANNEL_CAPACITY);
 
         Ok(Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
@@ -320,6 +450,9 @@ impl SessionManager {
             member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
             member_avatars: Arc::new(StdRwLock::new(HashMap::new())),
             member_active_capabilities: Arc::new(StdRwLock::new(HashMap::new())),
+            relay_disconnect_tx,
+            recent_register_signatures: StdMutex::new(HashMap::new()),
+            signaling_relay_rate: StdMutex::new(SignalingRelayRateLimiter::default()),
         })
     }
 
@@ -334,6 +467,8 @@ impl SessionManager {
         blacklist: BlacklistConfig,
     ) -> Result<Self> {
         let ip_allocator = IpAllocator::new_with_allocation(alloc)?;
+        let (relay_disconnect_tx, _) =
+            broadcast::channel(SIGNALING_RELAY_DISCONNECT_CHANNEL_CAPACITY);
 
         Ok(Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
@@ -352,7 +487,67 @@ impl SessionManager {
             member_display_names: Arc::new(StdRwLock::new(HashMap::new())),
             member_avatars: Arc::new(StdRwLock::new(HashMap::new())),
             member_active_capabilities: Arc::new(StdRwLock::new(HashMap::new())),
+            relay_disconnect_tx,
+            recent_register_signatures: StdMutex::new(HashMap::new()),
+            signaling_relay_rate: StdMutex::new(SignalingRelayRateLimiter::default()),
         })
+    }
+
+    pub fn subscribe_relay_disconnects(&self) -> broadcast::Receiver<ClientId> {
+        self.relay_disconnect_tx.subscribe()
+    }
+
+    pub fn invalidate_membership_cache(&self) {
+        if let Ok(guard) = self.data_plane_membership.read() {
+            if let Some(authority) = guard.as_ref() {
+                authority.invalidate();
+            }
+        }
+    }
+
+    pub fn allow_signaling_relay_rate(&self, client_id: &str, bytes: usize) -> bool {
+        self.signaling_relay_rate
+            .lock()
+            .map(|mut limiter| limiter.allow(client_id, bytes))
+            .unwrap_or(true)
+    }
+
+    /// Reject replayed `Register` signatures while preserving compatibility for
+    /// legitimate rapid reconnects after a session has already gone offline.
+    pub async fn check_and_record_register_replay(
+        &self,
+        client_id: &str,
+        signature: &[u8],
+    ) -> bool {
+        let mut hasher = Sha256::new();
+        hasher.update(client_id.as_bytes());
+        hasher.update(&[0]);
+        hasher.update(signature);
+        let digest: [u8; 32] = hasher.finalize().into();
+
+        let has_active_session = self.sessions.read().await.contains_key(client_id);
+        let now = Instant::now();
+        let Ok(mut seen) = self.recent_register_signatures.lock() else {
+            return true;
+        };
+        if seen.len() >= MAX_REGISTER_REPLAY_ENTRIES {
+            seen.retain(|_, (_, recorded_at)| {
+                now.saturating_duration_since(*recorded_at) <= REGISTER_REPLAY_WINDOW
+            });
+            if seen.len() >= MAX_REGISTER_REPLAY_ENTRIES {
+                seen.clear();
+            }
+        }
+        if let Some((prev_id, recorded_at)) = seen.get(&digest) {
+            if now.saturating_duration_since(*recorded_at) <= REGISTER_REPLAY_WINDOW
+                && prev_id == client_id
+                && has_active_session
+            {
+                return false;
+            }
+        }
+        seen.insert(digest, (client_id.to_string(), now));
+        true
     }
 
     /// 返回可在同步 TLS 回调中查询的客户端证书公钥授权器。
@@ -500,6 +695,23 @@ impl SessionManager {
         match directory {
             Some(directory) => directory.is_revoked(client_id, public_key).await,
             None => bail!("授权撤销存储尚未配置，拒绝节点注册"),
+        }
+    }
+
+    /// 仅当挂载了授权撤销目录时执行查询；目录读取出错时同样失败关闭。
+    pub async fn is_registration_revoked_if_configured(
+        &self,
+        client_id: &str,
+        public_key: &[u8],
+    ) -> Result<bool> {
+        let directory = self
+            .authorization_directory
+            .read()
+            .map_err(|_| anyhow!("授权撤销目录锁已损坏"))?
+            .clone();
+        match directory {
+            Some(directory) => directory.is_revoked(client_id, public_key).await,
+            None => Ok(false),
         }
     }
 
@@ -696,6 +908,9 @@ impl SessionManager {
         }
 
         let _guard = self.blacklist_write_lock.lock().await;
+        // Serialize blacklist mutation against concurrent registrations so a
+        // newly banned client cannot race past the pre-check and stay online.
+        let _auth_gate = self.registration_authorization_gate.write().await;
         let mut next = self.blacklist.read().await.clone();
         let changed = !next
             .banned_clients
@@ -854,22 +1069,60 @@ impl SessionManager {
         requested_ips: Option<VirtualIps>,
         tx: mpsc::UnboundedSender<Message>,
     ) -> Result<VirtualIps> {
+        self.register_client_with_candidates_and_transport(
+            client_id,
+            public_key,
+            observed_addr,
+            p2p_port,
+            nat_type,
+            candidate_endpoints,
+            requested_ips,
+            tx,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// 注册新客户端并原子写入传输元数据（有界中继队列与本地/对端地址）
+    #[allow(clippy::too_many_arguments)]
+    pub async fn register_client_with_candidates_and_transport(
+        &self,
+        client_id: ClientId,
+        public_key: Vec<u8>,
+        observed_addr: SocketAddr,
+        p2p_port: u16,
+        nat_type: NatType,
+        candidate_endpoints: Vec<SocketAddr>,
+        requested_ips: Option<VirtualIps>,
+        tx: mpsc::UnboundedSender<Message>,
+        relay_tx: Option<mpsc::Sender<Message>>,
+        local_addr: Option<SocketAddr>,
+    ) -> Result<VirtualIps> {
         tracing::debug!("开始注册客户端: {}", client_id);
 
-        // 与撤销共享同一进程内读写门。注册释放该门之前，撤销不能提交并清理
-        // allowlist；撤销先获得写门时，注册会在首次持久目录查询处失败。
+        // 与撤销/封禁共享同一进程内读写门。注册释放该门之前，撤销或封禁不能提交并清理
+        // allowlist；撤销/封禁先获得写门时，注册会在首次持久目录/黑名单查询处失败。
         let _authorization_guard = self.registration_authorization_gate.read().await;
         self.ensure_registration_authorized(&client_id, &public_key)
             .await?;
+        if self.is_blacklisted(&client_id, &public_key).await {
+            bail!("客户端已在黑名单中，拒绝注册: {client_id}");
+        }
 
+        let canonical_peer =
+            SocketAddr::new(observed_addr.ip().to_canonical(), observed_addr.port());
         let input = RegistrationInput {
             client_id,
             public_key,
-            endpoint: SocketAddr::new(observed_addr.ip(), p2p_port),
+            endpoint: SocketAddr::new(canonical_peer.ip(), p2p_port),
             candidate_endpoints,
             nat_type,
             requested_ips,
             tx,
+            relay_tx,
+            local_addr,
+            peer_addr: Some(canonical_peer),
             now: Instant::now(),
             // Invitation/approval commands use p2p_port=0 because they do not
             // participate in the data plane. They must be able to authenticate
@@ -878,8 +1131,8 @@ impl SessionManager {
         };
         let result = self.register_or_refresh_session(input).await?;
 
-        // 撤销可能发生在首次准入检查与插入之间。插入后再次读取持久目录，
-        // 保证撤销完成后不会留下已在线但未授权的会话。
+        // 撤销或黑名单变更可能发生在首次准入检查与插入之间。插入后再次复核，
+        // 保证不会留下已在线但未授权/被封禁的会话。
         if let Err(error) = self
             .ensure_registration_authorized(
                 &result.peer_info.client_id,
@@ -887,8 +1140,22 @@ impl SessionManager {
             )
             .await
         {
-            self.unregister_client(&result.peer_info.client_id).await;
+            if !result.is_auxiliary_control {
+                self.unregister_client(&result.peer_info.client_id).await;
+            }
             return Err(error);
+        }
+        if self
+            .is_blacklisted(&result.peer_info.client_id, &result.peer_info.public_key)
+            .await
+        {
+            if !result.is_auxiliary_control {
+                self.unregister_client(&result.peer_info.client_id).await;
+            }
+            bail!(
+                "客户端已在黑名单中，拒绝注册: {}",
+                result.peer_info.client_id
+            );
         }
 
         if !result.is_auxiliary_control {
@@ -993,6 +1260,7 @@ impl SessionManager {
         tracing::debug!("虚拟IP分配成功: {:?}", virtual_ips);
 
         let session = build_client_session(&input, virtual_ips.clone());
+        let is_auxiliary_control = input.is_auxiliary_control;
         let mut sessions = self.sessions.write().await;
         match sessions.entry(input.client_id.clone()) {
             Entry::Vacant(entry) => {
@@ -1005,12 +1273,19 @@ impl SessionManager {
                 Ok(RegistrationResult {
                     peer_info,
                     is_reconnect: false,
-                    is_auxiliary_control: false,
+                    is_auxiliary_control,
                 })
             }
             Entry::Occupied(mut entry) => {
                 self.ip_allocator.write().await.release(&virtual_ips);
                 let existing = entry.get_mut();
+                if is_auxiliary_control {
+                    return Ok(RegistrationResult {
+                        peer_info: existing.peer_info.clone(),
+                        is_reconnect: true,
+                        is_auxiliary_control: true,
+                    });
+                }
                 refresh_session(existing, input);
                 Ok(RegistrationResult {
                     peer_info: existing.peer_info.clone(),
@@ -1021,46 +1296,73 @@ impl SessionManager {
         }
     }
 
-    /// 注销客户端
-    pub async fn unregister_client(&self, client_id: &ClientId) {
-        tracing::debug!("开始注销客户端: {}", client_id);
-
-        tracing::debug!("获取 sessions write 锁...");
-        let session_opt = self.sessions.write().await.remove(client_id);
-        tracing::debug!("sessions write 锁已释放");
-
-        if let Some(session) = session_opt {
-            let was_data_plane_member = self.session_is_data_plane_member(&session);
-            if was_data_plane_member {
-                let node_id = NodeId::from_public_key(&session.peer_info.public_key);
-                if let Ok(mut observations) = self.member_observations.write() {
-                    observations
-                        .insert(node_id, NetworkMemberPresence::disconnected(unix_time_ms()));
+    async fn unregister_client_where<F>(
+        &self,
+        client_id: &ClientId,
+        send_close: bool,
+        predicate: F,
+    ) -> bool
+    where
+        F: FnOnce(&ClientSession) -> bool,
+    {
+        tracing::debug!("获取 sessions write 锁以原子注销客户端: {}", client_id);
+        let removed = {
+            let mut sessions = self.sessions.write().await;
+            let matches = sessions.get(client_id).is_some_and(predicate);
+            if !matches {
+                None
+            } else if let Some(session) = sessions.remove(client_id) {
+                if send_close {
+                    let _ = session.tx.send(Message::Close(None));
                 }
+                // Revoke certificate allowlist, release virtual IPs, and notify
+                // active QUIC relay sessions while still holding `sessions.write()`
+                // so a concurrent fast reconnect cannot be clobbered after unlock.
+                self.revoke_client_certificate_authorization(client_id);
+                self.ip_allocator
+                    .write()
+                    .await
+                    .release(&session.peer_info.virtual_ips);
+                let _ = self.relay_disconnect_tx.send(client_id.clone());
+                Some(session)
+            } else {
+                None
             }
-            self.revoke_client_certificate_authorization(client_id);
-            // 释放IP
-            tracing::debug!("获取 ip_allocator write 锁...");
-            self.ip_allocator
-                .write()
-                .await
-                .release(&session.peer_info.virtual_ips);
-            tracing::debug!("ip_allocator write 锁已释放");
+        };
 
-            tracing::info!("客户端已注销: {}", client_id);
+        let Some(session) = removed else {
+            return false;
+        };
 
-            // Pending applicants are not part of the member topology, so their
-            // disconnect must not leak an offline event to members.
-            if was_data_plane_member {
-                tracing::debug!("准备广播节点下线通知...");
-                if let Err(err) = self.broadcast_peer_offline(client_id.clone()).await {
-                    tracing::warn!("广播节点下线通知失败: {err:#}");
-                }
-                tracing::debug!("广播下线通知完成");
+        let is_auxiliary_only = session
+            .peer_info
+            .endpoints
+            .first()
+            .is_some_and(|ep| ep.port() == 0);
+        let was_data_plane_member = !is_auxiliary_only && self.session_is_data_plane_member(&session);
+        if was_data_plane_member {
+            let node_id = NodeId::from_public_key(&session.peer_info.public_key);
+            if let Ok(mut observations) = self.member_observations.write() {
+                observations.insert(node_id, NetworkMemberPresence::disconnected(unix_time_ms()));
             }
         }
 
-        tracing::debug!("unregister_client 函数退出");
+        tracing::info!("客户端已注销: {}", client_id);
+
+        // Only broadcast offline if the peer has not already re-registered in
+        // the meantime, so a stale disconnect never erases an active session.
+        if was_data_plane_member && !self.sessions.read().await.contains_key(client_id) {
+            if let Err(err) = self.broadcast_peer_offline(client_id.clone()).await {
+                tracing::warn!("广播节点下线通知失败: {err:#}");
+            }
+        }
+
+        true
+    }
+
+    /// 注销客户端
+    pub async fn unregister_client(&self, client_id: &ClientId) {
+        self.unregister_client_where(client_id, false, |_| true).await;
     }
 
     pub async fn unregister_client_if_sender_matches(
@@ -1068,19 +1370,10 @@ impl SessionManager {
         client_id: &ClientId,
         tx: &mpsc::UnboundedSender<Message>,
     ) {
-        tracing::debug!("尝试按连接注销客户端: {}", client_id);
-
-        let should_unregister = {
-            let sessions = self.sessions.read().await;
-            sessions
-                .get(client_id)
-                .map(|session| session.tx.same_channel(tx))
-                .unwrap_or(false)
-        };
-
-        if should_unregister {
-            self.unregister_client(client_id).await;
-        } else {
+        if !self
+            .unregister_client_where(client_id, false, |session| session.tx.same_channel(tx))
+            .await
+        {
             tracing::debug!("跳过旧连接注销，客户端已有更新会话: {}", client_id);
         }
     }
@@ -1408,6 +1701,118 @@ impl SessionManager {
         self.traffic.record_relay_error();
     }
 
+    pub async fn set_session_transport_metadata(
+        &self,
+        client_id: &ClientId,
+        control_tx: &mpsc::UnboundedSender<Message>,
+        relay_tx: mpsc::Sender<Message>,
+        local_addr: Option<SocketAddr>,
+    ) {
+        if let Some(session) = self.sessions.write().await.get_mut(client_id) {
+            // Do not let an auxiliary control connection overwrite the live
+            // data-plane session's relay queue or signaling socket address.
+            if session.tx.same_channel(control_tx) {
+                session.relay_tx = Some(relay_tx);
+                session.local_addr = local_addr;
+            }
+        }
+    }
+
+    pub async fn set_session_local_addr(
+        &self,
+        client_id: &ClientId,
+        local_addr: Option<SocketAddr>,
+    ) {
+        if let Some(session) = self.sessions.write().await.get_mut(client_id) {
+            session.local_addr = local_addr;
+        }
+    }
+
+    /// Push the latest QUIC relay endpoints to every online data-plane member,
+    /// resolving unspecified bind addresses against each member's signaling
+    /// socket address.
+    pub async fn broadcast_relay_endpoints(
+        &self,
+        primary: Option<fuckipv6_common::RelayEndpoint>,
+        additional: Vec<fuckipv6_common::RelayEndpoint>,
+    ) {
+        let sessions = self.sessions.read().await;
+        for session in sessions.values() {
+            if !self.session_is_data_plane_member(session) {
+                continue;
+            }
+            let local_addr = session.local_addr;
+            let peer_addr = session.peer_addr;
+            let resolved_primary = primary.clone().and_then(|endpoint| {
+                endpoint.for_signaling_connection_with_peer(local_addr, peer_addr)
+            });
+            let resolved_additional: Vec<_> = additional
+                .iter()
+                .cloned()
+                .filter_map(|endpoint| {
+                    endpoint.for_signaling_connection_with_peer(local_addr, peer_addr)
+                })
+                .collect();
+            let msg = SignalingMessage::RelayEndpointsUpdated {
+                relay_endpoint: resolved_primary,
+                relay_endpoints: resolved_additional,
+            };
+            let Ok(data) = codec::encode(&msg) else {
+                continue;
+            };
+            if fuckipv6_common::validate_signaling_message_len(data.len()).is_err() {
+                continue;
+            }
+            let bytes = data.len();
+            if session.tx.send(Message::Binary(data.into())).is_ok() {
+                self.record_signaling_tx(bytes);
+            }
+        }
+    }
+
+    /// Push the latest QUIC relay endpoints to one newly approved or restored
+    /// member if it currently holds an online signaling session.
+    pub async fn send_relay_endpoints_to_node(
+        &self,
+        target_node_id: &NodeId,
+        primary: Option<fuckipv6_common::RelayEndpoint>,
+        additional: Vec<fuckipv6_common::RelayEndpoint>,
+    ) {
+        let sessions = self.sessions.read().await;
+        for session in sessions.values() {
+            if NodeId::from_public_key(&session.peer_info.public_key) != *target_node_id {
+                continue;
+            }
+            if !self.session_is_data_plane_member(session) {
+                continue;
+            }
+            let local_addr = session.local_addr;
+            let peer_addr = session.peer_addr;
+            let msg = SignalingMessage::RelayEndpointsUpdated {
+                relay_endpoint: primary.clone().and_then(|endpoint| {
+                    endpoint.for_signaling_connection_with_peer(local_addr, peer_addr)
+                }),
+                relay_endpoints: additional
+                    .iter()
+                    .cloned()
+                    .filter_map(|endpoint| {
+                        endpoint.for_signaling_connection_with_peer(local_addr, peer_addr)
+                    })
+                    .collect(),
+            };
+            let Ok(data) = codec::encode(&msg) else {
+                continue;
+            };
+            if fuckipv6_common::validate_signaling_message_len(data.len()).is_err() {
+                continue;
+            }
+            let bytes = data.len();
+            if session.tx.send(Message::Binary(data.into())).is_ok() {
+                self.record_signaling_tx(bytes);
+            }
+        }
+    }
+
     /// 获取特定客户端的对等节点信息
     pub async fn get_peer_info(&self, client_id: &ClientId) -> Option<PeerInfo> {
         self.sessions
@@ -1439,7 +1844,7 @@ impl SessionManager {
 
     pub async fn cleanup_stale_sessions(&self, timeout: Duration) -> Vec<ClientId> {
         let now = Instant::now();
-        let stale_clients = {
+        let candidates = {
             let sessions = self.sessions.read().await;
             sessions
                 .iter()
@@ -1448,12 +1853,20 @@ impl SessionManager {
                 .collect::<Vec<_>>()
         };
 
-        for client_id in &stale_clients {
-            tracing::warn!("客户端心跳超时，注销: {}", client_id);
-            self.unregister_client(client_id).await;
+        let mut removed = Vec::new();
+        for client_id in candidates {
+            if self
+                .unregister_client_where(&client_id, true, |session| {
+                    Instant::now().duration_since(session.last_heartbeat) > timeout
+                })
+                .await
+            {
+                tracing::warn!("客户端心跳超时，注销: {}", client_id);
+                removed.push(client_id);
+            }
         }
 
-        stale_clients
+        removed
     }
 
     /// 向特定客户端发送消息
@@ -1496,6 +1909,71 @@ impl SessionManager {
         }
 
         Ok(())
+    }
+
+    /// Bounded data-plane relay delivery over signaling. Checks destination
+    /// identity, revocation, blacklist and membership, and uses the per-session
+    /// bounded `relay_tx` queue so heavy fallback traffic cannot OOM the
+    /// coordinator or starve signaling heartbeats.
+    pub async fn try_send_relay_to_virtual_ip(
+        &self,
+        src_client_id: &str,
+        virtual_ip: IpAddr,
+        msg: SignalingMessage,
+    ) -> Result<SignalingRelayForwardOutcome> {
+        let target = {
+            let sessions = self.sessions.read().await;
+            sessions
+                .values()
+                .find(|session| session.peer_info.matches_ip(virtual_ip))
+                .map(|session| {
+                    (
+                        session.peer_info.client_id.clone(),
+                        session.peer_info.public_key.clone(),
+                        session.relay_tx.clone(),
+                        session.tx.clone(),
+                    )
+                })
+        };
+        let Some((dst_client_id, dst_public_key, relay_tx, control_tx)) = target else {
+            return Ok(SignalingRelayForwardOutcome::DestinationNotFound);
+        };
+        if dst_client_id == src_client_id {
+            return Ok(SignalingRelayForwardOutcome::DestinationSelf);
+        }
+        if !self.is_data_plane_member(&dst_public_key)?
+            || self.is_blacklisted(&dst_client_id, &dst_public_key).await
+            || self
+                .is_registration_revoked_if_configured(&dst_client_id, &dst_public_key)
+                .await?
+        {
+            return Ok(SignalingRelayForwardOutcome::DestinationForbidden);
+        }
+
+        let data = codec::encode(&msg).context("序列化虚拟 IP 中继信令消息失败")?;
+        fuckipv6_common::validate_signaling_message_len(data.len())
+            .context("虚拟 IP 中继信令消息超过大小上限")?;
+        let bytes = data.len();
+        let frame = Message::Binary(data.into());
+        if let Some(relay_tx) = relay_tx {
+            match relay_tx.try_send(frame) {
+                Ok(()) => {
+                    self.record_signaling_tx(bytes);
+                    Ok(SignalingRelayForwardOutcome::Forwarded)
+                }
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    Ok(SignalingRelayForwardOutcome::QueueFull)
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    Ok(SignalingRelayForwardOutcome::DestinationNotFound)
+                }
+            }
+        } else if control_tx.send(frame).is_ok() {
+            self.record_signaling_tx(bytes);
+            Ok(SignalingRelayForwardOutcome::Forwarded)
+        } else {
+            Ok(SignalingRelayForwardOutcome::DestinationNotFound)
+        }
     }
 
     /// 向指定 NodeId 的在线会话发送信令消息

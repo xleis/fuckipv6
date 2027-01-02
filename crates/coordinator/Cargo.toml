@@ -24,3 +24,4 @@ futures = { workspace = true }
 sha2 = { workspace = true }
 getrandom = { workspace = true }
 fs2 = { workspace = true }
+socket2 = { workspace = true }

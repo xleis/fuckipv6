@@ -1134,6 +1134,8 @@ pub fn select_relay_candidate(
             })
         {
             Some(RelayAuthorizationDenial::Cooldown)
+        } else if candidate.health == RelayHealthStatus::QuotaExhausted {
+            Some(RelayAuthorizationDenial::QuotaExhausted)
         } else if !candidate.health.is_usable()
             || candidate.consecutive_failures > policy.max_consecutive_failures
         {

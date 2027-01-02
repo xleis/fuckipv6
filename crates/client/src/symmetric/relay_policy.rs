@@ -209,10 +209,20 @@ fn policy_from_record(
     let provider_role = network_role(record, &provider_node_id);
     let mut limits = default_provider_limits();
     let mut limit_sources = vec![RelayLimitSource::ProviderDefault];
+    // ACL/策略子系统已移除：遗留的过期文档不应阻断 Relay 注册，只保留
+    // 仍在有效期内、可校验的策略继续约束配额。
     let network_acl = policy_snapshot
         .network_acls
         .iter()
         .find(|acl| acl.network_id == record.network_id)
+        .filter(|acl| match acl.validate_at(now) {
+            Ok(()) => true,
+            Err(error) if error.code() == "domain.network_acl_expired" => {
+                tracing::warn!(network_id = %record.network_id, %error, "网络 ACL 已过期，忽略该遗留策略并继续使用有效配额");
+                false
+            }
+            Err(_) => true,
+        })
         .cloned();
     if let Some(acl) = network_acl.as_ref() {
         if let Ok(merged) = limits.intersection(&acl.relay_limits) {
@@ -220,7 +230,17 @@ fn policy_from_record(
             limit_sources.push(RelayLimitSource::NetworkAcl);
         }
     }
-    let local_access_policy = policy_snapshot.local_policy.clone();
+    let local_access_policy = policy_snapshot
+        .local_policy
+        .clone()
+        .filter(|local| match local.validate_at(now) {
+            Ok(()) => true,
+            Err(error) if error.code() == "domain.node_access_policy_expired" => {
+                tracing::warn!(%error, "本地访问策略已过期，忽略该遗留策略并继续使用有效配额");
+                false
+            }
+            Err(_) => true,
+        });
     if let Some(local) = local_access_policy.as_ref() {
         if let Ok(merged) = limits.intersection(&local.relay_limits) {
             limits = merged;

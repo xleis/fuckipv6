@@ -34,11 +34,13 @@ use crate::node::{NodeCommand, NodeCommandContext, NodeCommandOutcome, NodeComma
 const CONTROL_ARGUMENT: &str = "__control";
 const NODE_ARGUMENT: &str = "__node";
 const SERVICE_ARGUMENT: &str = "__service";
+const DESKTOP_BACKEND_ARGUMENT: &str = "__desktop-backend";
 #[cfg(windows)]
 const WINDOWS_SERVICE_ARGUMENT: &str = "--windows-service";
 const OPTIONS_ENV: &str = "FUCKIPV6_INTERNAL_OPTIONS";
 const OPTIONS_FILE_ARGUMENT: &str = "--options-file";
 const CONFIG_DIR_ARGUMENT: &str = "--config-dir";
+const WEBUI_PORT_ARGUMENT: &str = "--webui-port";
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const NODE_UNHEALTHY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -216,6 +218,7 @@ enum InternalRole {
     Control,
     Node,
     Service,
+    DesktopBackend,
 }
 
 /// Dispatch an internal process role before clap parses the public CLI.
@@ -225,6 +228,38 @@ enum InternalRole {
 pub fn internal_entrypoint() -> Option<i32> {
     let arguments = std::env::args_os().collect::<Vec<_>>();
     let role = internal_role(arguments.iter().cloned())?;
+    if matches!(role, InternalRole::DesktopBackend) {
+        let port = match argument_value(&arguments, WEBUI_PORT_ARGUMENT) {
+            Ok(Some(value)) => match value
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("端口参数不是有效 UTF-8"))
+                .and_then(|raw| raw.parse::<u16>().context("端口参数无效"))
+            {
+                Ok(port) if port != 0 => port,
+                Ok(_) => {
+                    eprintln!("fuckipv6 内部进程参数错误: 端口不能为 0");
+                    return Some(InternalExitCode::Configuration as i32);
+                }
+                Err(error) => {
+                    eprintln!("fuckipv6 内部进程参数错误: {error:#}");
+                    return Some(InternalExitCode::Configuration as i32);
+                }
+            },
+            Ok(None) => crate::webui::DEFAULT_WEBUI_PORT,
+            Err(error) => {
+                eprintln!("fuckipv6 内部进程参数错误: {error:#}");
+                return Some(InternalExitCode::Configuration as i32);
+            }
+        };
+        let result = run_runtime(|runtime| runtime.block_on(crate::cli::run_internal_webui(port)));
+        return Some(match result {
+            Ok(()) => InternalExitCode::Success as i32,
+            Err(error) => {
+                eprintln!("fuckipv6 内部进程失败: {error:#}");
+                InternalExitCode::RuntimeFailure as i32
+            }
+        });
+    }
     let options = match internal_options(&arguments) {
         Ok(options) => options,
         Err(error) => {
@@ -264,6 +299,7 @@ pub fn internal_entrypoint() -> Option<i32> {
         InternalRole::Service => {
             run_runtime(|runtime| runtime.block_on(run_service(options, None)))
         }
+        InternalRole::DesktopBackend => unreachable!("handled above"),
     };
     Some(match result {
         Ok(()) => InternalExitCode::Success as i32,
@@ -287,6 +323,7 @@ fn internal_role(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Opt
         CONTROL_ARGUMENT => Some(InternalRole::Control),
         NODE_ARGUMENT => Some(InternalRole::Node),
         SERVICE_ARGUMENT => Some(InternalRole::Service),
+        DESKTOP_BACKEND_ARGUMENT => Some(InternalRole::DesktopBackend),
         _ => None,
     }
 }

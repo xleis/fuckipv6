@@ -147,9 +147,7 @@ sudo fuckipv6 host \
   --name home \
   --port 6666 \
   --relay-port 6667 \
-  --external-host 2001:db8::10 \
-  --headless \
-  --webui-port 41868
+  --external-host 2001:db8::10
 ```
 
 参数说明：
@@ -160,10 +158,9 @@ sudo fuckipv6 host \
 | `--port 6666` | WebSocket 信令监听端口 |
 | `--relay-port 6667` | QUIC 中继 UDP 端口 |
 | `--external-host` | 写入邀请票据、其他节点可达的域名或地址 |
-| 客户端界面 | 根据运行环境自动选择：桌面会话使用 Tauri，无桌面会话使用 WebUI |
-| CLI 子命令/参数 | 同一节点程序的控制接口，不构成第三种客户端形态 |
-| `--headless` | 供无桌面部署和自动化使用；不是独立程序或可选 UI 产品 |
-| `--webui-port 41868` | WebUI 监听端口 |
+| 客户端界面 | 根据运行环境自动选择：桌面会话使用 Tauri，无桌面会话使用 WebUI（不提供手工模式切换参数） |
+| CLI 子命令/参数 | 同一节点程序的控制接口，执行完即返回，不构成第三种客户端形态，也不会抢占后台服务的 WebUI 监听 |
+| `--webui-port 41868` | 无桌面直接启动 `fuckipv6` 或安装系统服务时的 WebUI 监听端口 |
 
 当前 `host` 默认让本节点自动加入所创建网络。CLI 尚不能通过 `--auto-connect=false` 关闭这一行为；需要纯网络服务角色时，应等待运行时监督器完成该配置语义，不要把当前限制描述成最终设计。
 
@@ -175,7 +172,6 @@ sudo fuckipv6 host \
 
 ```bash
 sudo fuckipv6 \
-  --headless \
   --webui-port 41868 \
   --host \
   --host-name home \
@@ -184,8 +180,8 @@ sudo fuckipv6 \
   --external-host 2001:db8::10
 ```
 
-这只是前台交互入口。需要持久运行时先保存配置，再使用 `fuckipv6 service install`；
-不要把 `--headless` 命令塞进服务 unit，否则会绕过 control 监督和 SCM/launchd 生命周期。
+这只是无桌面环境的前台交互入口。需要持久运行时先保存配置，再使用 `fuckipv6 service install`；
+不要把前台命令塞进服务 unit，否则会绕过 control 监督和 SCM/launchd 生命周期。
 
 ---
 
@@ -196,23 +192,21 @@ sudo fuckipv6 \
 ```bash
 sudo fuckipv6 join "fk://..." \
   --name home \
-  --start \
-  --headless \
-  --webui-port 41868
+  --start
 ```
 
 或分开保存与启动：
 
 ```bash
 fuckipv6 join "fk://..." --name home
-sudo fuckipv6 connect home --headless --webui-port 41868
+sudo fuckipv6 connect home
 ```
 
 连接多个网络：
 
 ```bash
-sudo fuckipv6 connect home office --headless
-sudo fuckipv6 connect --all --headless
+sudo fuckipv6 connect home office
+sudo fuckipv6 connect --all
 ```
 
 查看和修改已保存网络：

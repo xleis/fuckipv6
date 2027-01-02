@@ -42,27 +42,23 @@ cargo run
 sudo ./target/release/fuckipv6 host \
   --name home \
   --port 6666 \
-  --relay-port 6667 \
-  --headless \
-  --webui-port 41868
+  --relay-port 6667
 ```
 
-节点启动后会输出 `fk://` 邀请票据。信令默认监听 TCP `6666`，QUIC 中继默认监听 UDP `6667`，无桌面 WebUI 与桌面 WebView 桥接默认对外监听 TCP `41868`，不绑定回环地址；桌面服务本身通过受当前桌面账户限制的本地套接字连接。托管网络是节点角色，不是另一个服务端程序。
+节点启动后会输出 `fk://` 邀请票据。信令默认监听 TCP `6666`，QUIC 中继默认监听 UDP `6667`，无桌面 WebUI 与桌面 WebView 桥接默认对外监听双栈 TCP `41868`，不绑定回环地址；桌面服务本身通过受当前桌面账户限制的本地套接字连接。托管网络是节点角色，不是另一个服务端程序。
 
 如需让托管节点持续参选，在该网络的 `coordinator.toml` 顶层加入 `auto_renew_local_candidate_declaration = true`，重启节点后生效。此项默认关闭。先由节点发布一份当前候选组的「愿意参选」声明，之后 `fuckipv6` 进程会在原有效期约过三分之一时续签，首次发布建议选择 15 分钟。节点身份轮换、候选组更新或改为「不愿参选」后，需要重新发布「愿意参选」声明才能恢复续期。节点进程本身负责计时和签发，部署只需启动 `fuckipv6`。
 
 ### 3. 在其他节点加入网络
 
 ```bash
-# 保存邀请票据并直接启动；该节点也会运行 WebUI
+# 保存邀请票据并直接启动连接
 sudo ./target/release/fuckipv6 join "fk://..." \
   --name home \
-  --start \
-  --headless \
-  --webui-port 41868
+  --start
 ```
 
-也可以先用 `fuckipv6 join "fk://..." --name home` 保存配置，再运行 `sudo fuckipv6 connect home --headless`。所有加入者使用同一个 `fuckipv6` 程序。
+也可以先用 `fuckipv6 join "fk://..." --name home` 保存配置，再运行 `sudo fuckipv6 connect home`。无桌面主机直接运行 `fuckipv6` 或安装系统服务即可打开 WebUI。所有加入者使用同一个 `fuckipv6` 程序。
 
 ### 4. 测试连通性
 
@@ -276,7 +272,7 @@ sudo ./target/release/fuckipv6 lxt-rescue client \
 - [x] 智能分流（MeshOnly / BypassMainland / GlobalProxy）与 Linux Exit Node 内核转发/NAT
 - [x] `fuckipv6 host` 一键建网与 `fk://` 邀请票据
 - [x] 多网络并发、独立 TUN 与路由隔离
-- [x] 自适应 WebUI；`--webui` 仍显式启动浏览器托管界面
+- [x] 自适应 WebUI：无桌面会话自动启动 WebUI，桌面会话自动启动 Tauri，不再提供手工模式切换参数
 - [x] Tauri 桌面外壳通过系统服务的本机认证通道显示共享 WebUI
 - [ ] Tauri 桌面流程的端到端交互测试与跨平台实机验证
 - [x] 3-Hop 洋葱路由、Kademlia DHT 与 Blake3 分块传输基础设施（引擎与测试已接入，尚无完整用户操作流程）

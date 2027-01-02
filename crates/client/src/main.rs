@@ -4,8 +4,24 @@
 )]
 
 use anyhow::Result;
+#[cfg(all(
+    feature = "desktop-shell",
+    any(
+        target_os = "windows",
+        target_os = "macos",
+        all(target_os = "linux", target_env = "gnu")
+    )
+))]
 use fuckipv6_client::ui::{DisplayEnvironment, UiMode};
 
+#[cfg(all(
+    feature = "desktop-shell",
+    any(
+        target_os = "windows",
+        target_os = "macos",
+        all(target_os = "linux", target_env = "gnu")
+    )
+))]
 fn should_launch_desktop_shell(argument_count: usize, display: DisplayEnvironment) -> bool {
     argument_count == 1 && UiMode::for_display(display) == UiMode::WebViewShell
 }

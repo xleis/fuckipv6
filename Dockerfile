@@ -4,7 +4,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
-RUN cargo build --release -p fuckipv6-client
+RUN cargo build --release -p fuckipv6-client --no-default-features
 
 FROM debian:bookworm-slim
 
@@ -25,4 +25,3 @@ USER fuckipv6
 
 ENTRYPOINT ["/usr/local/bin/fuckipv6"]
 EXPOSE 41868/tcp 6666/tcp 6667/udp
-CMD ["--headless"]

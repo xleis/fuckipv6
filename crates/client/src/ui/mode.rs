@@ -17,8 +17,19 @@ pub enum UiMode {
 }
 
 impl UiMode {
+    pub const fn desktop_shell_compiled() -> bool {
+        cfg!(all(
+            feature = "desktop-shell",
+            any(
+                target_os = "windows",
+                target_os = "macos",
+                all(target_os = "linux", target_env = "gnu")
+            )
+        ))
+    }
+
     pub fn for_display(display: DisplayEnvironment) -> Self {
-        if display.has_desktop() {
+        if Self::desktop_shell_compiled() && display.has_desktop() {
             Self::WebViewShell
         } else {
             Self::WebUi
@@ -121,17 +132,64 @@ impl DisplayEnvironment {
             return environment;
         }
 
-        // A system service starts outside the graphical user's environment, so
-        // display variables can be absent while a desktop session is active.
+        // System services run as root outside a graphical user's environment,
+        // so display variables can be absent while a local desktop session is
+        // active. Non-root shells without display variables (such as SSH) have
+        // no usable display and should run in headless WebUI mode.
         #[cfg(target_os = "linux")]
-        if let Some(desktop) =
-            detect_linux_desktop_sockets(Path::new("/run/user"), Path::new("/tmp/.X11-unix"))
-        {
-            return desktop;
+        if unsafe { libc::geteuid() } == 0 {
+            if let Some(desktop) =
+                detect_linux_desktop_sockets(Path::new("/run/user"), Path::new("/tmp/.X11-unix"))
+            {
+                return desktop;
+            }
         }
 
         environment
     }
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_socket_is_active(socket_path: &Path) -> bool {
+    use fs2::FileExt;
+    let mut lock_name = socket_path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = std::path::PathBuf::from(lock_name);
+    if let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+    {
+        return match file.try_lock_exclusive() {
+            Ok(()) => {
+                let _ = file.unlock();
+                false
+            }
+            Err(error) => crate::fs_lock::is_contended(&error),
+        };
+    }
+    std::os::unix::net::UnixStream::connect(socket_path).is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn x11_socket_is_active(x11_socket_root: &Path, socket_name: &str) -> bool {
+    let Some(display_num) = socket_name.strip_prefix('X') else {
+        return false;
+    };
+    if display_num.is_empty() || !display_num.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Some(parent) = x11_socket_root.parent() else {
+        return false;
+    };
+    let lock_path = parent.join(format!(".X{display_num}-lock"));
+    let Ok(contents) = std::fs::read_to_string(&lock_path) else {
+        return false;
+    };
+    let Ok(pid) = contents.trim().parse::<u32>() else {
+        return false;
+    };
+    pid > 0 && Path::new("/proc").join(pid.to_string()).is_dir()
 }
 
 #[cfg(target_os = "linux")]
@@ -161,6 +219,7 @@ fn detect_linux_desktop_sockets(
                         .file_type()
                         .map(|kind| kind.is_socket())
                         .unwrap_or(false)
+                    && wayland_socket_is_active(&candidate.path())
             }) {
                 return Some(DisplayEnvironment::LinuxWayland);
             }
@@ -176,7 +235,7 @@ fn detect_linux_desktop_sockets(
             candidate
                 .file_name()
                 .to_str()
-                .is_some_and(|name| name.starts_with('X') && name.len() > 1)
+                .is_some_and(|name| x11_socket_is_active(x11_socket_root, name))
                 && candidate
                     .file_type()
                     .map(|kind| kind.is_socket())

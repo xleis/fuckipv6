@@ -41,22 +41,6 @@ pub struct Cli {
     #[arg(long, default_value_t = true)]
     pub auto_connect: bool,
 
-    /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-    #[arg(long, conflicts_with_all = ["webui"])]
-    pub headless: bool,
-
-    /// 启动浏览器托管 WebUI
-    #[arg(long, conflicts_with_all = ["headless"])]
-    pub webui: bool,
-
-    /// 为桌面外壳（Tauri WebView 窗口）提供本地界面；通过受当前桌面账户限制的本地套接字连接，不监听回环 TCP
-    #[arg(
-        long,
-        conflicts_with_all = ["headless", "webui"],
-        help_heading = "UI"
-    )]
-    pub webview_shell: bool,
-
     /// 统一控制中心 WebUI 监听端口 (默认 41868)
     #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
     pub webui_port: u16,
@@ -97,18 +81,6 @@ pub enum Commands {
         /// 将本机持久标记为 Exit Node（可写 --is-exit-node=false）
         #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true", require_equals = true)]
         is_exit_node: Option<bool>,
-
-        /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui"])]
-        headless: bool,
-
-        /// 启动浏览器托管 WebUI
-        #[arg(long, conflicts_with_all = ["headless"])]
-        webui: bool,
-
-        /// WebUI 监听端口 (默认 41868)
-        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
-        webui_port: u16,
     },
 
     /// 加入网络（保存配置并连接，支持传统地址或 fk:// 邀请票据）
@@ -135,18 +107,6 @@ pub enum Commands {
         /// 将本机持久标记为 Exit Node（可写 --is-exit-node=false）
         #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true", require_equals = true)]
         is_exit_node: Option<bool>,
-
-        /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui"])]
-        headless: bool,
-
-        /// 启动浏览器托管 WebUI
-        #[arg(long, conflicts_with_all = ["headless"])]
-        webui: bool,
-
-        /// WebUI 监听端口 (默认 41868)
-        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
-        webui_port: u16,
     },
 
     /// 连接到网络（使用已保存的配置或临时连接，支持多网并发）
@@ -174,18 +134,6 @@ pub enum Commands {
         /// 将本机持久标记为 Exit Node（可写 --is-exit-node=false）
         #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true", require_equals = true)]
         is_exit_node: Option<bool>,
-
-        /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui"])]
-        headless: bool,
-
-        /// 启动浏览器托管 WebUI
-        #[arg(long, conflicts_with_all = ["headless"])]
-        webui: bool,
-
-        /// WebUI 监听端口 (默认 41868)
-        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
-        webui_port: u16,
     },
 
     /// 启动并运行一个或多个虚拟网络（支持多网络并发共存）
@@ -209,18 +157,6 @@ pub enum Commands {
         /// 将本机持久标记为 Exit Node（可写 --is-exit-node=false）
         #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true", require_equals = true)]
         is_exit_node: Option<bool>,
-
-        /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui"])]
-        headless: bool,
-
-        /// 启动浏览器托管 WebUI
-        #[arg(long, conflicts_with_all = ["headless"])]
-        webui: bool,
-
-        /// WebUI 监听端口 (默认 41868)
-        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
-        webui_port: u16,
     },
 
     /// 停止运行中的虚拟网络
@@ -272,18 +208,6 @@ pub enum Commands {
         /// 将本机持久标记为 Exit Node（可写 --is-exit-node=false）
         #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true", require_equals = true)]
         is_exit_node: Option<bool>,
-
-        /// 仅无桌面环境使用无头 WebUI 服务；桌面环境拒绝启动
-        #[arg(long, conflicts_with_all = ["webui"])]
-        headless: bool,
-
-        /// 启动浏览器托管 WebUI
-        #[arg(long, conflicts_with_all = ["headless"])]
-        webui: bool,
-
-        /// WebUI 监听端口 (默认 41868)
-        #[arg(long, default_value_t = crate::webui::DEFAULT_WEBUI_PORT)]
-        webui_port: u16,
     },
 
     /// 查看运行状态
@@ -745,20 +669,6 @@ pub enum RecoveryReasonArg {
     Other,
 }
 
-fn requested_ui_mode(
-    headless: bool,
-    webui: bool,
-    webview_shell: bool,
-) -> Result<UiModeRequest, UiModeError> {
-    match (headless, webui, webview_shell) {
-        (true, false, false) => Ok(UiModeRequest::Headless),
-        (false, true, false) => Ok(UiModeRequest::WebUi),
-        (false, false, true) => Ok(UiModeRequest::WebViewShell),
-        (false, false, false) => Ok(UiModeRequest::Auto),
-        _ => Err(UiModeError::ConflictingFlags),
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct UiLaunchPlan {
     ui_mode: crate::ui::UiModeResolution,
@@ -794,67 +704,37 @@ impl UiLaunchPlan {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CommandUiIntent {
-    requested: UiModeRequest,
-    webui_port: u16,
-}
-
-fn command_ui_intent(command: &Commands) -> Result<Option<CommandUiIntent>, UiModeError> {
-    let (requested, webui_port) = match command {
-        Commands::Host {
-            headless,
-            webui,
-            webui_port,
-            ..
-        }
-        | Commands::Join {
-            headless,
-            webui,
-            webui_port,
-            ..
-        }
-        | Commands::Connect {
-            headless,
-            webui,
-            webui_port,
-            ..
-        }
-        | Commands::Up {
-            headless,
-            webui,
-            webui_port,
-            ..
-        }
-        | Commands::Start {
-            headless,
-            webui,
-            webui_port,
-            ..
-        } => (requested_ui_mode(*headless, *webui, false)?, *webui_port),
-        _ => return Ok(None),
-    };
-    Ok(Some(CommandUiIntent {
-        requested,
-        webui_port,
-    }))
+fn command_runtime_options(
+    routing_mode: Option<String>,
+    exit_node: Option<String>,
+    is_exit_node: Option<bool>,
+) -> commands::RuntimeOptions {
+    commands::RuntimeOptions {
+        routing_mode,
+        exit_node,
+        is_exit_node,
+        webui_port: 0,
+        ui_mode: resolve_ui_mode(UiModeRequest::Auto, UiCapabilities::detect()).ok(),
+    }
 }
 
 fn resolve_launch_plan(
     cli: &Cli,
     capabilities: UiCapabilities,
 ) -> Result<Option<UiLaunchPlan>, UiModeError> {
-    if let Some(command) = cli.command.as_ref() {
-        return command_ui_intent(command)?
-            .map(|intent| UiLaunchPlan::resolve(intent.requested, intent.webui_port, capabilities))
-            .transpose();
+    if cli.command.is_some() {
+        return Ok(None);
     }
 
-    let requested = requested_ui_mode(cli.headless, cli.webui, cli.webview_shell)?;
-    UiLaunchPlan::resolve(requested, cli.webui_port, capabilities).map(Some)
+    UiLaunchPlan::resolve(UiModeRequest::Auto, cli.webui_port, capabilities).map(Some)
 }
 
-async fn run_command_ui(plan: UiLaunchPlan) -> Result<()> {
+pub(crate) async fn run_internal_webui(webui_port: u16) -> Result<()> {
+    let plan = UiLaunchPlan::resolve(
+        UiModeRequest::WebUi,
+        webui_port,
+        UiCapabilities::detect(),
+    )?;
     run_default_app(
         plan,
         false,
@@ -891,11 +771,7 @@ pub async fn run() -> Result<()> {
 
 async fn run_parsed(cli: Cli, launch_plan: Option<UiLaunchPlan>) -> Result<()> {
     if let Some(command) = cli.command {
-        run_command(command, launch_plan).await?;
-        if let Some(plan) = launch_plan {
-            run_command_ui(plan).await?;
-        }
-        Ok(())
+        run_command(command).await
     } else {
         let plan = launch_plan.expect("top-level startup always resolves a UI launch plan");
         run_default_app(
@@ -976,7 +852,7 @@ async fn run_default_app(
     Ok(())
 }
 
-async fn run_command(command: Commands, launch_plan: Option<UiLaunchPlan>) -> Result<()> {
+async fn run_command(command: Commands) -> Result<()> {
     match command {
         command @ (Commands::Host { .. }
         | Commands::Join { .. }
@@ -986,7 +862,7 @@ async fn run_command(command: Commands, launch_plan: Option<UiLaunchPlan>) -> Re
         | Commands::List
         | Commands::Leave { .. }
         | Commands::Default { .. }
-        | Commands::Network { .. }) => run_network_command(command, launch_plan).await?,
+        | Commands::Network { .. }) => run_network_command(command).await?,
         command @ (Commands::Start { .. }
         | Commands::Status { .. }
         | Commands::Diagnostics { .. }
@@ -998,7 +874,7 @@ async fn run_command(command: Commands, launch_plan: Option<UiLaunchPlan>) -> Re
         | Commands::Logs { .. }
         | Commands::QuicInfo
         | Commands::Invite { .. }
-        | Commands::RegisterCheck { .. }) => run_runtime_command(command, launch_plan).await?,
+        | Commands::RegisterCheck { .. }) => run_runtime_command(command).await?,
         command @ Commands::LxtRescue { .. } => run_lxt_rescue_command(command).await?,
         Commands::RecoverOwner => {
             logging::init_default()?;
@@ -1014,7 +890,7 @@ async fn run_command(command: Commands, launch_plan: Option<UiLaunchPlan>) -> Re
     Ok(())
 }
 
-async fn run_network_command(command: Commands, launch_plan: Option<UiLaunchPlan>) -> Result<()> {
+async fn run_network_command(command: Commands) -> Result<()> {
     match command {
         Commands::Host {
             name,
@@ -1025,11 +901,8 @@ async fn run_network_command(command: Commands, launch_plan: Option<UiLaunchPlan
             routing_mode,
             exit_node,
             is_exit_node,
-            ..
         } => {
-            let options = launch_plan
-                .expect("UI-capable command must carry a launch plan")
-                .runtime_options(routing_mode, exit_node, is_exit_node);
+            let options = command_runtime_options(routing_mode, exit_node, is_exit_node);
             network_commands::host(
                 &name,
                 port,
@@ -1047,11 +920,8 @@ async fn run_network_command(command: Commands, launch_plan: Option<UiLaunchPlan
             routing_mode,
             exit_node,
             is_exit_node,
-            ..
         } => {
-            let options = launch_plan
-                .expect("UI-capable command must carry a launch plan")
-                .runtime_options(routing_mode, exit_node, is_exit_node);
+            let options = command_runtime_options(routing_mode, exit_node, is_exit_node);
             network_commands::join(&server, name.as_deref(), start, options).await?
         }
         Commands::Connect {
@@ -1061,11 +931,8 @@ async fn run_network_command(command: Commands, launch_plan: Option<UiLaunchPlan
             routing_mode,
             exit_node,
             is_exit_node,
-            ..
         } => {
-            let options = launch_plan
-                .expect("UI-capable command must carry a launch plan")
-                .runtime_options(routing_mode, exit_node, is_exit_node);
+            let options = command_runtime_options(routing_mode, exit_node, is_exit_node);
             network_commands::connect(targets, all, temp, options).await?
         }
         Commands::Up {
@@ -1074,11 +941,8 @@ async fn run_network_command(command: Commands, launch_plan: Option<UiLaunchPlan
             routing_mode,
             exit_node,
             is_exit_node,
-            ..
         } => {
-            let options = launch_plan
-                .expect("UI-capable command must carry a launch plan")
-                .runtime_options(routing_mode, exit_node, is_exit_node);
+            let options = command_runtime_options(routing_mode, exit_node, is_exit_node);
             network_commands::up(networks, all, options).await?
         }
         Commands::Down { networks, all } => network_commands::down(networks, all).await?,
@@ -1191,18 +1055,15 @@ async fn run_network_command(command: Commands, launch_plan: Option<UiLaunchPlan
     Ok(())
 }
 
-async fn run_runtime_command(command: Commands, launch_plan: Option<UiLaunchPlan>) -> Result<()> {
+async fn run_runtime_command(command: Commands) -> Result<()> {
     match command {
         Commands::Start {
             config,
             routing_mode,
             exit_node,
             is_exit_node,
-            ..
         } => {
-            let options = launch_plan
-                .expect("UI-capable command must carry a launch plan")
-                .runtime_options(routing_mode, exit_node, is_exit_node);
+            let options = command_runtime_options(routing_mode, exit_node, is_exit_node);
             start_from_config_path(&config, options).await?
         }
         Commands::Status { json } => {

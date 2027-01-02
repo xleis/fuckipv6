@@ -331,7 +331,7 @@ async fn start_standalone_windows_backend(port: u16) -> Result<tauri::Url, Strin
         let exe = std::env::current_exe()
             .map_err(|error| format!("无法定位当前程序路径（{error}）。"))?;
         let mut cmd = Command::new(&exe);
-        cmd.args(["--webui", "--webui-port", &port.to_string()])
+        cmd.args(["__desktop-backend", "--webui-port", &port.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

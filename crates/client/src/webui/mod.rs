@@ -20,7 +20,7 @@ use crate::owner_security::service::{
     AuthenticatedOwnerSession, IssuedOwnerSession, OwnerBootstrapChannel, OwnerSecurityError,
     OwnerSecurityService, OwnerSessionScope,
 };
-use crate::ui::{SurfaceLease, UiMode, UiModeResolution};
+use crate::ui::{SurfaceLease, UiModeResolution};
 use anyhow::{Context, Result};
 use automatic_tls::AutomaticTls;
 use axum::{
@@ -287,21 +287,12 @@ pub(crate) async fn start_service_webui(
     controller: Arc<AppController>,
     node_adapter: NodeHttpAdapter,
     surface_lease: SurfaceLease,
-    mode: UiModeResolution,
+    _mode: UiModeResolution,
     desktop_operator: Option<DesktopOperator<'_>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    let desktop = desktop_operator.is_some()
-        || mode.display.has_desktop()
-        || mode.effective == UiMode::WebViewShell;
     let desktop_socket = desktop_operator.is_some();
     let (tls_config, config, mut public_claim) = if desktop_socket {
         (None, WebUiConfig::desktop_socket(port), None)
-    } else if desktop {
-        (
-            None,
-            WebUiConfig::from_process_env_with_exposure(port, DEFAULT_WEBUI_BIND, true)?,
-            None,
-        )
     } else {
         let tls = WebUiTlsConfig::from_process_env()?;
         let claim = PublicClaimConfig::from_process_env(tls.is_some())?;

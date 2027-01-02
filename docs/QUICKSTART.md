@@ -52,9 +52,7 @@ sudo ./target/release/fuckipv6 host \
   --name home \
   --port 6666 \
   --relay-port 6667 \
-  --external-host 2001:db8::10 \
-  --headless \
-  --webui-port 41868
+  --external-host 2001:db8::10
 ```
 
 说明：
@@ -63,7 +61,7 @@ sudo ./target/release/fuckipv6 host \
 - 该节点默认作为成员自动加入自己创建的网络；
 - `--external-host` 应填写其他节点可达的域名、IPv4 或 IPv6 地址，用于生成邀请票据；
 - 程序会输出 `fk://...` 邀请票据，后续节点使用同一票据加入；
-- `--headless` 仅适用于无桌面会话的 WebUI 表面，不改变节点身份或权限；在检测到桌面会话的主机上会被拒绝。
+- CLI 控制子命令执行完成后即退出，不抢占系统服务的 WebUI 端口；在无桌面主机上直接运行 `fuckipv6` 或通过 `fuckipv6 service install` 启动系统服务即可自动打开 WebUI。
 
 如果只在受控本地环境验证，可以省略 `--external-host`，并使用本机默认地址生成票据。
 
@@ -74,16 +72,14 @@ sudo ./target/release/fuckipv6 host \
 ```bash
 sudo ./target/release/fuckipv6 join "fk://..." \
   --name home \
-  --start \
-  --headless \
-  --webui-port 41868
+  --start
 ```
 
 也可以把“保存配置”和“启动”拆开：
 
 ```bash
 ./target/release/fuckipv6 join "fk://..." --name home
-sudo ./target/release/fuckipv6 connect home --headless --webui-port 41868
+sudo ./target/release/fuckipv6 connect home
 ```
 
 常用网络操作：
@@ -137,7 +133,7 @@ level = "info"
 启动同一个节点程序：
 
 ```bash
-sudo ./target/release/fuckipv6 start --config node.toml --headless
+sudo ./target/release/fuckipv6 start --config node.toml
 ```
 
 `coordinator_url` 是内部兼容名称，不代表用户需要选择或运行一个独立协调程序。
@@ -151,7 +147,7 @@ FUCKIPV6_CONFIG_PASSPHRASE='change-me' \
   fuckipv6 encrypt-config node.toml node.toml.enc
 
 FUCKIPV6_CONFIG_PASSPHRASE='change-me' \
-  sudo -E fuckipv6 start --config node.toml.enc --headless
+  sudo -E fuckipv6 start --config node.toml.enc
 ```
 
 解密导出：

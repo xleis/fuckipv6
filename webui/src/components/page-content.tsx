@@ -3059,6 +3059,32 @@ function Traffic({
   );
 }
 
+function normalizeExitPeerKey(id: string | null | undefined): string {
+  const trimmed = (id ?? "").trim();
+  return trimmed.startsWith("node_") ? trimmed.slice(5) : trimmed;
+}
+
+function isValidIpv6Literal(ip: string): boolean {
+  if (!ip || ip.includes(":::")) return false;
+  const doubleColonParts = ip.split("::");
+  if (doubleColonParts.length > 2) return false;
+  const left = doubleColonParts[0] ? doubleColonParts[0].split(":") : [];
+  const right =
+    doubleColonParts.length === 2 && doubleColonParts[1]
+      ? doubleColonParts[1].split(":")
+      : [];
+  const allGroups = [...left, ...right];
+  if (
+    allGroups.some((group) => !/^[0-9a-fA-F]{1,4}$/.test(group))
+  ) {
+    return false;
+  }
+  if (doubleColonParts.length === 2) {
+    return left.length + right.length < 8;
+  }
+  return left.length === 8;
+}
+
 function isValidIpOrCidr(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
@@ -3070,7 +3096,7 @@ function isValidIpOrCidr(value: string): boolean {
       const n = Number(octet);
       return Number.isInteger(n) && n >= 0 && n <= 255;
     });
-  const isIpv6 = !isIpv4 && ipPart.includes(":") && /^[0-9a-fA-F:]+$/.test(ipPart);
+  const isIpv6 = !isIpv4 && ipPart.includes(":") && isValidIpv6Literal(ipPart);
   if (!isIpv4 && !isIpv6) return false;
   if (prefixPart === undefined) return true;
   if (!/^\d+$/.test(prefixPart)) return false;
@@ -3176,7 +3202,8 @@ function InternetExit({
   const [cidrError, setCidrError] = useState("");
   const [failure, setFailure] = useState("");
   const [applying, setApplying] = useState(false);
-  const lastModeRef = useRef<NodeRoutingMode>("bypass_mainland");
+  const [preferredMode, setPreferredMode] =
+    useState<NodeRoutingMode>("bypass_mainland");
   const [rateSeries, setRateSeries] = useState<Array<{ rx: number; tx: number }>>([]);
   const lastTrafficSampleRef = useRef<{
     peerId: string;
@@ -3219,10 +3246,26 @@ function InternetExit({
     allOptions.find(({ peer }) => peer.peer_id === activePeerId) ??
     allOptions[0];
   const activePeer = selectedOption?.peer;
-  const targetNetworkName = selectedOption?.networkName ?? activeNetworkName;
+  // Preserve the actively proxying network when its configured Exit goes
+  // offline so the switch still reflects the active/blocked state and can be
+  // turned off instead of silently falling back to an unrelated mesh_only network.
+  const activeConfigIsProxying =
+    activeConfig != null && activeConfig.routing_mode !== "mesh_only";
+  const targetNetworkName =
+    targetDraft != null
+      ? (selectedOption?.networkName ?? activeNetworkName)
+      : activeConfigIsProxying
+        ? activeConfig.network_name
+        : (selectedOption?.networkName ?? activeNetworkName);
   const targetConfig =
     configs.find((item) => item.network_name === targetNetworkName) ??
     activeConfig;
+
+  useEffect(() => {
+    setDirectDraft(null);
+    setProxyDraft(null);
+    setCidrError("");
+  }, [targetNetworkName]);
 
   const activeRxBytes =
     (activePeer?.traffic.p2p_rx_bytes ?? 0) +
@@ -3305,8 +3348,20 @@ function InternetExit({
           : "Connecting"
         : powerState === "blocked"
           ? isZh
-            ? "连接受阻"
-            : "Blocked"
+            ? `连接受阻${
+                snapshot.traffic_session?.failure
+                  ? ` · ${trafficFailureLabel(locale, snapshot.traffic_session.failure)}`
+                  : snapshot.traffic_session?.reason_code
+                    ? ` (${snapshot.traffic_session.reason_code})`
+                    : ""
+              }`
+            : `Blocked${
+                snapshot.traffic_session?.failure
+                  ? ` · ${trafficFailureLabel(locale, snapshot.traffic_session.failure)}`
+                  : snapshot.traffic_session?.reason_code
+                    ? ` (${snapshot.traffic_session.reason_code})`
+                    : ""
+              }`
           : isZh
             ? "点击连接"
             : "Tap to Connect";
@@ -3429,7 +3484,7 @@ function InternetExit({
     if (disabled) return;
     if (enabled) {
       if (configuredMode !== "mesh_only") {
-        lastModeRef.current = configuredMode;
+        setPreferredMode(configuredMode);
       }
       void apply("mesh_only", "", targetNetworkName);
       return;
@@ -3437,7 +3492,7 @@ function InternetExit({
     const nextOpt = selectedOption ?? allOptions[0];
     if (!nextOpt) return;
     const nextMode: NodeRoutingMode =
-      mode === "mesh_only" ? lastModeRef.current : mode;
+      mode === "mesh_only" ? preferredMode : mode;
     void apply(nextMode, nextOpt.peer.peer_id, nextOpt.networkName);
   }
 
@@ -3518,7 +3573,7 @@ function InternetExit({
                   disabled={disabled}
                   onClick={() =>
                     void apply(
-                      enabled ? mode : lastModeRef.current,
+                      enabled ? mode : preferredMode,
                       option.peer.peer_id,
                       option.networkName,
                     )
@@ -3577,7 +3632,7 @@ function InternetExit({
               ["global_proxy", isZh ? "全局代理" : "Global"],
             ] as const
           ).map(([value, title]) => {
-            const active = (enabled ? mode : lastModeRef.current) === value;
+            const active = (enabled ? mode : preferredMode) === value;
             return (
               <button
                 key={value}
@@ -3586,7 +3641,7 @@ function InternetExit({
                 aria-pressed={active}
                 disabled={disabled}
                 onClick={() => {
-                  lastModeRef.current = value;
+                  setPreferredMode(value);
                   if (enabled && selectedOption) {
                     void apply(
                       value,
@@ -4717,9 +4772,11 @@ function ExitConnectionSummary({
             );
             const resolution = selection?.resolution;
             const selectedExit =
-              resolution?.selected_default ?? config.exit_node;
+              config.exit_node || resolution?.selected_default;
+            const selectedExitKey = normalizeExitPeerKey(selectedExit);
             const selectedCandidate = resolution?.candidates.find(
-              (candidate) => candidate.exit === selectedExit,
+              (candidate) =>
+                normalizeExitPeerKey(candidate.exit) === selectedExitKey,
             );
             return (
               <article
@@ -4813,9 +4870,11 @@ function ExitQualityCard({
           selectableExitIds.has(candidate.exit),
       ) ?? [];
     return candidates.flatMap((candidate) => {
+      const candidateKey = normalizeExitPeerKey(candidate.exit);
       const peer = (snapshot.peers ?? []).find(
         (item) =>
-          item.network_name === networkName && item.peer_id === candidate.exit,
+          item.network_name === networkName &&
+          normalizeExitPeerKey(item.peer_id) === candidateKey,
       );
       return peer ? [{ candidate, peer }] : [];
     });

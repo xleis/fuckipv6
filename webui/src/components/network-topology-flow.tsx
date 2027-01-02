@@ -12,6 +12,7 @@ import {
   NODE_CONTRACT_SCHEMA_VERSION,
   type CapabilityKind,
   type NodeCommand,
+  type NodeSnapshot,
   type TopologyBoundary,
   type TopologyConnection,
   type TopologyNode,
@@ -1512,23 +1513,43 @@ function NetworkTopologyCanvas({
                   <span>{isZh ? `复制 IP (${addrs[0]})` : `Copy IP (${addrs[0]})`}</span>
                 </button>
               )}
-              {!targetNode.is_self && (
+              {!targetNode.is_self &&
+                (targetNode.capabilities?.includes("exit") ||
+                  targetEntry?.capabilities?.includes("exit")) && (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const liveSnapshot =
+                      queryClient.getQueryData<NodeSnapshot>(["node-snapshot"]);
+                    const netCfg = liveSnapshot?.configuration?.networks?.find(
+                      (cfg) => cfg.network_name === boundary.name,
+                    );
+                    const preservedMode =
+                      netCfg?.routing_mode === "global_proxy"
+                        ? "global_proxy"
+                        : "bypass_mainland";
+                    const normalizedExit = targetNode.node_id.startsWith("node_")
+                      ? targetNode.node_id.slice(5)
+                      : targetNode.node_id;
                     void runAdminCmd(
                       {
                         command: "update_routing",
                         payload: {
                           network_name: boundary.name,
-                          mode: "bypass_mainland",
-                          exit_node: targetNode.node_id,
-                          is_exit_node: false,
+                          mode: preservedMode,
+                          exit_node: normalizedExit,
+                          is_exit_node: netCfg?.exit_node_enabled ?? false,
+                          ...(netCfg?.direct_cidrs
+                            ? { direct_cidrs: netCfg.direct_cidrs }
+                            : {}),
+                          ...(netCfg?.proxy_cidrs
+                            ? { proxy_cidrs: netCfg.proxy_cidrs }
+                            : {}),
                         },
                       },
                       isZh ? `已切换上网出口为 ${targetName}` : `Switched exit node to ${targetName}`,
-                    )
-                  }
+                    );
+                  }}
                 >
                   <Wifi size={14} />
                   <span>{isZh ? "设为上网出口节点" : "Use as exit node"}</span>

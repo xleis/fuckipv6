@@ -333,24 +333,29 @@ function readTotals(snapshot: MaybeSnapshot) {
   let p2pBytes = 0;
   let uptimeSecs = 0;
   let onlinePeers = 0;
+  let netP2pBytes = 0;
+  let peerP2pBytes = 0;
+  let netPackets = 0;
+  let peerPackets = 0;
   for (const network of snapshot?.networks ?? []) {
     const traffic = network.traffic;
     upload += num(traffic?.tun_rx_bytes);
     download += num(traffic?.tun_tx_bytes);
-    packets += num(traffic?.tun_rx_packets) + num(traffic?.tun_tx_packets);
+    netPackets += num(traffic?.tun_rx_packets) + num(traffic?.tun_tx_packets);
     errors += num(traffic?.error_count);
-    p2pBytes += num(traffic?.p2p_rx_bytes) + num(traffic?.p2p_tx_bytes);
+    netP2pBytes += num(traffic?.p2p_rx_bytes) + num(traffic?.p2p_tx_bytes);
     uptimeSecs = Math.max(uptimeSecs, num(network.uptime_secs));
   }
   for (const peer of snapshot?.peers ?? []) {
     const traffic: NodeTrafficSnapshot | undefined = peer.traffic;
     if (traffic) {
-      p2pBytes += num(traffic.p2p_rx_bytes) + num(traffic.p2p_tx_bytes);
-      packets += num(traffic.p2p_rx_packets) + num(traffic.p2p_tx_packets);
-      errors += num(traffic.error_count);
+      peerP2pBytes += num(traffic.p2p_rx_bytes) + num(traffic.p2p_tx_bytes);
+      peerPackets += num(traffic.p2p_rx_packets) + num(traffic.p2p_tx_packets);
     }
     if (peer.online) onlinePeers += 1;
   }
+  p2pBytes = netP2pBytes > 0 ? netP2pBytes : peerP2pBytes;
+  packets = netPackets > 0 ? netPackets : peerPackets;
   return { upload, download, packets, errors, p2pBytes, uptimeSecs, onlinePeers, peerCount: snapshot?.peers?.length ?? 0 };
 }
 
@@ -365,6 +370,8 @@ function buildPeerRows(snapshot: MaybeSnapshot): PeerRow[] {
   const rows: PeerRow[] = [];
   for (const peer of snapshot?.peers ?? []) {
     const traffic = peer.traffic;
+    const peerUpload = num(traffic?.p2p_tx_bytes) + num(traffic?.tun_rx_bytes);
+    const peerDownload = num(traffic?.p2p_rx_bytes) + num(traffic?.tun_tx_bytes);
     rows.push({
       id: peer.peer_id,
       name: names.get(peer.peer_id) ?? names.get(shortPeerId(peer.peer_id)) ?? shortPeerId(peer.peer_id),
@@ -372,10 +379,12 @@ function buildPeerRows(snapshot: MaybeSnapshot): PeerRow[] {
       address: peer.virtual_ipv4?.trim() || peer.virtual_ipv6?.trim() || "",
       online: peer.online,
       path: peer.last_tx_path ?? (peer.p2p_active ? "direct" : peer.online ? "relay" : "unknown"),
-      upload: num(traffic?.tun_rx_bytes),
-      download: num(traffic?.tun_tx_bytes),
+      upload: peerUpload,
+      download: peerDownload,
       packets:
-        num(traffic?.tun_rx_packets) + num(traffic?.tun_tx_packets) + num(traffic?.p2p_rx_packets) + num(traffic?.p2p_tx_packets),
+        num(traffic?.p2p_rx_packets) + num(traffic?.p2p_tx_packets) > 0
+          ? num(traffic?.p2p_rx_packets) + num(traffic?.p2p_tx_packets)
+          : num(traffic?.tun_rx_packets) + num(traffic?.tun_tx_packets),
     });
   }
   rows.sort((a, b) => b.upload + b.download - (a.upload + a.download) || b.packets - a.packets);
